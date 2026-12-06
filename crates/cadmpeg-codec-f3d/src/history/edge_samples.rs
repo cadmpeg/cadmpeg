@@ -120,9 +120,9 @@ fn carrier(
     geometry: &SolvedCurveGeometry,
     start: f64,
     end: f64,
-) -> Option<cadmpeg_ir::features::evaluation::HistoricalEdgeCarrier> {
-    Some(cadmpeg_ir::features::evaluation::HistoricalEdgeCarrier {
-        curve: cadmpeg_ir::features::evaluation::HistoricalEdgeCurve::from_solved(geometry)?,
+) -> Option<crate::history_records::HistoricalEdgeCarrier> {
+    Some(crate::history_records::HistoricalEdgeCarrier {
+        curve: crate::history_records::HistoricalEdgeCurve::from_solved(geometry)?,
         range: cadmpeg_ir::topology::ParameterInterval::new([start.min(end), start.max(end)])
             .ok()?,
     })
@@ -253,7 +253,6 @@ mod tests {
                 geometry: CurveGeometry::Solved(peaked_curve()),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             }],
             edges: vec![Edge {
                 id: EdgeId::mint("f3d:test:edge#1").unwrap(),
@@ -263,7 +262,6 @@ mod tests {
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..Default::default()
         };
@@ -275,7 +273,7 @@ mod tests {
 
     #[test]
     fn a_free_form_edge_keeps_its_carrier_and_interval() {
-        use cadmpeg_ir::features::evaluation::{HistoricalEdgeCarrier, HistoricalEdgeCurve};
+        use crate::history_records::{HistoricalEdgeCarrier, HistoricalEdgeCurve};
         use cadmpeg_ir::geometry::{Curve, CurveGeometry};
         use cadmpeg_ir::ids::{CurveId, EdgeId, VertexId};
         use cadmpeg_ir::topology::{Edge, EdgeCarrier, ParameterInterval};
@@ -287,7 +285,6 @@ mod tests {
                 geometry: CurveGeometry::Solved(peaked_curve()),
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             }],
             edges: vec![Edge {
                 id: EdgeId::mint("f3d:test:edge#1").unwrap(),
@@ -297,7 +294,6 @@ mod tests {
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..Default::default()
         };
@@ -348,7 +344,6 @@ mod tests {
                 },
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             }],
             procedural_curves: vec![(
                 curve.clone(),
@@ -362,7 +357,6 @@ mod tests {
                     VertexId::mint("f3d:test:vertex#2").unwrap(),
                 )),
                 tolerance: None,
-                native_ref: None,
             }],
             ..Default::default()
         };

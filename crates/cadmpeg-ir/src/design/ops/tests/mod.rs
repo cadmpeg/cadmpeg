@@ -3,8 +3,6 @@
 //! shared operation types.
 
 mod datum;
-#[cfg(feature = "schema")]
-mod schema;
 mod shared;
 pub(in crate::design) mod sketch;
 mod unit_variants;
@@ -23,16 +21,16 @@ use crate::design::construction::{
     Relation, Subject,
 };
 use crate::design::dimension::Dimension;
+use crate::design::ids::ParameterId;
 use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::read;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::math::{Point2, Point3};
 use crate::scalar::{Angle, FiniteReal, Length, PositiveLength, PositiveReal};
 use crate::units::FinitePoint2;
+use crate::units::FinitePoint3;
 
 fn id<T>(kind: &str, key: u32) -> T
 where

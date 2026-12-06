@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use super::{AnnotationKey, AnnotationTarget, Annotations};
-use crate::document::{ArenaHome, ArenaName, CadIr, Topology};
+use crate::document::{ArenaHome, CadIr, Topology};
 use crate::native::NativeRecord;
 
 /// The id and the delta records of each evaluation and process state of `ir`
@@ -49,14 +49,12 @@ pub(crate) fn design_and_process_records(ir: &CadIr) -> BTreeSet<&str> {
 }
 
 /// The ids of the records of `ir` that an annotation key names as an entity:
-/// the records of each arena, other than those of the arenas the CADIR wire
-/// omits where `wire` is set, and the native records.
-fn entities(ir: &CadIr, wire: bool) -> BTreeSet<&str> {
+/// the records of each arena and the native records.
+fn entities(ir: &CadIr) -> BTreeSet<&str> {
     let arenas = ir
         .arenas()
         .record_ids()
         .into_iter()
-        .filter(|(arena, _)| !(wire && ArenaName::WIRE_OMITTED.contains(arena)))
         .flat_map(|(_, (_, ids))| ids);
     let native = ir
         .native
@@ -78,15 +76,7 @@ impl<'ir> Named<'ir> {
     /// The records of `ir` in memory.
     fn of(ir: &'ir CadIr) -> Self {
         Self {
-            entities: entities(ir, false),
-            deltas: delta_records(ir),
-        }
-    }
-
-    /// The records of the CADIR text of `ir` (§3.4).
-    fn written(ir: &'ir CadIr) -> Self {
-        Self {
-            entities: entities(ir, true),
+            entities: entities(ir),
             deltas: delta_records(ir),
         }
     }
@@ -99,6 +89,9 @@ impl<'ir> Named<'ir> {
 pub(crate) struct Removed {
     entities: BTreeSet<String>,
     deltas: BTreeSet<(String, String)>,
+    /// The records the removal stated in their stand-ins, which the document
+    /// names and whose annotations it does not.
+    stood_in: BTreeSet<String>,
 }
 
 impl Removed {
@@ -114,23 +107,6 @@ impl Removed {
         )
     }
 
-    /// What the CADIR text of `ir` leaves out of `ir` itself: each record
-    /// of an arena the wire omits whose id no written record has (§3.4).
-    pub(crate) fn omitted_by_the_wire(ir: &CadIr) -> Self {
-        let mut omitted = ir.arenas().wire_omitted_ids();
-        if omitted.is_empty() {
-            return Self::default();
-        }
-        let written = ir.arenas().written_among(&omitted);
-        omitted.retain(|id| !written.contains(id));
-        for namespace in ir.native.0.values() {
-            for record in namespace.arenas().values().flatten() {
-                omitted.remove(record.id());
-            }
-        }
-        Self::of_records(omitted.into_iter().map(str::to_owned), [])
-    }
-
     /// The records `entities` and the delta records `deltas`, each a
     /// `(qualifier, record)` pair, as a removal that took them out.
     pub(crate) fn of_records(
@@ -140,7 +116,15 @@ impl Removed {
         Self {
             entities: entities.into_iter().collect(),
             deltas: deltas.into_iter().collect(),
+            stood_in: BTreeSet::new(),
         }
+    }
+
+    /// `self` with the records `stood_in`, which the removal stated in their
+    /// stand-ins.
+    pub(crate) fn and_stood_in(mut self, stood_in: BTreeSet<String>) -> Self {
+        self.stood_in.extend(stood_in);
+        self
     }
 
     /// What of `self` `ir`, the document after the removal, does not name.
@@ -149,15 +133,6 @@ impl Removed {
             return self;
         }
         self.left(&Named::of(ir))
-    }
-
-    /// What of `self` the CADIR text of `ir`, the document a write wrote,
-    /// does not name.
-    pub(crate) fn after_writing(self, ir: &CadIr) -> Self {
-        if self.is_empty() {
-            return self;
-        }
-        self.left(&Named::written(ir))
     }
 
     fn left(mut self, named: &Named<'_>) -> Self {
@@ -172,14 +147,16 @@ impl Removed {
     }
 
     fn is_empty(&self) -> bool {
-        self.entities.is_empty() && self.deltas.is_empty()
+        self.entities.is_empty() && self.deltas.is_empty() && self.stood_in.is_empty()
     }
 
     /// Whether `key` names a removed record, a record of the delta of a
     /// removed evaluation or process state, or a removed record of a delta.
     pub(crate) fn names(&self, key: &AnnotationKey) -> bool {
         match key.target() {
-            AnnotationTarget::Entity(id) => self.entities.contains(id),
+            AnnotationTarget::Entity(id) => {
+                self.entities.contains(id) || self.stood_in.contains(id)
+            }
             AnnotationTarget::Delta { qualifier, record } => {
                 self.entities.contains(qualifier)
                     || self
@@ -200,5 +177,14 @@ impl Annotations {
     pub(crate) fn remove(&mut self, removed: &Removed) {
         self.provenance.retain(|key, _| !removed.names(key));
         self.exactness.retain(|key, _| !removed.names(key));
+    }
+
+    /// Retains each key whose [`AnnotationKey::owner`] is a record of `ir`
+    /// (a record of an arena or a native record) or a record `retained`
+    /// keeps. The annotations of each record a decoder dropped leave with it
+    /// (§3.3).
+    pub fn retain_records_of(&mut self, ir: &CadIr, mut retained: impl FnMut(&str) -> bool) {
+        let named = entities(ir);
+        self.retain_entities(|owner| named.contains(owner) || retained(owner));
     }
 }

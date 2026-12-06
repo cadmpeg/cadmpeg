@@ -9,6 +9,9 @@ const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * MIB;
 
 /// Absolute resource ceilings.
+///
+/// Start from a profile or `default()` and assign fields afterwards. A minor
+/// release may add a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -72,6 +75,9 @@ impl Default for ResourceLimits {
 }
 
 /// Decode resource ceilings.
+///
+/// Start from a profile or `default()` and assign fields afterwards. A minor
+/// release may add a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -96,13 +102,44 @@ impl DecodePolicy {
     }
 }
 
+impl DecodePolicy {
+    /// The largest size one expansion may declare in a session whose input is
+    /// `input_bytes` long: the smaller of `max_decompressed_bytes_per_expand`
+    /// and its input-proportional allowance.
+    #[must_use]
+    pub fn per_expand_allowance(&self, input_bytes: u64) -> u64 {
+        proportional_allowance(
+            self.limits.max_decompressed_bytes_per_expand,
+            DECOMPRESSED_PER_EXPAND_BASE,
+            DECOMPRESSED_PER_EXPAND_PER_INPUT_BYTE,
+            input_bytes,
+        )
+    }
+}
+
 impl Default for DecodePolicy {
     fn default() -> Self {
         Self::desktop()
     }
 }
 
+/// The smaller of `ceiling` and `base + per_input_byte * input_bytes`.
+pub(super) fn proportional_allowance(
+    ceiling: u64,
+    base: u64,
+    per_input_byte: u64,
+    input_bytes: u64,
+) -> u64 {
+    per_input_byte
+        .checked_mul(input_bytes)
+        .and_then(|amount| base.checked_add(amount))
+        .map_or(ceiling, |proportional| ceiling.min(proportional))
+}
+
 /// Resource options for container inspection.
+///
+/// Start from a profile or `default()` and assign fields afterwards. A minor
+/// release may add a limit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -136,7 +173,6 @@ const fn default_max_state_chain_depth() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
 
     use super::{DecodePolicy, ResourceLimits, GIB, MIB};
 

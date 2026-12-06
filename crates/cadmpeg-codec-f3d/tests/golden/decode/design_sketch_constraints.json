@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -266,15 +266,11 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [
         {
@@ -310,7 +306,6 @@
           },
           "appearance": "f3d:design:appearance#11111111-2222-3333-4444-555555555555",
           "source_entity_id": "0_985",
-          "object_type": "Body",
           "channels": {
             "Appearance": "aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
             "PhysicalMaterial": "cccccccc-1111-2222-3333-dddddddddddd"
@@ -331,16 +326,800 @@
       "point_clouds": []
     },
     "design": {
-      "scopes": [],
-      "containers": [],
-      "features": [],
-      "sketches": [],
-      "sketch_entities": [],
-      "sketch_constraints": [],
+      "scopes": [
+        {
+          "definition": "f3d:model:product-definition#root",
+          "roots": [
+            "f3d:design:container#sketches"
+          ],
+          "active_arrangements": [],
+          "occurrences": {},
+          "current": [],
+          "unproduced": [
+            "f3d:brep:entity#1"
+          ]
+        }
+      ],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "f3d:design:container#sketches",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "f3d:model:feature#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat6:Sketch1:1100"
+              }
+            ]
+          }
+        }
+      ],
+      "features": [
+        {
+          "id": "f3d:model:feature#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat6:Sketch1:1100",
+          "name": "Sketch1",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          },
+          "definition": {
+            "operation": {
+              "kind": "sketch",
+              "value": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277"
+            }
+          },
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3026"
+        }
+      ],
+      "sketches": [
+        {
+          "id": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "owner": "f3d:model:feature#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat6:Sketch1:1100",
+          "plane": {
+            "kind": "placed",
+            "inputs": [
+              {
+                "reference": {
+                  "kind": "picks",
+                  "value": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  }
+                }
+              }
+            ],
+            "after": [],
+            "resolved": {
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "x_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "y_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "z_axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              }
+            },
+            "resolved_in": {}
+          },
+          "solve": {
+            "status": "current"
+          },
+          "native_options": {},
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-sketch-placement#3182"
+        }
+      ],
+      "sketch_entities": [
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277c440:0",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "arc",
+              "value": {
+                "center": {
+                  "u": 10.0,
+                  "v": 20.0
+                },
+                "radius": 30.0,
+                "start": 0.0,
+                "end": 3.141592653589793
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {},
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1830"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p500",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 12.5,
+                "v": -25.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1006"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p501",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 30.0,
+                "v": 40.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1212"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p502",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -10.0,
+                "v": 5.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1418"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p503",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 20.0,
+                "v": 10.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1624"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p600",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": -40.0,
+                "v": 50.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#2070"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p800",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 0.0,
+                "v": 0.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#3394"
+        },
+        {
+          "id": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p801",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "definition": {
+            "kind": "free",
+            "value": {
+              "kind": "point",
+              "value": {
+                "u": 10.0,
+                "v": 0.0
+              }
+            }
+          },
+          "roles": [],
+          "native_options": {
+            "f3d:point_flags": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "0000000000000000"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#3600"
+        }
+      ],
+      "sketch_constraints": [
+        {
+          "id": "f3d:model:sketch-constraint#dimension:59:52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat120112:recipe-group",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "relation": {
+            "kind": "native",
+            "value": {
+              "kind": "f3d:Linear Dimension",
+              "operands": [
+                {
+                  "kind": "model",
+                  "value": {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "target": {
+                            "kind": "native",
+                            "value": {}
+                          },
+                          "native": {
+                            "codec": "f3d",
+                            "value": {
+                              "kind": "text",
+                              "value": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-dimension-recipe-record#4243"
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p501"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p503"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p600"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p502"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p800"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p801"
+                }
+              ],
+              "values": [
+                {
+                  "kind": "length",
+                  "value": {
+                    "kind": "parameter",
+                    "value": "f3d:model:parameter#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat1201"
+                  }
+                }
+              ]
+            }
+          },
+          "native_options": {
+            "f3d:instance_name": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Linear Dimension-1"
+              }
+            },
+            "f3d:operand.0.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "recipe"
+              }
+            },
+            "f3d:operand.0.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 1305
+              }
+            },
+            "f3d:operand.0.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "construction_recipe"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-companion#4070"
+        },
+        {
+          "id": "f3d:model:sketch-constraint#dimension:59:52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat12044:pair",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "relation": {
+            "kind": "distance",
+            "value": {
+              "a": {
+                "kind": "entity",
+                "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p800"
+              },
+              "b": {
+                "kind": "entity",
+                "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p801"
+              },
+              "along": {
+                "kind": "horizontal"
+              },
+              "value": {
+                "kind": "parameter",
+                "value": "f3d:model:parameter#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat1204"
+              }
+            }
+          },
+          "native_options": {},
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-dimension-locus-pair#4128"
+        },
+        {
+          "id": "f3d:model:sketch-constraint#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@33",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "relation": {
+            "kind": "native",
+            "value": {
+              "kind": "f3d:parallel",
+              "operands": [
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p500"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p501"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p501"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p500"
+                }
+              ],
+              "values": []
+            }
+          },
+          "native_options": {
+            "f3d:native_state": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 16
+              }
+            },
+            "f3d:operand.0.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "member"
+              }
+            },
+            "f3d:operand.0.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 100
+              }
+            },
+            "f3d:operand.0.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            },
+            "f3d:operand.1.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "member"
+              }
+            },
+            "f3d:operand.1.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 200
+              }
+            },
+            "f3d:operand.1.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            },
+            "f3d:operand.2.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "return"
+              }
+            },
+            "f3d:operand.2.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 200
+              }
+            },
+            "f3d:operand.2.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            },
+            "f3d:operand.3.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "return"
+              }
+            },
+            "f3d:operand.3.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 100
+              }
+            },
+            "f3d:operand.3.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#33"
+        },
+        {
+          "id": "f3d:model:sketch-constraint#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@44",
+          "sketch": "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277",
+          "relation": {
+            "kind": "native",
+            "value": {
+              "kind": "f3d:concentric",
+              "operands": [
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p502"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p503"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p503"
+                },
+                {
+                  "kind": "entity",
+                  "value": "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p502"
+                }
+              ],
+              "values": []
+            }
+          },
+          "native_options": {
+            "f3d:native_state": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 4
+              }
+            },
+            "f3d:operand.0.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "member"
+              }
+            },
+            "f3d:operand.0.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 300
+              }
+            },
+            "f3d:operand.0.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            },
+            "f3d:operand.1.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "member"
+              }
+            },
+            "f3d:operand.1.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 400
+              }
+            },
+            "f3d:operand.1.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            },
+            "f3d:operand.2.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "return"
+              }
+            },
+            "f3d:operand.2.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 400
+              }
+            },
+            "f3d:operand.2.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            },
+            "f3d:operand.3.field": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "return"
+              }
+            },
+            "f3d:operand.3.index": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 300
+              }
+            },
+            "f3d:operand.3.kind": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "point"
+              }
+            }
+          },
+          "source_settings": {},
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#44"
+        }
+      ],
       "spatial_sketches": [],
       "spatial_sketch_entities": [],
       "spatial_sketch_constraints": [],
-      "parameters": [],
+      "parameters": [
+        {
+          "id": "f3d:model:parameter#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat1201",
+          "scope": "f3d:model:product-definition#root",
+          "owner": {
+            "kind": "feature",
+            "value": "f3d:model:feature#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat6:Sketch1:1100"
+          },
+          "position": 0,
+          "name": "d1",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "length": 1,
+              "mass": 0,
+              "angle": 0,
+              "time": 0
+            }
+          },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "text": "10[mm]",
+                "refs": [],
+                "measures": []
+              }
+            }
+          },
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          },
+          "native_options": {},
+          "source_settings": {
+            "f3d:role": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Linear Dimension-1"
+              }
+            }
+          },
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#3921"
+        },
+        {
+          "id": "f3d:model:parameter#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat1204",
+          "scope": "f3d:model:product-definition#root",
+          "owner": {
+            "kind": "feature",
+            "value": "f3d:model:feature#52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat6:Sketch1:1100"
+          },
+          "position": 1,
+          "name": "d2",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "length": 1,
+              "mass": 0,
+              "angle": 0,
+              "time": 0
+            }
+          },
+          "unit": [
+            {
+              "symbol": "mm",
+              "power": 1
+            }
+          ],
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "neutral",
+              "value": {
+                "text": "10[mm]",
+                "refs": [],
+                "measures": []
+              }
+            }
+          },
+          "value": {
+            "kind": "number",
+            "value": 10.0
+          },
+          "native_options": {},
+          "source_settings": {
+            "f3d:role": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "Linear Dimension-2"
+              }
+            }
+          },
+          "native_ref": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#4382"
+        }
+      ],
       "spreadsheets": [],
       "sheet_metal_rules": [],
       "programs": [],
@@ -635,6 +1414,7 @@
         "design_face_source_groups": [],
         "design_feature_timelines": [],
         "design_fillet_radius_groups": [],
+        "design_hidden_occurrences": [],
         "design_intent_failures": [],
         "design_joint_motions": [],
         "design_loft_legacy_body_carriers": [],
@@ -655,6 +1435,7 @@
           }
         ],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [
           {
             "id": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-companion#4070",
@@ -733,6 +1514,9 @@
             "paired_class_tag": "268",
             "previous_history_state_id": 16777215,
             "previous_history_state_id_offset": 3124,
+            "product_owner": {
+              "kind": "document"
+            },
             "record_index": 1100,
             "reference_count_offset": 3047,
             "reference_member_offsets": [
@@ -1874,7 +2658,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},
@@ -1950,6 +2734,42 @@
         },
         "severity": "warning",
         "message": "1 sketch dimension(s) retain native operands because no unique neutral dimension was resolved."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "design.sketch-relation-native",
+            "kind": "decode_diagnostic"
+          }
+        },
+        "severity": "warning",
+        "message": "sketch relation f3d:model:sketch-constraint#dimension:59:52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat120112:recipe-group has no typed relation of its operands and value; it states its native kind"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "design.sketch-relation-native",
+            "kind": "decode_diagnostic"
+          }
+        },
+        "severity": "warning",
+        "message": "sketch relation f3d:model:sketch-constraint#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@33 has no typed relation of its operands and value; it states its native kind"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "f3d",
+            "code": "design.sketch-relation-native",
+            "kind": "decode_diagnostic"
+          }
+        },
+        "severity": "warning",
+        "message": "sketch relation f3d:model:sketch-constraint#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@44 has no typed relation of its operands and value; it states its native kind"
       }
     ],
     "notes": [
@@ -1974,399 +2794,316 @@
       },
       "provenance": {
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:construction-recipe#2866": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "construction_recipe"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:construction-recipe#4243": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "construction_recipe"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-body-member#2816": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "BodiesRoot"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-body-member#2827": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "BodiesRoot"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-dimension-locus-pair#4128": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_dimension_locus_pair"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-entity-header#730": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_entity_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-entity-header#95": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_entity_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#3921": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter#4382": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-companion#4070": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter_companion"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-companion#4531": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter_companion"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-owner#3806": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter_owner"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-owner#4267": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter_owner"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-parameter-scope#3026": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_parameter_scope"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#1006": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#1212": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#1418": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#1624": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#3026": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#3182": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#3806": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#3921": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#4070": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#4267": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#4382": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#4531": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#730": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#804": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-record-header#905": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_record_header"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:design-sketch-placement#3182": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "design_sketch_placement"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:lost-edge-reference#2951": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "EDGE_REFERENCE_LOST"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:material-assignment#95": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "material_assignment"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1035": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1241": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1447": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1653": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1859": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#1912": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2151": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2409": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2462": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#2910": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#3423": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:persistent-reference#3629": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "persistent_reference"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#1830": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_curve"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-curve-identity#2328": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_curve"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1006": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1212": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1418": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#1624": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#2070": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#3394": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-point#3600": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_point"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#33": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_relation"
         },
         "f3d:FusionAssetName[Active]/Design1/BulkStream.dat:sketch-relation#44": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
           "tag": "sketch_relation"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1089": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1196": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1352": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1508": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#155": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1615": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1722": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1839": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#1956": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#259": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#366": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#447": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#562": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#668": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#772": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#877": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/Design1/MetaStream.dat:design-type#981": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Design1/MetaStream.dat",
           "tag": "design_type"
         },
         "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-component-link#370": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
           "tag": "ACTComponentLink"
         },
         "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-entity#7": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
           "tag": "ACTEntity"
         },
         "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-guid#89": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
           "tag": "ACTGuid"
         },
         "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-registry-channel#184": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
           "tag": "ACTRegistryChannel"
         },
         "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-registry-channel#274": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
           "tag": "ACTRegistryChannel"
         },
         "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat:act-table-reference#169": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/FusionACTSegmentType1/BulkStream.dat",
           "tag": "ACTTableReference"
-        },
-        "f3d:appearance:binding#0_985:11111111-2222-3333-4444-555555555555": {
-          "offset": 0,
-          "stream": "f3d:native",
-          "tag": "appearance_binding"
         },
         "f3d:brep:entity#1": {
           "offset": 168,
@@ -2459,9 +3196,56 @@
           "tag": "coedge"
         },
         "f3d:design:appearance#11111111-2222-3333-4444-555555555555": {
-          "offset": 0,
           "stream": "f3d:FusionAssetName[Active]/ProteinAssets.BlobParts/ProteinAsset.0.protein",
           "tag": "GenericSchema"
+        },
+        "f3d:model:sketch#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@277": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch"
+        },
+        "f3d:model:sketch-constraint#dimension:59:52:f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat12044:pair": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_constraint"
+        },
+        "f3d:model:sketch-constraint#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@33": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_constraint"
+        },
+        "f3d:model:sketch-constraint#f3d%3AFusionAssetName[Active]/Design1/BulkStream.dat@44": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_constraint"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277c440:0": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p500": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p501": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p502": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p503": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p600": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p800": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
+        },
+        "f3d:model:sketch-entity#83:f3d%3Amodel%3Asketch%23f3d%253AFusionAssetName[Active]/Design1/BulkStream.dat%40277p801": {
+          "stream": "f3d:FusionAssetName[Active]/Design1/BulkStream.dat",
+          "tag": "sketch_entity"
         }
       }
     },

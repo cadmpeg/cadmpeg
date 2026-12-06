@@ -52,7 +52,7 @@ fn read_poles(
     scale: MillimeterScale,
 ) -> Result<
     (
-        Vec<cadmpeg_ir::features::geometry::FinitePoint3>,
+        Vec<cadmpeg_ir::units::FinitePoint3>,
         Option<Vec<cadmpeg_ir::scalar::NonZeroReal>>,
     ),
     GeometryError,
@@ -167,7 +167,7 @@ fn curve_2d_payload(rational: bool) -> Vec<u8> {
     bytes
 }
 
-fn surface_payload(
+pub(crate) fn surface_payload(
     u_order: i32,
     v_order: i32,
     u_count: i32,
@@ -259,7 +259,7 @@ fn surface_2d_payload(rational: bool) -> Vec<u8> {
     bytes
 }
 
-fn plane_payload(version: u8, bad_frame: bool, bad_range: bool) -> Vec<u8> {
+pub(crate) fn plane_payload(version: u8, bad_frame: bool, bad_range: bool) -> Vec<u8> {
     let mut bytes = vec![version];
     push_f64(&mut bytes, 1.0);
     push_f64(&mut bytes, 2.0);
@@ -324,7 +324,7 @@ fn anonymous(minor: i32, body: &[u8]) -> Vec<u8> {
     crc_chunk(ArchiveVersion::V5, 0x4000_8000, &payload)
 }
 
-fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
+pub(crate) fn clipping_plane_payload(item_order_valid: bool) -> Vec<u8> {
     let carrier = crc_chunk(
         ArchiveVersion::V5,
         0x4000_8000,
@@ -448,7 +448,7 @@ pub(crate) fn valid_revolution_payload(version: u8) -> Vec<u8> {
     bytes
 }
 
-fn valid_sum_payload() -> Vec<u8> {
+pub(crate) fn valid_sum_payload() -> Vec<u8> {
     let mut bytes = vec![0x10];
     for value in [1.0, 2.0, 3.0, -10.0, -10.0, -10.0, 10.0, 10.0, 10.0] {
         push_f64(&mut bytes, value);
@@ -886,7 +886,7 @@ fn extrusion_tensor_preserves_rational_profile_knots_weights_and_transpose() {
     end.try_map_control_points(|_, point| {
         let mut point = point.get();
         point.z = 7.0;
-        cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+        cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
             cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                 "control_points contains a non-finite point".into(),
             )

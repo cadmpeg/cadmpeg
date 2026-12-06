@@ -400,7 +400,7 @@ fn loft_body_lists_outside_the_reference_table_stay_unread() {
 #[test]
 fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let corpus_path = manifest_dir.join("../../corpus/1WireRGBWController.f3d");
+    let corpus_path = manifest_dir.join("../../corpus/f3d/1WireRGBWController.f3d");
     if !corpus_path.exists() {
         return;
     }
@@ -453,6 +453,12 @@ fn two_lane_sweep_scope_from_corpus_admits_exact_along_and_against_distances() {
                 ],
                 record_indexes: vec![97580, 97583],
                 value_offsets: vec![1_152_647, 1_152_971],
+                orientation: Some(
+                    crate::records::feature::path_features::DesignSweepOrientation {
+                        value: 2,
+                        offset: 1_148_853,
+                    }
+                ),
             }
         )
     );
@@ -531,6 +537,26 @@ fn compact_two_lane_sweep_pins_admission_rules_and_rejects_mutations() {
                 ],
                 record_indexes: vec![91, 92],
                 value_offsets: value_offsets.clone(),
+                orientation: None,
+            }
+        )
+    );
+
+    // The orientation word follows the operation by 88 bytes.
+    let mut oriented = bytes.clone();
+    oriented[sweep_start + 109..sweep_start + 113].copy_from_slice(&1u32.to_le_bytes());
+    oriented[sweep_start + 113..sweep_start + 117].copy_from_slice(&1u32.to_le_bytes());
+    let Some(DesignPathFeatureConstruction::Sweep(oriented)) =
+        exact_path_feature_construction(&oriented, &records, &scope, &[])
+    else {
+        panic!("expected a sweep construction")
+    };
+    assert_eq!(
+        oriented.orientation,
+        Some(
+            crate::records::feature::path_features::DesignSweepOrientation {
+                value: 1,
+                offset: u64_from_index(sweep_start + 109),
             }
         )
     );
@@ -759,4 +785,45 @@ fn six_lane_sweep_reads_the_operation_of_its_prologue_form() {
         six_lane_sweep_operation(&[(15, 1), (21, 2), (25, 1)]),
         Some((DesignExtrudeOperation::Join, 225))
     );
+}
+
+fn six_lane_sweep_orientation(
+    prologue: &[(usize, u8)],
+) -> Option<crate::records::feature::path_features::DesignSweepOrientation> {
+    let (bytes, _) = six_lane_sweep_bytes(prologue);
+    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+    match exact_path_feature_construction(&bytes, &records, &six_lane_sweep_scope(), &[])? {
+        DesignPathFeatureConstruction::Sweep(sweep) => sweep.orientation,
+        _ => panic!("expected a sweep construction"),
+    }
+}
+
+#[test]
+fn six_lane_sweep_reads_its_section_orientation_after_the_operation() {
+    use crate::records::feature::path_features::DesignSweepOrientationKind;
+    let standard = |value| vec![(20, 1), (25, 1), (29, 1), (153, value), (157, 1)];
+    let compact = |value| vec![(21, 1), (25, 1), (26, 3), (149, value), (153, 1)];
+    for (value, kind) in [
+        (1, DesignSweepOrientationKind::Parallel),
+        (2, DesignSweepOrientationKind::Perpendicular),
+    ] {
+        let found = six_lane_sweep_orientation(&standard(value)).expect("standard orientation");
+        assert_eq!(found.value, u32::from(value));
+        assert_eq!(found.offset, 353);
+        assert_eq!(found.kind(), Some(kind));
+        let found = six_lane_sweep_orientation(&compact(value)).expect("compact orientation");
+        assert_eq!(found.offset, 349);
+        assert_eq!(found.kind(), Some(kind));
+    }
+    // An unknown orientation value stays unread.
+    assert_eq!(six_lane_sweep_orientation(&standard(0)), None);
+    assert_eq!(six_lane_sweep_orientation(&standard(3)), None);
+    // The word that follows the orientation must be one.
+    let mut prologue = standard(2);
+    prologue.pop();
+    assert_eq!(six_lane_sweep_orientation(&prologue), None);
+    // The word must follow the end of a marked reference.
+    let mut prologue = standard(2);
+    prologue.push((152, 1));
+    assert_eq!(six_lane_sweep_orientation(&prologue), None);
 }

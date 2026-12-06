@@ -5,7 +5,6 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::{
         KnotVector, NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
@@ -16,6 +15,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
@@ -118,6 +118,14 @@ pub(crate) struct PlaneParameterization {
 }
 
 impl PlaneParameterization {
+    /// Each axis, its parameter domain, and its extents in file units.
+    pub(crate) fn axes(&self) -> [(&'static str, [f64; 2], [f64; 2]); 2] {
+        [
+            ("u", self.u_domain, self.u_extents),
+            ("v", self.v_domain, self.v_extents),
+        ]
+    }
+
     pub(crate) fn map_point(self, point: Point2) -> Point2 {
         Point2::new(
             map_parameter(point.u, self.u_domain, self.u_extents),
@@ -187,7 +195,7 @@ impl DecodedProceduralSurface {
                             None,
                             Some(parameter_interval),
                             transposed,
-                            cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                            None,
                         )
                     })
                     .map_err(reject_payload)?,
@@ -202,10 +210,7 @@ impl DecodedProceduralSurface {
                 let second = commit_child(1, "second", second)?;
                 ProceduralSurfaceDefinition::Sum(
                     cadmpeg_ir::geometry::surface_payloads::SumSurfaceConstruction::try_new(
-                        first,
-                        second,
-                        basepoint,
-                        cadmpeg_ir::geometry::legacy_cache::CacheContract::from_form(None),
+                        first, second, basepoint, None,
                     )
                     .map_err(reject_payload)?,
                 )
@@ -435,10 +440,19 @@ fn read_revolution(
             "unsupported revolution-surface version",
         ));
     }
-    let from = crate::wire::scaled_point(point(reader)?.0.get(), scale)
-        .ok_or_else(|| error(reader.position(), "scaled revolution axis is invalid"))?;
+    let from = crate::wire::scaled_point(point(reader)?.0.get(), scale).map_err(|unscaled| {
+        unscaled.charge(error(
+            reader.position(),
+            "scaled revolution axis is invalid",
+        ))
+    })?;
     let to = crate::wire::scaled_point(point(reader)?.0.get(), scale)
-        .ok_or_else(|| error(reader.position(), "scaled revolution axis is invalid"))?
+        .map_err(|unscaled| {
+            unscaled.charge(error(
+                reader.position(),
+                "scaled revolution axis is invalid",
+            ))
+        })?
         .get();
     let angular_interval =
         increasing_interval(interval(reader)?.0, reader.position(), "revolution angle")?;
@@ -532,13 +546,19 @@ fn read_sum(
     let native = native_vector(reader)?;
     let basepoint = Vector3::new(
         crate::wire::scaled_coordinate(native.0[0], scale)
-            .ok_or_else(|| error(reader.position(), "scaled sum basepoint is invalid"))?
+            .map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+            })?
             .get(),
         crate::wire::scaled_coordinate(native.0[1], scale)
-            .ok_or_else(|| error(reader.position(), "scaled sum basepoint is invalid"))?
+            .map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+            })?
             .get(),
         crate::wire::scaled_coordinate(native.0[2], scale)
-            .ok_or_else(|| error(reader.position(), "scaled sum basepoint is invalid"))?
+            .map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled sum basepoint is invalid"))
+            })?
             .get(),
     );
     bbox(reader)?;
@@ -1051,8 +1071,9 @@ fn read_plane_surface_with_parameterization(
     };
     let geometry = TypedSurface::Plane {
         plane: cadmpeg_ir::geometry::analytic::PlaneSurface::new(
-            crate::wire::scaled_point(native_plane.origin.get(), scale)
-                .ok_or_else(|| error(reader.position(), "scaled plane origin is invalid"))?,
+            crate::wire::scaled_point(native_plane.origin.get(), scale).map_err(|unscaled| {
+                unscaled.charge(error(reader.position(), "scaled plane origin is invalid"))
+            })?,
             frame,
         ),
         parameterization: PlaneParameterization {

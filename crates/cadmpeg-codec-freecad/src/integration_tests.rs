@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 //! Integration contracts over synthesized `FCStd` archives and application graphs.
 
 mod authored_assembly;
@@ -10,6 +9,7 @@ mod authored_gui;
 mod authored_history;
 mod authored_operations;
 mod design_v11;
+mod distance_joints;
 mod geometry_topology;
 mod gui_expand;
 mod measured_geometry;
@@ -22,8 +22,10 @@ mod revolve_direction;
 mod ring_traversal;
 mod shape_placement;
 mod sketch_bspline;
+mod unknown_key_sweep;
 mod unreadable_shapes;
 mod visibility;
+mod visibility_paths;
 
 use super::FcstdCodec;
 use crate::test_support::test_archive::{
@@ -301,7 +303,7 @@ fn compatibility_and_refusal_pipeline_keeps_states_atomic() {
         )
         .expect("container-only FCStd decode");
     assert!(result.report().container_only());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert!(result
         .ir()
         .native
@@ -401,8 +403,7 @@ fn public_cc0_fixtures_decode_deterministically_without_blocking_loss() {
         ),
     ];
     for (name, bytes) in fixtures {
-        let first = FcstdCodec
-            .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        let first = crate::test_support::cached_full_decode(bytes)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         let second = FcstdCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())

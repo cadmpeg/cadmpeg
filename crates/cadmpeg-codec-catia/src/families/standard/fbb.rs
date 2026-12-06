@@ -6,8 +6,8 @@ type ScopedEdgeTableOutput = Option<(Vec<EdgeRow>, Vec<usize>, usize)>;
 
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
 use crate::families::standard::topology::{
@@ -21,7 +21,7 @@ use crate::solve::incidence::{reconstruct_incidence_candidates, IncidenceEndpoin
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
 use crate::solve::missing_edge::{expand_deferred_edge_port_components, motif_port_points};
 use crate::solve::union_find::UnionFind;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
@@ -722,16 +722,11 @@ pub(super) fn parse_fbb_edge_tables_width(
 pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecord]) -> Option<()> {
     let mut cycles = Vec::new();
     for trim in trims {
-        let face = boundary_cycles(trim.packet.triangles())?;
-        cycles.push(face);
+        cycles.extend(boundary_cycles(trim.packet.triangles())?);
     }
+    let positions = CyclePositions::new(&cycles);
     for row in rows {
-        let complete_matches = cycles
-            .iter()
-            .flat_map(|face| face.iter())
-            .map(|cycle| pattern_match_count(cycle, row.handles()))
-            .sum::<usize>();
-        if complete_matches != 0 {
+        if positions.match_count(row.handles()).next().is_some() {
             continue;
         }
         let end = row.handles().len().checked_sub(1)?;
@@ -743,8 +738,7 @@ pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecor
         }
         let mut matched = false;
         let mut unique_per_cycle = true;
-        for cycle in cycles.iter().flat_map(|face| face.iter()) {
-            let count = pattern_match_count(cycle, interior);
+        for count in positions.match_count(interior) {
             matched |= count != 0;
             unique_per_cycle &= count <= 1;
         }
@@ -755,23 +749,71 @@ pub(super) fn classify_fbb_edge_layouts(rows: &mut [EdgeRow], trims: &[TrimRecor
     Some(())
 }
 
+/// Boundary-cycle positions of each handle, so a pattern is compared only at
+/// the starts where its first or last handle occurs.
+struct CyclePositions<'a> {
+    cycles: &'a [Vec<u32>],
+    positions: HashMap<u32, Vec<(usize, usize)>>,
+}
+
+impl<'a> CyclePositions<'a> {
+    fn new(cycles: &'a [Vec<u32>]) -> Self {
+        let mut positions = HashMap::<u32, Vec<(usize, usize)>>::new();
+        for (cycle_index, cycle) in cycles.iter().enumerate() {
+            for (position, &handle) in cycle.iter().enumerate() {
+                positions
+                    .entry(handle)
+                    .or_default()
+                    .push((cycle_index, position));
+            }
+        }
+        Self { cycles, positions }
+    }
+
+    /// For each cycle holding the pattern forward or reversed, the number of
+    /// starts where it matches.
+    fn match_count(&self, pattern: &[u32]) -> impl Iterator<Item = usize> + '_ {
+        let mut starts = Vec::new();
+        if let (Some(first), Some(last)) = (pattern.first(), pattern.last()) {
+            for handle in [first, last] {
+                if let Some(found) = self.positions.get(handle) {
+                    starts.extend_from_slice(found);
+                }
+            }
+        }
+        starts.sort_unstable();
+        starts.dedup();
+        let mut counts = BTreeMap::<usize, usize>::new();
+        for (cycle_index, start) in starts {
+            let cycle = &self.cycles[cycle_index];
+            if pattern.len() <= cycle.len() && pattern_matches_at(cycle, pattern, start) {
+                *counts.entry(cycle_index).or_default() += 1;
+            }
+        }
+        counts.into_values()
+    }
+}
+
+fn pattern_matches_at(cycle: &[u32], pattern: &[u32], start: usize) -> bool {
+    let forward = pattern
+        .iter()
+        .enumerate()
+        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+    let reversed = pattern
+        .iter()
+        .rev()
+        .enumerate()
+        .all(|(offset, handle)| cycle[(start + offset) % cycle.len()] == *handle);
+    forward || reversed
+}
+
+#[cfg(test)]
 fn pattern_match_count(cycle: &[u32], pattern: &[u32]) -> usize {
     if pattern.is_empty() || pattern.len() > cycle.len() {
         return 0;
     }
     (0..cycle.len())
-        .filter(|start| {
-            let forward = pattern
-                .iter()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(*start + offset) % cycle.len()] == *handle);
-            let reversed = pattern
-                .iter()
-                .rev()
-                .enumerate()
-                .all(|(offset, handle)| cycle[(*start + offset) % cycle.len()] == *handle);
-            forward || reversed
-        })
+        .filter(|start| pattern_matches_at(cycle, pattern, *start))
         .count()
 }
 
@@ -804,6 +846,80 @@ impl FbbFaceRun {
     pub(crate) fn after_faces(&self) -> usize {
         self.after_faces
     }
+
+    /// Byte offset of each face row.
+    pub(super) fn rows(&self) -> impl Iterator<Item = usize> {
+        (self.face_start..self.after_faces).step_by(fbb_row::LEN)
+    }
+}
+
+/// The part a face row the decode builds no face for is given up as
+/// (`catia.md`, Partial decode).
+const FACE_ROW_PART: &str = "fbb-face-row";
+
+/// Give up the face rows at offsets `rows` of `spine`, the main data stream
+/// that the retained brep payload holds, for `cause`.
+pub(super) fn give_up_face_rows(
+    ctx: &DecodeContext<'_>,
+    spine: &[u8],
+    rows: impl IntoIterator<Item = usize>,
+    cause: &str,
+) -> Result<Vec<cadmpeg_ir::unknown::part::GivenUpPart>, CodecError> {
+    use cadmpeg_ir::unknown::part::{DecodeParts, Part};
+    let payload = cadmpeg_ir::ids::Identity::from(
+        cadmpeg_ir::ids::UnknownId::mint("catia:payload:unknown#brep-stream".to_owned())
+            .map_err(CodecError::malformed)?,
+    );
+    let code = crate::loss::CatiaLossCode::TopologyFbbRowsWithheld.kind();
+    rows.into_iter()
+        .filter_map(|offset| {
+            Some((
+                offset,
+                spine.get(offset..offset.checked_add(fbb_row::LEN)?)?,
+            ))
+        })
+        .map(|(offset, row)| {
+            ctx.give_up_part(
+                Part::at(
+                    "catia",
+                    FACE_ROW_PART,
+                    cadmpeg_core::decode::u64_from_index(offset),
+                    row,
+                    [cadmpeg_core::decode::ArenaClass::Model],
+                )
+                .in_stream(
+                    cadmpeg_ir::stream_name!("catia:").with_suffix("MainDataStream+SurfacicReps"),
+                )
+                .contained_in(payload.clone())
+                .digest_only(),
+                cadmpeg_ir::unknown::part::Cause::Undecoded,
+                CodecError::malformed(format_args!("{code}: {cause}")),
+            )
+        })
+        .collect()
+}
+
+/// Give up the face rows of `main`, the main data stream, outside the face
+/// row runs `taken` the standard populations take.
+pub(super) fn give_up_untaken_face_rows(
+    ctx: &DecodeContext<'_>,
+    main: &[u8],
+    taken: &[FbbFaceRun],
+) -> Result<Vec<cadmpeg_ir::unknown::part::GivenUpPart>, CodecError> {
+    let rows = crate::container::fbb_run_ranges(main)
+        .into_iter()
+        .flat_map(|run| run.step_by(fbb_row::LEN))
+        .filter(|row| {
+            !taken
+                .iter()
+                .any(|run| (run.face_start..run.after_faces).contains(row))
+        });
+    give_up_face_rows(
+        ctx,
+        main,
+        rows,
+        "the face row lies outside every face row run a standard population takes",
+    )
 }
 
 /// Find every independently source-closed standard FBB population.
@@ -828,7 +944,7 @@ pub(super) fn standard_fbb_groups(
 
 /// Grammar of a population's edge tables.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum EdgeTableForm {
+pub(crate) enum EdgeTableForm {
     Standard,
     FbbOnly,
 }
@@ -837,11 +953,11 @@ pub(super) enum EdgeTableForm {
 /// endpoint solver. The edge and vertex counts are structural population
 /// keys; they are not body selection by themselves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct FbbPopulationLayout {
+pub(crate) struct FbbPopulationLayout {
     pub(super) face_run: FbbFaceRun,
     pub(super) edge_count: usize,
     pub(super) vertex_count: usize,
-    pub(super) edge_table_form: EdgeTableForm,
+    pub(crate) edge_table_form: EdgeTableForm,
 }
 
 fn vertex_table_end(bytes: &[u8], position: usize) -> Option<usize> {
@@ -892,7 +1008,7 @@ pub(super) fn population_spine<'a>(
 
 /// Find every FBB face run with a complete local trim, edge-table, and vertex
 /// walk, without requiring endpoint incidence to be solved.
-pub(super) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
+pub(crate) fn fbb_population_layouts(bytes: &[u8]) -> Vec<FbbPopulationLayout> {
     let mut layouts = Vec::new();
     for range in crate::container::fbb_run_ranges(bytes) {
         let Some(face_run) = FbbFaceRun::try_new(range.start, range.len() / fbb_row::LEN) else {
@@ -1289,8 +1405,11 @@ fn parse_trim_chain_with_length_encoding(
 
     let prefix = bytes.get(..end)?;
     let mut predecessors = HashMap::<usize, Vec<usize>>::new();
-    for (start, marker) in prefix.windows(2).enumerate() {
-        if marker[0] != 0x01 || !TRIM_KINDS.contains(&marker[1]) {
+    for start in memchr::memchr_iter(0x01, prefix) {
+        let Some(&kind) = prefix.get(start + 1) else {
+            continue;
+        };
+        if !TRIM_KINDS.contains(&kind) {
             continue;
         }
         if let Some(layout) =
@@ -1303,6 +1422,7 @@ fn parse_trim_chain_with_length_encoding(
 
     let mut solutions = Vec::new();
     let mut reversed = Vec::<TrimRecord>::new();
+    let mut dead_states = HashSet::<(usize, usize)>::new();
 
     let mut frames = Vec::new();
     frames.push(Frame {
@@ -1310,6 +1430,7 @@ fn parse_trim_chain_with_length_encoding(
         remaining: record_count,
         next_predecessor: 0,
     });
+    let mut frame_had_solution = vec![false];
     while !frames.is_empty() && solutions.len() <= 1 {
         let frame = frames.len() - 1;
         if frames[frame].remaining == 0 {
@@ -1325,7 +1446,9 @@ fn parse_trim_chain_with_length_encoding(
             }
             records.reverse();
             solutions.push((chain_start, records));
+            frame_had_solution.fill(true);
             backtrack(&mut frames, &mut reversed);
+            frame_had_solution.pop();
             continue;
         }
         let predecessor = predecessors
@@ -1333,21 +1456,29 @@ fn parse_trim_chain_with_length_encoding(
             .and_then(|records| records.get(frames[frame].next_predecessor))
             .copied();
         let Some(start) = predecessor else {
+            let solved = frame_had_solution.pop().unwrap_or(false);
+            if !solved {
+                dead_states.insert((frames[frame].end, frames[frame].remaining));
+            }
             backtrack(&mut frames, &mut reversed);
             continue;
         };
         frames[frame].next_predecessor += 1;
+        let remaining = frames[frame].remaining - 1;
+        if dead_states.contains(&(start, remaining)) {
+            continue;
+        }
         let Some(record) = parse_trim_record_with_length_encoding(prefix, start, width, wide_u16be)
         else {
             continue;
         };
-        let remaining = frames[frame].remaining - 1;
         reversed.push(record);
         frames.push(Frame {
             end: start,
             remaining,
             next_predecessor: 0,
         });
+        frame_had_solution.push(false);
     }
     <[(usize, Vec<TrimRecord>); 1]>::try_from(solutions)
         .ok()
@@ -1628,7 +1759,12 @@ fn parse_trim_record_with_length_encoding(
 }
 
 pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
-    let mut edge_directions = HashMap::<(u32, u32), u8>::new();
+    let mut edge_directions = HashMap::<(u32, u32), u8>::with_capacity(
+        triangles
+            .len()
+            .checked_mul(3)
+            .map_or(triangles.len(), |edges| edges / 2 + 1),
+    );
     for &[a, b, c] in triangles {
         for (start, end) in [(a, b), (b, c), (c, a)] {
             if start == end {
@@ -1649,7 +1785,7 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             }
         }
     }
-    let mut successors = HashMap::new();
+    let mut successors = HashMap::with_capacity(edge_directions.len());
     for (&(low, high), &directions) in &edge_directions {
         let boundary = match directions {
             1 => Some((low, high)),
@@ -1856,7 +1992,7 @@ mod endpoint_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{boundary_cycles, fbb_row, FbbFaceRun};
+    use super::{boundary_cycles, fbb_row, pattern_match_count, CyclePositions, FbbFaceRun};
 
     #[test]
     fn face_run_admission_checks_byte_bounds() {
@@ -1881,6 +2017,44 @@ mod tests {
     fn boundary_cycles_reject_duplicate_directed_edges() {
         let triangles = [[0, 1, 2], [0, 1, 3]];
         assert_eq!(boundary_cycles(&triangles), None);
+    }
+
+    #[test]
+    fn indexed_cycle_matches_count_every_start() {
+        let cycles = vec![
+            vec![1, 2, 3, 4],
+            vec![2, 1, 2, 1],
+            vec![5, 5, 5],
+            vec![3, 2],
+            vec![7],
+        ];
+        let positions = CyclePositions::new(&cycles);
+        let patterns: &[&[u32]] = &[
+            &[],
+            &[1],
+            &[2],
+            &[5],
+            &[1, 2],
+            &[2, 1],
+            &[2, 3],
+            &[4, 1],
+            &[3, 2, 1],
+            &[1, 2, 1],
+            &[5, 5],
+            &[5, 5, 5, 5],
+            &[1, 2, 3, 4],
+            &[4, 3, 2, 1, 4],
+            &[9],
+        ];
+        for pattern in patterns {
+            let expected: Vec<usize> = cycles
+                .iter()
+                .map(|cycle| pattern_match_count(cycle, pattern))
+                .filter(|&count| count != 0)
+                .collect();
+            let indexed: Vec<usize> = positions.match_count(pattern).collect();
+            assert_eq!(indexed, expected, "pattern {pattern:?}");
+        }
     }
 }
 

@@ -1053,12 +1053,23 @@
   },
   "model": {
     "assets": [],
-    "product_definitions": [],
+    "product_definitions": [
+      {
+        "id": "test:model:product-definition#document",
+        "bom_properties": {},
+        "storage": {
+          "kind": "file",
+          "document": {}
+        },
+        "bodies": [
+          "synthetic:cube:body#0"
+        ],
+        "occurrences": [],
+        "instance_bodies": []
+      }
+    ],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
     "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],
@@ -1149,9 +1160,6 @@
     "product_definitions": [],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
     "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],

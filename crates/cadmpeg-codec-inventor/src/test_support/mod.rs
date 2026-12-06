@@ -2,9 +2,11 @@
 //! Shared synthetic Inventor byte-fixture builders and diagnostic readers for
 //! crate tests.
 
+pub(crate) mod base_envelope;
 pub(crate) mod coil;
 pub(crate) mod combine;
 pub(crate) mod history_carrier;
+pub(crate) mod records;
 pub(crate) mod rse_compression;
 pub(crate) mod test_fixtures;
 pub(crate) mod truncation;
@@ -12,6 +14,7 @@ pub(crate) mod truncation;
 pub(crate) mod sheet_metal;
 
 pub(crate) mod mirror;
+pub(crate) mod rectangular_pattern;
 
 pub(crate) mod surface_extrusion;
 
@@ -21,6 +24,19 @@ pub(crate) mod split;
 pub(crate) mod thicken;
 
 pub(crate) mod thread;
+
+/// Adds an empty native record with the id `id`.
+pub(crate) fn hold_native_record(ir: &mut cadmpeg_ir::CadIr, id: &str) {
+    let id = cadmpeg_ir::ids::Identity::new(id).expect("native id");
+    let record = cadmpeg_ir::native::NativeRecord::new(id, serde_json::Map::new());
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("records"),
+            vec![record.expect("native record")],
+        );
+}
 
 pub(crate) fn root_part_ir() -> cadmpeg_ir::CadIr {
     use cadmpeg_ir::ids::ProductDefinitionId;

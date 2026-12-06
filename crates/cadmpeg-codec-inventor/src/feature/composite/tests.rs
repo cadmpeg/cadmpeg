@@ -2,13 +2,14 @@
 
 use std::collections::HashMap;
 
+use crate::feature::node::Node;
+use crate::feature::operation::Operation;
 use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::CadIr;
 
-use super::{definition, operands, project, resolve, Joins, MemberLink, Operands, CLASS_ID};
+use super::{operands, project, resolve, Joins, MemberLink, Operands, CLASS_ID};
 use crate::feature::body_selection::tests::{body, carrier, metadata, root};
 use crate::feature::body_selection::Scope;
 use crate::feature::tests::{test_feature, test_label, test_property};
@@ -233,7 +234,7 @@ impl Fixture {
     }
 
     /// A document that holds the two current bodies and the native feature.
-    pub(crate) fn model(&self, ctx: &DecodeContext<'_>) -> CadIr {
+    pub(crate) fn model(&self, _ctx: &DecodeContext<'_>) -> CadIr {
         let mut ir = CadIr::empty();
         for id in &self.bodies {
             ir.geometry.bodies.push(cadmpeg_ir::topology::Body {
@@ -243,38 +244,71 @@ impl Fixture {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             });
         }
-        ir.model.features.push(
-            crate::feature::native_feature(
-                ctx,
-                &self.feature.identity,
-                Some(&self.label),
-                self.feature.id(),
-            )
-            .expect("native history feature"),
-        );
         ir
     }
 
-    pub(crate) fn project(&self, ctx: &DecodeContext<'_>, ir: &mut CadIr) -> super::Projection {
+    fn node(&self) -> Node {
+        Node::feature(
+            &self.feature.identity,
+            self.feature.id(),
+            0,
+            Some(&self.label),
+        )
+        .expect("node")
+    }
+
+    pub(crate) fn project(
+        &self,
+        ctx: &DecodeContext<'_>,
+        ir: &CadIr,
+    ) -> (super::Projection, crate::feature::operation::Operations) {
         let scope = Scope {
             metadata: &self.metadata,
             roots: &self.roots,
         };
-        project(
+        project_records(
             ctx,
             &self.inventory(),
             &self.members,
             &self.carrier,
             &scope,
             &self.keys,
-            ir,
+            (&self.node(), ir),
         )
-        .expect("composite projection")
     }
+}
+
+/// Projects the composite records against the current geometry.
+fn project_records(
+    ctx: &DecodeContext<'_>,
+    inventory: &FeatureInventory,
+    members: &[MemberLink],
+    carrier: &ActiveCarrierRecord,
+    scope: &Scope<'_>,
+    keys: &[BodyNativeKey],
+    part: (&Node, &CadIr),
+) -> (super::Projection, crate::feature::operation::Operations) {
+    let (node, ir) = part;
+    let nodes = std::slice::from_ref(node);
+    let mut operations = crate::feature::operation::Operations::new();
+    let projection = project(
+        ctx,
+        &super::Inputs {
+            inventory,
+            members,
+            carrier,
+            scope,
+            keys,
+            bodies: &ir.geometry.bodies,
+            nodes,
+        },
+        &mut operations,
+    )
+    .expect("composite projection");
+    (projection, operations)
 }
 
 pub(crate) fn with_context<T>(run: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
@@ -300,48 +334,54 @@ fn composite_pairs_sources_and_results_into_distinct_current_bodies() {
 fn composite_projects_stored_geometry_with_ordered_result_bodies() {
     with_context(|ctx| {
         let fixture = fixture();
-        let mut ir = fixture.model(ctx);
-        let projection = fixture.project(ctx, &mut ir);
-        assert_eq!(projection.transferred, 1);
+        let ir = fixture.model(ctx);
+        let (projection, operations) = fixture.project(ctx, &ir);
+        assert_eq!(projection.results.len(), 1);
         assert!(projection.losses.is_empty());
-        let feature = &ir.model.features[0];
-        assert!(matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::StoredGeometry {})
-        ));
-        assert_eq!(feature.source_tag.as_deref(), Some("composite"));
-        assert_eq!(feature.source_properties.len(), 3);
-        for (key, ordinal) in [
-            ("source_body_set", 0),
-            ("result_body_set", 1),
-            ("control", 2),
-        ] {
+        let node = fixture.node();
+        assert!(
+            matches!(operations.get(&node.record), Some(Operation::Stored { keys, .. }) if keys == &[fixture.links[2].id(), fixture.links[3].id()])
+        );
+        for (slot, ordinal) in [(0, 0), (1, 1), (2, 2)] {
             assert_eq!(
-                feature.source_properties.get(key),
-                Some(&fixture.properties[ordinal].id())
+                fixture.feature.properties.references()[slot].record_ordinal(),
+                Some(fixture.properties[ordinal].identity.record_ordinal)
             );
         }
-        let [result] = ir.model.feature_result_topologies.as_slice() else {
-            panic!("one result topology")
-        };
-        assert_eq!(result.output_of, feature.id);
+        let options =
+            cadmpeg_core::serde_erase::json::to_value(&projection.options[&node.id]).unwrap();
         assert_eq!(
-            result.native_ref.as_deref(),
-            Some(fixture.properties[1].id().as_str())
+            options["inventor:composite_source_body_set"]["value"]["value"],
+            fixture.properties[0].id()
         );
         assert_eq!(
+            options["inventor:composite_result_body_set"]["value"]["value"],
+            fixture.properties[1].id()
+        );
+        assert_eq!(
+            options["inventor:composite_control"]["value"]["value"],
+            fixture.properties[2].id()
+        );
+        let [result] = projection.results.as_slice() else {
+            panic!("one result")
+        };
+        assert_eq!(result.output_of, node.id);
+        assert_eq!(result.native_ref, fixture.properties[1].id());
+        assert_eq!(
             result
-                .bodies()
+                .bodies
                 .iter()
                 .map(|body| body.as_str().to_owned())
                 .collect::<Vec<_>>(),
             [fixture.links[2].id(), fixture.links[3].id()]
         );
-        assert!(result.faces().is_empty() && result.edges().is_empty());
         let joined = projection.bodies.into_iter().collect::<HashMap<_, _>>();
-        crate::feature::body_selection::project(&mut ir, &joined, &fixture.inventory());
         assert_eq!(
-            ir.model.features[0].evaluation.outputs().as_slice(),
+            result
+                .bodies
+                .iter()
+                .map(|name| joined.get(name.as_str()).expect("joined body").clone())
+                .collect::<Vec<_>>(),
             [body("target"), body("other")]
         );
     });
@@ -413,15 +453,11 @@ fn composite_keeps_native_construction_with_the_first_refused_join() {
         change(&mut fixture);
         assert_eq!(fixture.resolve(), Err(reason), "{reason}");
         with_context(|ctx| {
-            let mut ir = fixture.model(ctx);
-            let projection = fixture.project(ctx, &mut ir);
-            assert_eq!(projection.transferred, 0);
+            let ir = fixture.model(ctx);
+            let (projection, operations) = fixture.project(ctx, &ir);
+            assert_eq!(projection.results.len(), 0);
             assert!(projection.bodies.is_empty());
-            assert!(ir.model.feature_result_topologies.is_empty());
-            assert_eq!(
-                ir.model.features[0].evaluation.definition(),
-                &definition(true)
-            );
+            assert!(operations.is_empty());
             assert_eq!(projection.losses.len(), 1);
             assert_eq!(
                 projection.losses[0].code.local_code(),
@@ -626,23 +662,22 @@ fn composite_boolean_value_does_not_change_the_join() {
 fn composite_losses_report_missing_and_ambiguous_owners_once() {
     with_context(|ctx| {
         let fixture = fixture();
-        let mut ir = fixture.model(ctx);
+        let ir = fixture.model(ctx);
         let scope = Scope {
             metadata: &fixture.metadata,
             roots: &fixture.roots,
         };
         let mut inventory = fixture.inventory();
         inventory.features.clear();
-        let projection = project(
+        let (projection, _) = project_records(
             ctx,
             &inventory,
             &fixture.members,
             &fixture.carrier,
             &scope,
             &fixture.keys,
-            &mut ir,
-        )
-        .expect("projection");
+            (&fixture.node(), &ir),
+        );
         assert_eq!(
             projection.losses[0].message,
             "1 Composite feature(s) remain native: label owner requires one typed feature record."
@@ -651,50 +686,37 @@ fn composite_losses_report_missing_and_ambiguous_owners_once() {
         let mut duplicate = inventory.labels[0].clone();
         duplicate.identity.record_ordinal += 1;
         inventory.labels.push(duplicate);
-        let projection = project(
+        let (projection, _) = project_records(
             ctx,
             &inventory,
             &fixture.members,
             &fixture.carrier,
             &scope,
             &fixture.keys,
-            &mut ir,
-        )
-        .expect("projection");
+            (&fixture.node(), &ir),
+        );
         assert_eq!(projection.losses.len(), 1);
         assert_eq!(
             projection.losses[0].message,
             "1 Composite feature(s) remain native: label owner requires one feature label."
         );
-        assert!(project(
+        assert!(project_records(
             ctx,
             &FeatureInventory::default(),
             &[],
             &fixture.carrier,
             &scope,
             &[],
-            &mut ir
+            (&fixture.node(), &ir)
         )
-        .expect("projection")
+        .0
         .losses
         .is_empty());
     });
 }
 
 #[test]
-fn composite_native_definition_names_the_class_only_for_a_unique_label() {
-    assert!(matches!(
-        definition(true),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other(ref name),
-            ref parameters,
-        }) if name == "Composite" && parameters.is_empty()
-    ));
-    assert!(matches!(
-        definition(false),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: cadmpeg_ir::features::NativeFeatureKind::Other(ref name),
-            ..
-        }) if name == "InventorFeature"
-    ));
+fn composite_native_kind_names_the_class_only_for_a_label() {
+    assert_eq!(crate::feature::native_kind(Some(CLASS_ID)), "Composite");
+    assert_eq!(crate::feature::native_kind(None), "InventorFeature");
 }

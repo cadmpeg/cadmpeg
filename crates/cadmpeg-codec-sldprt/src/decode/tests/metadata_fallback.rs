@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Metadata-only fallback and retained-source-image decode tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -200,7 +199,7 @@ fn metadata_fallback_binds_resolved_feature_scalars() {
     let mut source = synthetic_sldprt();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Fillet Name="Round1" Type="Fillet"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -215,28 +214,39 @@ fn metadata_fallback_binds_resolved_feature_scalars() {
     assert!(!decoded.report().geometry_transferred());
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Round1"))
         .expect("metadata fillet feature");
     let parameter = decoded
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.owner.as_ref() == Some(&feature.id) && parameter.name == "D1")
+        .find(|parameter| {
+            parameter.owner.as_ref()
+                == Some(&cadmpeg_ir::design::parameter::ParameterOwner::Feature(
+                    feature.id.clone(),
+                ))
+                && parameter
+                    .name
+                    .as_ref()
+                    .is_some_and(|name| name.as_str() == "D1")
+        })
         .expect("metadata D1 parameter");
     assert_eq!(
         parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(25.0).unwrap()
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(
+            cadmpeg_ir::scalar::FiniteReal::new(25.0).unwrap()
         ))
     );
     assert!(parameter.native_ref.is_some());
-    assert!(decoded.report().losses.iter().any(|loss| loss
-        .message
-        .contains("typed feature(s) retain native or unresolved required operation operands")));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::SldprtLossCode::DesignOperandUnread.kind()));
 }
 
 #[test]
@@ -249,7 +259,7 @@ fn metadata_fallback_binds_resolved_extrusion_operation() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Extrusion Name="Boss" Type="Localized" id="7"><Dimension Name="Depth">10mm</Dimension></Extrusion></Keywords>"#,
     ));
     source.extend(make_block(
@@ -264,20 +274,34 @@ fn metadata_fallback_binds_resolved_extrusion_operation() {
     assert!(!decoded.report().geometry_transferred());
     let feature = decoded
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("Boss"))
         .expect("metadata extrusion feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Extrude {
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-                ..
-            }
-        )
-    ));
+    let cadmpeg_ir::design::feature::FeatureOperation::Extrude(extrude) =
+        &feature.definition.operation
+    else {
+        panic!("extrude")
+    };
+    assert_eq!(
+        extrude.output.boolean,
+        Some(cadmpeg_ir::design::options::Boolean::NewBody)
+    );
+    let native = crate::test_support::native::sldprt_native(decoded.ir());
+    let source_feature = native
+        .feature_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .find(|source| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id.as_str())
+        })
+        .unwrap();
+    assert_eq!(source_feature.input_class.as_deref(), Some("moExtrusion_c"));
 }
 
 #[test]

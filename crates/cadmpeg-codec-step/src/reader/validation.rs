@@ -10,10 +10,11 @@ use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::{DeclaredMeasureId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids::{self, kind};
 use crate::loss::StepLossCode;
@@ -149,7 +150,7 @@ pub(super) fn decode(
             if given_up_items.contains(&item_id) {
                 continue;
             }
-            let Some(item) = exchange.records().get(&item_id) else {
+            let Some(item) = exchange.records().get(item_id) else {
                 continue;
             };
             if item.partial("CARTESIAN_POINT").is_some() {
@@ -163,16 +164,14 @@ pub(super) fn decode(
                 // A point stays in the document where another record
                 // references it; it is given up when it is removed below.
                 if item.partial("CARTESIAN_POINT").is_some() {
-                    unsupported_points.insert(item_id, why.clone());
-                    losses.push(why);
+                    unsupported_points.insert(item_id, why);
                 } else {
-                    losses.extend(super::give_up_instance(exchange, item_id, why));
+                    exchange.lost().give_up_for(item_id, Cause::Undecoded, &why);
                 }
                 given_up_items.insert(item_id);
                 continue;
             };
-            let Some(quantity) = scaled(stated, item_id, item, exchange, scale, &mut losses, ctx)?
-            else {
+            let Some(quantity) = scaled(stated, item_id, item, exchange, scale, ctx)? else {
                 given_up_items.insert(item_id);
                 continue;
             };
@@ -187,8 +186,7 @@ pub(super) fn decode(
                 IdentityKey::from(property_id).dash(item_id),
             ));
             let mut measure = DeclaredMeasure::new(id.clone(), target.clone(), quantity)
-                .with_basis(MeasureBasis::Validation)
-                .with_native_ref(format!("#{item_id}"));
+                .with_basis(MeasureBasis::Validation);
             if let Some(description) = description {
                 measure = measure.with_label(description.clone());
             }
@@ -234,12 +232,13 @@ pub(super) fn decode(
             !validation_points.contains(&id) || referenced_validation_points.contains(&id);
         if !retained {
             removed_points.insert(point.id.as_str().to_owned());
-            if let Some(why) = unsupported_points.get(&id) {
-                exchange.lost().give_up_for(id, why);
+            if let Some(why) = unsupported_points.remove(&id) {
+                exchange.lost().give_up_for(id, Cause::Undecoded, &why);
             }
         }
         retained
     });
+    losses.extend(unsupported_points.into_values());
     ir.model.attributes.retain(|attribute| {
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
@@ -318,7 +317,7 @@ fn resolve_target(
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     aspect_items: &BTreeMap<u64, BTreeSet<u64>>,
 ) -> DeclaredTarget {
-    let Some(record) = exchange.records().get(&definition) else {
+    let Some(record) = exchange.records().get(definition) else {
         return DeclaredTarget::Unresolved;
     };
     if record.partial("PRODUCT_DEFINITION_SHAPE").is_some() {
@@ -337,7 +336,7 @@ fn resolve_target(
     };
     let mut bodies = BTreeSet::new();
     for item in items {
-        let placement = exchange.records().get(item).is_some_and(|record| {
+        let placement = exchange.records().get(*item).is_some_and(|record| {
             record.partial("AXIS2_PLACEMENT_3D").is_some()
                 || record.partial("AXIS2_PLACEMENT_2D").is_some()
         });
@@ -429,7 +428,6 @@ fn scaled(
     record: &RawRecord,
     exchange: &Exchange,
     length_scale: f64,
-    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<DeclaredQuantity>, CodecError> {
     let point = |[x, y, z]: [f64; 3]| {
@@ -444,8 +442,8 @@ fn scaled(
             ))
         })
     };
-    let mut measure = |value: f64, kind: &str| {
-        measure_scale(id, record, exchange, kind, losses, ctx)?
+    let measure = |value: f64, kind: &str| {
+        measure_scale(id, record, exchange, kind, ctx)?
             .map(|scale| {
                 FiniteReal::new(value * scale).ok_or_else(|| {
                     CodecError::malformed(format_args!(
@@ -482,11 +480,10 @@ fn measure_scale(
     record: &RawRecord,
     exchange: &Exchange,
     kind: &str,
-    losses: &mut Vec<LossNote>,
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let resolved = measure_unit(record)
-        .and_then(|unit| exchange.records().get(&unit))
+        .and_then(|unit| exchange.records().get(unit))
         .and_then(derived_unit_elements)
         .and_then(ValueExt::list);
     let resolved = if let Some(elements) = resolved {
@@ -494,7 +491,7 @@ fn measure_scale(
         let mut dimension = 0.0;
         for element in elements {
             let fields = (|| {
-                let element = exchange.records().get(&element.reference()?)?;
+                let element = exchange.records().get(element.reference()?)?;
                 let element = element.partial("DERIVED_UNIT_ELEMENT")?;
                 Some((
                     element.parameters.first()?.reference()?,
@@ -525,13 +522,13 @@ fn measure_scale(
     match resolved {
         Some(scale) => Ok(Some(scale)),
         None => {
-            losses.extend(super::give_up_instance(
-                exchange,
+            exchange.lost().give_up(
                 id,
-                StepLossCode::ValidationMeasureUnitUnresolved.note(format!(
+                Cause::Undecoded,
+                format!(
                     "geometric validation {kind} measure #{id} unit scale did not resolve; the quantity is not compared",
-                )),
-            ));
+                ),
+            );
             Ok(None)
         }
     }
@@ -576,7 +573,7 @@ fn derived_unit_elements(record: &RawRecord) -> Option<&Value> {
 
 fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) {
     typed.insert(id);
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return;
     };
     let Some(elements) = derived_unit_elements(record).and_then(ValueExt::list) else {
@@ -586,7 +583,7 @@ fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) 
         typed.insert(element);
         if let Some(base) = exchange
             .records()
-            .get(&element)
+            .get(element)
             .and_then(|record| record.partial("DERIVED_UNIT_ELEMENT"))
             .and_then(|record| record.parameters.first())
             .and_then(ValueExt::reference)

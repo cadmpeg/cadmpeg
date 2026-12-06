@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -83,15 +83,11 @@
           },
           "bodies": [],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -189,11 +185,13 @@
         "design_face_source_groups": [],
         "design_feature_timelines": [],
         "design_fillet_radius_groups": [],
+        "design_hidden_occurrences": [],
         "design_intent_failures": [],
         "design_joint_motions": [],
         "design_loft_legacy_body_carriers": [],
         "design_material_assignments": [],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [],
@@ -229,6 +227,10 @@
         "unknowns": [
           {
             "id": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:unknown#0",
+            "links": []
+          },
+          {
+            "id": "f3d:source:part#41742afaf94bce5444f6c381b0b23532b451f9e337cf36a2e1e0174f9a663ec1",
             "links": []
           }
         ],
@@ -269,7 +271,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": false
     },
     "coverage": {},
@@ -309,6 +311,25 @@
         },
         "severity": "warning",
         "message": "Materials/appearances (.protein assets, ACT/design assignments) were not transferred."
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "namespace": "decode",
+            "code": "record.unreadable",
+            "kind": "decode_diagnostic",
+            "strict_floor": "error"
+          }
+        },
+        "severity": "error",
+        "message": "part asm-history stream=\"FusionAssetName[Active]/Breps.BlobParts/Body1.smbh\" offset=147 length=30 record=f3d:source:part#41742afaf94bce5444f6c381b0b23532b451f9e337cf36a2e1e0174f9a663ec1: malformed container: the ASM delta_state record at byte 147 of FusionAssetName[Active]/Breps.BlobParts/Body1.smbh has a missing or mistagged header integer; dropped=[]",
+        "provenance": {
+          "format": "f3d",
+          "stream": "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+          "offset": 147,
+          "tag": "asm-history"
+        }
       }
     ],
     "notes": [
@@ -356,10 +377,22 @@
         "untyped": [
           "model"
         ]
+      },
+      "f3d:source:part#41742afaf94bce5444f6c381b0b23532b451f9e337cf36a2e1e0174f9a663ec1": {
+        "bytes": {
+          "data": "EQ0LZGVsdGFfc3RhdGUAAAAAAAAAAAAAAAAAAAAA",
+          "kind": "inline"
+        },
+        "offset": 147,
+        "stream": "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+        "untyped": [
+          "design"
+        ]
       }
     },
     "unrepresented": [
-      "model"
+      "model",
+      "design"
     ]
   }
 }

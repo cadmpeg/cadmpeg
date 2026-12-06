@@ -1,23 +1,20 @@
 use super::super::project_relation_point_dimensioned_circles;
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::parameters::{DimensionDisplay, Parameter, ParameterValue};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputClass, FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind,
     FeatureInputReference, FeatureInputRelationFamily, FeatureInputRelationInstance,
     SketchInputEntity, SketchInputKind,
 };
-use cadmpeg_ir::features::parameters::{DesignParameter, DimensionDisplay, ParameterValue};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
 use std::collections::BTreeMap;
 
-fn explicit_point_circle_input() -> (
-    Feature,
-    DesignParameter,
-    FeatureInputLane,
-    Vec<SketchEntity>,
-) {
+fn explicit_point_circle_input() -> (Node, Parameter, FeatureInputLane, Vec<SketchEntity>) {
     let feature_id = FeatureId::mint("synthetic:test:id#feature").expect("identity grammar");
     let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let relation = FeatureInputRelationInstance {
@@ -84,26 +81,17 @@ fn explicit_point_circle_input() -> (
             constructed_marker
         }],
     };
-    let feature = Feature {
-        product_definition: None,
+    let feature = Node {
         id: feature_id.clone(),
-        ordinal: 0,
         name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-            }),
-        ),
-        native_ref: Some("feature".into()),
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: Role::Sketch(Some(sketch_id.clone())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     };
-    let parameter = DesignParameter {
-        product_definition: None,
+    let parameter = Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(feature_id),
         ordinal: 0,
@@ -111,7 +99,7 @@ fn explicit_point_circle_input() -> (
         expression: "<MOD-DIAM>4".into(),
         display: Some(DimensionDisplay::Diameter),
         value: Some(ParameterValue::Length(Length::new(4.0).unwrap())),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
         pmi: None,
         native_ref: Some("scalar".into()),
@@ -119,7 +107,7 @@ fn explicit_point_circle_input() -> (
     let entities = vec![SketchEntity::new(
         SketchEntityId::mint("synthetic:test:id#center").unwrap(),
         sketch_id,
-        cadmpeg_ir::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Point {
+        crate::design_read::sketches::SketchGeometry::try_from(SketchGeometryDefinition::Point {
             position: Point2::new(1.0, 2.0),
         })
         .unwrap(),

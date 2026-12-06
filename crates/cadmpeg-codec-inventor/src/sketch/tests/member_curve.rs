@@ -5,9 +5,9 @@ use super::closed_square_inventory;
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::{Located, RecordTypeId};
 use crate::sketch::member_curve::tests::{curve_fixture, record, reference_fixture, Auxiliary};
-use crate::sketch::{project, PmDcSketchEntity, SketchInventory, SKETCH_TYPE};
+use crate::sketch::{project, SketchProjection as Projected};
+use crate::sketch::{PmDcSketchEntity, SketchInventory, SKETCH_TYPE};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
 fn member_entity(ordinal: u32, bytes: &[u8]) -> PmDcSketchEntity {
     Located::new(
@@ -40,7 +40,7 @@ fn square_with_member(member: Option<Vec<u8>>) -> SketchInventory {
     inventory
 }
 
-fn projected(inventory: &SketchInventory) -> crate::sketch::SketchProjection {
+fn projected(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
@@ -61,19 +61,15 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
     for bytes in members() {
         let inventory = square_with_member(Some(bytes));
         let projection = projected(&inventory);
-        assert_eq!(projection.sketches.len(), 1);
+        assert_eq!(projection.reads.sketches.len(), 1);
         // The square profile is unaffected; the member adds no neutral geometry.
-        assert_eq!(projection.sketches[0].profiles.len(), 1);
-        assert_eq!(projection.entities.len(), 9);
+        assert_eq!(projection.reads.sketches[0].profiles.len(), 1);
+        assert_eq!(projection.reads.entities.len(), 9);
         let native = projection
+            .reads
             .entities
             .iter()
-            .filter(|entity| {
-                matches!(
-                    entity.geometry.definition(),
-                    SketchGeometryDefinition::Native { .. }
-                )
-            })
+            .filter(|entity| entity.curve.planar.is_none())
             .count();
         assert_eq!(native, 1);
     }
@@ -82,7 +78,7 @@ fn a_parsed_member_stays_native_and_the_sketch_closes() {
 #[test]
 fn an_unparsed_member_keeps_the_sketch_open() {
     let projection = projected(&square_with_member(None));
-    assert!(projection.sketches.is_empty());
+    assert!(projection.reads.sketches.is_empty());
 }
 
 #[test]

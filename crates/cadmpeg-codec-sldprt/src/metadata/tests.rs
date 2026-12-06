@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `SWObjects` document-metadata decode and write-back tests.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -27,6 +26,7 @@ fn metadata_from_nameless_block_keeps_annotation_owner() {
     let attributes = super::attributes(
         &ctx,
         &scan,
+        None,
         &mut annotations,
         &mut Vec::new(),
         &mut Vec::new(),
@@ -162,7 +162,7 @@ fn semantic_writer_preserves_document_metadata() {
     let mut decoded = cadmpeg_test_support::EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,
@@ -315,6 +315,7 @@ fn scanned_metadata(payload: &[u8]) -> Vec<cadmpeg_ir::attributes::SourceAttribu
     super::attributes(
         &ctx,
         &scan,
+        None,
         &mut cadmpeg_ir::annotations::Annotations::default(),
         &mut Vec::new(),
         &mut Vec::new(),
@@ -555,6 +556,7 @@ fn unsupported_part_roots_report_loss_and_embedded_tokens_do_not_create_metadata
         let attributes = super::attributes(
             &ctx,
             &scan,
+            None,
             &mut cadmpeg_ir::annotations::Annotations::default(),
             &mut losses,
             &mut Vec::new(),
@@ -669,8 +671,15 @@ fn unsupported_configuration_manager_roots_retain_bytes_without_scalar_attribute
             DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
         let mut annotations = cadmpeg_ir::annotations::Annotations::default();
         let mut losses = Vec::new();
-        let attributes =
-            super::attributes(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new()).unwrap();
+        let attributes = super::attributes(
+            &ctx,
+            &scan,
+            None,
+            &mut annotations,
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert!(!attributes.iter().any(|a| a.name == "configuration_manager"));
         assert_eq!(losses.len(), 1);
         assert_eq!(
@@ -702,8 +711,15 @@ fn embedded_or_truncated_manager_tokens_do_not_establish_an_mfc_root() {
             DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service()).unwrap();
         let mut annotations = cadmpeg_ir::annotations::Annotations::default();
         let mut losses = Vec::new();
-        let attributes =
-            super::attributes(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new()).unwrap();
+        let attributes = super::attributes(
+            &ctx,
+            &scan,
+            None,
+            &mut annotations,
+            &mut losses,
+            &mut Vec::new(),
+        )
+        .unwrap();
         assert!(!attributes.iter().any(|a| a.name == "configuration_manager"));
         assert!(losses.is_empty());
     }

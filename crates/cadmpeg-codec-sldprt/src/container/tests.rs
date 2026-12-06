@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Outer-container detect, scan, inspect, and partition-selection tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::container::ContainerRole;
 
@@ -15,7 +14,10 @@ use cadmpeg_ir::codec::{Codec, Confidence};
 use crate::container::{self, Block, BlockName, CompoundStream, Section};
 use crate::SldprtCodec;
 
-use super::{looks_like_sldprt, CompoundStreams, NativeMarkers, COMPOUND_FILE_MAGIC, MARKER};
+use super::{
+    compound_paths_are_sldprt, looks_like_sldprt, CompoundStreams, NativeMarkers,
+    COMPOUND_FILE_MAGIC, MARKER,
+};
 use crate::test_support::container::anchored_cache_cell;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
@@ -147,6 +149,35 @@ fn generic_compound_prefix_is_a_weak_container_signal() {
     )
     .expect("root");
     assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
+}
+
+#[test]
+fn compound_paths_identify_a_part_by_information_stream_or_header_and_features() {
+    assert!(compound_paths_are_sldprt([
+        "Contents",
+        "ISolidWorksInformation"
+    ]));
+    assert!(compound_paths_are_sldprt([
+        "Header2",
+        "Contents",
+        "Contents/Config-3-ResolvedFeatures",
+    ]));
+    assert!(compound_paths_are_sldprt([
+        "header2",
+        "contents/x-resolvedfeatures",
+    ]));
+    assert!(!compound_paths_are_sldprt(["Header2", "Contents/Config-0"]));
+    assert!(!compound_paths_are_sldprt([
+        "Contents/Config-0-ResolvedFeatures"
+    ]));
+    assert!(!compound_paths_are_sldprt([
+        "Other/Header2",
+        "Contents/-ResolvedFeatures",
+    ]));
+    assert!(!compound_paths_are_sldprt([
+        "Header2",
+        "Other/Config-0-ResolvedFeatures",
+    ]));
 }
 
 /// The block marker alone does not identify a native file: the outer header
@@ -354,7 +385,7 @@ fn parasolid_partition_selection_uses_explicit_active_source_index() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -374,7 +405,7 @@ fn parasolid_partition_selection_uses_the_namespaced_manifest_active_id() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -407,7 +438,7 @@ fn parasolid_partition_selection_accepts_utf16_manifest_payloads() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(0x43, "Contents/Features", &payload));
@@ -423,7 +454,7 @@ fn explicit_source_index_conflict_with_manifest_partition_is_unresolved() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second" SourceIndex="0"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -477,7 +508,7 @@ fn modern_deflate_features_suffix_keeps_its_semantic_manifest_identity() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         COMPLETE_CONFIGURATION_KEYWORDS,
     ));
     source.extend(make_block(
@@ -513,7 +544,7 @@ fn compound_features_suffix_requires_a_validated_wrapper_payload() {
             .unwrap();
             let keywords = container::compound_stream(
                 &ctx,
-                "swXmlContents/Keywords",
+                "swXmlswXmlContents/KeyWords",
                 2,
                 0,
                 COMPLETE_CONFIGURATION_KEYWORDS.to_vec(),
@@ -551,7 +582,7 @@ fn unresolved_manifest_does_not_select_a_single_partition_as_active() {
     ));
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         COMPLETE_CONFIGURATION_KEYWORDS,
     ));
     let conflicting = String::from_utf8(COMPLETE_CONFIGURATION_MANIFEST.to_vec())
@@ -670,15 +701,21 @@ fn history_zlb_stream_that_does_not_inflate_is_unread() {
     .unwrap();
     let mut annotations = cadmpeg_ir::annotations::Annotations::default();
     let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let histories =
-        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut Vec::new())
+        crate::history::histories(&ctx, &scan, &mut annotations, &mut losses, &mut given_up)
             .unwrap();
     assert!(histories.is_empty());
-    let unread = losses
+    assert!(losses.is_empty());
+    let unread = given_up
         .iter()
-        .filter(|loss| loss.code == crate::loss::SldprtLossCode::HistoryUnread.kind())
+        .map(cadmpeg_ir::unknown::part::GivenUpPart::loss)
         .collect::<Vec<_>>();
     assert_eq!(unread.len(), 1);
+    assert_eq!(
+        unread[0].code,
+        cadmpeg_ir::unknown::part::record_unreadable_kind()
+    );
     assert!(
         unread[0]
             .message

@@ -49,6 +49,7 @@ pub(crate) struct MoveFaceFixture {
     pub(crate) group_role: Option<u64>,
     pub(crate) prefix: u8,
     pub(crate) with_metadata: bool,
+    pub(crate) with_timeline: bool,
     pub(crate) types: Vec<(&'static str, u32)>,
     pub(crate) frames: Vec<MoveFaceFrame>,
 }
@@ -63,6 +64,7 @@ impl Default for MoveFaceFixture {
             group_role: Some(0x0000_0010_0000_0000),
             prefix: 0,
             with_metadata: true,
+            with_timeline: false,
             types: vec![
                 ("21B67709-045F-4903-B3FA-FD82E3DC3ADA", 1),
                 (TRANSFORM_GUID, 2),
@@ -193,23 +195,70 @@ impl MoveFaceFixture {
             push_marked_reference(&mut bytes, 17);
             indexed_header(&mut bytes, *b"261", 50);
         }
+        let timeline_at = bytes.len();
+        if self.with_timeline {
+            super::lp_ascii(&mut bytes, "263");
+            bytes.extend_from_slice(&35_u64.to_le_bytes());
+            super::lp_ascii(&mut bytes, "Timeline");
+            bytes.extend_from_slice(&[0, 0]);
+            super::push_reference_u64(&mut bytes, 17);
+            bytes.extend_from_slice(&1_u32.to_le_bytes());
+            super::push_reference_u64(&mut bytes, 17);
+        }
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = crate::zip_write::file_options(zip::CompressionMethod::Stored);
-        super::manifest_test::write_synthetic_manifests(&mut zip, options);
+        super::manifest_fixture::write_synthetic_manifests(&mut zip, options);
         zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", options)
             .unwrap();
         zip.write_all(&bytes).unwrap();
         if self.with_metadata {
             let empty: &[u64] = &[];
-            let types = self
+            let mut types = self
                 .types
                 .iter()
-                .map(|&(guid, version)| (guid, "", version, "Fusion", empty))
+                .enumerate()
+                .map(|(index, &(guid, version))| {
+                    (
+                        guid,
+                        "",
+                        version,
+                        "Fusion",
+                        if self.with_timeline && index == 0 {
+                            &[17][..]
+                        } else {
+                            empty
+                        },
+                    )
+                })
                 .collect::<Vec<_>>();
+            if self.with_timeline {
+                for guid in [
+                    "00000000-0000-0000-0000-000000000111",
+                    "00000000-0000-0000-0000-000000000112",
+                    "00000000-0000-0000-0000-000000000113",
+                    "00000000-0000-0000-0000-000000000114",
+                ] {
+                    types.push((guid, "", 0, "Fusion", empty));
+                }
+                types.push((
+                    "2F4C1849-1A5A-4F6C-A086-8DD445CBF94B",
+                    "98542EB9-A4F2-4137-A808-DBB5B3CD6159",
+                    2,
+                    "Fusion",
+                    &[35],
+                ));
+            }
             zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", options)
                 .unwrap();
-            zip.write_all(&super::streams_test::design_metastream(&types))
-                .unwrap();
+            let metadata = if self.with_timeline {
+                super::streams_fixture::design_metastream_with_records(
+                    &types,
+                    &[(17, 0), (35, u64::try_from(timeline_at).unwrap())],
+                )
+            } else {
+                super::streams_fixture::design_metastream(&types)
+            };
+            zip.write_all(&metadata).unwrap();
         }
         zip.finish().unwrap().into_inner()
     }

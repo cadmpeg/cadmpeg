@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::decode::holes::placement::ExtrusionSpan;
+use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::{
     bounded_cylinder_span, directed_blind_extrusion_span, generated_bounded_cylinder_extent,
     resolved_feature_extrusion_span,
@@ -9,10 +10,10 @@ use crate::decode::sweep::planes::{
     agreed_generated_cylinder_extent, unique_available_positional_cylinder_frame_records,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::BTreeSet;
 
@@ -41,15 +42,7 @@ fn agreeing_generated_cylinders_define_blind_extrusion_extent() {
     assert_eq!(
         agreed_generated_cylinder_extent(&transform, &frames),
         Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(34.0)
-                            .expect("nonzero length fixture")
-                    },
-                    draft: None,
-                }
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(34.0).expect("nonzero length fixture")),
             [0.0, 1.0, 0.0]
         ))
     );
@@ -211,7 +204,6 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let mut ir = CadIr::empty();
         ir.geometry.surfaces.extend([
@@ -230,20 +222,11 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
                     .expect("valid CylinderSurface fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
 
         let expected = Some((
-            ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: cadmpeg_ir::scalar::NonZeroLength::new(8.0)
-                            .expect("nonzero length fixture"),
-                    },
-                    draft: None,
-                },
-            },
+            ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture")),
             [0.0, -1.0, 0.0],
         ));
         assert_eq!(
@@ -257,6 +240,43 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             .expect("admitted extent"),
             expected
         );
+
+        let entry = |entity_id, class, source| crate::feature::entity::FeatureEntityTableEntry {
+            entity_id,
+            payload: crate::feature::entity::entry_payload(class, source, None, None),
+            prefixed: false,
+            offset: 0,
+            end_offset: 0,
+        };
+        scan.features
+            .entity_tables
+            .push(crate::feature::entity::FeatureEntityTable::new(
+                7,
+                79,
+                vec![
+                    entry(31, 204, None),
+                    entry(32, 203, None),
+                    entry(34, 200, Some(4)),
+                    entry(33, 200, None),
+                ],
+                &BTreeSet::new(),
+                0,
+            ));
+        let start = scan.surfaces.rows.remove(0);
+        scan.surfaces.nonvisible_rows.push(start);
+        assert!(generated_bounded_cylinder_extent(
+            &scan,
+            &ir,
+            &crate::decode::source_carriers::SourceUnitCarriers::default(),
+            7,
+            None
+        )
+        .expect("admitted extent")
+        .is_none());
+        scan.surfaces
+            .rows
+            .insert(0, scan.surfaces.nonvisible_rows.pop().expect("start plane"));
+        scan.features.entity_tables.pop();
 
         scan.planes.outlines.push(crate::surface::OutlinePlane {
             surface_id: 31,
@@ -294,7 +314,6 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             id: SurfaceId::mint("creo:visibgeom:surface#34".to_string()).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         assert_eq!(
             generated_bounded_cylinder_extent(
@@ -315,7 +334,6 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             id: SurfaceId::mint("creo:visibgeom:surface#35".to_string()).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         assert_eq!(
             generated_bounded_cylinder_extent(
@@ -380,15 +398,7 @@ fn bounded_generated_cylinders_define_a_blind_extrusion() {
             )
             .expect("admitted extent"),
             Some((
-                ExtrudeExtent::OneSided {
-                    side: ExtrudeSide {
-                        termination: LinearTermination::Blind {
-                            length: cadmpeg_ir::scalar::NonZeroLength::new(8.0)
-                                .expect("nonzero length fixture"),
-                        },
-                        draft: None,
-                    },
-                },
+                ExtrudeExtent::OneSided(NonZeroLength::new(8.0).expect("nonzero length fixture")),
                 [0.0, -1.0, 0.0],
             ))
         );

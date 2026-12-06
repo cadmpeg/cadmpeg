@@ -15,6 +15,7 @@ fn select_instance_member(context: &mut DecodeContext<'_>) {
             0,
             &["root".to_string()],
             crate::wire::Uuid::from_wire([0x51; 16]),
+            cadmpeg_ir::transform::Transform::identity(),
         )
         .expect("valid selection key"),
     );
@@ -97,7 +98,7 @@ fn instance_member_candidate_is_rejected_at_the_local_entity_limit() {
             .validate_candidate(|ir, _| {
                 ir.geometry.points.push(Point::new(
                     "rhino:test:point#one".try_into().expect("id"),
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                         .expect("point"),
                     Some(cadmpeg_ir::SourceObjectAssociation {
                         geometry_role: None,
@@ -151,6 +152,7 @@ fn instance_selection_key_joins_path_and_member() {
         0,
         &["root".to_string(), "child".to_string()],
         crate::wire::Uuid::from_wire([0x51; 16]),
+        cadmpeg_ir::transform::Transform::identity(),
     )
     .expect("valid selection key");
     assert_eq!(selection.path, ["root", "child"]);
@@ -167,6 +169,7 @@ fn instance_selection_rejects_invalid_identity_key() {
             0,
             &["bad path".to_string()],
             crate::wire::Uuid::from_wire([0x51; 16]),
+            cadmpeg_ir::transform::Transform::identity(),
         )
         .expect_err("whitespace cannot enter an identity key");
         assert!(matches!(error, cadmpeg_core::CodecError::Malformed(_)));
@@ -184,14 +187,15 @@ fn point_cloud_commit_skips_the_instance_member_at_the_local_entity_limit() {
         let mut context = DecodeContext::new(&scan, expand).expect("transaction");
         context.set_expansion_limits([16, 16, 6]);
         select_instance_member(&mut context);
-        let point = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("point");
+        let point =
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).expect("point");
         let committed = context
             .commit_geometry(
                 0,
                 crate::curves::DecodedGeometry::PointCloud(crate::curves::PointCloud {
                     points: vec![point, point],
                     scaled: false,
+                    has_channels: false,
                     warnings: crate::loss::Diagnostics::new(),
                 }),
             )

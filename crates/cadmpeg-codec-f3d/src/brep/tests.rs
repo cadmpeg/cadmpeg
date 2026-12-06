@@ -51,7 +51,6 @@ fn generic_tag_attribute(
         .chain(groups)
         .map(Some)
         .collect(),
-        native_ref: None,
     }
 }
 
@@ -163,7 +162,6 @@ fn brep_qualification_rewrites_owned_ids_and_cross_references() {
                 name: None,
                 color: None,
                 visible: None,
-                native_ref: None,
                 unstated: None,
             }],
             regions: vec![Region::new(region, body.clone(), Vec::new())],
@@ -224,7 +222,6 @@ fn body_key_retention_keeps_only_the_selected_connected_graph() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
     let native_key = |index, key| BodyNativeKey {
@@ -292,7 +289,6 @@ fn body_key_retention_preserves_derived_links_for_reachable_targets() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
     let native_key = |index, key| BodyNativeKey {
@@ -416,7 +412,6 @@ fn body_key_retention_preserves_selectorless_neutral_roots() {
                     name: None,
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 },
                 Body {
@@ -426,7 +421,6 @@ fn body_key_retention_preserves_selectorless_neutral_roots() {
                     name: None,
                     color: None,
                     visible: None,
-                    native_ref: None,
                     unstated: None,
                 },
             ],

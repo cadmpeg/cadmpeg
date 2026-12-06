@@ -6,12 +6,32 @@ use crate::test_support::scene::{override_row, with_world};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
+fn native_scene_visibility_preserves_geometry_and_the_source_image() {
+    let baseline = super::decode(crate::test_support::scene::archive(&[]));
+    let mut world = Vec::new();
+    crate::test_support::lp_utf16(&mut world, "VisibilityAttribute");
+    world.extend_from_slice(&[0; 6]);
+    let bytes = crate::test_support::scene::archive(&world);
+    let decoded = super::decode(bytes.clone());
+    assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::SceneVisibilityNative.kind()));
+    let mut output = Vec::new();
+    crate::test_support::plan_inherited_write(decoded.ir(), decoded.source_fidelity(), &mut output)
+        .unwrap();
+    assert_eq!(output, bytes);
+}
+
+#[test]
 fn scene_local_paths_bind_without_changing_occurrences_or_joints() {
     let (bulk, meta) = crate::test_support::component_design::nested_local_component_design(&[300]);
-    let bytes = crate::test_support::body_map_test::f3d_with_breps_and_design(
+    let bytes = crate::test_support::body_map_fixture::f3d_with_breps_and_design(
         &[(
             "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         )],
         &bulk,
         &meta,
@@ -26,10 +46,10 @@ fn scene_local_paths_bind_without_changing_occurrences_or_joints() {
         displayed.ir().model.occurrences
     );
     assert_eq!(
-        original.ir().model.assembly_joints,
-        displayed.ir().model.assembly_joints
+        original.ir().design.features,
+        displayed.ir().design.features
     );
-    let native = crate::test_support::native_test::f3d_native(displayed.ir());
+    let native = crate::test_support::native_fixture::f3d_native(displayed.ir());
     assert_eq!(native.display_poses.len(), 3);
     let bound = native
         .display_poses
@@ -49,7 +69,7 @@ fn scene_local_paths_bind_without_changing_occurrences_or_joints() {
 
 #[test]
 fn scene_archive_reads_root_rows_and_excludes_member_rows() {
-    use crate::test_support::assembly_test::{f3d_without_brep, f3z_archive, XREF_ROLE};
+    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
     let root = with_world(
         f3d_without_brep("assembly-design", "root.f3d", &[("child.f3d", XREF_ROLE)]),
         &override_row(&[3, 17]),
@@ -62,7 +82,7 @@ fn scene_archive_reads_root_rows_and_excludes_member_rows() {
         "root.f3d",
         &[("root.f3d", &root), ("child.f3d", &child)],
     ));
-    let native = crate::test_support::native_test::f3d_native(result.ir());
+    let native = crate::test_support::native_fixture::f3d_native(result.ir());
     assert_eq!(native.display_poses.len(), 1);
     assert!(matches!(
         native.display_poses[0].binding,
@@ -77,10 +97,10 @@ fn scene_archive_reads_root_rows_and_excludes_member_rows() {
 #[test]
 fn scene_fully_tagged_local_paths_bind_without_changing_stored_placements() {
     let (bulk, meta) = crate::test_support::component_design::nested_local_component_design(&[300]);
-    let bytes = crate::test_support::body_map_test::f3d_with_breps_and_design(
+    let bytes = crate::test_support::body_map_fixture::f3d_with_breps_and_design(
         &[(
             "BREP.module.smbh",
-            &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
         )],
         &bulk,
         &meta,
@@ -92,7 +112,7 @@ fn scene_fully_tagged_local_paths_bind_without_changing_stored_placements() {
         0,
     ));
     let displayed = super::decode(with_world(bytes, &world));
-    let native = crate::test_support::native_test::f3d_native(displayed.ir());
+    let native = crate::test_support::native_fixture::f3d_native(displayed.ir());
     assert_eq!(native.display_poses.len(), 2);
     for row in &native.display_poses {
         assert_eq!(row.tagged_from, Some(0));
@@ -103,7 +123,7 @@ fn scene_fully_tagged_local_paths_bind_without_changing_stored_placements() {
         displayed.ir().model.occurrences
     );
     assert_eq!(
-        original.ir().model.assembly_joints,
-        displayed.ir().model.assembly_joints
+        original.ir().design.features,
+        displayed.ir().design.features
     );
 }

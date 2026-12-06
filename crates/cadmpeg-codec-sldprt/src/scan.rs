@@ -162,18 +162,10 @@ impl crate::SldprtCodec {
         entries: &[ScanCompoundEntry],
         budget: &ScanBudget<'_>,
     ) -> Result<bool, StopReason> {
-        for entry in entries {
-            budget.check()?;
-            if entry
-                .path
-                .rsplit('/')
-                .next()
-                .is_some_and(|name| name.eq_ignore_ascii_case("ISolidWorksInformation"))
-            {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+        entries.iter().try_for_each(|_| budget.check())?;
+        Ok(crate::container::compound_paths_are_sldprt(
+            entries.iter().map(|entry| entry.path.as_str()),
+        ))
     }
 
     /// Scans the `SolidWorks` feature listing without opening geometry streams.
@@ -184,7 +176,7 @@ impl crate::SldprtCodec {
 
     /// Scans with a meter shared by detection and nested readers.
     pub fn scan_design_with_budget(input: View<'_>, budget: &ScanBudget<'_>) -> DesignScan {
-        let mut scan = DesignScan::new(Some(crate::dialect::FORMAT));
+        let mut scan = DesignScan::new(Some(crate::dialect::registry_ids::FORMAT));
         let result = if input
             .window()
             .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])

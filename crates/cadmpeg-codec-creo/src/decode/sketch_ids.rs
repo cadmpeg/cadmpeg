@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch native identity, table headers, and feature-definition record ids.
 
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use crate::container::ContainerScan;
 
-use super::feature_history::outputs::owned_section_feature_id;
+use super::feature_history::outputs::{has_rejected_state, owned_section_feature_id};
 use super::native_records::{CreoSketchBucketHeader, CreoSketchTableHeader, CreoSketchTableKind};
 use super::uniqueness::exactly_one;
 
@@ -280,17 +280,6 @@ pub(super) fn sketch_native_ref(sketch: &SketchId) -> String {
     format!("creo:featdefs:sketch#{}", sketch_identity_scope(sketch))
 }
 
-pub(super) fn sketch_section_curve_id(sketch: &SketchId, suffix: impl std::fmt::Display) -> String {
-    let namespace = &crate::identity::FEATDEFS_SECTION_CURVE;
-    format!(
-        "{}:{}:{}#{}:{suffix}",
-        namespace.format(),
-        namespace.scope(),
-        namespace.kind(),
-        sketch_identity_scope(sketch)
-    )
-}
-
 pub(super) fn typed_sketch_section_curve_id(
     sketch: &SketchId,
     suffix: impl std::fmt::Display,
@@ -325,12 +314,18 @@ pub(super) fn sketch_feature_id(sketch: &SketchId) -> Option<IrFeatureId> {
     IrFeatureId::try_from(text).ok()
 }
 
+/// The feature whose row holds the section, where the model lists it.
+pub(super) fn listed_section_feature_id(scan: &ContainerScan, definition_id: u32) -> Option<u32> {
+    owned_section_feature_id(scan, definition_id)
+        .filter(|feature_id| !has_rejected_state(scan, *feature_id))
+}
+
 pub(super) fn section_owner_feature_id(
     scan: &ContainerScan,
     definition_id: u32,
     sketch: &SketchId,
 ) -> Option<IrFeatureId> {
-    let text = if let Some(feature_id) = owned_section_feature_id(scan, definition_id) {
+    let text = if let Some(feature_id) = listed_section_feature_id(scan, definition_id) {
         format!("creo:model:feature#{feature_id}")
     } else {
         format!(

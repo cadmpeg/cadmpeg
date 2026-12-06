@@ -26,6 +26,7 @@ use crate::scalar::{Angle, Length};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Technology {
     /// The feeds by role, each in the form the source authors.
     #[serde(with = "cadmpeg_core::distinct_keys::pairs")]
@@ -191,7 +192,7 @@ pub struct Technology {
     )]
     pub reduce_feed: Option<ProcessDimension<bool>>,
     /// The direction of parallel passes in the operation frame's XY plane,
-    /// from its X axis.
+    /// counterclockwise about its +Z axis from its X axis.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -319,6 +320,7 @@ pub struct Technology {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FeedRole {
     /// The cutting feed.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -371,6 +373,7 @@ pub enum FeedRole {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum FeedRate {
     /// A feed per time.
     PerTime(ProcessDimension<Feed>),
@@ -389,6 +392,7 @@ pub enum FeedRate {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Spindle {
     /// A spindle speed.
     Rotation(ProcessDimension<AngularSpeed>),
@@ -410,6 +414,7 @@ pub enum Spindle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum SpindleDirection {
     /// Clockwise.
     Clockwise,
@@ -428,6 +433,7 @@ pub enum SpindleDirection {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Coolant {
     /// No coolant.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -457,6 +463,7 @@ pub enum Coolant {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CutMode {
     /// The material on the tool's right with a clockwise spindle, and on its
     /// left with a counterclockwise spindle.
@@ -476,6 +483,7 @@ pub enum CutMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StepRule {
     /// Full steps, the remainder last.
     Fixed,
@@ -490,11 +498,24 @@ pub enum StepRule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FinishingSteps {
-    /// The number of finishing steps.
-    pub count: ProcessDimension<u32>,
-    /// The distance between finishing steps.
-    pub step: ProcessDimension<Length>,
+    /// The number of finishing steps. Absent only on the operation or preset
+    /// marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_count"
+    )]
+    pub count: Option<ProcessDimension<u32>>,
+    /// The distance between finishing steps. Absent only on the operation or
+    /// preset marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_step"
+    )]
+    pub step: Option<ProcessDimension<Length>>,
 }
 
 /// The side of the drive contour that the finishing pass runs on, seen along
@@ -507,6 +528,7 @@ pub struct FinishingSteps {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Compensation {
     /// The tool centre offset to the left by the tool radius plus the radial
     /// stock to leave.
@@ -527,6 +549,7 @@ pub enum Compensation {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum CornerMode {
     /// Left as corners.
     Sharp,
@@ -538,6 +561,7 @@ pub enum CornerMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum PassTransition {
     /// An arc.
     Arc,
@@ -551,12 +575,25 @@ pub enum PassTransition {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Tabs {
     /// The height above the floor of the lowest level to which the tool
-    /// rises over each tab.
-    pub height: ProcessDimension<Length>,
-    /// The tab's width.
-    pub width: ProcessDimension<Length>,
+    /// rises over each tab. Absent only on the operation or preset marked
+    /// `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_height"
+    )]
+    pub height: Option<ProcessDimension<Length>>,
+    /// The tab's width. Absent only on the operation or preset marked
+    /// `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_width"
+    )]
+    pub width: Option<ProcessDimension<Length>>,
     /// The tab's shape.
     pub shape: Choice<TabShape>,
     /// Where the tabs are put.
@@ -567,6 +604,7 @@ pub struct Tabs {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TabShape {
     /// The tool rises vertically and stays raised over the width plus the
     /// tool diameter.
@@ -584,8 +622,9 @@ pub enum TabShape {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TabPlacement {
-    /// A number of tabs on each closed contour, evenly spaced.
+    /// A number of tabs on each closed contour, evenly spaced by arc length.
     PerContour(ProcessDimension<u32>),
     /// One tab per point, centred where the tool centre passes the point.
     AtPoints(Vec<ProcessConstruction<kinds::Point>>),
@@ -602,11 +641,24 @@ pub enum TabPlacement {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ChamferCut {
-    /// The chamfer's width.
-    pub width: ProcessDimension<Length>,
-    /// The further depth of the tool's tip.
-    pub tip_offset: ProcessDimension<Length>,
+    /// The chamfer's width. Absent only on the operation or preset marked
+    /// `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_width"
+    )]
+    pub width: Option<ProcessDimension<Length>>,
+    /// The further depth of the tool's tip. Absent only on the operation or
+    /// preset marked `unstated`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_tip_offset"
+    )]
+    pub tip_offset: Option<ProcessDimension<Length>>,
 }
 
 /// How a jet operation cuts.
@@ -618,6 +670,7 @@ pub struct ChamferCut {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum JetCut {
     /// Pierces the sheet before each cut.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -638,6 +691,7 @@ pub enum JetCut {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RestSource {
     /// The material every earlier operation of the setup left on the setup's
     /// stock.
@@ -659,6 +713,7 @@ pub enum RestSource {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HelixRise {
     /// The rise per turn.
     Pitch(ProcessDimension<Length>),
@@ -671,6 +726,7 @@ pub enum HelixRise {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum TurningSide {
     /// The outside of the part.
     Outside,
@@ -801,3 +857,12 @@ cadmpeg_core::named_optional_field!(
     Choice<TurningSide>,
     "turning_side"
 );
+cadmpeg_core::named_optional_field!(deserialize_count, ProcessDimension<u32>, "count");
+cadmpeg_core::named_optional_field!(deserialize_height, ProcessDimension<Length>, "height");
+cadmpeg_core::named_optional_field!(deserialize_step, ProcessDimension<Length>, "step");
+cadmpeg_core::named_optional_field!(
+    deserialize_tip_offset,
+    ProcessDimension<Length>,
+    "tip_offset"
+);
+cadmpeg_core::named_optional_field!(deserialize_width, ProcessDimension<Length>, "width");

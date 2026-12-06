@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::cross_section_parameter_records;
 use super::named_prototype_records;
@@ -460,12 +459,54 @@ fn plane_records_end_at_the_next_surface_family() {
             ctx,
             &payload,
             &rows,
-            &mut Vec::new()
+            &mut Vec::new(),
+            |_| true
         ))
         .len(),
         1
     );
+    let mut losses = Vec::new();
+    assert!(
+        super::with_decode_ctx(&payload, |ctx| plane_envelopes_for_rows(
+            ctx,
+            &payload,
+            &rows,
+            &mut losses,
+            |_| false
+        ))
+        .is_empty()
+    );
+    assert!(losses.is_empty());
     assert!(plane_local_systems_for_rows(&payload, &rows).is_empty());
+}
+
+#[test]
+fn repeated_scalar_tokens_define_a_complete_axis_normal_cap_envelope() {
+    let payload = [
+        7, 0x22, 4, 0x01, 0, 0, 0x10, 0xe4, 0x0f, 0xe4, 0x2f, 0, 0, 0x10, 0xe4, 0x2f, 0, 0, 0x0f,
+        0xe4, 0xe3,
+    ];
+    let rows = rows(&payload);
+    let envelopes = super::with_decode_ctx(&payload, |ctx| {
+        plane_envelopes_for_rows(ctx, &payload, &rows, &mut Vec::new(), |_| true)
+    });
+    let [envelope] = envelopes.as_slice() else {
+        panic!("one retained cap")
+    };
+    assert_eq!(
+        envelope.corner_coordinate_equal,
+        [Some(true), Some(false), Some(false)]
+    );
+    assert!(matches!(
+        envelope.envelope,
+        crate::surface::PlaneEnvelope::Standard {
+            corners_3d: [
+                [Some(2.0), Some(-1.0), Some(-1.0)],
+                [Some(2.0), Some(1.0), Some(1.0)]
+            ],
+            ..
+        }
+    ));
 }
 
 #[test]

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::directory::UseFlag;
 use std::collections::BTreeSet;
@@ -57,7 +56,6 @@ fn composite_coplanarity_refuses_recursion_depth() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let segments = CompositeCurveSegments::try_from(vec![CompositeCurveSegment {
         curve: child_id,
@@ -214,7 +212,7 @@ fn entity_use_flag_six_is_admitted_only_by_the_later_profile() {
         .unwrap();
     assert!(v4.ir().geometry.points.is_empty());
     assert!(v4.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("Entity Use Flag 06 is outside")
     }));
 
@@ -223,7 +221,7 @@ fn entity_use_flag_six_is_admitted_only_by_the_later_profile() {
         .unwrap();
     assert_eq!(v5.ir().geometry.points.len(), 1);
     assert!(!v5.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("Entity Use Flag 06 is outside")
     }));
 }
@@ -349,7 +347,7 @@ fn decode_applies_v4_base_geometry_use_flag_03_by_dialect() {
 
     assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains(
                 "Entity Use Flag 03 is outside the IGES 4.0 base geometry values 00, 01, 02, and 05",
             )
@@ -373,7 +371,7 @@ fn decode_applies_v4_base_geometry_use_flag_03_by_dialect() {
         .unwrap();
     assert_eq!(later.ir().geometry.curves.len(), 1);
     assert!(!later.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("base geometry values")
     }));
 }
@@ -573,8 +571,7 @@ fn type125_flash_forms_project_reference_points_and_retain_shape_parameters() {
         "{:?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -632,8 +629,7 @@ fn type125_form0_without_defining_entity_reports_display_loss() {
                 .message
                 .contains("Type 125 Form 0 has no defining entity pointer")
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -660,12 +656,11 @@ fn decode_preserves_rational_bspline_weights_and_multiplicities() {
             0.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 1.0 / 3.0, 0.0))
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -926,7 +921,7 @@ fn decode_projects_a_bounded_polynomial_bspline_curve() {
             0.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -936,8 +931,7 @@ fn decode_projects_a_bounded_polynomial_bspline_curve() {
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -967,7 +961,7 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
             0.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 2.0, 3.0))
     );
     assert_eq!(
@@ -977,8 +971,7 @@ fn decode_projects_a_degree_zero_polynomial_bspline_curve() {
         Some([0.0, 1.0])
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1089,8 +1082,7 @@ fn decode_projects_a_counterclockwise_circular_arc() {
         .iter()
         .any(|point| point.position().get() == cadmpeg_ir::math::Point3::new(0.0, 1.0, 0.0)));
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1118,27 +1110,32 @@ fn decode_accepts_rounded_transformed_circular_arc_frame() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
-fn decode_rejects_transform_roundoff_beyond_its_declared_precision() {
+fn decode_gives_up_transform_roundoff_beyond_its_declared_precision_as_undecoded() {
+    // IGES states no receiver tolerance for orthonormality, so the decoder's
+    // interval admission is its own bound: a pinned decode accepts the file.
+    let mut pinned = DecodeOptions::default();
+    pinned.strictness.pinned = true;
     let result = IgesCodec
         .decode(
             &mut Cursor::new(transformed_circular_arc_file(
                 b"124,1.0000051,0,0,0,0,1,0,0,0,0,1,0;",
                 b"100,0,0,0,1,0,0,1;",
             )),
-            &DecodeOptions::default(),
+            &pinned,
         )
         .unwrap();
 
     assert!(result.ir().geometry.curves.is_empty());
     assert!(result.report().losses.iter().any(|loss| {
-        loss.message
-            .contains("not orthonormal within its declared numeric precision")
+        loss.code == cadmpeg_ir::unknown::part::Cause::Undecoded.kind()
+            && loss
+                .message
+                .contains("not orthonormal within its declared numeric precision")
     }));
 }
 
@@ -1184,8 +1181,7 @@ fn decode_canonicalizes_a_rounded_left_handed_transform() {
     assert_eq!(*axis, cadmpeg_ir::math::Vector3::new(0.0, -0.0, 1.0));
     assert_eq!(radius, 1.0);
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1213,8 +1209,7 @@ fn decode_accepts_arc_endpoints_within_model_resolution() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1275,8 +1270,7 @@ fn decode_projects_a_line_as_a_normalized_bounded_wire_edge() {
         "D1"
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1304,8 +1298,8 @@ fn decode_preserves_semi_bounded_and_unbounded_line_domains_natively() {
             native.arenas()["entities"][0].fields().unwrap()["form"],
             form
         );
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -1328,8 +1322,7 @@ fn decode_applies_nested_transforms_reflection_units_and_model_scale_once() {
         2
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end Creo decode contracts.
-#![allow(clippy::unwrap_used)]
 
+mod general_tolerance;
 mod pmi;
 
 use cadmpeg_test_support::EditableDecodeResult;
@@ -11,6 +11,7 @@ use crate::test_support::jpeg_payload;
 use crate::test_support::push_generated_plane_row;
 use crate::test_support::push_generated_topology_row;
 use crate::test_support::push_named_analytic_prototype;
+use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
 use cadmpeg_core::container::ContainerRole;
 
@@ -18,12 +19,12 @@ use std::io::Cursor;
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, InspectOptions};
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::SketchRelation;
+use cadmpeg_ir::design::options::{Boolean, BooleanOp};
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::SketchConstraintDefinitionInput;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -38,8 +39,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("creo").is_some());
 }
@@ -50,7 +50,11 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/creo/nist_ctc_01_asme1_rd_cr10030.prt.5");
     let result = decode(std::fs::read(path).expect("read NIST CTC-01 Creo part"));
-    assert_valid(&result);
+    let fidelity =
+        cadmpeg_ir::validate_neutral_with_source_fidelity(result.ir(), result.source_fidelity())
+            .expect("validate the model and fidelity");
+    assert!(fidelity.is_ok(), "{fidelity:#?}");
+    assert!(result.ir().native.namespace("creo").is_some());
     nist_ctc_01_surface_frames_and_boundary_vertex_match_source(&result);
     nist_ctc_01_rounded_hexagon_has_oblique_cylinder_intersection(&result);
     nist_ctc_01_cylinder_intersections_have_surface_curves(&result);
@@ -62,6 +66,41 @@ fn nist_ctc_01_brep_agrees_with_its_step_twin() {
     nist_ctc_01_cut_caps_keep_disjoint_boundaries(&result);
     nist_ctc_01_disjoint_planar_regions_keep_their_bores(&result);
     nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(&result);
+    pmi::nist_ctc_01_transfers_geometric_tolerance_types_and_magnitudes(result.ir());
+    nist_ctc_01_definition_states_its_general_tolerance(result.ir());
+}
+
+/// The binary record: 0.1 for one decimal place to 1e-6 for six, and half a
+/// degree from one decimal place on.
+fn nist_ctc_01_definition_states_its_general_tolerance(ir: &cadmpeg_ir::CadIr) {
+    use cadmpeg_ir::products::{AngularGeneral, LinearGeneral};
+
+    let stated: Vec<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter_map(|definition| definition.general_tolerance.as_ref())
+        .collect();
+    let [general] = stated.as_slice() else {
+        panic!("one definition states a general tolerance: {stated:?}");
+    };
+    let Some(LinearGeneral::ByDecimals(linear)) = &general.linear else {
+        panic!("lengths follow the decimals: {general:?}");
+    };
+    let Some(AngularGeneral::ByDecimals(angular)) = &general.angular else {
+        panic!("angles follow the decimals: {general:?}");
+    };
+    let linear_at = |decimals| 0.1_f64.powi(decimals);
+    let angular_at = |_| 0.5_f64.to_radians();
+    let rules: [(_, &dyn Fn(i32) -> f64); 2] = [(linear, &linear_at), (angular, &angular_at)];
+    for (rule, deviation) in rules {
+        assert_eq!(rule.keys().copied().collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
+        for (decimals, stated) in rule {
+            let expected = deviation(i32::from(*decimals));
+            assert!((stated.upper.get() - expected).abs() <= 1e-12);
+            assert!((stated.lower.get() + expected).abs() <= 1e-12);
+        }
+    }
 }
 
 fn closed_plane_brep() -> Vec<u8> {
@@ -478,17 +517,8 @@ fn datum_pipeline_merges_placed_geometry_with_ordered_feature_history() {
             ("MdlStatus", b"Round id 3\0Datum Plane id 4\0".to_vec()),
         ],
     ));
-    let datum_feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("datum feature");
-    assert!(matches!(
-        datum_feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::DatumPlane { .. })
-    ));
+    let datum_feature = design::feature(result.ir(), 4);
+    assert!(design::datum_plane(datum_feature).is_some());
     assert!(result.ir().geometry.surfaces.iter().any(|surface| {
         matches!(
             surface.geometry,
@@ -512,20 +542,25 @@ fn featdefs_pipeline_projects_mixed_sketch_entities_and_native_constraints() {
     payload.extend_from_slice(b"dimtab_ptr\0");
 
     let result = decode(build_prt("integration", &[("FeatDefs", payload)]));
-    assert_eq!(result.ir().model.sketches.len(), 1);
-    assert_eq!(result.ir().model.sketch_entities.len(), 5);
-    assert_eq!(result.ir().model.sketch_constraints.len(), 7);
+    assert_eq!(result.ir().design.sketches.len(), 1);
+    for id in ["42", "43", "227", "0", "4"] {
+        let id = format!("creo:featdefs:sketch_entity#40:{id}");
+        assert!(
+            result
+                .ir()
+                .design
+                .sketch_entities
+                .iter()
+                .any(|entity| entity.id.as_str() == id),
+            "{id}"
+        );
+    }
     assert!(result
         .ir()
-        .model
+        .design
         .sketch_constraints
         .iter()
-        .any(|constraint| {
-            matches!(
-                constraint.definition.kind(),
-                SketchConstraintDefinitionInput::Native { .. }
-            )
-        }));
+        .any(|constraint| matches!(constraint.relation, SketchRelation::Native { .. })));
     assert_valid(&result);
 }
 
@@ -586,7 +621,7 @@ fn container_only_pipeline_preserves_geometry_thumbnail_and_design_sections() {
     assert!(result.report().container_only());
     assert!(!result.report().geometry_transferred());
     assert!(result.ir().geometry.surfaces.is_empty());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert_eq!(result.ir().native_unknowns("creo").unwrap().len(), 2);
     assert!(!result.source_fidelity().retained_records().is_empty());
     assert_valid(&result);
@@ -1772,28 +1807,28 @@ fn nist_ctc_01_closed_solid_volume_accounts_for_native_blind_cut(result: &Editab
         );
     }
 
-    let cut = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#3646")
-        .expect("native blind-cut feature 3646");
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
-        profile,
-        extent: ExtrudeExtent::OneSided { side },
-        op: BooleanOp::Cut,
-        ..
-    }) = cut.evaluation.definition()
-    else {
-        panic!("feature 3646 is a one-sided cut extrusion");
-    };
+    let cut = design::extrude(design::feature(ir, 3646));
     assert!(matches!(
-        profile.planar(),
-        Some(PlanarProfileRef::Native(reference))
-            if reference == "creo:featdefs:sketch#3646"
+        cut.output.boolean,
+        Some(Boolean::Apply {
+            op: BooleanOp::Cut,
+            ..
+        })
     ));
-    let LinearTermination::Blind { length } = &side.termination else {
-        panic!("feature 3646 has a blind termination");
+    assert!(matches!(
+        &cut.profile.picks,
+        Picks::Named(picks)
+            if matches!(
+                &picks.as_slice()[0].target,
+                PickTarget::Sketch(sketch) if sketch.as_str() == "creo:model:sketch#3646"
+            )
+    ));
+    let Some(Span::Between { start, end }) = &cut.span else {
+        panic!("feature 3646 has a blind termination: {:#?}", cut.span);
+    };
+    assert_eq!(**start, Limit::AtOrigin);
+    let Limit::Amount(Dimension::Literal(length)) = &**end else {
+        panic!("feature 3646 has a blind termination: {end:#?}");
     };
     let cut_depth_mm = length.get();
     assert!((cut_depth_mm - NATIVE_CUT_DEPTH_MM).abs() <= FEATURE_LENGTH_TOLERANCE_MM);

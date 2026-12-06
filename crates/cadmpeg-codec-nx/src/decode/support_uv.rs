@@ -29,6 +29,7 @@ use super::pcurves::{
     pcurve_surface_endpoints_with_index_and_budget,
     surface_parameters_for_fit_with_index_and_budget, EndpointWitnesses,
 };
+use super::procedural_owners::index_curve_owners;
 use super::MISSING_TOLERANCE;
 use crate::framing::node_kind::NodeKind;
 use crate::intersection::{SupportUv, SupportUvLane};
@@ -49,6 +50,7 @@ use cadmpeg_parasolid::xmt::NonNullXmt;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Maximum serialized support-UV lane length admitted by one model record.
+// resource-cap: MAX_SUPPORT_UV_SAMPLES = 2
 pub(super) const MAX_SUPPORT_UV_SAMPLES: usize = 1_024;
 
 /// Minimum support-UV consistency checks admitted for one model.
@@ -59,6 +61,7 @@ const MIN_SUPPORT_UV_COMPLETION_SAMPLES: usize = 1_024;
 const SUPPORT_UV_COMPLETION_SAMPLES_PER_CHART: usize = 8;
 
 /// Hard ceiling on the support-UV consistency checks of one model.
+// resource-cap: MAX_SUPPORT_UV_COMPLETION_SAMPLES = 4
 const MAX_SUPPORT_UV_COMPLETION_SAMPLES: usize = 65_536;
 
 /// Geometry work that each sample adds to the budget of one support-UV lane
@@ -70,6 +73,7 @@ const MIN_SUPPORT_UV_LANE_GEOMETRY_WORK: usize = 131_072;
 
 /// Maximum geometry work of one support-UV lane attempt. Completion applies it
 /// as the ceiling of its [`LaneGeometryWork`].
+// resource-cap: MAX_SUPPORT_UV_LANE_GEOMETRY_WORK = 4
 pub(super) const MAX_SUPPORT_UV_LANE_GEOMETRY_WORK: usize = 262_144;
 
 pub(super) fn support_uv_completion_budget_limit(chart_count: usize) -> usize {
@@ -488,11 +492,12 @@ pub(super) fn validated_support_uv_endpoint_witnesses(
         procedural_by_id.insert(&procedural.id, procedural);
     }
     let mut witnesses: EndpointWitnesses = BTreeMap::new();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     for (procedural_id, samples, _, _) in pending {
         let Some(procedural) = procedural_by_id.get(procedural_id).copied() else {
             continue;
         };
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -922,6 +927,7 @@ pub(super) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
     }
     let (invalid, endpoint_witnesses, lane_geometry_exhausted) = {
         let index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let curve_owners = index_curve_owners(&index.ir().geometry.curves);
         let mut invalid = Vec::new();
         let mut endpoint_witnesses: EndpointWitnesses = BTreeMap::new();
         let mut lane_geometry_exhausted = false;
@@ -933,7 +939,7 @@ pub(super) fn invalidate_inconsistent_support_uv_with_validated_lanes_and_status
             else {
                 continue;
             };
-            let Some(owner) = index.ir().geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -1136,6 +1142,7 @@ fn complete_support_uv_wave(
         let mut replacements = Vec::new();
         let mut blend_parameter_grids = BTreeMap::<SurfaceId, Option<Vec<(Point2, Point3)>>>::new();
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let curve_owners = index_curve_owners(&model_index.ir().geometry.curves);
         for (procedural_id, samples, fit_tolerance, serialized) in pending {
             let points = &samples.points();
             let parameters = &samples.parameters();
@@ -1144,11 +1151,7 @@ fn complete_support_uv_wave(
             else {
                 continue;
             };
-            let Some(owner) = model_index
-                .ir()
-                .geometry
-                .procedural_curve_owner(&procedural.id)
-            else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -1184,7 +1187,7 @@ fn complete_support_uv_wave(
                         )
                         .is_some_and(|procedural| match procedural.definition() {
                             ProceduralSurfaceDefinition::Offset(matched_payload) => {
-                                matched_payload.linear_support_extension()
+                                matched_payload.linear_support_extension() == Some(true)
                             }
                             _ => false,
                         }),
@@ -1764,6 +1767,7 @@ fn complete_coupled_support_uv(
     let mut replacements = Vec::new();
     let mut blend_parameter_grids = BTreeMap::<&str, Option<Vec<(Point2, Point3)>>>::new();
     let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+    let curve_owners = index_curve_owners(&model_index.ir().geometry.curves);
     for (procedural_id, samples, fit_tolerance, serialized) in pending {
         let points = &samples.points();
         let parameters = &samples.parameters();
@@ -1772,11 +1776,7 @@ fn complete_coupled_support_uv(
         else {
             continue;
         };
-        let Some(owner) = model_index
-            .ir()
-            .geometry
-            .procedural_curve_owner(&procedural.id)
-        else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
@@ -2130,21 +2130,15 @@ pub(super) fn parameterization_equivalent_surfaces_with_index(
         };
         let first_support = first_payload.support();
         let first_distance = first_payload.distance();
-        let first_u_sense = first_payload.u_sense();
-        let first_v_sense = first_payload.v_sense();
         let first_support_extension = first_payload.linear_support_extension();
-        let first_extension = first_payload.extension();
+        let first_asm = first_payload.asm();
         let second_support = second_payload.support();
         let second_distance = second_payload.distance();
-        let second_u_sense = second_payload.u_sense();
-        let second_v_sense = second_payload.v_sense();
         let second_support_extension = second_payload.linear_support_extension();
-        let second_extension = second_payload.extension();
+        let second_asm = second_payload.asm();
         if first_distance.get().to_bits() == second_distance.get().to_bits()
-            && first_u_sense == second_u_sense
-            && first_v_sense == second_v_sense
             && first_support_extension == second_support_extension
-            && first_extension == second_extension
+            && first_asm == second_asm
         {
             Step::Follow(first_support, second_support)
         } else {
@@ -2328,6 +2322,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         .min()
         .unwrap_or(0);
     let multiple_sources = sources.len() > 1;
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     for (index, procedural) in ir
         .geometry
         .procedural_curves
@@ -2350,7 +2345,7 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
         else {
             continue;
         };
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         for side in context.sides() {
@@ -2583,7 +2578,6 @@ fn attach_completed_intersection_pcurves_for_sources_with_budget(
             id: pcurve_id.clone(),
             geometry,
             metadata,
-            native_ref: None,
         });
         let coedge = if let Some(&index) = coedge_indices.get(&coedge_id) {
             let indexed = &mut ir.geometry.coedges[index];
@@ -2675,7 +2669,6 @@ mod tests {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
             let budget = GeometryWorkBudget::from_context(ctx, 10_000);
@@ -2818,7 +2811,6 @@ mod tests {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
             let points = vec![Point3::new(0.0, 0.0, 0.0); MAX_SUPPORT_UV_SAMPLES + 1];
@@ -2911,7 +2903,6 @@ mod tests {
                     id: surface_id.clone(),
                     geometry: geometry.clone(),
                     source_object: None,
-                    native_ref: None,
                 });
                 let index = cadmpeg_ir::index::ModelIndex::new_model_only(&ir);
 
@@ -2974,8 +2965,7 @@ mod tests {
         for i in 0..1000 {
             ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                 cadmpeg_ir::ids::PointId::mint(format!("nx:model:point#{i}")).expect("identity"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0., 0., 0.))
-                    .expect("point"),
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0., 0., 0.)).expect("point"),
                 None,
             ));
         }

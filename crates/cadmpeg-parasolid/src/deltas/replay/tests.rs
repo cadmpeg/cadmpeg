@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{MainLine, MainLineError, Replay, ReplayError, StateNode, TransmitError};
+use std::collections::BTreeSet;
+
+use super::{MainLine, MainLineError, Replay, ReplayError, StateError, StateNode, TransmitError};
 use crate::records::node_type::{BODY, GROUP, POINT};
 use crate::records::{DeltasRecords, NodeFields, PrimaryRecords};
 use crate::test_support::replay::{
@@ -570,6 +572,46 @@ fn every_state_writes_as_a_partition_that_reads_back_to_its_nodes() {
 }
 
 #[test]
+fn a_state_writes_the_same_bytes_after_earlier_states_wrote_its_images() {
+    // P10 holds a different image at each of the marks D, C and B; A is the
+    // empty initial mark.
+    const D: Mark = Mark {
+        xmt: 99,
+        preceding: 100,
+        identifier: 12,
+    };
+    let partition_bytes = partition(&[TestNode::point(10, 1, 5)]);
+    let stream = DeltasStream::new(D)
+        .delta(&[], &[], &[TestNode::point(10, 1, 4)])
+        .marks(&[C])
+        .delta(&[], &[], &[TestNode::point(10, 1, 3)])
+        .marks(&[B])
+        .delta(&[], &[(10, POINT)], &[])
+        .marks(&[A])
+        .terminator()
+        .finish();
+    with_decode_context(|_ctx| {
+        let records = DeltasRecords::read(&stream).unwrap();
+        let line = MainLine::read(&records).unwrap();
+        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+        let mut walked = line.replay(&partition).unwrap();
+        let mut values = Vec::new();
+        let mut steps = 0;
+        while walked.step().unwrap().is_some() {
+            steps += 1;
+            let written = walked.transmit().unwrap();
+            let mut fresh = line.replay(&partition).unwrap();
+            for _ in 0..steps {
+                fresh.step().unwrap();
+            }
+            assert_eq!(written, fresh.transmit().unwrap());
+            values.extend(written_images(&written).iter().map(|image| image.3));
+        }
+        assert_eq!(values, [4.0, 3.0]);
+    });
+}
+
+#[test]
 fn a_restored_hvec_image_writes_the_rows_a_partition_stores() {
     let rows = vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
     let stream = DeltasStream::new(C)
@@ -689,6 +731,79 @@ fn a_state_that_does_not_write_as_a_partition_is_a_typed_error() {
             assert_eq!(replay.transmit().unwrap(), partition_bytes);
             replay.step().unwrap();
             assert_eq!(replay.transmit(), Err(error));
+        }
+    });
+}
+
+/// The identifier and written node images of each state `MainLine::states`
+/// yields for `wanted`, with the refusal that ends it.
+fn wanted_states(stream: &[u8], wanted: &[u32]) -> Vec<Result<(u32, Vec<Image>), StateError>> {
+    let records = DeltasRecords::read(stream).unwrap();
+    let line = MainLine::read(&records).unwrap();
+    let partition_bytes = partition(&current());
+    let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+    line.states(&partition, wanted.iter().copied().collect::<BTreeSet<_>>())
+        .unwrap()
+        .map(|state| state.map(|(mark, bytes)| (mark.identifier(), written_images(&bytes))))
+        .collect()
+}
+
+#[test]
+fn states_writes_each_wanted_mark_from_the_current_mark_back() {
+    with_decode_context(|_ctx| {
+        let expected = expected_states();
+        for stream in [solidworks(), nx()] {
+            assert_eq!(
+                wanted_states(&stream, &[3, 9]),
+                vec![Ok(expected[0].clone()), Ok(expected[2].clone())]
+            );
+            assert_eq!(wanted_states(&stream, &[6]), vec![Ok(expected[1].clone())]);
+            assert_eq!(wanted_states(&stream, &[4]), Vec::new());
+        }
+    });
+}
+
+#[test]
+fn a_refused_step_ends_the_states_with_its_error() {
+    with_decode_context(|_ctx| {
+        let stream = DeltasStream::new(C)
+            .delta(&[], &[(14, POINT)], &[])
+            .marks(&[INITIAL_B])
+            .terminator()
+            .finish();
+        assert_eq!(
+            wanted_states(&stream, &[6, 9]),
+            vec![
+                Ok(expected_states()[0].clone()),
+                Err(StateError::Replay(ReplayError::RemovedAbsent {
+                    mark: 9,
+                    xmt: 14
+                })),
+            ]
+        );
+    });
+}
+
+#[test]
+fn a_written_state_frames_the_transmit_of_the_state() {
+    let partition_bytes = partition(&current());
+    with_decode_context(|_ctx| {
+        let stream = solidworks();
+        let records = DeltasRecords::read(&stream).unwrap();
+        let line = MainLine::read(&records).unwrap();
+        let partition = PrimaryRecords::read(&partition_bytes).unwrap().unwrap();
+        let mut replay = line.replay(&partition).unwrap();
+        loop {
+            let written = replay.write().unwrap();
+            let framed = written.records().unwrap();
+            assert!(framed.is_terminated());
+            let mut nodes: Vec<Image> = framed.nodes().map(|node| image(&node)).collect();
+            nodes.sort_by_key(|image| image.0);
+            assert_eq!(nodes, images(&replay));
+            assert_eq!(framed.source(), replay.transmit().unwrap());
+            if replay.step().unwrap().is_none() {
+                break;
+            }
         }
     });
 }

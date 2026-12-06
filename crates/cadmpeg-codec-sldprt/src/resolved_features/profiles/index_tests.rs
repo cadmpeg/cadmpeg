@@ -1,30 +1,19 @@
-use super::{markers_by_owner, only_enclosed, FeaturePositions};
+use super::{markers_by_owner, only_enclosed, NodePositions};
+use crate::design_read::nodes::{Node, Role};
 use crate::records::{SketchInputEntity, SketchInputKind};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
-};
+use cadmpeg_ir::design::ids::FeatureId;
 
-fn feature(position: usize, native_ref: Option<String>) -> Feature {
-    Feature {
-        product_definition: None,
+fn feature(position: usize, native_ref: Option<String>) -> Node {
+    Node {
         id: FeatureId::mint(format!("synthetic:test:id#feature-{position}"))
             .expect("identity grammar"),
-        ordinal: 0,
         name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Sketch {
-                sketch: SketchFeatureBinding::Planar(None),
-            },
-        )),
-        native_ref,
+        suppressed: false,
+        native_ref: native_ref.unwrap_or_default(),
+        role: Role::Sketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }
 }
 
@@ -44,12 +33,12 @@ fn profile_indexes_match_the_feature_and_sketch_scans() {
                 feature(position, (native > 0).then(|| format!("native-{native}")))
             })
             .collect::<Vec<_>>();
-        let positions = FeaturePositions::new(&features);
+        let positions = NodePositions::new(&features);
         for native in (0..7).map(|native| format!("native-{native}")) {
             let scanned = features
                 .iter()
                 .enumerate()
-                .filter(|(_, feature)| feature.native_ref.as_deref() == Some(native.as_str()))
+                .filter(|(_, feature)| feature.native_ref == native)
                 .map(|(position, _)| position)
                 .collect::<Vec<_>>();
             assert_eq!(positions.of(&native), scanned.as_slice());
@@ -57,7 +46,7 @@ fn profile_indexes_match_the_feature_and_sketch_scans() {
                 positions.first(&native),
                 features
                     .iter()
-                    .position(|feature| feature.native_ref.as_deref() == Some(native.as_str()))
+                    .position(|feature| feature.native_ref == native)
             );
         }
 

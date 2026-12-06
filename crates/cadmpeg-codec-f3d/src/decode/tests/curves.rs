@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -20,7 +19,7 @@ use std::io::{Cursor, Read};
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::smbh_curves_test::{
+use crate::test_support::smbh_curves_fixture::{
     synthetic_geometry_with_analytic_offset_supports_smbh,
     synthetic_geometry_with_cacheless_helix_curve_smbh,
     synthetic_geometry_with_compound_curve_smbh,
@@ -35,18 +34,18 @@ use crate::test_support::smbh_curves_test::{
     synthetic_geometry_with_two_sided_offset_curve_smbh,
     synthetic_geometry_with_vector_offset_curve_smbh, with_legacy_subtype,
 };
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::smbh_surfaces_fixture::{
     synthetic_exact_spl_sur_smbh, synthetic_exact_spl_sur_with_decoy_sense_smbh,
 };
-use crate::test_support::tokens_test::{push_tagged_i64, t_dbl};
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::tokens_fixture::{push_tagged_i64, t_dbl};
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 const EPS_CONE_ANGLE: f64 = 1.0e-12;
 
 #[test]
-fn transform_decodes_column_major_basis_and_scaled_translation() {
+fn transform_decodes_column_major_basis_and_centimetre_translation() {
     use cadmpeg_asm::sab::{Record, Token};
 
     let record = Record {
@@ -64,10 +63,10 @@ fn transform_decodes_column_major_basis_and_scaled_translation() {
         offset: 0,
         len: 0,
     };
-    let transform = cadmpeg_asm::brep::attributes::decode_transform(&record, 60.0).unwrap();
-    assert_eq!(transform.rows()[0], [1.0, 0.0, 0.0, 600.0]);
-    assert_eq!(transform.rows()[1], [0.0, 1.0, 0.0, 1200.0]);
-    assert_eq!(transform.rows()[2], [0.0, 0.0, 1.0, 1800.0]);
+    let transform = cadmpeg_asm::brep::attributes::decode_transform(&record).unwrap();
+    assert_eq!(transform.rows()[0], [1.0, 0.0, 0.0, 10.0]);
+    assert_eq!(transform.rows()[1], [0.0, 1.0, 0.0, 20.0]);
+    assert_eq!(transform.rows()[2], [0.0, 0.0, 1.0, 30.0]);
     assert_eq!(transform.rows()[3], [0.0, 0.0, 0.0, 1.0]);
 }
 
@@ -218,7 +217,7 @@ fn decode_retains_generated_helix_construction() {
                 point.x = 17.0;
                 point.z = -2.0;
             }
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -319,8 +318,8 @@ fn cacheless_helix_construction_is_the_exact_edge_carrier() {
             .map(|curve| &curve.geometry),
         Some(CurveGeometry::Procedural { construction, .. }) if *construction == procedural.id
     ));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:?}",
@@ -1279,7 +1278,9 @@ fn generated_two_sided_offset_decodes_and_writes_source_less() {
     assert_eq!(context.parameter_range().endpoints(), [-1.0, 2.0]);
     assert!(*discontinuity_flag);
     assert_eq!(
-        cadmpeg_ir::scalar::FiniteReal::raw_lanes(context.discontinuities()),
+        cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+            context.discontinuities().expect("stated discontinuities")
+        ),
         [vec![0.25, 0.75], vec![], vec![0.5]]
     );
     assert!(context
@@ -1302,8 +1303,9 @@ fn generated_two_sided_offset_decodes_and_writes_source_less() {
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let mut discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let mut discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
                 let context_discontinuities: &mut [Vec<f64>; 3] = &mut discontinuities;
@@ -1428,8 +1430,9 @@ fn generated_embedded_offset_supports_decode_and_write_source_less() {
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let mut discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let mut discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
                 let context_discontinuities: &mut [Vec<f64>; 3] = &mut discontinuities;
@@ -1577,7 +1580,7 @@ fn generated_mixed_offset_supports_write_source_less() {
                 let mut sides = previous.sides().clone();
                 let range = previous.parameter_range().endpoints();
                 let discontinuities =
-                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                    cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities().expect("stated discontinuities"));
                 let output = {
                     let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                         &mut sides;
@@ -1774,15 +1777,12 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
             )
             .expect("surface intersection decode"),
     );
-    let ProceduralCurveDefinition::Intersection {
-        context,
-        discontinuity_flag,
-        ..
-    } = &result.ir().geometry.procedural_curves[0].definition()
+    let ProceduralCurveDefinition::Intersection { context, asm, .. } =
+        &result.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected surface intersection")
     };
-    assert!(*discontinuity_flag);
+    assert!(asm.is_some_and(|form| form.discontinuity_flag));
     let expected_geometries = context.sides().each_ref().map(|side| {
         result
             .ir()
@@ -1808,24 +1808,22 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
 
     let mut edited = result.ir().clone();
     edited.geometry.procedural_curves[0].edit_definition(|definition| {
-        let ProceduralCurveDefinition::Intersection {
-            context,
-            discontinuity_flag,
-            ..
-        } = definition
-        else {
+        let ProceduralCurveDefinition::Intersection { context, asm, .. } = definition else {
             unreachable!()
         };
         edit::replace(context, |previous| {
             let sides = previous.sides().clone();
             let mut range = previous.parameter_range().endpoints();
-            let discontinuities =
-                cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+            let discontinuities = cadmpeg_ir::scalar::FiniteReal::raw_lanes(
+                previous.discontinuities().expect("stated discontinuities"),
+            );
             {
                 let context_parameter_range: &mut [f64; 2] = &mut range;
 
                 (*context_parameter_range) = [-1.0, 2.0];
-                *discontinuity_flag = false;
+                *asm = Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                    discontinuity_flag: false,
+                });
             };
             cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                 sides,
@@ -1845,7 +1843,9 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
         regenerated.ir().geometry.procedural_curves[0].definition(),
         ProceduralCurveDefinition::Intersection {
             ref context,
-            discontinuity_flag: false,
+            asm: Some(cadmpeg_ir::geometry::procedural_curves::IntersectionAsm {
+                discontinuity_flag: false,
+            }),
         ..
     } if context.parameter_range().endpoints() == [-1.0, 2.0]
     ));
@@ -1867,15 +1867,12 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
     let round_trip = F3dCodec
         .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
         .expect("source-less surface intersection round trip");
-    let ProceduralCurveDefinition::Intersection {
-        context,
-        discontinuity_flag,
-        ..
-    } = &round_trip.ir().geometry.procedural_curves[0].definition()
+    let ProceduralCurveDefinition::Intersection { context, asm, .. } =
+        &round_trip.ir().geometry.procedural_curves[0].definition()
     else {
         panic!("expected round-trip surface intersection")
     };
-    assert!(*discontinuity_flag);
+    assert!(asm.is_some_and(|form| form.discontinuity_flag));
     for (side, expected) in context.sides().iter().zip(expected_geometries) {
         let actual = round_trip
             .ir()

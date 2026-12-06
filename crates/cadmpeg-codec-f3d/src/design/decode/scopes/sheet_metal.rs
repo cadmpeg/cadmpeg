@@ -88,6 +88,7 @@ const SHEET_METAL_HEADER_SHIFTS: [usize; 2] = [0, 4];
 ///
 /// The full-edge mode adds none, the symmetric mode one, and the two-sided mode
 /// two. A higher count belongs to a frame form this reader does not account for.
+// resource-cap: MAX_EDGE_WIDTH_DISTANCE_OWNERS = 1
 const MAX_EDGE_WIDTH_DISTANCE_OWNERS: usize = 2;
 
 pub(super) fn exact_edge_flange_operation(
@@ -523,6 +524,7 @@ fn legacy_edge_flange_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        resolved_bend_radius: None,
         height_datum,
         bend_position: DesignBendPosition::from_code(View::u32_le_at(
             bytes,
@@ -638,6 +640,7 @@ fn edge_flange_operation_at(
             settings_record_index,
             bend_radius,
             bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+            resolved_bend_radius: None,
             height_datum,
             bend_position,
             selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -796,6 +799,7 @@ fn edge_flange_to_object_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        resolved_bend_radius: None,
         height_datum,
         bend_position,
         selection: crate::records::feature::sheet_metal::DesignEdgeFlangeSelection::try_new(
@@ -1004,7 +1008,7 @@ fn hem_gap_length_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1016,6 +1020,7 @@ fn hem_gap_length_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 
@@ -1073,7 +1078,7 @@ fn hem_radius_angle_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1085,6 +1090,7 @@ fn hem_radius_angle_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 
@@ -1138,7 +1144,7 @@ fn hem_gap_length_radius_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1151,6 +1157,7 @@ fn hem_gap_length_radius_operation_at(
         settings_record_index,
         bend_radius,
         bend_radius_offset: u64::try_from(bend_radius_offset).ok()?,
+        gap_form: None,
     })
 }
 

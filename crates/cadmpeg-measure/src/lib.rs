@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Geometric measurement of decoded cadmpeg models.
+//! Geometric measurement and model-space comparison for [`cadmpeg_ir::CadIr`].
 //!
-//! [`Measurer`] reads a [`cadmpeg_ir::CadIr`] and measures its bodies, faces
-//! and edges in model space: carrier parameters, trimmed areas, boundary
-//! lengths, boxes and orientation readings. Every value is measured within
-//! its reported error under its stated method, or unavailable with a pinned
-//! reason and a closed category (see [`reason`]).
+//! [`Measurer`] computes carrier parameters, trimmed areas, boundary lengths,
+//! bounding boxes, volumes, centroids, moments, and orientation readings across
+//! bodies, faces, edges, surfaces, and assembly occurrences. Every quantity
+//! carries a unit, method, numeric error bound, and model uncertainty, or an
+//! unavailable status with a pinned reason code (see [`reason`]).
 //!
-//! Measurement is an oracle on decoded output. A decoder or encoder never
-//! selects a layout, carrier, sense, unit or interpretation by measuring
-//! geometry. The source policy admits one production use in a codec: the
-//! Fusion writer may call [`body_boxes`] for the boxes it writes.
+//! [`compare::compare`] compares two measured models without relying on entity
+//! IDs. [`check_findings`] and [`declared_findings`] supply bounded geometric
+//! checks for validation. Measurement acts as an oracle on decoded output; the
+//! sole codec use permitted by source policy is [`body_boxes`] during Fusion
+//! export.
 //!
 //! ```
 //! use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
@@ -51,6 +51,7 @@ mod loss;
 mod occurrence;
 mod orientation;
 mod owners;
+mod parallel;
 mod quadrature;
 pub mod reason;
 mod region;
@@ -61,6 +62,7 @@ mod surface;
 mod tolerance;
 mod traversal;
 pub mod value;
+mod visibility;
 mod witness;
 
 mod bbox;
@@ -69,6 +71,21 @@ pub use budget::{
     WorkProfile, MAX_MEASURE_PASS_WORK_PER_ITEM, MAX_MEASURE_PASS_WORK_PER_ITEM_SERVICE,
     MEASURE_PASS_WORK_FLOOR,
 };
+
+pub(crate) type FastMap<K, V> = std::collections::HashMap<K, V, cadmpeg_ir::index::FastBuildHasher>;
+
+#[inline]
+pub(crate) fn fast_map<K, V>() -> FastMap<K, V> {
+    std::collections::HashMap::with_hasher(cadmpeg_ir::index::FastBuildHasher::default())
+}
+
+#[inline]
+pub(crate) fn fast_map_with_capacity<K, V>(capacity: usize) -> FastMap<K, V> {
+    std::collections::HashMap::with_capacity_and_hasher(
+        capacity,
+        cadmpeg_ir::index::FastBuildHasher::default(),
+    )
+}
 pub use declared::declared_findings;
 pub use select::{FaceFilter, RadiusRange, Selection, SurfaceKind};
 pub use session::{

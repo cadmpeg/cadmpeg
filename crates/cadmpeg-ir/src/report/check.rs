@@ -12,13 +12,14 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::document::CensusKey;
-use crate::report::{loss::LossNote, Severity};
+use crate::report::Severity;
 
 /// Which invariant a validation finding concerns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
+#[non_exhaustive]
 pub enum Check {
     /// A whole-document check was skipped for a fragment.
     FragmentSkipped,
@@ -26,8 +27,8 @@ pub enum Check {
     /// globally unique. A native validator reports a duplicated, unowned, or
     /// uncovered source-native identity here as well.
     Identity,
-    /// A PMI target, datum reference, datum system, or semantic-annotation
-    /// reference does not resolve.
+    /// A PMI target, datum reference, datum system, or annotation that a
+    /// presentation depicts does not resolve.
     Pmi,
     /// A presentation-layer item does not resolve, or an appearance texture
     /// mapping or bump map carries a non-finite value.
@@ -90,7 +91,8 @@ pub enum Check {
     /// inputs are inconsistent: an edge curve, a coedge use-curve, or a pcurve
     /// mapped through its face surface misses the vertex positions it must
     /// meet; a procedural curve does not evaluate at its endpoints or misses
-    /// its endpoint or offset-distance contract; a sketch profile is
+    /// its endpoint or offset-distance contract; a surface curve states both
+    /// a fit tolerance and a cache-first tail; a sketch profile is
     /// disconnected, or a sketch constraint, offset pair, locus, or projected
     /// copy has no consistent solution; a feature reference does not name the
     /// kind of geometry it must name, or does not precede its consumer; a
@@ -345,7 +347,7 @@ macro_rules! rule {
 }
 
 /// A single validation finding.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
@@ -369,7 +371,7 @@ pub struct Finding {
     pub related: Vec<String>,
 }
 
-/// Entity counts, findings, and propagated decode losses for one document.
+/// Entity counts and findings for one document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
@@ -379,8 +381,6 @@ pub struct ValidationReport {
     pub entity_counts: BTreeMap<CensusKey, usize>,
     /// Findings, in discovery order.
     pub findings: Vec<Finding>,
-    /// Loss notes supplied to validation.
-    pub losses: Vec<LossNote>,
 }
 
 impl ValidationReport {

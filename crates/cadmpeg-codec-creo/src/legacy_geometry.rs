@@ -650,25 +650,33 @@ fn surface_carrier(
     })
 }
 
-/// Map legacy pcurve `v` coordinates into the positive-angle frame emitted by
-/// [`LegacySurfaceGeometry::Cone`].
-pub(crate) fn canonicalize_legacy_cone_pcurve_endpoints(
-    carriers: &[LegacySurfaceCarrier],
-    face_id: u32,
-    endpoints: [[f64; 2]; 2],
-) -> [[f64; 2]; 2] {
-    let sign = carriers
-        .iter()
-        .find_map(|carrier| {
-            (carrier.surface_id == face_id).then_some(match carrier.geometry {
-                LegacySurfaceGeometry::Cone {
-                    parameter_v_sign, ..
-                } => parameter_v_sign,
-                _ => 1.0,
-            })
-        })
-        .unwrap_or(1.0);
-    endpoints.map(|[u, v]| [u, v * sign])
+/// The pcurve `v` sign of each face, taken from the first legacy carrier of
+/// that face: the cone parameter sign for a cone, `1.0` for other carriers.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct LegacyPcurveVSigns(BTreeMap<u32, f64>);
+
+impl LegacyPcurveVSigns {
+    pub(crate) fn new(carriers: &[LegacySurfaceCarrier]) -> Self {
+        let mut signs = BTreeMap::new();
+        for carrier in carriers {
+            signs
+                .entry(carrier.surface_id)
+                .or_insert(match carrier.geometry {
+                    LegacySurfaceGeometry::Cone {
+                        parameter_v_sign, ..
+                    } => parameter_v_sign,
+                    _ => 1.0,
+                });
+        }
+        Self(signs)
+    }
+
+    /// Map legacy pcurve `v` coordinates on `face_id` into the
+    /// positive-angle frame emitted by [`LegacySurfaceGeometry::Cone`].
+    pub(crate) fn canonicalize(&self, face_id: u32, endpoints: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
+        let sign = self.0.get(&face_id).copied().unwrap_or(1.0);
+        endpoints.map(|[u, v]| [u, v * sign])
+    }
 }
 
 fn real_vector_array(
@@ -768,7 +776,7 @@ fn integer_field(records: &IntegerFieldIndex<'_>, parent: usize, name: &str) -> 
     let record = integer_record(records, parent, name)?;
     match &record.payload {
         NumericPayload::Scalar { value } => Some(*value),
-        NumericPayload::Array(_) => None,
+        NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
     }
 }
 
@@ -803,7 +811,7 @@ fn real_scalar(records: &RealFieldIndex<'_>, parent: usize, name: &str) -> Optio
     let record = real_record(records, parent, name)?;
     match &record.payload {
         NumericPayload::Scalar { value } => Some(value.value()),
-        NumericPayload::Array(_) => None,
+        NumericPayload::Array(_) | NumericPayload::Empty { .. } => None,
     }
 }
 
@@ -827,8 +835,8 @@ fn local_system_slots(record: &RealRecord) -> Option<[f64; 12]> {
 #[cfg(test)]
 mod tests {
     use super::{
-        canonicalize_legacy_cone_pcurve_endpoints, scan as scan_checked, LegacySurfaceCarrier,
-        LegacySurfaceGeometry, LegacySurfaceNamespace,
+        scan as scan_checked, LegacyPcurveVSigns, LegacySurfaceCarrier, LegacySurfaceGeometry,
+        LegacySurfaceNamespace,
     };
     use crate::legacy::{
         IntegerPayload, IntegerRun, ObjectPayload, Persistence, Real, RealPayload, RealRecord,
@@ -1474,11 +1482,8 @@ $3FF,0,0,0,3FF,0,0,0,3FF,0,0,0
         }];
 
         assert_eq!(
-            canonicalize_legacy_cone_pcurve_endpoints(
-                &carriers,
-                42,
-                [[0.0, 2.0], [std::f64::consts::PI, -3.0]],
-            ),
+            LegacyPcurveVSigns::new(&carriers)
+                .canonicalize(42, [[0.0, 2.0], [std::f64::consts::PI, -3.0]]),
             [[0.0, -2.0], [std::f64::consts::PI, 3.0]],
         );
     }

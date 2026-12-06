@@ -395,12 +395,6 @@ impl DesignThreadNominalSize {
     pub(crate) fn value(&self) -> Option<f64> {
         nominal_size_value(&self.0)
     }
-
-    /// Whether the size is a decimal: a fraction names a size in the units
-    /// of its profile.
-    pub(crate) fn is_decimal(&self) -> bool {
-        !self.0.contains('/')
-    }
 }
 
 /// Thread profile angle between the flanks, in degrees.
@@ -420,14 +414,6 @@ impl DesignThreadAngle {
     pub(crate) fn degrees(self) -> f64 {
         self.0
     }
-
-    pub(crate) fn is_sixty(self) -> bool {
-        self.0.to_bits() == Self::SIXTY.0.to_bits()
-    }
-}
-
-fn default_thread_angle() -> f64 {
-    DesignThreadAngle::SIXTY.degrees()
 }
 
 impl Serialize for DesignThreadConstruction {
@@ -457,9 +443,8 @@ impl Serialize for DesignThreadConstruction {
         };
         let mut fields = serializer.serialize_struct(
             "DesignThreadConstructionWire",
-            12 + if trailing_reference.is_some() { 2 } else { 0 }
-                + usize::from(self.extended.is_some())
-                + usize::from(!self.angle.is_sixty()),
+            13 + if trailing_reference.is_some() { 2 } else { 0 }
+                + usize::from(self.extended.is_some()),
         )?;
         fields.serialize_field("form", &form)?;
         fields.serialize_field("designation_offset", &self.designation_offset)?;
@@ -472,9 +457,7 @@ impl Serialize for DesignThreadConstruction {
         fields.serialize_field("pitch", &self.pitch.get())?;
         fields.serialize_field("pitch_diameter", &self.diameters.pitch())?;
         fields.serialize_field("modeled", &self.modeled)?;
-        if !self.angle.is_sixty() {
-            fields.serialize_field("angle", &self.angle.degrees())?;
-        }
+        fields.serialize_field("angle", &self.angle.degrees())?;
         if let Some(reference) = trailing_reference {
             fields.serialize_field("trailing_reference_record_index", &reference.value.get())?;
             fields.serialize_field("trailing_reference_offset", &reference.offset)?;
@@ -531,7 +514,6 @@ struct DesignThreadConstructionWire {
     /// Whether the body geometry contains the helical form.
     modeled: bool,
     /// Thread profile angle between the flanks, in degrees.
-    #[serde(default = "default_thread_angle")]
     angle: f64,
     /// Record named by the reference-bearing compact trailer.
     #[serde(

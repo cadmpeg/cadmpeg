@@ -20,10 +20,11 @@ use crate::design::refs::EntityRef;
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::identities::IdentitySet;
 use crate::index::ModelIndex;
 use crate::report::check::Finding;
 use crate::transform::Transform;
+
+mod compared;
 
 /// What a reference check reads besides the state: the ids of every
 /// `Topology` of the document and the document's identities.
@@ -45,8 +46,12 @@ impl Closure<'_, '_, '_, '_> {
         let mut outside = None;
         located.visit_references(self.ctx, &mut |target| {
             if outside.is_none()
-                && !records.contains_key(target)
-                && (self.topology.contains(target) || !IdentitySet::contains(self.ids, target))
+                && super::leaves_state(
+                    records.contains_key(target),
+                    target,
+                    self.topology,
+                    self.ids,
+                )
             {
                 outside = Some(target.to_owned());
             }
@@ -485,19 +490,6 @@ impl<'a> State<'a> {
             };
         }
         (topology(base.into_values()), self.topology())
-    }
-
-    /// The state's records of the region of the changed records, as a
-    /// `Topology` with its records in id order.
-    pub(super) fn region_topology(
-        &self,
-        ctx: &DecodeContext<'_>,
-        applied: &Applied<'a>,
-    ) -> Result<Topology, CodecError> {
-        let region = self.region(ctx, applied)?;
-        Ok(topology(
-            region.iter().filter_map(|id| self.records.get(id).copied()),
-        ))
     }
 
     /// The state as a `Topology` with its records in id order.

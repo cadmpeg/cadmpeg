@@ -19,14 +19,14 @@ use crate::layout::extrusion_end_spec_header as end_spec;
 use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_core::decode::View;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::options::BooleanOp;
 use std::collections::{HashMap, HashSet};
 
 const EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9: f64 = 1.0e-9;
 
-/// Add semantic termination forms carried by compact extrusion end-spec children.
+/// Where the end spec of an extrusion ends it.
 #[derive(Clone)]
-enum TerminationVote {
+pub(crate) enum Termination {
     Blind {
         depth_m: Option<f64>,
     },
@@ -45,13 +45,15 @@ enum TerminationVote {
     Face {
         condition: FaceCondition,
         reference: FaceReference,
+        /// The surface selection that holds the face.
+        selection: Option<String>,
         identity: String,
     },
 }
 
 /// A lane reference with its fallback or a resolved consensus reference.
 #[derive(Clone)]
-enum FaceReference {
+pub(crate) enum FaceReference {
     Lane {
         reference: String,
         canonical: Option<String>,
@@ -61,7 +63,7 @@ enum FaceReference {
 }
 
 impl FaceReference {
-    fn as_str(&self) -> Option<&str> {
+    pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::Lane { reference, .. } | Self::Canonical(reference) => Some(reference),
             Self::Unresolved => None,
@@ -84,14 +86,14 @@ impl FaceReference {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum FaceCondition {
+pub(crate) enum FaceCondition {
     OffsetFromFace,
     ToFace,
 }
 
 /// Second-direction termination of a two-direction blind end spec.
 #[derive(Clone, Copy)]
-enum SecondDirection {
+pub(crate) enum SecondDirection {
     Blind { depth_m: Option<f64> },
     ThroughAll,
     Unresolved,
@@ -125,7 +127,7 @@ impl SecondDirection {
     }
 }
 
-impl TerminationVote {
+impl Termination {
     fn condition(&self) -> &'static str {
         match self {
             Self::Blind { .. } | Self::BlindTwoDirections { .. } => "Blind",
@@ -203,7 +205,7 @@ pub(crate) struct EndSpecAnchor {
 /// What the end specs of every lane say of each extrusion record, by record
 /// id: one entry per lane object of the record.
 struct EndSpecs {
-    terminations: HashMap<String, Vec<Option<TerminationVote>>>,
+    terminations: HashMap<String, Vec<Option<Termination>>>,
     anchors: HashMap<String, Vec<Option<EndSpecAnchor>>>,
     start_conditions: HashMap<String, Vec<super::extrusion_start::StartCondition>>,
 }
@@ -228,6 +230,70 @@ pub(crate) fn reversed_end_specs(
         .collect())
 }
 
+/// What the end specs of an extrusion state in every lane that holds it.
+#[derive(Clone)]
+pub(crate) struct EndSpec {
+    pub(crate) start: Option<super::extrusion_start::StartCondition>,
+    pub(crate) termination: Option<Termination>,
+    /// Whether the reversal word is `1`, where the termination has a side.
+    pub(crate) reversed: bool,
+}
+
+impl EndSpec {
+    /// State what `base` states where this end spec does not, and return
+    /// whether its end is one that `base` states and this spec's lane holds
+    /// unread.
+    pub(crate) fn inherit(&mut self, base: &Self) -> bool {
+        self.start = self.start.or(base.start);
+        let unread = self.termination.is_none() && base.termination.is_some();
+        if unread {
+            self.termination.clone_from(&base.termination);
+            self.reversed = base.reversed;
+        }
+        unread
+    }
+}
+
+/// The end spec of each extrusion that a lane holds, by record id.
+pub(crate) fn extrusion_end_specs(
+    ctx: &DecodeContext<'_>,
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> Result<HashMap<String, EndSpec>, cadmpeg_core::CodecError> {
+    let EndSpecs {
+        terminations,
+        anchors,
+        start_conditions,
+    } = end_specs(ctx, histories, lanes)?;
+    Ok(terminations
+        .into_iter()
+        .map(|(record, votes)| {
+            let termination = consensus_termination_vote(&votes);
+            let sided = termination.as_ref().is_some_and(|termination| {
+                !matches!(
+                    termination,
+                    Termination::Symmetric | Termination::ThroughAllBoth
+                )
+            });
+            let reversed = sided
+                && anchors.get(&record).is_some_and(|anchors| {
+                    anchors
+                        .iter()
+                        .all(|anchor| anchor.is_some_and(|anchor| anchor.reversed))
+                });
+            let start = start_conditions
+                .get(&record)
+                .map(|conditions| super::extrusion_start::common_condition(conditions));
+            let spec = EndSpec {
+                start,
+                termination,
+                reversed,
+            };
+            (record, spec)
+        })
+        .collect())
+}
+
 fn end_specs(
     ctx: &DecodeContext<'_>,
     histories: &[crate::records::FeatureHistory],
@@ -238,7 +304,7 @@ fn end_specs(
         // Preserve the first feature selected by the history-order lookup.
         features_by_id.entry(feature.id.as_str()).or_insert(feature);
     }
-    let mut terminations = HashMap::<String, Vec<Option<TerminationVote>>>::new();
+    let mut terminations = HashMap::<String, Vec<Option<Termination>>>::new();
     let mut anchors = HashMap::<String, Vec<Option<EndSpecAnchor>>>::new();
     let mut start_conditions =
         HashMap::<String, Vec<super::extrusion_start::StartCondition>>::new();
@@ -279,6 +345,9 @@ fn end_specs(
             let Some(name) = names_by_id.get(scalar.name.as_str()) else {
                 continue;
             };
+            let Some(scalar_value) = scalar.value else {
+                continue;
+            };
             let mut owners = Vec::new();
             for feature in histories.iter().flat_map(|history| &history.features) {
                 if !is_extrusion_end_spec_owner(feature) || feature.parameters.len() != 1 {
@@ -288,7 +357,7 @@ fn end_specs(
                     continue;
                 };
                 if crate::history::literals::parse_dimension_length_mm(value).is_some_and(|value| {
-                    (value.get() - scalar.value.get() * 1000.0).abs()
+                    (value.get() - scalar_value.get() * 1000.0).abs()
                         <= EPS_TERMINATIONS_ENRICH_HISTORY_EXTRUSION_TERMINATIONS_E9
                 }) {
                     owners.push(feature);
@@ -391,84 +460,83 @@ fn end_specs(
                                 == usize::try_from(scalar.offset).ok()
                         })
                         .min_by_key(|(scalar, _)| scalar.offset)
-                        .map(|(scalar, _)| scalar.value.get())
+                        .and_then(|(scalar, _)| {
+                            scalar.value.map(cadmpeg_ir::scalar::FiniteReal::get)
+                        })
                 };
-                let candidate =
-                    (|| -> Result<Option<TerminationVote>, cadmpeg_core::CodecError> {
-                        if compact_extrusion_blind_at(&lane.native_payload, offset) {
-                            let depth_m = owned_depth(&["D1", "Depth"]);
-                            return Ok(Some(TerminationVote::Blind { depth_m }));
-                        }
-                        if let Some(code) =
-                            compact_extrusion_two_direction_blind_at(&lane.native_payload, offset)
-                        {
-                            let second = SecondDirection::from_code(code, owned_depth(&["D2"]));
-                            return Ok(Some(TerminationVote::BlindTwoDirections {
-                                depth_m: owned_depth(&["D1", "Depth"]),
-                                second,
-                            }));
-                        }
-                        if compact_extrusion_mid_plane_at(&lane.native_payload, offset) {
-                            return Ok(Some(TerminationVote::Symmetric));
-                        }
-                        if let Some(reference) = compact_extrusion_offset_from_face_at(
-                            ctx,
-                            &lane.native_payload,
-                            offset,
-                            end_spec_end,
-                        )? {
-                            return Ok(Some(compact_termination_face_vote(
-                                FaceCondition::OffsetFromFace,
-                                lane,
-                                feature_id,
-                                lane_key,
-                                reference,
-                            )));
-                        }
-                        if compact_extrusion_through_all_both_at(&lane.native_payload, offset) {
-                            return Ok(Some(TerminationVote::ThroughAllBoth));
-                        }
-                        if compact_extrusion_through_all_at(&lane.native_payload, offset) {
-                            return Ok(Some(TerminationVote::ThroughAll));
-                        }
-                        if compact_extrusion_through_next_at(&lane.native_payload, offset) {
-                            return Ok(Some(TerminationVote::ThroughNext));
-                        }
-                        if has_depth {
-                            return Ok(None);
-                        }
-                        if let Some((reference, kind)) = compact_extrusion_to_vertex_at(
-                            ctx,
-                            &lane.native_payload,
-                            offset,
-                            end_spec_end,
-                        )? {
-                            let prefix = match kind {
-                                CompactPointReferenceKind::Point => "point-ref",
-                                CompactPointReferenceKind::EdgeEndpoint { .. } => {
-                                    "edge-endpoint-ref"
-                                }
-                            };
-                            let reference =
-                                format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
-                            return Ok(Some(TerminationVote::ToVertex { reference }));
-                        }
-                        Ok(compact_extrusion_to_face_at(
-                            ctx,
-                            &lane.native_payload,
-                            offset,
-                            end_spec_end,
-                        )?
-                        .map(|reference| {
-                            compact_termination_face_vote(
-                                FaceCondition::ToFace,
-                                lane,
-                                feature_id,
-                                lane_key,
-                                reference,
-                            )
-                        }))
-                    })()?;
+                let candidate = (|| -> Result<Option<Termination>, cadmpeg_core::CodecError> {
+                    if compact_extrusion_blind_at(&lane.native_payload, offset) {
+                        let depth_m = owned_depth(&["D1", "Depth"]);
+                        return Ok(Some(Termination::Blind { depth_m }));
+                    }
+                    if let Some(code) =
+                        compact_extrusion_two_direction_blind_at(&lane.native_payload, offset)
+                    {
+                        let second = SecondDirection::from_code(code, owned_depth(&["D2"]));
+                        return Ok(Some(Termination::BlindTwoDirections {
+                            depth_m: owned_depth(&["D1", "Depth"]),
+                            second,
+                        }));
+                    }
+                    if compact_extrusion_mid_plane_at(&lane.native_payload, offset) {
+                        return Ok(Some(Termination::Symmetric));
+                    }
+                    if let Some(reference) = compact_extrusion_offset_from_face_at(
+                        ctx,
+                        &lane.native_payload,
+                        offset,
+                        end_spec_end,
+                    )? {
+                        return Ok(Some(compact_termination_face_vote(
+                            FaceCondition::OffsetFromFace,
+                            lane,
+                            feature_id,
+                            lane_key,
+                            reference,
+                        )));
+                    }
+                    if compact_extrusion_through_all_both_at(&lane.native_payload, offset) {
+                        return Ok(Some(Termination::ThroughAllBoth));
+                    }
+                    if compact_extrusion_through_all_at(&lane.native_payload, offset) {
+                        return Ok(Some(Termination::ThroughAll));
+                    }
+                    if compact_extrusion_through_next_at(&lane.native_payload, offset) {
+                        return Ok(Some(Termination::ThroughNext));
+                    }
+                    if has_depth {
+                        return Ok(None);
+                    }
+                    if let Some((reference, kind)) = compact_extrusion_to_vertex_at(
+                        ctx,
+                        &lane.native_payload,
+                        offset,
+                        end_spec_end,
+                    )? {
+                        let prefix = match kind {
+                            CompactPointReferenceKind::Point => "point-ref",
+                            CompactPointReferenceKind::EdgeEndpoint { .. } => "edge-endpoint-ref",
+                        };
+                        let reference =
+                            format!("sldprt:feature-input:{prefix}:{lane_key}:{reference}");
+                        return Ok(Some(Termination::ToVertex { reference }));
+                    }
+                    Ok(compact_extrusion_to_face_at(
+                        ctx,
+                        &lane.native_payload,
+                        offset,
+                        end_spec_end,
+                    )?
+                    .map(|reference| {
+                        compact_termination_face_vote(
+                            FaceCondition::ToFace,
+                            lane,
+                            feature_id,
+                            lane_key,
+                            reference,
+                        )
+                    }))
+                })()?;
                 if let Some(candidate) = candidate {
                     let anchor = EndSpecAnchor {
                         lane: lane_index,
@@ -482,7 +550,7 @@ fn end_specs(
                 }
             }
             let grouped = (grouped_blind.get(feature_id.as_str()) == Some(&1))
-                .then_some((TerminationVote::Blind { depth_m: None }, None));
+                .then_some((Termination::Blind { depth_m: None }, None));
             let (vote, anchor) = if candidates.len() == 1 {
                 candidates.pop()
             } else {
@@ -512,50 +580,32 @@ pub(crate) fn enrich_history_extrusion_terminations(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
-    let EndSpecs {
-        terminations,
-        anchors,
-        start_conditions,
-    } = end_specs(ctx, histories, lanes)?;
+    let specs = extrusion_end_specs(ctx, histories, lanes)?;
     for feature in histories
         .iter_mut()
         .flat_map(|history| &mut history.features)
     {
-        if let Some(conditions) = start_conditions.get(&feature.id) {
+        let Some(spec) = specs.get(&feature.id) else {
+            continue;
+        };
+        if let Some(condition) = spec.start {
             if !feature
                 .properties
                 .contains_key(super::extrusion_start::START_CONDITION)
             {
-                let condition = super::extrusion_start::common_condition(conditions);
                 super::extrusion_start::insert_condition(&mut feature.properties, condition)?;
             }
         }
-        let Some(vote) = terminations
-            .get(&feature.id)
-            .map(Vec::as_slice)
-            .and_then(consensus_termination_vote)
-        else {
+        let Some(vote) = spec.termination.clone() else {
             continue;
         };
-        let reversed = anchors.get(&feature.id).is_some_and(|anchors| {
-            !anchors.is_empty()
-                && anchors
-                    .iter()
-                    .all(|anchor| anchor.is_some_and(|anchor| anchor.reversed))
-        });
         // The flag belongs to the end spec's own termination: a Keywords end
         // condition that names another one leaves the reversal unread.
         let same_termination = feature
             .properties
             .get("EndCondition")
             .is_none_or(|condition| condition == vote.condition());
-        if reversed
-            && same_termination
-            && !matches!(
-                vote,
-                TerminationVote::Symmetric | TerminationVote::ThroughAllBoth
-            )
-        {
+        if spec.reversed && same_termination {
             insert_termination_field(&mut feature.properties, "Reverse", "true".to_owned())?;
         }
         if feature.states_any(&crate::records::EXTRUSION_TERMINATION_GATE) {
@@ -564,12 +614,12 @@ pub(crate) fn enrich_history_extrusion_terminations(
         let condition = vote.condition().to_owned();
         insert_termination_field(&mut feature.properties, "EndCondition", condition)?;
         match vote {
-            TerminationVote::ToVertex { reference } => {
+            Termination::ToVertex { reference } => {
                 if !feature.properties.contains_key("Vertex") {
                     insert_termination_field(&mut feature.properties, "Vertex", reference)?;
                 }
             }
-            TerminationVote::Face {
+            Termination::Face {
                 reference:
                     FaceReference::Lane { reference, .. } | FaceReference::Canonical(reference),
                 ..
@@ -578,7 +628,7 @@ pub(crate) fn enrich_history_extrusion_terminations(
                     insert_termination_field(&mut feature.properties, "Face", reference)?;
                 }
             }
-            TerminationVote::BlindTwoDirections { depth_m, second } => {
+            Termination::BlindTwoDirections { depth_m, second } => {
                 let value = second.condition().to_owned();
                 insert_termination_field(&mut feature.properties, "EndCondition2", value)?;
                 insert_missing_depth(&mut feature.parameters, ["D1", "Depth"], depth_m)?;
@@ -586,7 +636,7 @@ pub(crate) fn enrich_history_extrusion_terminations(
                     insert_missing_depth(&mut feature.parameters, ["D2", "Depth2"], depth_m)?;
                 }
             }
-            TerminationVote::Blind { depth_m } => {
+            Termination::Blind { depth_m } => {
                 insert_missing_depth(&mut feature.parameters, ["D1", "Depth"], depth_m)?;
             }
             _ => {}
@@ -623,7 +673,7 @@ fn insert_termination_field(
     Ok(())
 }
 
-fn consensus_termination_vote(votes: &[Option<TerminationVote>]) -> Option<TerminationVote> {
+fn consensus_termination_vote(votes: &[Option<Termination>]) -> Option<Termination> {
     let first = votes.first().and_then(Option::as_ref)?;
     for vote in votes {
         let vote = vote.as_ref()?;
@@ -632,7 +682,7 @@ fn consensus_termination_vote(votes: &[Option<TerminationVote>]) -> Option<Termi
         }
     }
     let mut consensus = first.clone();
-    if let TerminationVote::Face { reference, .. } = &mut consensus {
+    if let Termination::Face { reference, .. } = &mut consensus {
         if !votes
             .iter()
             .filter_map(Option::as_ref)
@@ -650,7 +700,7 @@ fn compact_termination_face_vote(
     feature_ref: &str,
     lane_key: &str,
     offset: usize,
-) -> TerminationVote {
+) -> Termination {
     let reference = format!("sldprt:feature-input:single-face-ref:{lane_key}:{offset}");
     let selection = lane.surface_selections.iter().find(|selection| {
         selection.feature_ref == feature_ref
@@ -680,12 +730,13 @@ fn compact_termination_face_vote(
         }
         None => reference.clone(),
     };
-    TerminationVote::Face {
+    Termination::Face {
         condition,
         reference: FaceReference::Lane {
             reference,
             canonical: canonical_reference,
         },
+        selection: selection.map(|selection| selection.id.clone()),
         identity,
     }
 }
@@ -696,11 +747,14 @@ pub(super) fn is_extrusion_end_spec_owner(feature: &crate::records::Feature) -> 
         || matches!(feature.xml_tag.as_str(), "Extrusion" | "Cut")
 }
 
-#[derive(PartialEq)]
-struct CombineSelection {
-    target: String,
-    tools: String,
-    operation: Option<String>,
+/// The operands a compact combine object stores.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct CombineSelection {
+    /// The identifiers of the body path that names the target.
+    pub(crate) target: String,
+    /// The identifiers of the body path that names the last tool.
+    pub(crate) tools: String,
+    pub(crate) operation: Option<BooleanOp>,
 }
 
 /// Add target and tool body paths carried by compact combine objects.
@@ -708,6 +762,45 @@ pub(crate) fn enrich_history_combine_selections(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
 ) -> Result<usize, cadmpeg_core::CodecError> {
+    let (selections, ambiguous) = combine_selections(histories, lanes);
+    for feature in histories
+        .iter_mut()
+        .flat_map(|history| &mut history.features)
+    {
+        let Some(selection) = selections.get(&feature.id) else {
+            continue;
+        };
+        let operation = match selection.operation {
+            Some(BooleanOp::Join) => Some("Join"),
+            Some(BooleanOp::Cut) => Some("Cut"),
+            Some(BooleanOp::Intersect) => Some("Intersect"),
+            _ => None,
+        };
+        for (key, value) in [
+            ("Target", Some(selection.target.as_str())),
+            ("Tools", Some(selection.tools.as_str())),
+            ("Operation", operation),
+        ] {
+            let Some(value) = value else {
+                continue;
+            };
+            if feature.properties.contains_key(key) {
+                continue;
+            }
+            let value = value.to_owned();
+            insert_termination_field(&mut feature.properties, key, value)?;
+        }
+    }
+    Ok(ambiguous)
+}
+
+/// The operands of each combine, by its history record, where every lane
+/// that holds its object agrees, and the number of combines whose object
+/// holds an ambiguous body path.
+pub(crate) fn combine_selections(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> (HashMap<String, CombineSelection>, usize) {
     let mut ambiguous_features = HashSet::new();
     let mut selections = HashMap::<String, Vec<Option<CombineSelection>>>::new();
     for lane in lanes {
@@ -765,7 +858,7 @@ pub(crate) fn enrich_history_combine_selections(
                     Some(CombineSelection {
                         target: format!("sldprt:feature-input:body-path:{lane_key}:{target}"),
                         tools: format!("sldprt:feature-input:body-path:{lane_key}:{tools}"),
-                        operation: operation.map(str::to_owned),
+                        operation,
                     })
                 }
                 _ => None,
@@ -776,45 +869,20 @@ pub(crate) fn enrich_history_combine_selections(
                 .push(selection);
         }
     }
-    for feature in histories
-        .iter_mut()
-        .flat_map(|history| &mut history.features)
-    {
-        let Some(votes) = selections.get(&feature.id) else {
-            continue;
-        };
-        let Some(Some(first)) = votes.first() else {
-            continue;
-        };
-        let mut agreement = true;
-        for vote in votes {
-            if vote.as_ref() != Some(first) {
-                agreement = false;
-                break;
-            }
-        }
-        if !agreement {
-            continue;
-        }
-        for (key, value) in [
-            ("Target", Some(first.target.as_str())),
-            ("Tools", Some(first.tools.as_str())),
-            ("Operation", first.operation.as_deref()),
-        ] {
-            let Some(value) = value else {
-                continue;
-            };
-            if feature.properties.contains_key(key) {
-                continue;
-            }
-            let value = value.to_owned();
-            insert_termination_field(&mut feature.properties, key, value)?;
-        }
-    }
-    Ok(ambiguous_features.len())
+    let selections = selections
+        .into_iter()
+        .filter_map(|(feature, votes)| {
+            let first = votes.first()?.clone()?;
+            votes
+                .iter()
+                .all(|vote| vote.as_ref() == Some(&first))
+                .then_some((feature, first))
+        })
+        .collect();
+    (selections, ambiguous_features.len())
 }
 
-fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<&'static str> {
+fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<BooleanOp> {
     let name_prefix = payload.get(name_offset..name_offset.checked_add(5)?)?;
     let name_token = View::u16_le_at(name_prefix, 0)?;
     if !is_class_token(name_token) || name_prefix[2..] != [0xff, 0xfe, 0xff] {
@@ -838,9 +906,9 @@ fn compact_combine_operation_at(payload: &[u8], name_offset: usize) -> Option<&'
         return None;
     }
     match View::u32_le_at(payload, operation)? {
-        0 => Some("Join"),
-        1 => Some("Cut"),
-        2 => Some("Intersect"),
+        0 => Some(BooleanOp::Join),
+        1 => Some(BooleanOp::Cut),
+        2 => Some(BooleanOp::Intersect),
         _ => None,
     }
 }
@@ -1065,28 +1133,88 @@ fn component_local_ids(components: &[FeatureInputComponentPathEntry]) -> String 
     local_id
 }
 
-/// Retain component-reference sweep paths without flattening their instances.
-pub(crate) fn project_sweep_reference_paths(
-    features: &mut [cadmpeg_ir::features::Feature],
+/// A compact combine body's source path and the earlier history records it names.
+pub(crate) struct CombinePath {
+    pub(crate) producer: String,
+    pub(crate) dependencies: Vec<String>,
+    pub(crate) local_ids: String,
+}
+
+/// Resolve a stored body path using the same source-identity and ordering rules
+/// as the feature that consumes it.
+pub(crate) fn combine_path(
+    path: &str,
+    consumer: &crate::records::Feature,
     histories: &[crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
-) {
-    use cadmpeg_ir::features::profiles::PathRef;
-    use cadmpeg_ir::features::FeatureId;
+) -> Option<CombinePath> {
+    let (prefix, offset) = path.rsplit_once(':')?;
+    let offset = offset.parse::<usize>().ok()?;
+    let (_, lane_key) = prefix.rsplit_once(':')?;
+    let lane = lanes.iter().find(|lane| {
+        lane.id
+            .rsplit_once('#')
+            .map_or(lane.id.as_str(), |(_, key)| key)
+            == lane_key
+    })?;
+    let components = compact_body_component_path_at(&lane.native_payload, offset)?;
+    let records = histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .collect::<Vec<_>>();
+    let producer = component_path_terminal_feature(&components, records.iter().copied())?;
+    let precedes = |native: &str| {
+        records
+            .iter()
+            .copied()
+            .find(|record| record.id == native)
+            .is_some_and(|record| component_feature_precedes(record.into(), consumer.into()))
+    };
+    if !precedes(&producer) {
+        return None;
+    }
+    let mut dependencies = Vec::new();
+    for component in &components {
+        if let Some(record) = component_path_terminal_feature(
+            std::slice::from_ref(component),
+            records.iter().copied(),
+        ) {
+            if precedes(&record) && !dependencies.contains(&record) {
+                dependencies.push(record);
+            }
+        }
+    }
+    if !dependencies.contains(&producer) {
+        dependencies.push(producer.clone());
+    }
+    Some(CombinePath {
+        producer,
+        dependencies,
+        local_ids: component_local_ids(&components),
+    })
+}
+
+/// Retain component-reference sweep paths without flattening their instances.
+/// The path that the reference-curve component of a sweep names.
+#[derive(Clone, PartialEq)]
+pub(crate) struct SweepReferencePath {
+    /// The component's own key.
+    pub(crate) native: String,
+    /// The records of the features that the component's path names.
+    pub(crate) records: Vec<String>,
+}
+
+/// The reference path of each sweep that every lane states alike, by the
+/// sweep's record.
+pub(crate) fn sweep_reference_paths(
+    histories: &[crate::records::FeatureHistory],
+    lanes: &[FeatureInputLane],
+) -> HashMap<String, SweepReferencePath> {
     let history_features = histories
         .iter()
         .flat_map(|history| &history.features)
         .collect::<Vec<_>>();
-    let mut feature_ids = HashMap::<String, Option<FeatureId>>::new();
-    for feature in features.iter() {
-        if let Some(native) = &feature.native_ref {
-            feature_ids
-                .entry(native.clone())
-                .and_modify(|id| *id = None)
-                .or_insert_with(|| Some(feature.id.clone()));
-        }
-    }
-    let mut votes = HashMap::<String, Vec<Option<(PathRef, Vec<FeatureId>)>>>::new();
+    let mut votes = HashMap::<String, Vec<Option<SweepReferencePath>>>::new();
     for lane in lanes {
         let mut classes = lane
             .classes
@@ -1162,7 +1290,7 @@ pub(crate) fn project_sweep_reference_paths(
                         let Some(Some(components)) = candidates.pop() else {
                             return None;
                         };
-                        let mut dependencies = Vec::new();
+                        let mut records = Vec::new();
                         let terminal = component_path_terminal_feature(
                             &components,
                             history_features.iter().copied(),
@@ -1183,9 +1311,7 @@ pub(crate) fn project_sweep_reference_paths(
                                     };
                                     if component_feature_precedes(source.into(), (*feature).into())
                                     {
-                                        if let Some(Some(id)) = feature_ids.get(&id) {
-                                            dependencies.push(id.clone());
-                                        }
+                                        records.push(id);
                                     }
                                 }
                             }
@@ -1193,7 +1319,7 @@ pub(crate) fn project_sweep_reference_paths(
                         let native = format!(
                             "sldprt:feature-input:component-reference-curve:{lane_key}:{wrapper}"
                         );
-                        generated.push((PathRef::Native(native), dependencies));
+                        generated.push(SweepReferencePath { native, records });
                     }
                 }
                 let direct = declared_prefix.filter(|prefix| (start..end).contains(prefix));
@@ -1203,22 +1329,20 @@ pub(crate) fn project_sweep_reference_paths(
                     }
                     if let Some(source) = component_profile_source_at(payload, prefix) {
                         if let Some(producer) = sweep_source_feature(source, feature, histories) {
-                            let dependencies = feature_ids
-                                .get(&producer.id)
-                                .and_then(Option::as_ref)
-                                .cloned()
-                                .into_iter()
-                                .collect();
+                            let records = vec![producer.id.clone()];
                             let native = format!(
                                 "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
                             );
-                            return Some((PathRef::Native(native), dependencies));
+                            return Some(SweepReferencePath { native, records });
                         }
                     }
                     let native = format!(
                         "sldprt:feature-input:component-reference-curve:{lane_key}:{class_offset}"
                     );
-                    return Some((PathRef::Native(native), Vec::new()));
+                    return Some(SweepReferencePath {
+                        native,
+                        records: Vec::new(),
+                    });
                 }
                 if generated.len() == 1 {
                     generated.pop()
@@ -1229,42 +1353,15 @@ pub(crate) fn project_sweep_reference_paths(
             votes.entry(feature.id.clone()).or_default().push(observed);
         }
     }
-    for feature in features {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        let Some(choices) = votes.get(native) else {
-            continue;
-        };
-        if choices.len() != lanes.len() {
-            continue;
-        }
-        let Some(Some(first)) = choices.first() else {
-            continue;
-        };
-        if choices.iter().any(|choice| choice.as_ref() != Some(first)) {
-            continue;
-        }
-        let (path, dependencies) = first;
-        let mut bound = false;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Sweep { path: slot, .. }) =
-                definition
-            {
-                if slot.is_none() {
-                    *slot = Some(path.clone());
-                    bound = true;
-                }
-            }
-        });
-        if bound {
-            for dependency in dependencies {
-                if dependency != &feature.id {
-                    feature.dependencies.insert(dependency.clone());
-                }
-            }
-        }
-    }
+    votes
+        .into_iter()
+        .filter_map(|(sweep, choices)| {
+            let first = choices.first()?.clone()?;
+            (choices.len() == lanes.len()
+                && choices.iter().all(|choice| choice.as_ref() == Some(&first)))
+            .then_some((sweep, first))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1363,190 +1460,6 @@ fn compact_body_component_entries_at(
 fn compact_body_null_slot_at(payload: &[u8], end: usize) -> bool {
     payload.get(end..end + 8) == Some(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0])
         || payload.get(end..end + 10) == Some(&[0; 10])
-}
-
-pub(crate) fn project_compact_combine_paths(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[crate::records::FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
-    use cadmpeg_ir::features::selections::{BodySelection, GeneratedBodyRef};
-    use cadmpeg_ir::features::CombineOperands;
-    struct Projection {
-        target: BodySelection,
-        tools: BodySelection,
-        dependencies: Vec<cadmpeg_ir::features::FeatureId>,
-    }
-    let mut feature_ids_by_native = HashMap::new();
-    for feature in features.iter() {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        feature_ids_by_native.insert(native, &feature.id);
-    }
-    let mut history_features = Vec::new();
-    for feature in histories.iter().flat_map(|history| &history.features) {
-        history_features.push(feature);
-    }
-    let mut projections = HashMap::<String, Projection>::new();
-    for history_feature in &history_features {
-        let (Some(target), Some(tools)) = (
-            history_feature.properties.get("Target"),
-            history_feature.properties.get("Tools"),
-        ) else {
-            continue;
-        };
-        let project = |native: &str| -> Result<_, cadmpeg_core::CodecError> {
-            let Some((prefix, offset)) = native.rsplit_once(':') else {
-                return Ok(None);
-            };
-            let Ok(offset) = offset.parse::<usize>() else {
-                return Ok(None);
-            };
-            let Some((_, lane_key)) = prefix.rsplit_once(':') else {
-                return Ok(None);
-            };
-            let Some(lane) = lanes.iter().find(|lane| {
-                lane.id
-                    .rsplit_once('#')
-                    .map_or(lane.id.as_str(), |(_, key)| key)
-                    == lane_key
-            }) else {
-                return Ok(None);
-            };
-            let Some(components) = compact_body_component_path_at(&lane.native_payload, offset)
-            else {
-                return Ok(None);
-            };
-            let Some(producer) =
-                component_path_terminal_feature(&components, history_features.iter().copied())
-            else {
-                return Ok(None);
-            };
-            let Some(producer_feature) = history_features
-                .iter()
-                .copied()
-                .find(|feature| feature.id == producer)
-            else {
-                return Ok(None);
-            };
-            if !component_feature_precedes(producer_feature.into(), (*history_feature).into()) {
-                return Ok(None);
-            }
-            let Some(id) = feature_ids_by_native.get(producer.as_str()) else {
-                return Ok(None);
-            };
-            let owner = cadmpeg_ir::features::FeatureId::clone(id);
-            let body_owner = cadmpeg_ir::features::FeatureId::clone(id);
-            let local_id = component_local_ids(&components);
-            let Ok(body) = GeneratedBodyRef::new(body_owner, local_id) else {
-                return Ok(None);
-            };
-            let bodies = vec![body];
-            let native = native.to_owned();
-            let Ok(selection) = BodySelection::generated(bodies, native) else {
-                return Ok(None);
-            };
-            Ok(Some((selection, components, owner)))
-        };
-        let (
-            Some((target, target_components, target_owner)),
-            Some((tools, tool_components, tool_owner)),
-        ) = (project(target)?, project(tools)?)
-        else {
-            continue;
-        };
-        let mut dependencies = Vec::new();
-        for component in target_components.iter().chain(&tool_components) {
-            let Some(native) = component_path_terminal_feature(
-                std::slice::from_ref(component),
-                history_features.iter().copied(),
-            ) else {
-                continue;
-            };
-            let Some(producer) = history_features
-                .iter()
-                .copied()
-                .find(|feature| feature.id == native)
-            else {
-                continue;
-            };
-            if !component_feature_precedes(producer.into(), (*history_feature).into()) {
-                continue;
-            }
-            if let Some(feature) = feature_ids_by_native.get(native.as_str()) {
-                dependencies.push(cadmpeg_ir::features::FeatureId::clone(feature));
-            }
-        }
-        dependencies.push(target_owner);
-        dependencies.push(tool_owner);
-        let mut ordered = Vec::new();
-        for (ordinal, dependency) in dependencies.into_iter().enumerate() {
-            let order = features
-                .iter()
-                .find(|feature| feature.id == dependency)
-                .map(|feature| feature.ordinal);
-            ordered.push((order, ordinal, dependency));
-        }
-        ordered.sort_unstable_by(
-            |(left_order, left_ordinal, _), (right_order, right_ordinal, _)| {
-                (left_order.is_none(), left_order, left_ordinal).cmp(&(
-                    right_order.is_none(),
-                    right_order,
-                    right_ordinal,
-                ))
-            },
-        );
-        let mut dependencies = Vec::<cadmpeg_ir::features::FeatureId>::new();
-        for (_, _, dependency) in ordered {
-            if let Some(previous) = dependencies.last() {
-                if previous == &dependency {
-                    continue;
-                }
-            }
-            dependencies.push(dependency);
-        }
-        let key = history_feature.id.clone();
-        projections.insert(
-            key,
-            Projection {
-                target,
-                tools,
-                dependencies,
-            },
-        );
-    }
-    for feature in features {
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
-        let Some(projection) = projections.remove(native) else {
-            continue;
-        };
-        if !matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Combine { .. })
-        ) {
-            continue;
-        }
-        for dependency in projection.dependencies {
-            if dependency != feature.id {
-                feature.dependencies.insert(dependency);
-            }
-        }
-        let operands = CombineOperands::new(projection.target, projection.tools)
-            .map_err(cadmpeg_core::CodecError::malformed)?;
-        feature.evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Combine {
-                operands: target,
-                ..
-            }) = definition
-            {
-                *target = operands;
-            }
-        });
-    }
-    Ok(())
 }
 
 fn compact_extrusion_through_all_at(payload: &[u8], offset: usize) -> bool {

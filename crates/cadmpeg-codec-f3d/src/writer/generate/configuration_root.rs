@@ -11,15 +11,14 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::configuration_table::Written;
 use super::presentation::{GeneratedDesignRegistry, TypeRow};
 use super::records::{encode_configuration_root, EncodedDesignBulkStream};
-use crate::design::configurations::root_document;
+use crate::design::configurations::{root_document, Configuration};
 use crate::records::configuration::table::{rename_ids, ConfigurationTable};
-use crate::records::configuration::{encode_configuration_payload, DesignConfiguration, ID_WIDTH};
+use crate::records::configuration::{DesignConfiguration, ID_WIDTH};
 
 /// The type the record is registered under when the source registers none
 /// for it (f3d-open-items.md DR-1063). The writer generates the type GUID,
@@ -100,13 +99,13 @@ struct Candidate<'a> {
 /// the table whose rows `source` projects.
 ///
 /// A design scope's active configuration takes precedence over the row that
-/// the earlier arena states active. A Design stream holds one root record, so
+/// the stored table names active. A Design stream holds one root record, so
 /// a second active row is written inactive.
 pub(super) fn plan(
     target: &CadIr,
     source: &[DesignConfiguration],
     projected: Option<(usize, usize)>,
-    written: &Written<'_>,
+    written: &Written<'_, '_>,
     configurations: &[Configuration],
 ) -> Plan {
     let documents = written.documents.as_ref();
@@ -179,7 +178,7 @@ pub(super) fn plan(
     ));
     losses.extend(value_unwritable(
         "F3D",
-        "writes these configurations inactive, which the earlier arena states active: a design scope states another row of their table active",
+        "writes these configurations inactive, which the stored configuration table names active: a design scope states another row of their table active",
         overridden,
     ));
     losses.extend(value_unwritable(
@@ -411,19 +410,41 @@ fn unique(stated: &str, taken: &BTreeSet<&str>) -> String {
 }
 
 impl Plan {
+    pub(super) fn without_source(mut self) -> Self {
+        self.source = None;
+        self
+    }
+
     /// The configuration whose row the root record names.
     pub(super) fn active(&self) -> Option<&str> {
         self.active.as_deref()
     }
 
-    /// The bytes of `configuration`, the written document at `index`, with
+    /// Table and row identifiers carried by the written root record.
+    pub(super) fn active_ids(&self) -> Option<(&str, &str)> {
+        let root = self.root.as_ref()?;
+        Some((&root.table_id, &root.row_id))
+    }
+
+    pub(super) fn placed_row<'a>(&'a self, document: usize, table: usize, row: &'a str) -> &'a str {
+        self.root
+            .as_ref()
+            .and_then(|root| {
+                let rename = root.renamed.as_ref()?;
+                (rename.document == document && rename.table == table && rename.row_id == row)
+                    .then_some(root.row_id.as_str())
+            })
+            .unwrap_or(row)
+    }
+
+    /// The payload of `configuration`, the written document at `index`, with
     /// the ids the root record cuts or renames written as the record writes
     /// them.
-    pub(super) fn payload(
+    pub(super) fn payload<'a>(
         &self,
         index: usize,
-        configuration: &DesignConfiguration,
-    ) -> Result<Vec<u8>, CodecError> {
+        configuration: &'a DesignConfiguration,
+    ) -> Cow<'a, serde_json::Map<String, serde_json::Value>> {
         let renamed = self
             .root
             .as_ref()
@@ -438,7 +459,7 @@ impl Plan {
                 (&renamed.row_id, &root.row_id),
             );
         }
-        encode_configuration_payload(configuration.entry_name(), &payload)
+        payload
     }
 
     /// Append the root record to `bulk` under the source's type of the

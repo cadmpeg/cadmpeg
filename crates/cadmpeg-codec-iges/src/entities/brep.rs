@@ -5,6 +5,7 @@ use super::composite::CompositeIndex;
 use super::geometry::{resolve_transform, ProjectionOutcome};
 use super::pointer;
 use super::trimming::pcurve_geometry;
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::directory::{DirectoryEntry, UseFlag};
 use crate::global::ProjectedGlobal;
@@ -13,7 +14,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::{finite_or_refusal, EvaluationFailure};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::{
     pcurve::{Pcurve, PcurveGeometry},
@@ -25,6 +25,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundary, PcurveUse, Point,
     Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -221,7 +222,6 @@ fn topology_vertex(
         id: vertex_id.clone(),
         point: point_id,
         tolerance: None,
-        native_ref: None,
     });
     Ok(Some(
         vertex_ids.entry((list, index)).or_insert(vertex_id).clone(),
@@ -331,7 +331,6 @@ fn project_pcurve_uses(
             id: id.clone(),
             geometry,
             metadata: PcurveMetadata::general(None, Some(parameter_range), checked_tolerance),
-            native_ref: None,
         });
         projected.push(PcurveUse {
             pcurve: id,
@@ -467,6 +466,33 @@ fn resolve_pcurve(
     }))
 }
 
+/// Positions in the edge arena by carrier curve identity. Body commits only
+/// append to the arena, so each lookup indexes the edges appended since the
+/// previous one.
+#[derive(Default)]
+struct EdgesByCurve {
+    indexed: usize,
+    positions: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl EdgesByCurve {
+    fn get(&mut self, edges: &[Edge], curve: &str) -> Option<&[usize]> {
+        for (position, edge) in edges.iter().enumerate().skip(self.indexed) {
+            if let Some(carrier) = edge.curve() {
+                match self.positions.get_mut(carrier.as_str()) {
+                    Some(indexed) => indexed.push(position),
+                    None => {
+                        self.positions
+                            .insert(carrier.as_str().to_owned(), vec![position]);
+                    }
+                }
+            }
+        }
+        self.indexed = edges.len();
+        self.positions.get(curve).map(Vec::as_slice)
+    }
+}
+
 /// The first parameter curve of `uses` that has no projected curve record.
 fn missing_pcurve(ir: &CadIr, uses: &[(bool, u32)]) -> Option<u32> {
     uses.iter().map(|(_, sequence)| *sequence).find(|sequence| {
@@ -538,6 +564,9 @@ fn resolve_pcurve_uses<'a>(
     )
 }
 
+/// Projects the explicit B-rep entities. Records in `supports`, for each
+/// parsed vertex list, edge list, loop, and face, the entities that read it
+/// as their input.
 pub(super) fn project(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
@@ -545,6 +574,7 @@ pub(super) fn project(
     global: &ProjectedGlobal,
     ctx: &DecodeContext<'_>,
     sequences: &mut super::geometry::SourceSequences,
+    supports: &mut BTreeMap<u32, BTreeSet<u32>>,
 ) -> Result<ProjectionOutcome, CodecError> {
     let mut records = BTreeMap::new();
     for record in parameters {
@@ -571,6 +601,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -579,6 +610,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("vertex lists cannot carry a transformation"),
             );
             continue;
@@ -587,6 +619,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("vertex-list count is not positive"),
             );
             continue;
@@ -613,6 +646,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("vertex-list coordinates are truncated or non-finite"),
             );
             continue;
@@ -628,6 +662,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("edge lists cannot carry a transformation"),
             );
             continue;
@@ -636,6 +671,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -644,6 +680,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("edge-list count is not positive"),
             );
             continue;
@@ -670,6 +707,11 @@ pub(super) fn project(
                 edges.clear();
                 break;
             };
+            for list in [edge.start_list, edge.end_list] {
+                if vertex_lists.contains_key(&list) {
+                    supports.entry(list).or_default().insert(entry.sequence);
+                }
+            }
             if vertex_lists
                 .get(&edge.start_list)
                 .is_none_or(|list| edge.start_index >= list.len())
@@ -690,6 +732,7 @@ pub(super) fn project(
                 &mut losses,
                 entry,
                 needs,
+                Cause::Unreadable,
                 format_args!("edge-list tuple is invalid or names a missing vertex"),
             );
             continue;
@@ -705,6 +748,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("loops cannot carry a transformation"),
             );
             continue;
@@ -713,6 +757,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -721,6 +766,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("loop edge-use count is not positive"),
             );
             continue;
@@ -737,6 +783,11 @@ pub(super) fn project(
                 uses.clear();
                 break;
             };
+            if (use_type == 0 && edge_lists.contains_key(&list))
+                || (use_type == 1 && vertex_lists.contains_key(&list))
+            {
+                supports.entry(list).or_default().insert(entry.sequence);
+            }
             let Some(item_index) = list_index(record, index + 2) else {
                 uses.clear();
                 break;
@@ -827,12 +878,23 @@ pub(super) fn project(
             index += 5 + pcurve_count * 2;
         }
         if uses.len() != count {
-            super::push_geometry_loss_needing(
-                &mut losses,
-                entry,
-                needs,
-                format_args!("loop edge-use tuple is invalid"),
-            );
+            match needs {
+                Some(sequence) => super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    Some(sequence),
+                    Cause::Unreadable,
+                    format_args!(
+                        "loop edge use names D{sequence}, which the projection does not hold"
+                    ),
+                ),
+                None => super::push_geometry_loss(
+                    &mut losses,
+                    entry,
+                    Cause::Unreadable,
+                    format_args!("loop edge-use tuple is invalid"),
+                ),
+            }
             continue;
         }
         loops.insert(entry.sequence, uses);
@@ -846,6 +908,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("faces cannot carry a transformation"),
             );
             continue;
@@ -854,6 +917,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -862,6 +926,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("face surface pointer is invalid"),
             );
             continue;
@@ -870,6 +935,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("face loop count is not positive"),
             );
             continue;
@@ -881,6 +947,7 @@ pub(super) fn project(
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
+                    Cause::Unreadable,
                     format_args!("face outer-loop flag is not logical"),
                 );
                 continue;
@@ -890,6 +957,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("face loop pointer is invalid"),
             );
             continue;
@@ -907,6 +975,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("face loop pointer is invalid"),
             );
             continue;
@@ -919,6 +988,11 @@ pub(super) fn project(
         } else {
             FaceLoopPointers::Unclassified { first, rest }
         };
+        for sequence in face_loops.iter() {
+            if loops.contains_key(&sequence) {
+                supports.entry(sequence).or_default().insert(entry.sequence);
+            }
+        }
         if let Some(missing) = face_loops
             .iter()
             .find(|sequence| !loops.contains_key(sequence))
@@ -927,6 +1001,7 @@ pub(super) fn project(
                 &mut losses,
                 entry,
                 Some(missing),
+                Cause::Unreadable,
                 format_args!("face loop is missing"),
             );
             continue;
@@ -949,6 +1024,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("shells cannot carry a transformation"),
             );
             continue;
@@ -957,6 +1033,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -965,6 +1042,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("shell face count is not positive"),
             );
             continue;
@@ -989,6 +1067,7 @@ pub(super) fn project(
                 face_uses.clear();
                 break;
             }
+            supports.entry(face).or_default().insert(entry.sequence);
             face_uses.push((face, sense));
         }
         if face_uses.len() != count {
@@ -996,6 +1075,7 @@ pub(super) fn project(
                 &mut losses,
                 entry,
                 needs,
+                Cause::Unreadable,
                 format_args!("shell face-use tuple is invalid"),
             );
             continue;
@@ -1035,6 +1115,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -1043,6 +1124,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("solid outer-shell pointer is invalid"),
             );
             continue;
@@ -1054,6 +1136,7 @@ pub(super) fn project(
                 super::push_geometry_loss(
                     &mut losses,
                     entry,
+                    Cause::Unreadable,
                     format_args!("solid outer-shell orientation is not logical"),
                 );
                 continue;
@@ -1063,6 +1146,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("solid void-shell count is invalid"),
             );
             continue;
@@ -1103,6 +1187,7 @@ pub(super) fn project(
                 &mut losses,
                 entry,
                 needs,
+                Cause::Undecoded,
                 format_args!("solid shell-use tuple is invalid or not closed"),
             );
             continue;
@@ -1126,6 +1211,7 @@ pub(super) fn project(
                     &mut losses,
                     entry,
                     message.needs(),
+                    message.cause(),
                     format_args!("{message}"),
                 );
                 continue;
@@ -1167,7 +1253,20 @@ pub(super) fn project(
     // explicit B-rep from paying for either map.
     let mut surface_positions = BTreeMap::<String, usize>::new();
     let mut curve_positions = BTreeMap::<String, usize>::new();
+    let mut exact_procedural_surfaces = BTreeSet::<String>::new();
     if !body_definitions.is_empty() {
+        exact_procedural_surfaces.extend(
+            ir.geometry
+                .procedural_surfaces
+                .iter()
+                .filter(|procedural| {
+                    matches!(
+                        procedural.definition(),
+                        cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(_)
+                    )
+                })
+                .map(|procedural| procedural.id.as_str().to_owned()),
+        );
         for (position, surface) in ir.geometry.surfaces.iter().enumerate() {
             if !surface_positions.contains_key(surface.id.as_str()) {
                 let key = format!("{}", surface.id);
@@ -1182,6 +1281,7 @@ pub(super) fn project(
         }
     }
 
+    let mut edges_by_curve = EdgesByCurve::default();
     // The session holds the document's exclusive borrow. Its identity index
     // remains unbuilt until the first body reaches commit admission.
     let mut commit_session = CommitSession::new(ir, ctx, None)?;
@@ -1193,12 +1293,6 @@ pub(super) fn project(
             composite: None,
         };
         let mut body_pcurves = BodyPcurves::new();
-        // The edge arena does grow — every committed body appends to it —
-        // so this index lives for one body and is built on first use, where
-        // it replaces a full-arena scan per distinct edge. Its `&str` keys
-        // borrow from `ir`; the borrow must stay dead by the time the body
-        // commits below, or the session's exclusive commit will not compile.
-        let mut edges_by_curve: Option<BTreeMap<&str, Vec<usize>>> = None;
         let mut candidate = ModelDraft::new();
         let stem = crate::ids::Stem::directory(entry.sequence);
         let body_id = crate::ids::body(&stem);
@@ -1238,14 +1332,7 @@ pub(super) fn project(
                         cadmpeg_ir::geometry::SurfaceGeometry::Procedural {
                             construction,
                             cache: Some(solved),
-                        } if ir.geometry.procedural_surfaces.iter().any(|procedural| {
-                            procedural.id == *construction
-                                && matches!(
-                                    procedural.definition(),
-                                    cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Exact(_)
-                                )
-                        }) =>
-                        {
+                        } if exact_procedural_surfaces.contains(construction.as_str()) => {
                             std::borrow::Cow::Owned(cadmpeg_ir::geometry::SurfaceGeometry::Solved(
                                 solved.clone(),
                             ))
@@ -1336,6 +1423,7 @@ pub(super) fn project(
                                     super::push_geometry_loss(
                                         &mut losses,
                                         entry,
+                                        Cause::Undecoded,
                                         format_args!(
                                             "a loop vertex-use pcurve states no carrier: {error}"
                                         ),
@@ -1350,6 +1438,7 @@ pub(super) fn project(
                                     entry,
                                     Some(projected.clone()),
                                     needs,
+                                    Cause::Undecoded,
                                     super::geometry_note(
                                         entry,
                                         format_args!(
@@ -1374,6 +1463,7 @@ pub(super) fn project(
                                     super::push_geometry_loss(
                                         &mut losses,
                                         entry,
+                                        Cause::Undecoded,
                                         format_args!("{error}"),
                                     );
                                     valid = false;
@@ -1406,6 +1496,7 @@ pub(super) fn project(
                             super::push_geometry_loss(
                                 &mut losses,
                                 entry,
+                                Cause::Undecoded,
                                 format_args!(
                                     "an edge vertex position states a non-finite coordinate"
                                 ),
@@ -1447,6 +1538,7 @@ pub(super) fn project(
                                 super::push_geometry_loss(
                                     &mut losses,
                                     entry,
+                                    Cause::Undecoded,
                                     format_args!(
                                         "a loop edge-use pcurve states no carrier: {error}"
                                     ),
@@ -1461,6 +1553,7 @@ pub(super) fn project(
                                 entry,
                                 Some(projected.clone()),
                                 needs,
+                                Cause::Undecoded,
                                 super::geometry_note(
                                     entry,
                                     format_args!(
@@ -1477,23 +1570,9 @@ pub(super) fn project(
                             let curve_id = crate::ids::curve(&crate::ids::Stem::directory(
                                 edge_definition.curve,
                             ));
-                            if edges_by_curve.is_none() {
-                                let mut positions = BTreeMap::<&str, Vec<usize>>::new();
-                                for (position, edge) in ir.geometry.edges.iter().enumerate() {
-                                    if let Some(curve) = edge.curve() {
-                                        let indexed = positions.entry(curve.as_str()).or_default();
-
-                                        indexed.push(position);
-                                    }
-                                }
-                                edges_by_curve = Some(positions);
-                            }
-                            let curve_edges = edges_by_curve.as_ref().ok_or_else(|| {
-                                CodecError::Malformed(
-                                    "IGES B-rep source edge index is absent".into(),
-                                )
-                            })?;
-                            let Some(candidates) = curve_edges.get(curve_id.as_str()) else {
+                            let Some(candidates) =
+                                edges_by_curve.get(&ir.geometry.edges, curve_id.as_str())
+                            else {
                                 needs = Some(edge_definition.curve);
                                 valid = false;
                                 break;
@@ -1505,6 +1584,7 @@ pub(super) fn project(
                                 super::push_geometry_loss(
                                     &mut losses,
                                     entry,
+                                    Cause::Undecoded,
                                     format_args!(
                                         "edge curve endpoints disagree with the vertex-list points"
                                     ),
@@ -1523,12 +1603,12 @@ pub(super) fn project(
                             ) {
                                 Ok(source_edge) => source_edge,
                                 Err(SourceEdgeSelectionError::NoMatch) => {
-                                    super::push_geometry_loss(&mut losses, entry, format_args!("edge curve endpoints disagree with the vertex-list points"));
+                                    super::push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("edge curve endpoints disagree with the vertex-list points"));
                                     valid = false;
                                     break;
                                 }
                                 Err(SourceEdgeSelectionError::Ambiguous) => {
-                                    super::push_geometry_loss(&mut losses, entry, format_args!("edge curve maps to multiple ambiguous edge occurrences"));
+                                    super::push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("edge curve maps to multiple ambiguous edge occurrences"));
                                     valid = false;
                                     break;
                                 }
@@ -1548,6 +1628,7 @@ pub(super) fn project(
                                     super::push_geometry_loss(
                                         &mut losses,
                                         entry,
+                                        Cause::Undecoded,
                                         format_args!("{error}"),
                                     );
                                     valid = false;
@@ -1570,7 +1651,6 @@ pub(super) fn project(
                                         .clone(),
                                 )),
                                 tolerance: None,
-                                native_ref: None,
                             });
                             edge_ids.insert(edge_key, id.clone());
                             id
@@ -1589,6 +1669,7 @@ pub(super) fn project(
                                 super::push_geometry_loss(
                                     &mut losses,
                                     entry,
+                                    Cause::Undecoded,
                                     format_args!("{error}"),
                                 );
                                 valid = false;
@@ -1619,7 +1700,6 @@ pub(super) fn project(
                             sense: compose_sense(*sense, face_sense),
                             pcurves: projected,
                             use_curve: None,
-                            native_ref: None,
                         });
                     }
                     if !valid {
@@ -1628,12 +1708,12 @@ pub(super) fn project(
                     let boundary = if coedge_ids.is_empty() {
                         let mut uses = loop_vertex_uses.into_iter();
                         let Some((vertex, None, pcurves)) = uses.next() else {
-                            super::push_geometry_loss(&mut losses, entry, format_args!("vertex-only loop does not contain exactly one unanchored vertex"));
+                            super::push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("vertex-only loop does not contain exactly one unanchored vertex"));
                             valid = false;
                             break;
                         };
                         if uses.next().is_some() {
-                            super::push_geometry_loss(&mut losses, entry, format_args!("vertex-only loop does not contain exactly one unanchored vertex"));
+                            super::push_geometry_loss(&mut losses, entry, Cause::Undecoded, format_args!("vertex-only loop does not contain exactly one unanchored vertex"));
                             valid = false;
                             break;
                         }
@@ -1658,6 +1738,7 @@ pub(super) fn project(
                             super::push_geometry_loss(
                                 &mut losses,
                                 entry,
+                                Cause::Undecoded,
                                 format_args!("edge loop contains an unanchored vertex use"),
                             );
                             valid = false;
@@ -1668,6 +1749,7 @@ pub(super) fn project(
                             super::push_geometry_loss(
                                 &mut losses,
                                 entry,
+                                Cause::Undecoded,
                                 format_args!("edge loop has no coedges"),
                             );
                             valid = false;
@@ -1681,7 +1763,6 @@ pub(super) fn project(
                         id: loop_id.clone(),
                         face: face_id.clone(),
                         boundary,
-                        native_ref: None,
                     });
                     consumed.insert(loop_sequence);
                 }
@@ -1715,7 +1796,6 @@ pub(super) fn project(
                     name: None,
                     color: None,
                     tolerance: None,
-                    native_ref: None,
                 });
                 consumed.insert(face_sequence);
             }
@@ -1737,6 +1817,7 @@ pub(super) fn project(
                 entry,
                 Some(projected),
                 needs,
+                Cause::Undecoded,
                 super::geometry_note(
                     entry,
                     format_args!("shell topology references missing geometry"),
@@ -1755,6 +1836,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!(
                     "closed shell does not use every edge exactly twice with opposite senses"
                 ),
@@ -1782,7 +1864,6 @@ pub(super) fn project(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         candidate.model_mut().finalize();
@@ -1791,6 +1872,7 @@ pub(super) fn project(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("shell candidate failed neutral validation"),
             );
             continue;

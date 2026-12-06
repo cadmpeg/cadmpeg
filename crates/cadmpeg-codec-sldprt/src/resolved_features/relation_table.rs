@@ -29,13 +29,14 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use cadmpeg_core::decode::View;
-use cadmpeg_core::nonblank_literal;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchConstraintId, SketchCoordinateAxis,
-    SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId, SketchLocus,
+use crate::design_read::relations::{
+    SketchConstraint, SketchConstraintDefinitionInput, SketchCoordinateAxis, SketchLocus,
     SketchNativeOperand, SketchSameCoordinate,
 };
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+use cadmpeg_core::decode::View;
+use cadmpeg_core::nonblank_literal;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::markers::sketch_marker_prefix_at;
 use super::sketch_projection::is_profile_stream_sketch;
@@ -45,7 +46,9 @@ const ROW_HEADER_TAIL: [u8; 10] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xf
 const ARC_TAIL: [u8; 16] = [
     0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff, 0xfe, 0xff, 0xff, 0xff,
 ];
+// resource-cap: MAX_ARRAY = 2
 const MAX_ARRAY: usize = 100_000;
+// resource-cap: MAX_OPERANDS = 1
 const MAX_OPERANDS: usize = 16;
 
 /// The kind of a sketch block array, and of a handle cell's operand.
@@ -110,12 +113,10 @@ pub(crate) fn row_id(lane_key: &str, offset: usize) -> String {
 }
 
 fn marker_offsets(payload: &[u8]) -> Vec<usize> {
+    let finder = memchr::memmem::Finder::new(&[0xff, 0xff]);
     let mut out = Vec::new();
     let mut offset = 0;
-    while let Some(found) = payload
-        .get(offset..)
-        .and_then(|rest| rest.windows(2).position(|pair| pair == [0xff, 0xff]))
-    {
+    while let Some(found) = payload.get(offset..).and_then(|rest| finder.find(rest)) {
         let at = offset + found;
         if marker_at(payload, at) {
             out.push(at);
@@ -360,8 +361,16 @@ const ARC_HANDLE: &str = "sgArcHandle";
 ///    counts match. Only when every handle class is declared in one lane.
 /// 3. Otherwise, when exactly one other class tag occurs in the rows, it is the
 ///    point tag.
+#[cfg(test)]
 pub(crate) fn tag_kinds<'a>(
     lanes: impl IntoIterator<Item = (&'a [u8], &'a [SketchTable])> + Clone,
+) -> HashMap<HandleTag, ArrayKind> {
+    tag_kinds_with_declarations(lanes, None)
+}
+
+fn tag_kinds_with_declarations<'a>(
+    lanes: impl IntoIterator<Item = (&'a [u8], &'a [SketchTable])> + Clone,
+    cached_declarations: Option<&[&[(usize, String)]]>,
 ) -> HashMap<HandleTag, ArrayKind> {
     let mut votes: HashMap<HandleTag, BTreeMap<u8, usize>> = HashMap::new();
     for (payload, sketches) in lanes.clone() {
@@ -432,10 +441,20 @@ pub(crate) fn tag_kinds<'a>(
         return kinds;
     }
     let mut declared: Vec<(usize, usize, String)> = Vec::new();
-    for (lane, (payload, _)) in lanes.into_iter().enumerate() {
-        for (at, name) in handle_declarations(payload) {
-            if !declared.iter().any(|(_, _, seen)| *seen == name) {
-                declared.push((lane, at, name));
+    if let Some(cached) = cached_declarations {
+        for (lane, entries) in cached.iter().enumerate() {
+            for (at, name) in *entries {
+                if !declared.iter().any(|(_, _, seen)| seen == name) {
+                    declared.push((lane, *at, name.clone()));
+                }
+            }
+        }
+    } else {
+        for (lane, (payload, _)) in lanes.into_iter().enumerate() {
+            for (at, name) in handle_declarations(payload) {
+                if !declared.iter().any(|(_, _, seen)| *seen == name) {
+                    declared.push((lane, at, name));
+                }
             }
         }
     }
@@ -531,13 +550,11 @@ pub(crate) fn operand_kind(
     kinds.get(&operand.tag).copied()
 }
 
-fn handle_declarations(payload: &[u8]) -> Vec<(usize, String)> {
+pub(crate) fn handle_declarations(payload: &[u8]) -> Vec<(usize, String)> {
+    let finder = memchr::memmem::Finder::new(&[0xff, 0xff, 0x01, 0x00]);
     let mut out = Vec::new();
     let mut offset = 0;
-    while let Some(found) = payload.get(offset..).and_then(|rest| {
-        rest.windows(4)
-            .position(|window| window == [0xff, 0xff, 0x01, 0x00])
-    }) {
+    while let Some(found) = payload.get(offset..).and_then(|rest| finder.find(rest)) {
         let at = offset + found;
         if let Some(length) = View::u16_le_at(payload, at + 4).map(usize::from) {
             if let Some(name) = payload.get(at + 6..at + 6 + length) {
@@ -1079,7 +1096,24 @@ fn resolution(definition: &SketchConstraintDefinitionInput) -> u8 {
 /// its code, flag, and each operand's kind, slot, class tag and marker. A row
 /// whose operands do not identify one sketch is left to
 /// `sketch.relation-unprojected`.
+#[cfg(test)]
 pub(super) fn project_relation_tables(
+    constraints: &mut Vec<SketchConstraint>,
+    sketches_by_feature: &HashMap<&str, &SketchId>,
+    sketch_entities: &[SketchEntity],
+    lanes: &[FeatureInputLane],
+) {
+    project_relation_tables_with_cache(
+        None,
+        constraints,
+        sketches_by_feature,
+        sketch_entities,
+        lanes,
+    );
+}
+
+pub(super) fn project_relation_tables_with_cache(
+    cache: Option<&super::lane_cache::LaneScanCache<'_>>,
     constraints: &mut Vec<SketchConstraint>,
     sketches_by_feature: &HashMap<&str, &SketchId>,
     sketch_entities: &[SketchEntity],
@@ -1087,7 +1121,13 @@ pub(super) fn project_relation_tables(
 ) {
     let tables = lanes
         .iter()
-        .map(|lane| lane_tables(&lane.native_payload))
+        .map(|lane| {
+            if let Some(cached) = cache.and_then(|cache| cache.get(lane)) {
+                std::borrow::Cow::Borrowed(cached.relation_tables())
+            } else {
+                std::borrow::Cow::Owned(lane_tables(&lane.native_payload))
+            }
+        })
         .collect::<Vec<_>>();
     if tables
         .iter()
@@ -1095,11 +1135,22 @@ pub(super) fn project_relation_tables(
     {
         return;
     }
-    let kinds = tag_kinds(
+    let cached_declarations = cache.and_then(|cache| {
+        lanes
+            .iter()
+            .map(|lane| {
+                cache
+                    .get(lane)
+                    .map(super::lane_cache::CachedLane::handle_declarations)
+            })
+            .collect::<Option<Vec<_>>>()
+    });
+    let kinds = tag_kinds_with_declarations(
         lanes
             .iter()
             .zip(&tables)
-            .map(|(lane, sketches)| (&lane.native_payload[..], sketches.as_slice())),
+            .map(|(lane, sketches)| (&lane.native_payload[..], sketches.as_ref())),
+        cached_declarations.as_deref(),
     );
     let geometry = Geometry {
         entities: sketch_entities
@@ -1144,7 +1195,7 @@ pub(super) fn project_relation_tables(
                     .or_default() += 1;
             }
         }
-        for sketch in sketches {
+        for sketch in sketches.as_ref() {
             if sketch.rows.is_empty() {
                 continue;
             }
@@ -1236,7 +1287,7 @@ pub(super) fn project_relation_tables(
                 };
                 let rank = resolution(&definition);
                 let Ok(definition) =
-                    cadmpeg_ir::sketches::SketchConstraintDefinition::try_from(definition)
+                    crate::design_read::relations::SketchConstraintDefinition::try_from(definition)
                 else {
                     continue;
                 };
@@ -1247,15 +1298,7 @@ pub(super) fn project_relation_tables(
                     id,
                     sketch: sketch_id.clone(),
                     definition,
-                    name: None,
                     driving: None,
-                    active: None,
-                    virtual_space: None,
-                    visible: None,
-                    orientation: None,
-                    label_distance: None,
-                    label_position: None,
-                    metadata: None,
                     native_ref: None,
                 };
                 match earlier {
@@ -1346,7 +1389,6 @@ fn native_definition(
                 } else {
                     nonblank_literal!("sldprt:relation-operand:{kind}:unresolved")
                 },
-                field: None,
                 object_index: Some(u32::from(operand.slot)),
                 native_ref: operand.marker.map(|marker| marker.id().to_owned()),
             }
@@ -1354,7 +1396,6 @@ fn native_definition(
         .collect::<Vec<_>>();
     SketchConstraintDefinitionInput::Native {
         native_kind: nonblank_literal!("sldprt:sketch-relation:{}", row.code),
-        native_state: None,
         native_flags: Some(u64::from(row.flag)),
         native_properties: properties,
         entities,

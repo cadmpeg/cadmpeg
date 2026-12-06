@@ -20,7 +20,9 @@ use crate::objects::{
 };
 use crate::wire::{finite, read_finite, uuid, Uuid};
 
+// resource-cap: MAX_STRING_BYTES = 2
 const MAX_STRING_BYTES: usize = 1 << 20;
+// resource-cap: MAX_ARRAY_ITEMS = 2
 const MAX_ARRAY_ITEMS: usize = 1 << 16;
 const PROPERTIES: u32 = 0x1000_0014;
 const SETTINGS: u32 = 0x1000_0015;
@@ -155,6 +157,21 @@ pub(crate) struct BoundingBox {
 /// A serialized row-major 4×4 transform with finite entries.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Xform(pub(crate) FiniteVector<16>);
+
+impl Xform {
+    /// The transform of positions in millimetres that this transform of
+    /// positions in file units is. `None` where an entry overflows.
+    pub(crate) fn to_millimetres(self, scale: MillimeterScale) -> Option<Self> {
+        let mut entries = self.0.get();
+        for index in [3, 7, 11] {
+            entries[index] *= scale.value();
+        }
+        for index in [12, 13, 14] {
+            entries[index] /= scale.value();
+        }
+        FiniteVector::new(entries).map(Self)
+    }
+}
 
 /// A UTF-16 UTC time tuple as written by Rhino.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -443,6 +460,32 @@ impl UnitSystem {
         }))
     }
 
+    pub(crate) fn cadir_units(&self) -> Option<cadmpeg_ir::design::units::UnitSystem> {
+        use cadmpeg_ir::design::units::{UnitSymbol, UnitSystem as CadUnitSystem};
+        let length = match self {
+            Self::Standard(unit) => match unit {
+                StandardUnit::Nanometers => UnitSymbol::Nm,
+                StandardUnit::Microns => UnitSymbol::Um,
+                StandardUnit::Millimeters => UnitSymbol::Mm,
+                StandardUnit::Centimeters => UnitSymbol::Cm,
+                StandardUnit::Meters => UnitSymbol::M,
+                StandardUnit::Kilometers => UnitSymbol::Km,
+                StandardUnit::Inches => UnitSymbol::In,
+                StandardUnit::Feet => UnitSymbol::Ft,
+                StandardUnit::Yards => UnitSymbol::Yd,
+                StandardUnit::Miles => UnitSymbol::Mi,
+                _ => return None,
+            },
+            _ => return None,
+        };
+        Some(CadUnitSystem {
+            length,
+            angle: None,
+            mass: None,
+            time: None,
+        })
+    }
+
     pub(crate) fn value(&self) -> i32 {
         match self {
             Self::None => 0,
@@ -548,10 +591,11 @@ pub(crate) enum UnitBinding {
 impl UnitBinding {
     /// Classifies a parsed units record, including its legal absence.
     pub(crate) fn from_units(units: Option<&UnitsAndTolerances>) -> Self {
-        let Some(units) = units else {
-            return Self::Unavailable;
-        };
-        match &units.unit {
+        units.map_or(Self::Unavailable, |units| Self::from_unit(&units.unit))
+    }
+
+    fn from_unit(unit: &UnitSystem) -> Self {
+        match unit {
             UnitSystem::None => Self::Native,
             UnitSystem::Unset => Self::Unavailable,
             UnitSystem::Standard(unit) => Self::Millimeters((*unit).into()),
@@ -692,8 +736,22 @@ pub(crate) struct DocumentSettings {
     pub(crate) model_url: Option<String>,
     /// Units and tolerances.
     pub(crate) units: Option<UnitsAndTolerances>,
+    /// The length unit of page space. A file that states none measures its
+    /// pages in the model unit.
+    pub(crate) page_units: Option<UnitSystem>,
     /// Unsupported known settings.
     pub(crate) unsupported: Vec<SettingDescriptor>,
+}
+
+impl DocumentSettings {
+    /// The scale of page-space lengths to millimetres.
+    pub(crate) fn page_scale(&self) -> Option<MillimeterScale> {
+        match &self.page_units {
+            Some(unit) => UnitBinding::from_unit(unit),
+            None => UnitBinding::from_units(self.units.as_ref()),
+        }
+        .neutral_scale()
+    }
 }
 
 /// Layer hierarchy fields carried by the same versioned prefix.
@@ -1083,7 +1141,7 @@ fn parse_layer_extensions(
     let major = outer_reader.i32()?;
     let minor = outer_reader.i32()?;
     if major != 1 || minor < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             outer.body().start,
             "layer extensions version is unsupported",
         ));
@@ -1118,7 +1176,7 @@ fn parse_layer_extensions(
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
         if entry_major != 1 || entry_minor < 0 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 entry.body().start,
                 "layer extensions entry version is unsupported",
             ));
@@ -1274,7 +1332,7 @@ fn parse_revision(
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
     if version.0 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported revision-history version",
         ));
@@ -1301,7 +1359,7 @@ fn parse_notes(
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
     if version.0 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported notes version",
         ));
@@ -1365,7 +1423,7 @@ fn parse_units_reader(
     let version = reader.i32()?;
     let legacy = version == 1;
     if !legacy && !(100..200).contains(&version) {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported units structure version",
         ));
@@ -1483,7 +1541,7 @@ fn anonymous_version(
 ) -> Result<(i32, i32), FramingError> {
     let version = (reader.i32()?, reader.i32()?);
     if version.0 != 1 || version.1 < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             format!("{label} version is unsupported"),
         ));
@@ -1525,7 +1583,7 @@ fn parse_plugin_list(
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
     if version.0 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported plugin-list version",
         ));
@@ -1623,7 +1681,7 @@ pub(crate) fn parse_mesh_parameters<'a>(
 ) -> Result<MeshParameters, FramingError> {
     let version = packed(reader)?;
     if version.0 != 1 || (!allow_future_minor && version.1 > 5) {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported mesh-parameters version",
         ));
@@ -1708,15 +1766,16 @@ fn parse_settings_attributes(
     data: &[u8],
     record: &Record,
     archive: ArchiveVersion,
-) -> Result<(), FramingError> {
+) -> Result<Option<UnitSystem>, FramingError> {
     let mut reader = BoundedReader::new(data, record.body().start, record.body().end)?;
     let version = packed(&mut reader)?;
     if version.0 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported settings-attributes version",
         ));
     }
+    let mut page_units = None;
     read_finite(&mut reader, "linetype display scale")?;
     color(&mut reader)?;
     for _ in 0..3 {
@@ -1726,7 +1785,7 @@ fn parse_settings_attributes(
         let (mut payload, _) =
             anonymous_payload(data, &mut reader, archive, "settings-attributes page units")?;
         anonymous_version(&mut payload, "settings-attributes page-units wrapper")?;
-        parse_units_reader(ctx, &mut payload, false)?;
+        page_units = Some(parse_units_reader(ctx, &mut payload, false)?.unit);
     }
     if version.1 >= 2 {
         uuid(&mut reader)?;
@@ -1750,7 +1809,7 @@ fn parse_settings_attributes(
         }
     }
     reader.skip_remaining()?;
-    Ok(())
+    Ok(page_units)
 }
 
 fn parse_mesh_record(
@@ -1790,7 +1849,7 @@ pub(crate) fn parse_rendering_attributes(
     let major = payload.i32()?;
     let minor = payload.i32()?;
     if major != 1 || minor < 0 || (matches!(kind, RenderingAttributesKind::Object) && minor < 1) {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             payload.position(),
             "unsupported rendering-attributes version",
         ));
@@ -1819,7 +1878,7 @@ pub(crate) fn parse_rendering_attributes(
         let material_major = material_payload.i32()?;
         let material_minor = material_payload.i32()?;
         if material_major != 1 || material_minor < 0 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 material_payload.position(),
                 "unsupported rendering material reference version",
             ));
@@ -1858,7 +1917,7 @@ pub(crate) fn parse_rendering_attributes(
             let mapping_major = mapping_payload.i32()?;
             let mapping_minor = mapping_payload.i32()?;
             if mapping_major != 1 || mapping_minor < 0 {
-                return Err(FramingError::structural(
+                return Err(FramingError::unsupported(
                     mapping_payload.position() - 8,
                     "unsupported obsolete rendering mapping version",
                 ));
@@ -1907,7 +1966,7 @@ pub(crate) fn parse_rendering_attributes(
             let mapping_major = mapping_payload.i32()?;
             let mapping_minor = mapping_payload.i32()?;
             if mapping_major != 1 || mapping_minor < 0 {
-                return Err(FramingError::structural(
+                return Err(FramingError::unsupported(
                     mapping_payload.position() - 4,
                     "unsupported rendering mapping reference version",
                 ));
@@ -1944,14 +2003,14 @@ pub(crate) fn parse_rendering_attributes(
                 let mut channel_payload =
                     BoundedReader::new(data, channel.body().start, channel.body().end)?;
                 if channel_payload.i32()? != 1 {
-                    return Err(FramingError::structural(
+                    return Err(FramingError::unsupported(
                         channel_payload.position() - 4,
                         "unsupported rendering mapping channel version",
                     ));
                 }
                 let channel_minor = channel_payload.i32()?;
                 if channel_minor < 0 {
-                    return Err(FramingError::structural(
+                    return Err(FramingError::unsupported(
                         channel_payload.position() - 4,
                         "unsupported rendering mapping channel version",
                     ));
@@ -2070,7 +2129,7 @@ pub(crate) fn parse_direct_linetype<'a>(
     if (archive.value() < 60 && version != (1, 1))
         || (archive.value() >= 60 && (version.0 != 2 || version.1 < 1))
     {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             payload.position(),
             "unsupported embedded linetype version",
         ));
@@ -2163,7 +2222,7 @@ pub(crate) fn parse_direct_section_style<'a>(
     let (chunk, mut payload, version) =
         begin_direct_object(data, reader, archive, "embedded section style")?;
     if version.0 != 1 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             payload.position(),
             "unsupported embedded section-style version",
         ));
@@ -2325,7 +2384,7 @@ fn parse_layer(
     )?;
     let version = packed(&mut reader)?;
     if version.0 != 1 || version.1 > 15 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             reader.position(),
             "unsupported layer version",
         ));
@@ -2796,7 +2855,8 @@ fn parse_setting(
         PLUGIN_LIST => parse_plugin_list(data, record, archive),
         UNITS => parse_units(ctx, data, record).map(|value| settings.units = Some(value)),
         RENDER_MESH | ANALYSIS_MESH => parse_mesh_record(data, record, archive),
-        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive),
+        ATTRIBUTES => parse_settings_attributes(ctx, data, record, archive)
+            .map(|page_units| settings.page_units = page_units),
         CURRENT_LAYER => {
             settings.current_layer = Some(short_index(record, "current layer")?);
             Ok(())

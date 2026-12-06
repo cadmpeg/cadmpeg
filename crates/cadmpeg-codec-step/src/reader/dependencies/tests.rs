@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP external-document dependency tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -173,7 +172,7 @@ fn bind_entity_reference(
     };
     let target_record = target
         .records()
-        .get(&target_id)
+        .get(target_id)
         .ok_or("target entity instance is missing")?;
     if !target_record
         .partials
@@ -488,7 +487,7 @@ fn part21_context_signature(exchange: &crate::parse::Exchange) -> Option<String>
 }
 
 fn part21_point_coordinates(exchange: &crate::parse::Exchange, id: u64) -> Option<[f64; 3]> {
-    let record = exchange.records().get(&id)?;
+    let record = exchange.records().get(id)?;
     let point = record
         .partials
         .iter()
@@ -554,7 +553,7 @@ fn compose_part26_point(
     let crate::parse::Value::Reference(target_id) = anchor.value else {
         return Part26Composition::Unbound("target anchor is not an entity instance");
     };
-    let Some(target_record) = target.records().get(&target_id) else {
+    let Some(target_record) = target.records().get(target_id) else {
         return Part26Composition::Unbound("target entity instance is missing");
     };
     if !target_record

@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use cadmpeg_core::json;
 use serde_json::Value;
 
 mod next;
 
-use super::{
-    archive::Bundle, coordinate, features::queries, id, optional_rows, rows, text, Mapping,
-};
+use super::refusal::{Cause, Reading, Refusal};
+use super::selection::{Axis, Picked};
+use super::{archive::Bundle, coordinate, features::queries, optional_rows, rows, text, Mapping};
 
 pub(crate) fn vector(row: &Value, factor: f64) -> Mapping<[f64; 3]> {
     if !row.is_object() {
@@ -62,8 +63,25 @@ pub(crate) enum OperandKind {
     Edge,
 }
 
+/// The sampled geometry of one edge of a stored state, in millimetres.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct EdgeSample {
+    pub(in crate::reader) edge: String,
+    pub(in crate::reader) interior: [f64; 3],
+    pub(in crate::reader) start: [f64; 3],
+    pub(in crate::reader) end: [f64; 3],
+    pub(in crate::reader) tangent: [f64; 3],
+}
+
+/// The stored state before one feature.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct InputState {
+    pub(in crate::reader) bodies: Vec<String>,
+    pub(in crate::reader) samples: Vec<EdgeSample>,
+}
+
 pub(crate) struct State {
-    pub row: Value,
+    pub(in crate::reader) input: InputState,
     faces: BTreeMap<String, Value>,
     /// Faces of bodies that no composite consumes.
     live_faces: BTreeSet<String>,
@@ -80,7 +98,13 @@ pub(crate) struct Inputs<'a> {
     body_features: Vec<usize>,
     provenance: std::cell::RefCell<Provenance<'a>>,
     pub(super) regions: std::cell::RefCell<super::regions::Recovery>,
+    pub(super) profiles: std::cell::RefCell<
+        BTreeMap<(String, String), super::refusal::Reading<super::selection::Profile>>,
+    >,
     pub(super) sampling_report: std::cell::RefCell<super::Report>,
+    pub(super) sketches: std::cell::RefCell<Vec<super::sketch::SolvedSketch>>,
+    /// The stored states before the edge blends, by their positions.
+    blend_states: std::cell::RefCell<BTreeMap<usize, Rc<InputState>>>,
 }
 
 fn rollback_indices(bundle: &Bundle<'_>, prefix: &str) -> Mapping<BTreeSet<usize>> {
@@ -174,7 +198,10 @@ impl<'a> Inputs<'a> {
                 .collect(),
             provenance: std::cell::RefCell::default(),
             regions: std::cell::RefCell::default(),
+            profiles: std::cell::RefCell::default(),
             sampling_report: std::cell::RefCell::default(),
+            sketches: std::cell::RefCell::default(),
+            blend_states: std::cell::RefCell::default(),
         }
     }
 
@@ -213,15 +240,39 @@ impl<'a> Inputs<'a> {
             .sampling_report
             .try_borrow_mut()
             .map_err(|_| "edge sampling report is already in use")?;
-        load(
+        let state = load(
             self.bundle,
             self.prefix,
             ordinal,
             self.mid,
             feature,
             &mut report,
-        )
+        )?;
+        if matches!(
+            feature.get("featureType").and_then(Value::as_str),
+            Some("fillet" | "chamfer")
+        ) {
+            self.blend_states
+                .borrow_mut()
+                .insert(ordinal, Rc::new(state.input.clone()));
+        }
+        Ok(state)
     }
+
+    /// The stored state before the edge blend `feature`.
+    pub(in crate::reader) fn input_state(
+        &self,
+        ordinal: usize,
+        feature: &Value,
+    ) -> Option<Rc<InputState>> {
+        if let Some(state) = self.blend_states.borrow().get(&ordinal) {
+            return Some(state.clone());
+        }
+        self.load(ordinal, feature)
+            .ok()
+            .map(|state| Rc::new(state.input))
+    }
+
     pub(crate) fn producer(
         &self,
         ordinal: usize,
@@ -295,6 +346,26 @@ impl<'a> Inputs<'a> {
             "featureId",
         )?
         .to_owned())
+    }
+
+    /// The body-producing feature `creator` comes strictly before the feature `later`,
+    /// and each id names exactly one feature.
+    pub(crate) fn created_before(&self, creator: &str, later: &str) -> bool {
+        let position = |native: &str| {
+            let mut at = self.features.iter().enumerate().filter(|(_, feature)| {
+                feature.get("featureId").and_then(Value::as_str) == Some(native)
+            });
+            match (at.next(), at.next()) {
+                (Some((index, _)), None) => Some(index),
+                _ => None,
+            }
+        };
+        match (position(creator), position(later)) {
+            (Some(creator), Some(later)) => {
+                creator < later && self.body_features.binary_search(&creator).is_ok()
+            }
+            _ => false,
+        }
     }
 
     /// The feature id names exactly one feature before `ordinal`.
@@ -651,15 +722,7 @@ fn load(
     }
     for (edge_id, edge) in &edges {
         match sample(edge) {
-            Ok(mut sample) => {
-                let row = sample.as_object_mut().ok_or("edge sample is missing")?;
-                row.insert(
-                    "faces".into(),
-                    json!(adjacency.get(edge_id).cloned().unwrap_or_default()),
-                );
-                row.insert("supports".into(), json!([]));
-                samples.push(sample);
-            }
+            Ok(sample) => samples.push(sample),
             Err(reason) => report.push_coded(
                 edge_id,
                 crate::loss::OnshapeLossCode::EdgeGeometryUnsampled,
@@ -667,11 +730,12 @@ fn load(
             ),
         }
     }
-    let row = json!({"id": id("input", text(feature, "featureId")?), "input_of": id("feature", text(feature, "featureId")?),
-        "bodies": bodies, "faces": faces.keys().collect::<Vec<_>>(), "edges": edges.keys().collect::<Vec<_>>(),
-        "vertices": [], "edge_geometry": samples, "face_owners": [], "face_geometry": [], "body_writers": [], "native_ref": format!("{prefix}/bodydetails/{ordinal}.json")});
+    text(feature, "featureId")?;
     Ok(State {
-        row,
+        input: InputState {
+            bodies: bodies.into_iter().collect(),
+            samples,
+        },
         faces,
         live_faces,
         edges,
@@ -679,7 +743,7 @@ fn load(
     })
 }
 
-fn sample(edge: &Value) -> Mapping<Value> {
+fn sample(edge: &Value) -> Mapping<EdgeSample> {
     let curve = edge
         .get("curve")
         .ok_or("the input edge has no analytic curve")?;
@@ -719,9 +783,13 @@ fn sample(edge: &Value) -> Mapping<Value> {
         }
         other => return Err(format!("{other} input edges are not supported yet")),
     };
-    Ok(
-        json!({"edge": text(edge, "id")?, "interior": point(mid), "start": point(start), "end": point(end), "tangent": point(tangent)}),
-    )
+    Ok(EdgeSample {
+        edge: text(edge, "id")?.to_owned(),
+        interior: mid,
+        start,
+        end,
+        tangent,
+    })
 }
 
 impl State {
@@ -730,7 +798,7 @@ impl State {
     }
 
     pub(crate) fn whole_body_scope_key(&self, feature: &Value, key: &str) -> Mapping<()> {
-        let bodies = rows(&self.row, "bodies")?;
+        let bodies = &self.input.bodies;
         if bodies.len() != 1 {
             return Err("Boolean scopes with multiple input bodies are not supported yet".into());
         }
@@ -747,7 +815,7 @@ impl State {
         }
         let body = bodies
             .first()
-            .and_then(Value::as_str)
+            .map(String::as_str)
             .ok_or("the input body id is missing")?;
         if selected.len() != 1 || !selected.contains(body) {
             return Err(
@@ -758,36 +826,42 @@ impl State {
         Ok(())
     }
 
-    pub(crate) fn selection(&self, feature: &Value, key: &str, kind: &str) -> Mapping<Value> {
+    pub(in crate::reader) fn selection(
+        &self,
+        feature: &Value,
+        key: &str,
+        kind: OperandKind,
+    ) -> Reading<Picked> {
+        let (kind, stored) = match kind {
+            OperandKind::Edge => ("edges", &self.edges),
+            OperandKind::Body | OperandKind::Face => ("faces", &self.faces),
+        };
+        let refuse = |reason: String| Refusal::new(Cause::Parameter(key.to_owned()), reason);
         let mut selected = BTreeSet::new();
         for query in queries(feature, key)? {
-            let ids = rows(query, "deterministicIds")?;
+            let ids = rows(query, "deterministicIds").map_err(refuse)?;
             if ids.is_empty() {
-                return Err("query strings without deterministic ids are not supported yet".into());
+                return Err(refuse(
+                    "query strings without deterministic ids are not supported yet".into(),
+                ));
             }
             for entry in ids {
-                let native = entry.as_str().ok_or("a deterministic id is not a string")?;
-                let exists = if kind == "edges" {
-                    self.edges.contains_key(native)
-                } else {
-                    self.faces.contains_key(native)
-                };
-                if !exists {
-                    return Err(format!("deterministic {kind} id {native} is absent at this feature's rollback index"));
+                let native = entry
+                    .as_str()
+                    .ok_or_else(|| refuse("a deterministic id is not a string".into()))?;
+                if !stored.contains_key(native) {
+                    return Err(refuse(format!("deterministic {kind} id {native} is absent at this feature's rollback index")));
                 }
                 if !selected.insert(native) {
-                    return Err("a deterministic selection repeats an id".into());
+                    return Err(refuse("a deterministic selection repeats an id".into()));
                 }
             }
         }
-        let mut value = json!({"state": self.row.get("id"), "native": format!("Onshape {key}")});
-        value
-            .as_object_mut()
-            .ok_or("selection is missing")?
-            .insert(kind.into(), json!(selected));
-        Ok(json!({"kind": "historical", "value": value}))
+        Ok(Picked {
+            ids: selected.into_iter().map(str::to_owned).collect(),
+        })
     }
-    pub(crate) fn tangent_chain(&self, selection: &Value) -> Mapping<Value> {
+    pub(in crate::reader) fn tangent_chain(&self, selection: &Picked) -> Mapping<Picked> {
         let reason = "tangent propagation needs complete input vertices and endpoint tangents; this edge set is not supported yet";
         if !self.complete_vertices {
             return Err(reason.into());
@@ -817,10 +891,7 @@ impl State {
                     .push((edge_id.as_str(), tangent));
             }
         }
-        let mut selected: BTreeSet<String> = rows(selection.get("value").ok_or(reason)?, "edges")?
-            .iter()
-            .map(|id| id.as_str().map(str::to_owned).ok_or(reason))
-            .collect::<Result<_, _>>()?;
+        let mut selected: BTreeSet<String> = selection.ids.iter().cloned().collect();
         let mut pending: Vec<String> = selected.iter().cloned().collect();
         while let Some(edge_id) = pending.pop() {
             let edge = self.edges.get(&edge_id).ok_or(reason)?;
@@ -844,66 +915,45 @@ impl State {
                 }
             }
         }
-        let mut result = selection.clone();
-        result
-            .get_mut("value")
-            .and_then(Value::as_object_mut)
-            .ok_or(reason)?
-            .insert("edges".into(), json!(selected));
-        Ok(result)
+        Ok(Picked {
+            ids: selected.into_iter().collect(),
+        })
     }
 
-    pub(crate) fn require_edges(&self, selection: &Value) -> Mapping<()> {
-        let ids = selection
-            .pointer("/value/edges")
-            .and_then(Value::as_array)
-            .ok_or("input edge selection is missing")?;
-        for edge_id in ids {
-            let edge = edge_id
-                .as_str()
-                .and_then(|id| self.edges.get(id))
-                .ok_or("input edge is missing")?;
-            sample(edge)?;
+    pub(in crate::reader) fn require_edges(&self, selection: &Picked) -> Mapping<()> {
+        for edge_id in &selection.ids {
+            sample(self.edges.get(edge_id).ok_or("input edge is missing")?)?;
         }
         Ok(())
     }
-    pub(crate) fn next_face(
+    pub(in crate::reader) fn next_face(
         &self,
         feature: &Value,
-        profile: &Value,
-        model: &cadmpeg_ir::document::Model,
-    ) -> Mapping<Value> {
-        next::prove(self, feature, profile, model).map_err(|reason| {
+        profile: &super::selection::Profile,
+        sketches: &[super::sketch::SolvedSketch],
+    ) -> Mapping<Picked> {
+        next::prove(self, feature, profile, sketches).map_err(|reason| {
             format!(
                 "UP_TO_NEXT needs exact coverage and first intersection over the complete profile: {reason}"
             )
         })
     }
 
-    pub(crate) fn require_planes(&self, selection: &Value) -> Mapping<()> {
-        let ids = selection
-            .pointer("/value/faces")
-            .and_then(Value::as_array)
-            .ok_or("input face selection is missing")?;
-        if ids.len() != 1 {
+    pub(in crate::reader) fn require_planes(&self, selection: &Picked) -> Mapping<()> {
+        let [face_id] = selection.ids.as_slice() else {
             return Err("more than one terminating face is not supported yet".into());
+        };
+        let face = self.faces.get(face_id).ok_or("input face is missing")?;
+        if face.pointer("/surface/type").and_then(Value::as_str) != Some("PLANE") {
+            return Err("non-planar terminating faces are not supported yet".into());
         }
-        for face_id in ids {
-            let face = face_id
-                .as_str()
-                .and_then(|id| self.faces.get(id))
-                .ok_or("input face is missing")?;
-            if face.pointer("/surface/type").and_then(Value::as_str) != Some("PLANE") {
-                return Err("non-planar terminating faces are not supported yet".into());
-            }
-            for lp in rows(face, "loops")? {
-                for coedge in rows(lp, "coedges")? {
-                    sample(
-                        self.edges
-                            .get(text(coedge, "edgeId")?)
-                            .ok_or("face boundary edge is missing")?,
-                    )?;
-                }
+        for lp in rows(face, "loops")? {
+            for coedge in rows(lp, "coedges")? {
+                sample(
+                    self.edges
+                        .get(text(coedge, "edgeId")?)
+                        .ok_or("face boundary edge is missing")?,
+                )?;
             }
         }
         Ok(())
@@ -925,27 +975,24 @@ impl State {
         )
     }
 
-    pub(crate) fn axis(&self, feature: &Value, key: &str) -> Mapping<Value> {
-        let selection = self.selection(feature, key, "edges")?;
-        let ids = selection
-            .pointer("/value/edges")
-            .and_then(Value::as_array)
-            .ok_or("axis selection is missing")?;
-        let [edge_id] = ids.as_slice() else {
+    pub(in crate::reader) fn axis(&self, feature: &Value, key: &str) -> Reading<Axis> {
+        let selection = self.selection(feature, key, OperandKind::Edge)?;
+        let [edge_id] = selection.ids.as_slice() else {
             return Err("a revolve axis needs exactly one straight input edge".into());
         };
-        let edge = edge_id
-            .as_str()
-            .and_then(|id| self.edges.get(id))
-            .ok_or("axis edge is missing")?;
+        let edge = self.edges.get(edge_id).ok_or("axis edge is missing")?;
         let curve = edge.get("curve").ok_or("axis curve is missing")?;
         if text(curve, "type")? != "LINE" {
             return Err("a curved revolve axis is not supported yet".into());
         }
-        Ok(
-            json!({"origin": point(vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?),
-            "direction": point(unit(vector(curve.get("direction").ok_or("axis direction is missing")?, 1.0)?)?)}),
-        )
+        Ok(Axis {
+            origin: vector(curve.get("origin").ok_or("axis origin is missing")?, 1000.0)?,
+            direction: unit(vector(
+                curve.get("direction").ok_or("axis direction is missing")?,
+                1.0,
+            )?)?,
+            line: None,
+        })
     }
 }
 
@@ -953,7 +1000,10 @@ impl State {
 impl State {
     pub(crate) fn testing(edges: Vec<Value>) -> Self {
         Self {
-            row: Value::Null,
+            input: InputState {
+                bodies: Vec::new(),
+                samples: Vec::new(),
+            },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
             complete_vertices: true,

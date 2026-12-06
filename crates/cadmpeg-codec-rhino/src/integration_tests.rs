@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 //! End-to-end contracts over synthesized `OpenNURBS` archives.
 
 use cadmpeg_test_support::EditableDecodeResult;
@@ -12,8 +11,12 @@ use std::process::Command;
 
 use cadmpeg_core::decode::InspectOptions;
 use cadmpeg_ir::codec::{Codec, Confidence, DecodeOptions};
+use cadmpeg_ir::pmi::{
+    MeasuredAlong, MeasuredIn, Placement, PmiDimensionKind, PmiQuantity, PresentationForm,
+};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::semantic_annotations::SemanticAnnotationKind;
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FiniteVector, NonzeroVector};
 
 use crate::chunks::ArchiveVersion;
 use crate::test_support::test_archive as support;
@@ -32,6 +35,7 @@ mod dimension_userdata;
 mod fixtures;
 mod hatch_userdata;
 mod layer_userdata;
+mod material_userdata;
 mod measured_geometry;
 mod mesh_modifiers_userdata;
 mod mesh_userdata;
@@ -50,8 +54,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("rhino").is_some());
 }
@@ -230,10 +233,8 @@ fn writer_pipeline_round_trips_supported_versions_and_connected_source_less_topo
         .points
         .push(cadmpeg_ir::topology::Point::new(
             cadmpeg_ir::ids::PointId::mint("rhino:integration:point#0").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.25, -2.5, 3.75,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+                .expect("a finite position is a point"),
             None,
         ));
     for version in [
@@ -372,6 +373,11 @@ fn registered_future_table_major_is_retained_without_known_prefix() {
             table(archive, 0x1000_0013, &[valid_point]),
         ],
     );
+    let mut pinned = DecodeOptions::default();
+    pinned.strictness.pinned = true;
+    RhinoCodec
+        .decode(&mut Cursor::new(bytes.clone()), &pinned)
+        .expect("a pinned decode accepts an undecoded future-major table record");
     let result = decode(bytes);
 
     assert_eq!(result.ir().geometry.points.len(), 1);
@@ -387,7 +393,7 @@ fn registered_future_table_major_is_retained_without_known_prefix() {
         .expect("future-major table record is retained");
     assert_eq!(retained.data(), Some(future_group.as_slice()));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == crate::loss::RhinoLossCode::PresentationRecordDropped.kind()
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
             && loss.message.contains("could not be transferred")
     }));
     assert_valid(&result);
@@ -505,132 +511,6 @@ fn registered_userdata_future_payload_is_retained_by_table_owner() {
     assert_eq!(retained.data(), Some(light_record.as_slice()));
     assert!(result.report().losses.iter().any(|loss| {
         loss.message.contains("user-string") && loss.message.contains("unsupported")
-    }));
-    assert_valid(&result);
-}
-
-#[test]
-fn registered_material_userdata_future_payload_is_retained_by_table_owner() {
-    let archive = ArchiveVersion::V5;
-    let material_class = crate::wire::Uuid::from_canonical([
-        0x60, 0xb5, 0xdb, 0xbc, 0xe6, 0x60, 0x11, 0xd3, 0xbf, 0xe4, 0x00, 0x10, 0x83, 0x01, 0x22,
-        0xf0,
-    ])
-    .to_wire();
-    let mut material_payload = [[0x11; 16].as_slice(), 2_i32.to_le_bytes().as_slice()].concat();
-    material_payload.extend(utf16_bytes("steel"));
-    material_payload.extend([0x22; 16]);
-    for color in [
-        [1, 2, 3, 4],
-        [5, 6, 7, 8],
-        [9, 10, 11, 12],
-        [13, 14, 15, 16],
-        [17, 18, 19, 20],
-        [128, 128, 128, 24],
-    ] {
-        material_payload.extend(color);
-    }
-    for value in [1.5_f64, 0.25, 64.0, 0.1] {
-        material_payload.extend(value.to_le_bytes());
-    }
-    material_payload.extend(anonymous_chunk(archive, 0, &0_i32.to_le_bytes()));
-    material_payload.extend(utf16_bytes(""));
-    material_payload.extend(0_i32.to_le_bytes());
-    material_payload.extend([1, 0]);
-    material_payload.push(1);
-    for value in [0.9_f64, 0.8, 1.4] {
-        material_payload.extend(value.to_le_bytes());
-    }
-    material_payload.extend([0x33; 16]);
-    material_payload.push(1);
-    material_payload.extend([0xaa, 0xbb]);
-    let mut material_class_data = vec![0x20];
-    material_class_data.extend(anonymous_chunk(archive, 7, &material_payload));
-
-    let future_pbr_payload = crc_chunk(
-        archive,
-        0x4000_8000,
-        &[
-            2_i32.to_le_bytes().as_slice(),
-            0_i32.to_le_bytes().as_slice(),
-            &[0xde, 0xad],
-        ]
-        .concat(),
-    );
-    let userdata = class_userdata_v2_with_direct_payload(
-        archive,
-        crate::wire::Uuid::from_canonical([
-            0x56, 0x94, 0xe1, 0xac, 0x40, 0xe6, 0x44, 0xf4, 0x9c, 0xa9, 0x3b, 0x6d, 0x0e, 0x8c,
-            0x44, 0x40,
-        ])
-        .to_wire(),
-        crate::wire::Uuid::from_canonical([
-            0x7b, 0x0b, 0x58, 0x5d, 0x7a, 0x31, 0x45, 0xd0, 0x92, 0x5e, 0xbd, 0xd7, 0xdd, 0xf3,
-            0xe4, 0xe3,
-        ])
-        .to_wire(),
-        50,
-        0,
-        &future_pbr_payload,
-    );
-    let mut uuid_body = material_class.to_vec();
-    uuid_body.extend(crc32fast::hash(&material_class).to_le_bytes());
-    let class_uuid = long_chunk(archive, 0x0002_fffb, &uuid_body);
-    let class_data = crc_chunk(archive, 0x0002_fffc, &material_class_data);
-    let class_end = short_chunk(archive, 0x8002_7fff, 0);
-    let material_class_wrapper = long_chunk(
-        archive,
-        0x0002_7ffa,
-        &[class_uuid, class_data, userdata, class_end].concat(),
-    );
-    let material_record = nested_crc_chunk(archive, 0x2000_8040, &material_class_wrapper);
-    let valid_point = object_record_with_payload(
-        archive,
-        1,
-        POINT_CLASS,
-        &support::point_payload([4.0, 5.0, 6.0]),
-    );
-    let mut units_body = 100_i32.to_le_bytes().to_vec();
-    units_body.extend(2_i32.to_le_bytes());
-    units_body.extend(0.01_f64.to_le_bytes());
-    units_body.extend(0.1_f64.to_le_bytes());
-    units_body.extend(0.001_f64.to_le_bytes());
-    let units = crc_chunk(archive, 0x2000_8031, &units_body);
-    let bytes = minimal_document(
-        "50",
-        &[
-            table(archive, 0x1000_0014, &[]),
-            table(archive, 0x1000_0015, &[units]),
-            table(archive, 0x1000_0010, std::slice::from_ref(&material_record)),
-            table(archive, 0x1000_0013, &[valid_point]),
-        ],
-    );
-    let result = decode(bytes);
-
-    assert_eq!(result.ir().geometry.points.len(), 1);
-    let materials = &result.ir().native.namespace("rhino").unwrap().arenas()["materials"];
-    assert_eq!(materials.len(), 1);
-    assert_eq!(
-        materials[0]
-            .field("name")
-            .and_then(|value| value.as_str().map(str::to_owned)),
-        Some("steel".to_owned())
-    );
-    assert!(materials[0].field("physically_based").is_none());
-    let retained = result
-        .source_fidelity()
-        .retained_records()
-        .iter()
-        .find(|(id, _)| {
-            id.as_str()
-                .starts_with("rhino:opaque:record#10000010-20008040-")
-        })
-        .map(|(_, record)| record)
-        .expect("future material userdata record is retained");
-    assert_eq!(retained.data(), Some(material_record.as_slice()));
-    assert!(result.report().losses.iter().any(|loss| {
-        loss.message.contains("physically based material userdata")
-            && loss.message.contains("could not be transferred")
     }));
     assert_valid(&result);
 }
@@ -1513,7 +1393,9 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
 
     // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
-    assert_eq!(result.ir().model.features.len(), 2);
+    for kind in ["hatch", "polyedge_reference"] {
+        crate::test_support::native_feature(result.ir(), kind);
+    }
     assert!(result.report().geometry_transferred());
     assert_valid(&result);
 }
@@ -1575,104 +1457,108 @@ const DIMENSION_PLANE_X: [f64; 3] = [0.0, 1.0, 0.0];
 const DIMENSION_PLANE_Y: [f64; 3] = [-1.0, 0.0, 0.0];
 
 #[test]
-fn dimension_becomes_a_measured_semantic_annotation_with_resolvable_identities() {
+fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
     let text_point = [2.0, 3.0];
     let result = decode(dimension_archive([0; 16], Some(text_point)));
-    assert_eq!(result.ir().model.semantic_annotations.len(), 1);
-    assert!(result.ir().model.parameters.is_empty());
-    assert!(result.ir().model.features.is_empty());
+    assert_eq!(result.ir().model.pmi.len(), 2);
 
-    let annotation = &result.ir().model.semantic_annotations[0];
-    assert_eq!(annotation.kind, SemanticAnnotationKind::Dimension);
-    assert_eq!(annotation.runtime_type, "linear_dimension");
-
-    // Constraint 1: `object` and `native_ref` resolve against the document.
     let record = &result
         .ir()
         .native_unknowns("rhino")
         .expect("required invariant")[0];
-    assert_eq!(annotation.object.as_str(), record.id.to_string());
-    assert_eq!(annotation.native_ref, record.id.to_string());
-    assert!(record
-        .links
-        .iter()
-        .any(|link| link.as_str() == annotation.id.as_str()));
-
-    // Constraint 2: `order` is a dense u32 arena index, not the byte offset.
-    assert_eq!(annotation.order, 0);
-
-    // Constraint 3: a nil style UUID is an explicit null reference, never a
-    // dangling target.
-    for role in ["dimstyle_id", "detail_measured"] {
-        let targets = &annotation.references[role];
-        assert_eq!(targets.len(), 1);
-        assert!(matches!(
-            targets[0].target,
-            cadmpeg_ir::references::ReferenceTarget::Null
-        ));
-        assert!(targets[0].native.is_none());
-    }
-    assert!(annotation.assets.is_empty());
-
-    // Constraint 4: the plane-space text point is composed, not lifted with z=0.
-    let expected = [
-        DIMENSION_PLANE_ORIGIN[0] * MILLIMETERS_PER_UNIT
-            + text_point[0] * DIMENSION_PLANE_X[0]
-            + text_point[1] * DIMENSION_PLANE_Y[0],
-        DIMENSION_PLANE_ORIGIN[1] * MILLIMETERS_PER_UNIT
-            + text_point[0] * DIMENSION_PLANE_X[1]
-            + text_point[1] * DIMENSION_PLANE_Y[1],
-        DIMENSION_PLANE_ORIGIN[2] * MILLIMETERS_PER_UNIT
-            + text_point[0] * DIMENSION_PLANE_X[2]
-            + text_point[1] * DIMENSION_PLANE_Y[2],
-    ];
-    let position = annotation.position.expect("authored text point").get();
-    for axis in 0..3 {
-        assert!(
-            (position[axis] - expected[axis]).abs() < 1.0e-12,
-            "{position:?} != {expected:?}"
+    for annotation in &result.ir().model.pmi {
+        assert_eq!(
+            annotation
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(record.id.as_str())
         );
+        assert!(record
+            .links
+            .iter()
+            .any(|link| link.as_str() == annotation.id.as_str()));
     }
 
-    // The linear measurement is |definition_point.x| * distance_scale, with the
-    // family's 3.0 and the record's 2.0 scale.
-    let value = annotation.value.expect("persisted measurement").get();
-    assert!(
-        (value - 3.0 * 2.0 * MILLIMETERS_PER_UNIT).abs() < 1.0e-12,
-        "{value}"
+    let (annotation, dimension) = crate::test_support::dimension(result.ir());
+    assert_eq!(dimension.dimension, PmiDimensionKind::Linear);
+    assert_eq!(dimension.measured, Some(MeasuredIn::Model));
+    assert_eq!(
+        dimension.along,
+        NonzeroVector::new(DIMENSION_PLANE_X).map(MeasuredAlong::Direction)
     );
+    // The measurement is |definition_point.x| * distance_scale, with the
+    // family's 3.0 and the record's 2.0 scale.
+    let value = dimension.literal_nominal().expect("persisted measurement");
+    assert_eq!(value.quantity, PmiQuantity::Length);
+    assert!(
+        (value.value.get() - 3.0 * 2.0 * MILLIMETERS_PER_UNIT).abs() < 1.0e-12,
+        "{value:?}"
+    );
+    assert!(!annotation
+        .native_options
+        .contains_key("rhino:detail_measured"));
+
+    let (shown, presentation) = crate::test_support::presentation(result.ir());
+    assert_eq!(presentation.semantics, vec![annotation.id.clone()]);
+    assert!(!shown.native_options.contains_key("rhino:dimstyle_id"));
+    let [x, y, o] = [DIMENSION_PLANE_X, DIMENSION_PLANE_Y, DIMENSION_PLANE_ORIGIN];
+    let plane = Transform::affine(std::array::from_fn(|row| {
+        [
+            x[row],
+            y[row],
+            f64::from(u8::from(row == 2)),
+            o[row] * MILLIMETERS_PER_UNIT,
+        ]
+    }));
+    assert_eq!(
+        presentation.placement,
+        plane.map(|plane| Placement::Plane {
+            plane,
+            at: FiniteVector::new(text_point),
+            rotation: None,
+        })
+    );
+    let Some(PresentationForm::Dimension(display)) = &presentation.form else {
+        panic!("a dimension's display: {:?}", presentation.form);
+    };
+    assert_eq!(
+        display.anchors,
+        [[0.0, 0.0], [3.0, 4.0]].map(|point| FiniteVector::new(point).expect("finite"))
+    );
+    assert_eq!(display.line_at, FiniteVector::new([8.0, 9.0]));
 
     assert_valid(&result);
 }
 
 #[test]
-fn unresolvable_dimension_style_is_charged_without_a_dangling_reference() {
+fn unresolvable_dimension_style_is_charged_and_named() {
     let dimstyle = [0x11; 16];
     let result = decode(dimension_archive(dimstyle, None));
-    let annotation = &result.ir().model.semantic_annotations[0];
-    assert!(!annotation.references.contains_key("dimstyle_id"));
+    let (shown, presentation) = crate::test_support::presentation(result.ir());
     assert_eq!(
-        annotation.parameters["dimstyle_id"],
-        crate::wire::Uuid::from_wire(dimstyle).to_string()
+        shown.native_options.get("rhino:dimstyle_id"),
+        Some(&crate::test_support::text_option(
+            &crate::wire::Uuid::from_wire(dimstyle).to_string()
+        ))
     );
-    assert!(annotation.position.is_none());
+    assert!(matches!(
+        presentation.placement,
+        Some(Placement::Plane { at: None, .. })
+    ));
 
     let charged = result
         .report()
         .losses
         .iter()
         .filter(|loss| loss.code == crate::loss::RhinoLossCode::DimensionStyleUnresolved.kind())
-        .collect::<Vec<_>>();
-    assert_eq!(charged.len(), 1);
-    assert_eq!(
-        charged[0].code,
-        crate::loss::RhinoLossCode::DimensionStyleUnresolved.kind()
-    );
+        .count();
+    assert_eq!(charged, 1);
     assert_valid(&result);
 }
 
 #[test]
-fn several_dimensions_take_dense_unique_orders_independent_of_byte_offsets() {
+fn several_dimensions_have_distinct_identities() {
     let family = [3.0_f64, 4.0, 8.0, 9.0]
         .into_iter()
         .flat_map(f64::to_le_bytes)
@@ -1695,17 +1581,15 @@ fn several_dimensions_take_dense_unique_orders_independent_of_byte_offsets() {
             ),
         )
     };
-    // Annotation types 1 and 5 are both linear, so the two records differ in
-    // content and therefore in length: byte offsets are not a dense sequence.
     let result = decode(support::archive(&[record(1), record(5), record(1)]));
-    let orders = result
+    let ids = result
         .ir()
         .model
-        .semantic_annotations
+        .pmi
         .iter()
-        .map(|annotation| annotation.order)
+        .map(|annotation| &annotation.id)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(orders, std::collections::BTreeSet::from([0, 1, 2]));
+    assert_eq!(ids.len(), 6);
     assert_valid(&result);
 }
 
@@ -1798,8 +1682,8 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
             eprintln!("  {}: {}", loss.code, loss.message);
         }
     }
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !matches!(
             finding.severity,
@@ -1928,7 +1812,7 @@ fn opennurbs_object_walk_and_transfer_floor() {
             .push(cadmpeg_ir::topology::Point::new(
                 cadmpeg_ir::ids::PointId::mint("integration:writer:point#0")
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     1.25, -2.5, 3.75,
                 ))
                 .expect("a finite position is a point"),
