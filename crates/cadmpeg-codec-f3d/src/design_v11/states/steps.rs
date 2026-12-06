@@ -166,6 +166,11 @@ impl<'c> Stepper<'c> {
     }
 
     fn advance(&mut self) {
+        let head = self
+            .targets
+            .first()
+            .and_then(Option::as_ref)
+            .map(|want| want.state);
         while let Some(target) = self.targets.get(self.changes.len() + 1) {
             if matches!(self.changes.last(), Some(Change::Failed(_))) {
                 return;
@@ -194,7 +199,7 @@ impl<'c> Stepper<'c> {
                 target
                     .as_ref()
                     .and_then(|want| self.revisions.get(&want.state)),
-                self.head.and_then(|head| self.revisions.get(&head)),
+                head.and_then(|head| self.revisions.get(&head)),
                 &self.revision_work,
             );
             let stepped = revisions.and_then(|revisions| {
@@ -225,7 +230,6 @@ impl<'c> Stepper<'c> {
                     self.pending.insert(want, Ok(*records));
                 }
             }
-            let head = self.head;
             let previous = self.previous.0.as_ref().map(|want| want.state);
             let uses = &self.uses;
             self.revisions.retain(|state, _| {
