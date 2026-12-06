@@ -12,9 +12,9 @@ use crate::design::container::Container;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{Feature, FeatureOperation};
+use crate::design::ids::ConfigurationId;
 use crate::design::refs::Position;
 use crate::design::selection::OccurrencePath;
-use crate::features::ConfigurationId;
 use crate::products::{ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::tessellation::Meshed;
@@ -615,6 +615,17 @@ pub(super) fn check_current_geometry(index: &DesignRecords<'_>, findings: &mut V
                         crate::rule!(
                             "design.current-state-lists-no-body-current",
                             "current state lists {}, which is no body of the current geometry",
+                            body.as_str()
+                        ),
+                    );
+                }
+                if !marked && !owned.contains(body.as_str()) {
+                    super::error(
+                        findings,
+                        entity,
+                        crate::rule!(
+                            "design.current-body-must-owned-definition-scope",
+                            "current body {} must be owned by a definition the scope spans",
                             body.as_str()
                         ),
                     );

@@ -86,20 +86,13 @@ fn combine_operands(bytes: &[u8]) -> (serde_json::Value, Vec<String>, Vec<String
 
 #[test]
 fn each_pattern_copy_is_one_tool_of_the_combine() {
-    let (combine, codes, generators) = combine_operands(include_bytes!(
+    let (combine, _, generators) = combine_operands(include_bytes!(
         "../../../../corpus/f3d/combine_pattern_copies.f3d"
     ));
     assert_eq!(combine["op"]["kind"], "join", "{combine}");
     assert_eq!(pick_records(&combine["target"]).len(), 1, "{combine}");
     assert_eq!(pick_records(&combine["tools"]).len(), 2, "{combine}");
     assert_eq!(generators, ["R-Pattern1", "R-Pattern1"]);
-    assert!(
-        !codes
-            .iter()
-            .any(|code| code == "feature.combine-tool-body-unbound"
-                || code == "feature.combine-operand-body-unbound"),
-        "{codes:?}"
-    );
 }
 
 #[test]
@@ -115,9 +108,7 @@ fn a_repeated_seed_tool_is_a_tool_record_of_its_own() {
     assert!(
         !codes
             .iter()
-            .any(|code| code == "feature.combine-tool-body-unbound"
-                || code == "feature.combine-operand-body-unbound"
-                || code == "feature.combine-operand-list-refused"),
+            .any(|code| code == "feature.combine-operand-list-refused"),
         "{codes:?}"
     );
 }

@@ -361,7 +361,84 @@
           "name": "E1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#11"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#159",
+                "kind": "face",
+                "role": {
+                  "kind": "start"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#4"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#159",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#6"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#159",
+                "kind": "face",
+                "role": {
+                  "kind": "end"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -1700,7 +1777,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -2011,7 +2088,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "bcc655a9af9ad9aa693f33ece61a7adff2576599fe8070982b9eab9340d89671",
+    "content_digest": "4f4750c17200a7c5185684d41c76404b47768f0cb97d229a22abf447f7f4e96a",
     "decode_digest": "f89c07eb29466302d8aa7994905573b3dcb5261b44e5304f0cba2ba0b5e843bf",
     "file_digests": {},
     "retained_records": {},

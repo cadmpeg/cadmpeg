@@ -26,8 +26,8 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind,
 };
 use cadmpeg_core::decode::{index_from_u64, DecodeContext};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{HashMap, HashSet};
 
 // Relation geometry is projected after feature coordinates are rounded to the
@@ -4355,7 +4355,7 @@ pub(super) fn unique_linked_endpoint_locus(
     let mut groups = Vec::<
         HashMap<GridPoint, Vec<(&SketchEntityId, super::transforms::SketchLocusRole)>>,
     >::new();
-    let mut sketch: Option<&cadmpeg_ir::sketches::SketchId> = None;
+    let mut sketch: Option<&cadmpeg_ir::design::ids::SketchId> = None;
     for link in marker.links() {
         let entities = marker_entities(
             ctx,

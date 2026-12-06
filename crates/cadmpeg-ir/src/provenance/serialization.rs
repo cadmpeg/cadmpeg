@@ -10,12 +10,13 @@ impl Serialize for StreamName {
     }
 }
 
-impl Serialize for Provenance<AnnotationLocation> {
+impl Serialize for Provenance<AnnotationLocation, Option<u64>> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Wire<'a> {
             stream: &'a StreamName,
-            offset: u64,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            offset: Option<u64>,
             #[serde(skip_serializing_if = "Option::is_none")]
             tag: Option<&'a str>,
         }

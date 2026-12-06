@@ -21,13 +21,13 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     Expression, ExpressionDialect, ExpressionToken, Neutral, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::sketch::{RadialMeasure, SketchRelation};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, DimensionDisplay, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -77,9 +77,18 @@ pub(super) fn project(
         .collect::<BTreeMap<_, _>>();
     let positions = positions(parameters, owners);
     let mut as_text = Vec::new();
+    let mut unread_kinds = Vec::new();
     for parameter in parameters {
         ctx.charge_entities(1, "project Creo v11 parameter")?;
         let mut design = project_parameter(parameter, owners, definition, length_unit, &targets);
+        if let ParameterSource::Dimension { dimension, .. } = &parameter.source {
+            if dimension.unit() == DimensionUnit::SchemaDefined {
+                unread_kinds.push(format!(
+                    "{} (type {})",
+                    parameter.id, dimension.dimension_type
+                ));
+            }
+        }
         design.position = positions.get(&parameter.id).copied();
         if let ParameterSource::Assignment { cyclic, .. } = &parameter.source {
             if !cyclic.is_empty() {
@@ -91,6 +100,12 @@ pub(super) fn project(
             }
         }
         ir.design.parameters.push(design);
+    }
+    for names in unread_kinds.chunks(NAMED_INSTANCES_PER_NOTE) {
+        losses.push(CreoLossCode::DesignParameterKindUnresolved.note(format!(
+            "Section dimension parameter kinds are unresolved; their stored type and values remain native: {}",
+            names.join(", ")
+        )));
     }
     if !as_text.is_empty() {
         let more = if as_text.len() > NAMED_INSTANCES_PER_NOTE {

@@ -343,17 +343,17 @@ fn repeated_relation<'r>(
         .find(|other| other.family == relation.family && bound_point_pair(other) == Some(pair))
 }
 
-/// A lane's relation instances, and for a compound-file lane the loss notes
-/// of its sketch dimension scalars that form no relation instance.
+/// A lane's relation instances and loss notes for sketch dimensions that
+/// form no relation instance.
 pub(super) struct LaneRelations {
     pub(super) instances: Vec<FeatureInputRelationInstance>,
     pub(super) notes: Vec<cadmpeg_ir::report::loss::LossNote>,
 }
 
-/// The loss notes for the sketch dimension scalars of a compound-file lane
-/// that no relation instance of `instances` holds. One note names those of
-/// `tried` whose relation class is unknown (open item EV-05). One note per
-/// relation of `instances` names the scalars that `repeats` maps to it: their
+/// The loss notes for sketch dimension scalars that no relation instance of
+/// `instances` holds. One note names those of `tried` whose relation class
+/// is not established. One note per relation of `instances` names the scalars
+/// that `repeats` maps to it: their
 /// relation measures the same two sketch points in that relation's family.
 fn dimension_notes(
     lane: &FeatureInputLane,
@@ -400,14 +400,22 @@ fn dimension_notes(
     }
     let mut notes = Vec::new();
     if !unknown.is_empty() {
-        notes.push(
-            crate::loss::SldprtLossCode::SketchDimensionClassUnknown.note(format!(
+        let message = if compound_opening(&lane.native_payload) {
+            format!(
                 "sketch dimension scalar(s) {} of a compound-file lane form no relation \
                  instance: the relation class of their dimensions is unknown (open item \
                  EV-05). The scalar records are kept as native records.",
                 crate::loss::named(&unknown)
-            )),
-        );
+            )
+        } else {
+            format!(
+                "sketch dimension scalar(s) {} form no relation instance: the relation class \
+                 of their dimensions is not established. The scalar records are kept as \
+                 native records.",
+                crate::loss::named(&unknown)
+            )
+        };
+        notes.push(crate::loss::SldprtLossCode::SketchDimensionClassUnknown.note(message));
     }
     for (relation, scalars) in repeated {
         notes.push(
@@ -765,11 +773,7 @@ pub(super) fn relation_instances(
     } else {
         measured_relations(&lane_formed, declarations, main, &mut tried, &mut repeats)?
     };
-    let notes = if compound {
-        dimension_notes(lane, &sketch_features, &tried, &repeats, &instances)
-    } else {
-        Vec::new()
-    };
+    let notes = dimension_notes(lane, &sketch_features, &tried, &repeats, &instances);
     Ok(LaneRelations { instances, notes })
 }
 
@@ -1377,6 +1381,7 @@ pub(super) fn bind_detached_relation_drivers(
     let mut drivers = HashMap::<(&str, &str), Vec<&FeatureInputScalar>>::new();
     for scalar in lane.scalars.iter().filter(|scalar| {
         scalar.role == FeatureInputScalarRole::Driving
+            && scalar.value.is_some()
             && scalar.operands.is_empty()
             && !claimed.contains(scalar.id.as_str())
     }) {
@@ -1599,9 +1604,8 @@ impl<'a> RelationOperandIndex<'a> {
     fn new(lane: &'a FeatureInputLane) -> Self {
         let mut scalar_values = HashMap::new();
         for scalar in &lane.scalars {
-            scalar_values
-                .entry(scalar.id.as_str())
-                .or_insert(scalar.value);
+            let Some(value) = scalar.value else { continue };
+            scalar_values.entry(scalar.id.as_str()).or_insert(value);
         }
         let mut feature_entities = HashMap::<_, Vec<_>>::new();
         for entity in &lane.sketch_entities {
@@ -1722,8 +1726,8 @@ pub(super) fn line_line_distance(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) ->
         let v = cadmpeg_ir::math::Vector3::new(direction[0], direction[1], 0.0);
         (v.norm() > SKETCH_POINT_TOLERANCE)
             .then(|| {
-                cadmpeg_ir::features::geometry::FiniteVector3::new(v)
-                    .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
+                cadmpeg_ir::units::FiniteVector3::new(v)
+                    .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
             })
             .flatten()
     };
@@ -1744,8 +1748,8 @@ pub(super) fn line_line_angle(first: [[f64; 2]; 2], second: [[f64; 2]; 2]) -> Op
     if first.norm() <= SKETCH_POINT_TOLERANCE || second.norm() <= SKETCH_POINT_TOLERANCE {
         return None;
     }
-    let first = cadmpeg_ir::features::geometry::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second = cadmpeg_ir::features::geometry::FiniteVector3::new(second)?.unit_nonzero()?;
+    let first = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
+    let second = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
     Some(first.cross(second).norm().atan2(first.dot(second)))
 }
 

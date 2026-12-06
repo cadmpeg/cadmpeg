@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::design::ids::FeatureId;
 use crate::design::units::Quantity;
-use crate::features::FeatureId;
 use crate::ids::{
     ArticulationId, BodyId, ColliderId, OccurrenceId, PhysicalMaterialId, PhysicsSceneId,
     ProductDefinitionId, SolverSettingsId,

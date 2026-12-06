@@ -2,14 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, ParameterId,
-    SketchFeatureBinding,
-};
+use crate::design_read::nodes::{Node, Role};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use crate::design_read::parameters::{Parameter, ParameterValue};
 use crate::design_read::relations::SketchConstraintDefinitionInput;
@@ -27,7 +24,7 @@ use crate::resolved_features::projections::type_display_relation_parameters;
 use crate::resolved_features::relation_geometry::project_relation_bindings;
 
 struct Fixture {
-    feature: Feature,
+    feature: Node,
     parameter: Parameter,
     lane: FeatureInputLane,
     sketch: Sketch,
@@ -37,23 +34,15 @@ struct Fixture {
 impl Fixture {
     fn new(value_m: f64) -> Self {
         let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-        let feature = Feature {
-            product_definition: None,
+        let feature = Node {
             id: FeatureId::mint("synthetic:test:id#feature").unwrap(),
-            ordinal: 0,
             name: None,
-            suppressed: Some(false),
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Sketch {
-                    sketch: SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-                },
-            )),
-            native_ref: Some("feature".into()),
+            suppressed: false,
+            native_ref: "feature".into(),
+            role: Role::Sketch(Some(sketch_id.clone())),
+            component: None,
+            references: Vec::new(),
+            repeats: None,
         };
         let parameter = Parameter {
             id: ParameterId::mint("synthetic:test:id#parameter").unwrap(),
@@ -97,9 +86,9 @@ impl Fixture {
                 feature_ref: Some("feature".into()),
                 ordinal: 0,
                 offset: 0,
-                object_id: 0,
+                object_id: Some(0),
                 name: "name".into(),
-                value: FiniteReal::new(value_m).unwrap(),
+                value: Some(FiniteReal::new(value_m).unwrap()),
                 role: FeatureInputScalarRole::Driving,
                 operands: operands.clone(),
                 archive_class: None,
@@ -179,7 +168,7 @@ impl Fixture {
     fn type_parameter(&mut self) {
         type_display_relation_parameters(
             std::slice::from_mut(&mut self.parameter),
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&self.feature)),
+            std::slice::from_ref(&self.feature),
             std::slice::from_ref(&self.lane),
         )
         .unwrap();
@@ -198,7 +187,7 @@ impl Fixture {
             &ctx,
             &mut constraints,
             std::slice::from_ref(&self.sketch),
-            &crate::test_support::design_read::nodes(std::slice::from_ref(&self.feature)),
+            std::slice::from_ref(&self.feature),
             &self.entities,
             std::slice::from_ref(&self.parameter),
             std::slice::from_ref(&self.lane),

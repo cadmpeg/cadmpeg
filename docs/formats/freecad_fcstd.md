@@ -736,7 +736,9 @@ no occurrence of its own: a container, joint, or link that lists or names it doe
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a
 definition come only from the `Shape` property of its object. Other shape payloads, such as
-`AddSubShape` and `InternalShape`, are not definition bodies. A datum (`PartDesign::Plane`,
+`AddSubShape` and `InternalShape`, are not definition bodies. The name of a design feature is
+the `Label` of its object, the name the user sees, and a feature whose object stores no `Label`
+states no name; the object's `name` attribute is its identity. A datum (`PartDesign::Plane`,
 `Line`, `Point`, or `CoordinateSystem`) is a feature: a container that lists it holds it as a
 member, and its `Shape` is its display shape, kept in its shape payload record. When `Shape` holds a
 non-null shape whose root location is a rigid transform, that transform is the restored
@@ -1125,7 +1127,7 @@ Part `Scale` carries `Uniform` as an `App::PropertyBool` with absent value `true
 CADIR decision: a present `UseAllEdges`, `FlipDirection`, or `Uniform` carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select the
 affected neutral operation. A dress-up with a cached `Shape` retains that geometry as
-`StoredGeometry`; without a cached shape it remains native. A malformed `Uniform` carrier
+`Stored`; without a cached shape it remains native. A malformed `Uniform` carrier
 retains `Part::Scale` natively.
 PartDesign Boolean `Type` is an `App::PropertyEnumeration` whose indices `0`, `1`, and `2` mean
 Fuse, Cut, and Common; these select neutral Join, Cut, and Intersect operations. PartDesign
@@ -2097,7 +2099,7 @@ lofts do not own that carrier. Standalone loft `Linearize` is an exact `App::Pro
 with absent default `false`; `true` simplifies linear edges and planar faces into lines and planes
 after loft construction. PartDesign lofts do not own `Linearize`. A present carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select a neutral
-loft. A malformed standalone loft uses its cached `Shape` as `StoredGeometry` when that shape is
+loft. A malformed standalone loft uses its cached `Shape` as `Stored` when that shape is
 present; a malformed PartDesign loft remains native when no cached shape is available. When
 carried, the interpolation degree limit remains explicit. CADIR decision:
 `CheckCompatibility` is not a Loft carrier. A native property with that name remains in the native
@@ -2175,7 +2177,7 @@ place for the stored value.
 | Projection on a surface | `Mode`, `Height`, `Offset` (a) | |
 | Face | `FaceMakerClass` (field `loops`) | |
 | Datum | | `Length`, `Width`, `ResizeMode`, `MapMode` where the datum has no support |
-| Sketch | | `MapMode` where the sketch has no support, `sketch_name` where its name is not that of its feature |
+| Sketch | | `MapMode` where the sketch has no support |
 | Attachment in mode `MidPoint` | | `MapReversed` |
 | Sketch constraint | `orientation`, `value`, `metadata`, `alignment`, `alignment_index` (a) | `visible`, `virtual_space`, `label_distance`, `label_position` |
 | Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
