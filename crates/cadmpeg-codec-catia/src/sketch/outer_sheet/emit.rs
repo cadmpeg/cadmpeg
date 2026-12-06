@@ -8,7 +8,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{LineCurve, PlaneSurface};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -23,6 +22,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, Face, FaceLoops, IncreasingParameterInterval, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::checked::{ExactHypotUnitVector3, UnitFrame3};

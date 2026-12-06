@@ -312,7 +312,7 @@ fn tree(choices: &mut Choices, leaves: &[Node<ParameterRef>], depth: u32) -> Nod
                 .map(|_| tree(choices, leaves, depth - 1))
                 .collect();
             Node::Call {
-                function: choices.pick(&Function::ALL),
+                function: choices.pick(Function::ALL),
                 args,
             }
         }
@@ -587,7 +587,7 @@ fn a_ladder_evaluates_the_value_of_its_first_true_condition_only() {
         })
     };
     let number = |value: f64| Value::Number {
-        value,
+        value: crate::scalar::FiniteReal::new(value).unwrap(),
         quantity: crate::design::units::Quantity::REAL,
     };
     assert_eq!(run(true, true), Ok(number(1.0)));

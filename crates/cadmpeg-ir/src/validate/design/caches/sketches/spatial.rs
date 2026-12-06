@@ -190,7 +190,7 @@ pub(super) fn check(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
         let active = scope
             .and_then(|scope| index.scopes.get(scope))
             .and_then(|scope| scope.active_configuration.as_ref())
-            .map(crate::features::ConfigurationId::as_str);
+            .map(crate::design::ids::ConfigurationId::as_str);
         let Some(chain) = index.configuration_chain(scope, active) else {
             continue;
         };

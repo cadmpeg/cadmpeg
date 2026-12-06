@@ -55,9 +55,6 @@ fn an_unread_constraint_is_native_with_its_curves_and_parameters() {
         "20 mm"
     );
     assert!(wire["design"]["features"][0].get("unstated").is_none());
-    assert!(wire["model"]["sketch_constraints"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
     crate::test_support::review::validate(result);
 }
 

@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, FaceId};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::CadIr;
 
@@ -349,7 +350,7 @@ fn insert_binding_record(
         source_entity_id: None,
         visible: None,
         channels: BTreeMap::new(),
-        native_ref,
+        native_ref: native_ref.and_then(native_record_id),
     });
     Ok(())
 }
@@ -459,7 +460,7 @@ mod tests {
             })
             .collect::<Vec<_>>();
         native.value_blocks.push(CatiaValueBlock {
-            id: "values".into(),
+            id: "catia:outer:value-block#values".into(),
             byte_offset: 0,
             object_graph: None,
             catalog: "catalog".into(),
@@ -672,7 +673,11 @@ mod tests {
             binding.appearance.as_str().contains("143de0ff")
                 && matches!(binding.target.entity, AppearanceTarget::Unresolved)
                 && binding.source_entity_id.is_none()
-                && binding.native_ref.as_deref() == Some("values")
+                && binding
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("catia:outer:value-block#values")
         }));
         assert!(ir
             .model
@@ -708,7 +713,13 @@ mod tests {
             binding.target.entity,
             AppearanceTarget::Unresolved
         ));
-        assert_eq!(binding.native_ref.as_deref(), Some(packet.block.as_str()));
+        assert_eq!(
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(packet.block.as_str())
+        );
     }
 
     #[test]

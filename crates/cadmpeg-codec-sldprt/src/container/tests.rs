@@ -14,7 +14,10 @@ use cadmpeg_ir::codec::{Codec, Confidence};
 use crate::container::{self, Block, BlockName, CompoundStream, Section};
 use crate::SldprtCodec;
 
-use super::{looks_like_sldprt, CompoundStreams, NativeMarkers, COMPOUND_FILE_MAGIC, MARKER};
+use super::{
+    compound_paths_are_sldprt, looks_like_sldprt, CompoundStreams, NativeMarkers,
+    COMPOUND_FILE_MAGIC, MARKER,
+};
 use crate::test_support::container::anchored_cache_cell;
 use crate::test_support::container::make_block;
 use crate::test_support::container::outer_header;
@@ -146,6 +149,35 @@ fn generic_compound_prefix_is_a_weak_container_signal() {
     )
     .expect("root");
     assert!(!looks_like_sldprt(&ctx, &prefix).expect("probe"));
+}
+
+#[test]
+fn compound_paths_identify_a_part_by_information_stream_or_header_and_features() {
+    assert!(compound_paths_are_sldprt([
+        "Contents",
+        "ISolidWorksInformation"
+    ]));
+    assert!(compound_paths_are_sldprt([
+        "Header2",
+        "Contents",
+        "Contents/Config-3-ResolvedFeatures",
+    ]));
+    assert!(compound_paths_are_sldprt([
+        "header2",
+        "contents/x-resolvedfeatures",
+    ]));
+    assert!(!compound_paths_are_sldprt(["Header2", "Contents/Config-0"]));
+    assert!(!compound_paths_are_sldprt([
+        "Contents/Config-0-ResolvedFeatures"
+    ]));
+    assert!(!compound_paths_are_sldprt([
+        "Other/Header2",
+        "Contents/-ResolvedFeatures",
+    ]));
+    assert!(!compound_paths_are_sldprt([
+        "Header2",
+        "Other/Config-0-ResolvedFeatures",
+    ]));
 }
 
 /// The block marker alone does not identify a native file: the outer header

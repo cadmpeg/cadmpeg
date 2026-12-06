@@ -2,6 +2,7 @@
 //! Native reference-geometry and model-namespace arena emission.
 
 use crate::decode::native::CreoArena;
+use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::AnnotationBuilder;
@@ -151,6 +152,23 @@ pub(super) fn emit_geometry_arenas(
         ));
     }
     let surface_rows = first_surface_rows(surface_rows, losses);
+    let nonvisible_surface_rows = first_surface_rows(
+        surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
+        losses,
+    );
+    let cross_section_surface_rows = first_surface_rows(
+        surface_row_records(
+            scan,
+            &scan.surfaces.cross_section_rows,
+            "cross_section_geometry",
+        ),
+        losses,
+    );
+    // The arenas are design-depth output; a geometry decode keeps only the
+    // repeated-row losses above, which describe the source.
+    if ctx.depth() < DecodeDepth::Design {
+        return Ok(());
+    }
     emit_uniform(
         ctx,
         ir,
@@ -165,10 +183,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let nonvisible_surface_rows = first_surface_rows(
-        surface_row_records(scan, &scan.surfaces.nonvisible_rows, "novisgeom"),
-        losses,
-    );
     emit_uniform(
         ctx,
         ir,
@@ -183,14 +197,6 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
-    let cross_section_surface_rows = first_surface_rows(
-        surface_row_records(
-            scan,
-            &scan.surfaces.cross_section_rows,
-            "cross_section_geometry",
-        ),
-        losses,
-    );
     emit_uniform(
         ctx,
         ir,
@@ -714,6 +720,16 @@ pub(super) fn emit_geometry_arenas(
             exactness: Exactness::ByteExact,
         },
     )?;
+    for definition in &feature_definitions {
+        let id = super::super::native::native_key(&definition.id)?;
+        for field in [
+            "sketch_segment_count",
+            "dimension_count",
+            "section_profiles",
+        ] {
+            annotations.field_exactness(&id, field, Exactness::Derived)?;
+        }
+    }
     let feature_entities = feature_entity_records(scan);
     emit_uniform(
         ctx,
@@ -966,6 +982,11 @@ pub(super) fn emit_geometry_arenas(
             cadmpeg_core::decode::u64_from_index(source.expression_offset),
             "curve_expression_program",
             Exactness::ByteExact,
+        )?;
+        annotations.field_exactness(
+            super::super::native::native_key(&expression.id)?,
+            "entity_type",
+            Exactness::Derived,
         )?;
     }
     store_arena(ctx, ir, CreoArena::CurveExpressions, &curve_expressions)?;

@@ -397,3 +397,147 @@ fn a_lent_arena_admits_the_nesting_it_is_given_and_keeps_the_callers() {
     let _outer = ctx.enter_nested("outer").unwrap();
     assert!(ctx.enter_nested("past the caller's nesting").is_err());
 }
+
+/// Deterministic source of generated trace-merging cases (splitmix64).
+struct Cases(u64);
+
+impl Cases {
+    fn below(&mut self, bound: u64) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut mixed = self.0;
+        mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (mixed ^ (mixed >> 31)) % bound
+    }
+
+    /// One charge group recorded from up to six charges and leaves.
+    fn group(&mut self) -> super::Charges {
+        use crate::decode::ResourceDimension::{
+            DecompressedBytes, Entities, RecursionDepth, RetainedBytes,
+        };
+        let mut events = Vec::new();
+        for _ in 0..self.below(7) {
+            let amount = self.below(4);
+            let event = match self.below(5) {
+                0 => super::Event::Charge(RecursionDepth, 1 + amount % 2, "enter"),
+                1 => super::Event::Leave,
+                2 => super::Event::Charge(Entities, amount, "entities"),
+                3 => super::Event::Charge(RetainedBytes, amount, "retained"),
+                _ => super::Event::Charge(DecompressedBytes, amount, "decompressed"),
+            };
+            super::record(&mut events, event);
+        }
+        match events.as_slice() {
+            [] => super::Charges::default(),
+            [super::Event::Batch(group)] => *group,
+            other => panic!("charges and leaves recorded as {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_merged_trace_accepts_and_refuses_exactly_where_its_groups_do() {
+    let mut cases = Cases(0x7472_6163_655f_6d72);
+    let (mut accepted, mut refused, mut refused_partway) = (0, 0, 0);
+    for _ in 0..50_000 {
+        let groups: Vec<_> = (0..2 + cases.below(3)).map(|_| cases.group()).collect();
+        let split = super::DecodeTrace::new(
+            groups
+                .iter()
+                .map(|&group| super::Event::Batch(group))
+                .collect(),
+            false,
+        );
+        let mut merged = Vec::new();
+        for &group in &groups {
+            super::record(&mut merged, super::Event::Batch(group));
+        }
+        assert_eq!(merged.len(), 1, "{groups:?} did not merge");
+        let merged = super::DecodeTrace::new(merged, false);
+
+        let policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: cases.below(6),
+                max_entities: cases.below(16),
+                max_retained_bytes: cases.below(16),
+                max_decompressed_bytes_total: cases.below(16),
+                ..ResourceLimits::default()
+            },
+        };
+        let arena = DecodeArena::new();
+        let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+        let mut start = ctx.budget.state();
+        start.depth = cases.below(policy.limits.max_recursion_depth + 1);
+        start.entities = cases.below(policy.limits.max_entities + 1);
+        start.retained = cases.below(policy.limits.max_retained_bytes + 1);
+        start.decompressed = cases.below(policy.limits.max_decompressed_bytes_total + 1);
+        let at_start = || {
+            let ctx = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
+            ctx.budget.restore(&start);
+            ctx
+        };
+
+        let (split_ctx, merged_ctx) = (at_start(), at_start());
+        let outcome = split_ctx.accept_trace(&split);
+        assert_eq!(
+            outcome,
+            merged_ctx.accept_trace(&merged),
+            "{groups:?} from {start:?} under {:?}",
+            policy.limits
+        );
+        assert_eq!(split_ctx.budget.state(), merged_ctx.budget.state());
+        if outcome {
+            accepted += 1;
+        } else {
+            refused += 1;
+            let first = super::DecodeTrace::new(vec![super::Event::Batch(groups[0])], false);
+            if at_start().accept_trace(&first) {
+                refused_partway += 1;
+            }
+        }
+    }
+    assert!(accepted > 5_000 && refused > 5_000 && refused_partway > 2_000);
+}
+
+#[test]
+fn a_group_whose_merge_would_overflow_stays_separate() {
+    let full = super::Charges {
+        amounts: [u64::MAX, 0, 0],
+        ..super::Charges::default()
+    };
+    let one = super::Charges {
+        amounts: [1, 0, 0],
+        ..super::Charges::default()
+    };
+    let mut events = vec![super::Event::Batch(full)];
+    super::record(&mut events, super::Event::Batch(one));
+    assert_eq!(events.len(), 2);
+}
+
+#[test]
+fn captured_and_accepted_traces_join_the_enclosing_charge_group() {
+    let arena = DecodeArena::new();
+    let ctx = DecodeContext::new(&arena, &DecodePolicy::default(), DecodeDepth::Design);
+    let member_arena = DecodeArena::new();
+    let member = ctx.checkpoint().resume(&member_arena);
+    {
+        let _depth = member.enter_nested("member").unwrap();
+        member.charge_entities(2, "member").unwrap();
+    }
+    let member = member.take_trace();
+    let task_arena = DecodeArena::new();
+    let task = ctx.checkpoint().resume(&task_arena);
+    for _ in 0..4 {
+        let ((), capture) = task.record_trace(|| {
+            let _depth = task.enter_nested("captured").unwrap();
+            task.charge_entities(1, "captured").unwrap();
+        });
+        assert_eq!(capture.events.len(), 1);
+        assert!(task.accept_trace(&member));
+    }
+    let trace = task.take_trace();
+    assert_eq!(trace.events.len(), 1);
+    assert!(ctx.accept_trace(&trace));
+    assert_eq!(ctx.budget.state().entities, 12);
+    assert_eq!(ctx.budget.state().depth, 0);
+}

@@ -5,6 +5,7 @@
 //! decode and owner tests own the assertions.
 
 pub(crate) mod general_tolerance;
+pub(crate) mod test_design;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Exactness;
@@ -277,7 +278,7 @@ pub(crate) fn assert_annotation(
 ) {
     let provenance = &annotations.provenance[id];
     assert_eq!(provenance.stream(), stream);
-    assert_eq!(provenance.offset, offset);
+    assert_eq!(provenance.offset, Some(offset));
     assert_eq!(provenance.tag.as_deref(), Some(tag));
     if exactness == Exactness::ByteExact {
         assert!(annotations

@@ -12,6 +12,7 @@ use crate::design::construction::{
 };
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
 use crate::design::expr::{AddOp, Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use crate::design::ids::{FeatureId, ParameterId};
 use crate::design::ids::{
     MachineId, MachiningFeatureId, OperationId, PresetId, ProcessGroupId, ProcessParameterId,
     ProgramId, SetupId, ToolId,
@@ -24,8 +25,6 @@ use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use crate::design::units::{AngularSpeed, Duration, Feed, UnitSymbol};
-use crate::features::geometry::FinitePoint3;
-use crate::features::{FeatureId, ParameterId};
 use crate::geometry::analytic::LineCurve;
 use crate::geometry::InlineCurve;
 use crate::math::{Point3, Vector3};
@@ -66,6 +65,7 @@ use crate::process::{Choice, ProcessConstruction, ProcessDimension, WorkpieceSel
 use crate::scalar::{Angle, FiniteReal, Fraction, Length};
 use crate::topology::IncreasingParameterInterval;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// An identity of kind `kind` with key `key`.
@@ -338,7 +338,7 @@ pub(super) fn function_steps() -> Vec<FunctionStep> {
         FunctionStep {
             function: NcFunction::OptionalStop,
             suppressed: Some(lit(true)),
-            native_ref: Some("nc-function-1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:nc-function#1").unwrap()),
         },
         FunctionStep {
             function: NcFunction::Message("change fixture".to_owned()),
@@ -421,7 +421,7 @@ pub(super) fn programs() -> Vec<Program> {
             machine: Some(machine_id(1)),
             output: full,
             unstated: None,
-            native_ref: Some("nc-program-1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:nc-program#1").unwrap()),
         },
         Program {
             id: program_id(2),
@@ -617,7 +617,7 @@ pub(super) fn setups() -> Vec<Setup> {
             work_offsets: vec![constant(WorkOffset::Number(count(1)))],
             machine: Some(machine_id(1)),
             unstated: None,
-            native_ref: Some("setup-1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:setup#1").unwrap()),
         },
         Setup {
             id: setup_id(2),
@@ -1097,7 +1097,7 @@ pub(super) fn operations() -> Vec<Operation> {
             ]),
             optional: Some(dims(true).remove(1)),
             unstated: None,
-            native_ref: Some("operation-1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:operation#1").unwrap()),
         },
         Operation {
             id: operation_id(2),
@@ -1264,7 +1264,7 @@ pub(super) fn tools() -> Vec<Tool> {
                 link: Some(text("catalog page")),
             }),
             unstated: None,
-            native_ref: Some("tool-1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:tool#1").unwrap()),
         },
         Tool {
             id: tool_id(2),
@@ -1296,7 +1296,7 @@ pub(super) fn presets() -> Vec<Preset> {
             nc: full_nc,
             technology: full_technology(),
             unstated: None,
-            native_ref: Some("preset-1".to_owned()),
+            native_ref: Some(crate::ids::Identity::new("test:native:preset#1").unwrap()),
         },
         Preset {
             id: preset_id(2),

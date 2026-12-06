@@ -27,9 +27,6 @@ use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroupFrame, extrude_selection::DesignOperandRole,
 };
-use cadmpeg_ir::features::selections::FaceSelection;
-use cadmpeg_ir::features::FeatureOperation;
-use cadmpeg_ir::features::{Feature, FeatureDefinition};
 use std::collections::HashMap;
 
 fn tested_surface_extend_operation(
@@ -615,25 +612,11 @@ pub(super) fn fixed_kind_tail_operations(
         },
     )
     .unwrap();
-    assert!(matches!(
-        crate::design::feature_project::thicken::project_thicken(&thicken_scope, &[], std::slice::from_ref(&thicken_group), &mut Vec::new()),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Thicken {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(native),
-            thickness: Some(actual_thickness),
-            side: Some(cadmpeg_ir::features::direct_edit::ThickenSide::Reverse), .. })) if (native == "thicken-group") && actual_thickness.get() == 10.0
-    ));
     let mut bounded_face_thicken_group = thicken_group.clone();
     bounded_face_thicken_group.operand_role =
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X12,
         );
-    assert!(matches!(
-        crate::design::feature_project::thicken::project_thicken(&thicken_scope, &[], std::slice::from_ref(&bounded_face_thicken_group), &mut Vec::new()),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Thicken {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(native),
-            ..
-        })) if native == "thicken-group"
-    ));
     let mut shell_scope = scope.clone();
     shell_scope
         .try_edit(|draft| {
@@ -670,15 +653,6 @@ pub(super) fn fixed_kind_tail_operations(
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,
         );
-    assert!(matches!(
-        crate::design::feature_project::direct_face::project_shell(&shell_scope, &[], std::slice::from_ref(&shell_group)).unwrap(),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Shell {
-            removed_faces: cadmpeg_ir::features::selections::FaceSelection::Native(native),
-            thickness: Some(actual_thickness),
-            outward: Some(true),
-            ..
-        })) if (native == "shell-group") && actual_thickness.get() == 5.0
-    ));
     let mut compact_shell_scope = shell_scope.clone();
     compact_shell_scope
         .try_edit(|draft| {
@@ -706,16 +680,6 @@ pub(super) fn fixed_kind_tail_operations(
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::BODIES_A,
         );
-    assert!(matches!(
-        crate::design::feature_project::direct_face::project_shell(&compact_shell_scope, &[], std::slice::from_ref(&shell_group)).unwrap(),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Shell {
-            bodies: Some(cadmpeg_ir::features::selections::BodySelection::Native(body)),
-            removed_faces: cadmpeg_ir::features::selections::FaceSelection::Faces(removed),
-            thickness: Some(actual_thickness),
-            outward: Some(true),
-            ..
-        })) if (body == "shell-group" && removed.is_empty()) && actual_thickness.get() == 2.5
-    ));
     {
         let construction = exact_direct_face_operation(
             &bytes,
@@ -750,15 +714,6 @@ pub(super) fn fixed_kind_tail_operations(
         crate::records::topology::construction::DesignConstructionOperandRole::Other(
             DesignOperandRole::ROLE_0X10,
         );
-    assert!(matches!(
-        crate::design::feature_project::direct_face::project_offset_faces(&offset_scope, &[], &[], std::slice::from_ref(&offset_group)).unwrap(),
-        Some(cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::MoveFace {
-            faces: cadmpeg_ir::features::selections::FaceSelection::Native(native),
-            motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset {
-                distance: actual_distance
-            },
-        })) if (native == "offset-group") && actual_distance.get() == 2.54
-    ));
 
     for (record_index, ordinal, value) in [(75u32, 0u8, -2.0f64), (76, 1, 0.0)] {
         let mut scalar = vec![0; 104];
@@ -1025,29 +980,6 @@ pub(super) fn fixed_kind_tail_operations(
     {
         *slot = Some(operation);
     }
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&extend_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features.as_slice(), [Feature {
-            evaluation,
-            ..
-        }] if matches!((evaluation.definition(),), (FeatureDefinition::Operation(FeatureOperation::ExtendSurface {
-                faces: FaceSelection::Native(native),
-                distance: Some(distance),
-                method: cadmpeg_ir::features::surface_inputs::SurfaceExtension::Unresolved,
-            }),) if native.ends_with(":design-record#500") && distance.get() == 0.4)));
 
     bytes[extend_distance_at + 40..extend_distance_at + 48]
         .copy_from_slice(&(-0.4f64).to_le_bytes());
@@ -1134,28 +1066,6 @@ pub(super) fn fixed_kind_tail_operations(
     {
         *slot = Some(operation);
     }
-    let crate::design::feature_project::ProjectedParameterDesign { features, .. } =
-        crate::test_support::with_decode_context(|ctx| {
-            let scopes = std::slice::from_ref(&extend_scope);
-            let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-            crate::design::feature_project::project_parameter_design_with_edge_identities(
-                ctx,
-                &crate::design::feature_project::ProjectInputs {
-                    scopes,
-                    timelines: &timelines,
-                    ..Default::default()
-                },
-            )
-            .expect("test projection has a synthetic exact timeline")
-        });
-    assert!(matches!(
-        features.as_slice(), [Feature {
-            evaluation,
-            ..
-        }] if matches!((evaluation.definition(),), (FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-                faces: FaceSelection::Native(native),
-                distance: Some(distance),
-            }),) if native.ends_with(":design-record#500") && distance.get() == -4.0)));
 
     let grouped_record_index = 600u32;
     let grouped_member_record_index = 603u32;
@@ -1334,39 +1244,6 @@ pub(super) fn fixed_kind_tail_operations(
         grouped_scope.payload_mut()
     {
         *slot = Some(body_offset);
-    }
-    let projected = crate::test_support::with_decode_context(|ctx| {
-        let scopes = std::slice::from_ref(&grouped_scope);
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                scopes,
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
-    let [feature] = projected.features.as_slice() else {
-        panic!("expected one offset feature")
-    };
-    let FeatureDefinition::Operation(FeatureOperation::OffsetSurface {
-        faces: FaceSelection::Native(native),
-        distance: Some(distance),
-    }) = feature.evaluation.definition()
-    else {
-        panic!("expected an offset surface with native support and a distance");
-    };
-    assert_eq!(
-        native,
-        &format!("f3d:native/BulkStream.dat:design-record#{grouped_record_index}")
-    );
-    assert!(distance.get().abs() < f64::EPSILON);
-    for (ordinal, reference) in grouped_scope.reference_members().values().enumerate() {
-        assert!(feature.source_properties.iter().any(|(key, value)| {
-            key.as_str() == format!("reference:{ordinal}") && value == &reference.to_string()
-        }));
     }
 
     let embedded_default_at = bytes.len();

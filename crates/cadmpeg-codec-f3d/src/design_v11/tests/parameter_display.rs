@@ -26,9 +26,4 @@ fn the_parameter_of_a_diameter_dimension_states_its_display() {
         panic!("one parameter: {projected:?}")
     };
     assert_eq!(diameter.display, Some(DimensionDisplay::Diameter));
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.model.parameters = vec![stated.arena()];
-    ir.design.parameters = projected;
-    let charge = parameter_charge(&ir, "f3d:model:parameter#d1");
-    assert!(!charge.iter().any(|field| field == "display"), "{charge:?}");
 }

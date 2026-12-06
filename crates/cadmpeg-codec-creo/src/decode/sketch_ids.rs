@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch native identity, table headers, and feature-definition record ids.
 
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use crate::container::ContainerScan;
 
@@ -278,17 +278,6 @@ pub(super) fn sketch_constraint_id(
 
 pub(super) fn sketch_native_ref(sketch: &SketchId) -> String {
     format!("creo:featdefs:sketch#{}", sketch_identity_scope(sketch))
-}
-
-pub(super) fn sketch_section_curve_id(sketch: &SketchId, suffix: impl std::fmt::Display) -> String {
-    let namespace = &crate::identity::FEATDEFS_SECTION_CURVE;
-    format!(
-        "{}:{}:{}#{}:{suffix}",
-        namespace.format(),
-        namespace.scope(),
-        namespace.kind(),
-        sketch_identity_scope(sketch)
-    )
 }
 
 pub(super) fn typed_sketch_section_curve_id(

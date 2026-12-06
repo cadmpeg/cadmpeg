@@ -31,7 +31,7 @@ fn refs(args: &str) -> Vec<&str> {
 fn a_four_use_edge_is_split_into_two_material_use_pairs() {
     let mut ir = cadmpeg_test_support::polyhedron::edge_touching_cubes().unwrap();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let checked = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let checked = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(checked.is_ok(), "{:?}", checked.findings);
 
     let mut bytes = Vec::new();

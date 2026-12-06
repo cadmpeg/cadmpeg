@@ -32,7 +32,6 @@ mod configuration_sites;
 mod curves_and_loops;
 mod design_completeness;
 mod feature_degradation;
-mod feature_snapshots;
 mod geometry_report;
 mod lane_indexes;
 mod lost_faces;
