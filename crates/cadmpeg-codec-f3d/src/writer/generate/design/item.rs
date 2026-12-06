@@ -8,6 +8,8 @@
 
 use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::names::{GenerationRole, Generator, NameKind, TopoName};
 use cadmpeg_ir::design::ops::swept::{Extrude, Revolve};
 use cadmpeg_ir::design::options::ProfileRef;
@@ -16,9 +18,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{PickTarget, Picks};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::BodyId;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::extrude::profile::{profile, ProfileRegion};
 use super::extrude::{self, ExtrudePlan};

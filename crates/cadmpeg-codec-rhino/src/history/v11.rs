@@ -10,17 +10,17 @@ use cadmpeg_ir::design::container::{Container, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Members, Picked, Picks, Selection};
-use cadmpeg_ir::features::geometry::FiniteVector3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::CadIr;
 
 use super::{

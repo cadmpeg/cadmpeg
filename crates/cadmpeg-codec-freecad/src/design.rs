@@ -4,24 +4,26 @@
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
 
+use crate::design::sketch_curve::SketchLocus;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::FrameValue;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::DefiningRole;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::spreadsheet::Spreadsheet;
+use cadmpeg_ir::design::{
+    ids::SpreadsheetId,
+    spreadsheet::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange},
+};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::nurbs::KnotVector;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength, PositiveReal};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId, SketchLocus};
-use cadmpeg_ir::spreadsheets::{
-    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetId, SpreadsheetRange,
-};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
 
 use sketch_curve::{ReadEntity, ReadGeometry, SketchCurve};
@@ -379,7 +381,7 @@ pub(crate) fn transfer(
             );
         }
     }
-    append_placement_expression_parameters(&mut reads, objects, &properties_by_owner)?;
+    append_property_expression_parameters(&mut reads, objects, &properties_by_owner)?;
     offset_parameters::append(&mut reads, objects, &properties_by_owner)?;
     let read = FileParameters {
         parameters: reads,
@@ -1181,7 +1183,7 @@ fn spreadsheet_dimensions(
             })?;
         let index = if element == "Column" {
             CellAddress::parse(&format!("{name}1"))
-                .map(cadmpeg_ir::CellAddress::col)
+                .map(cadmpeg_ir::design::spreadsheet::CellAddress::col)
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!(
                         "{} dimension has invalid column {name}",
@@ -2116,9 +2118,9 @@ struct ReadFrame {
 /// The frame the placement stores, where its axes normalize: its `x` axis
 /// the stored `u` axis and its `z` axis the stored normal.
 fn stated_frame(frame: &ReadFrame) -> Option<FrameValue> {
-    let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(frame.origin)?;
-    let normal = cadmpeg_ir::features::geometry::FiniteVector3::new(frame.normal)?;
-    let u_axis = cadmpeg_ir::features::geometry::FiniteVector3::new(frame.u_axis)?;
+    let origin = cadmpeg_ir::units::FinitePoint3::new(frame.origin)?;
+    let normal = cadmpeg_ir::units::FiniteVector3::new(frame.normal)?;
+    let u_axis = cadmpeg_ir::units::FiniteVector3::new(frame.u_axis)?;
     let z_axis = UnitVector3::normalized_nonzero(normal)?;
     let x_axis = UnitVector3::normalized_nonzero(u_axis)?;
     let y_axis = UnitVector3::normalized(z_axis.as_raw().cross(*x_axis.as_raw()))?;
@@ -2905,7 +2907,7 @@ struct PlacementExpressionParameter<'a> {
     expression: Option<(String, String)>,
 }
 
-fn append_placement_expression_parameters(
+fn append_property_expression_parameters(
     reads: &mut Vec<StoredParameter>,
     objects: &[ObjectRecord],
     properties_by_owner: &HashMap<&str, Vec<&PropertyRecord>>,
@@ -3840,7 +3842,7 @@ fn vector_property(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
     name: &str,
-) -> Result<Option<cadmpeg_ir::features::geometry::FiniteVector3>, CodecError> {
+) -> Result<Option<cadmpeg_ir::units::FiniteVector3>, CodecError> {
     let property = required!(property(properties, name));
     if !is_vector_property_type(&property.type_name) {
         return Ok(None);
@@ -3856,13 +3858,11 @@ fn vector_property(
                     .ok()
                     .and_then(FiniteReal::new)
             };
-            Some(
-                cadmpeg_ir::features::geometry::FiniteVector3::from_components(
-                    component("valueX")?,
-                    component("valueY")?,
-                    component("valueZ")?,
-                ),
-            )
+            Some(cadmpeg_ir::units::FiniteVector3::from_components(
+                component("valueX")?,
+                component("valueY")?,
+                component("valueZ")?,
+            ))
         }
     )?))
 }
@@ -3872,7 +3872,7 @@ fn vector_list_property(
     properties: &[&PropertyRecord],
     name: &str,
     entries: &[EntryRecord],
-) -> Result<Option<Vec<cadmpeg_ir::features::geometry::FinitePoint3>>, CodecError> {
+) -> Result<Option<Vec<cadmpeg_ir::units::FinitePoint3>>, CodecError> {
     let Some(property) = property(properties, name) else {
         return Ok(None);
     };
@@ -3914,7 +3914,7 @@ fn vector_list_property(
             let mut points = Vec::new();
             for _ in 0..count {
                 let Some(point) = (|| {
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                         view.f64_le()?,
                         view.f64_le()?,
                         view.f64_le()?,
@@ -4826,7 +4826,7 @@ pub(crate) fn is_design_object(kind: &str) -> bool {
 
 #[cfg(test)]
 mod spreadsheet_tests {
-    use cadmpeg_ir::spreadsheets::{CellAddress, SpreadsheetRange};
+    use cadmpeg_ir::design::spreadsheet::{CellAddress, SpreadsheetRange};
 
     use super::{cell_address, merged_range, offset_cell_address, range_contains_address};
 

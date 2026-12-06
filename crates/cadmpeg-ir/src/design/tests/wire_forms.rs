@@ -20,12 +20,12 @@ use crate::design::selection::{
     Keyed, Members, Ordered, PickDomain, PickKey, PickTarget, Picked, Picks, Unordered, Witness,
 };
 use crate::design::units::{Duration, Unit, UnitFactor, UnitSymbol};
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
 use crate::geometry::{InlineCurve, SolvedCurveGeometry, SolvedSurfaceGeometry};
 use crate::math::{Point3, Vector3};
 use crate::scalar::Length;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 #[test]
@@ -179,7 +179,7 @@ fn negative_zero_is_never_written() {
 /// wire name has no underscore and is the symbol the text prints.
 #[test]
 fn a_unit_symbol_has_one_spelling() {
-    for symbol in UnitSymbol::ALL {
+    for &symbol in UnitSymbol::ALL {
         let wire = to_value(&symbol).as_str().unwrap().to_owned();
         assert!(!wire.contains('_'), "{wire}");
         assert_eq!(wire, symbol.name());

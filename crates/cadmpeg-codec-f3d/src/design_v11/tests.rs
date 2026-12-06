@@ -8,10 +8,10 @@ use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::refs::{Member, Position};
 use cadmpeg_ir::design::units::UnitSymbol;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 
@@ -1198,7 +1198,7 @@ fn configuration(
     properties: &[(&str, &str)],
 ) -> Configuration {
     Configuration {
-        id: cadmpeg_ir::features::ConfigurationId::mint(format!(
+        id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
             "f3d:{prefix}configuration:variant#{key}"
         ))
         .unwrap(),
@@ -1299,7 +1299,7 @@ fn the_active_row_is_the_base_and_other_rows_state_their_cells() {
 #[test]
 fn rows_and_cells_the_design_omits_are_named_by_one_loss_per_class() {
     use crate::loss::F3dLossCode;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     const OWNER: &str = "f3d:model:feature#extrude:20";
     const UNLISTED: &str = "f3d:model:feature#unlisted:9";
     const HOSTED: &str = "role-1/reference-0/occurrence-0@";

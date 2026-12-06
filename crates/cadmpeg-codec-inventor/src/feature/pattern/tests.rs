@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::ParameterValue;
 use crate::feature::maps::BodyDecision;
 use crate::feature::node::{Node, Nodes};
 use crate::feature::operation::{Operation, PatternLaw, Seed};
 use crate::feature::tests::{
-    neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
+    cache, neutral_parameter, raw_parameter, reference, reference_list, segment, test_header,
     test_projection_index, test_property,
 };
 use crate::record_identity::{Located, RecordTypeId};
 use crate::test_support::test_fixtures::{content_at, parse as with_bytes};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::scalar::Length;
 
 fn suppression(version: u8, pairs: &[[u32; 2]]) -> Vec<u8> {
@@ -272,7 +272,7 @@ fn pattern_signature(operation: &Operation) -> serde_json::Value {
     let second = second.as_ref().map(|axis| cadmpeg_core::json!({
         "direction": axis.direction.get(), "spacing": axis.spacing.get(), "count": axis.count, "symmetric": axis.symmetric
     }));
-    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::features::geometry::FeatureDirection3::get),
+    cadmpeg_core::json!({ "seeds": seeds, "direction": direction.map(cadmpeg_ir::units::NonzeroVector3::get),
         "spacing": spacing.get(), "count": count, "symmetric": symmetric, "second": second, "omitted": omitted })
 }
 
@@ -685,9 +685,12 @@ fn project_fixture_with_spacings(
     for axis in 0..axes {
         for spacing in [0.0, -1.0] {
             let mut altered = neutral.clone();
-            altered[axis].value = Some(ParameterValue::Length(
-                Length::new(spacing).expect("finite spacing"),
-            ));
+            cache(
+                &mut altered[axis],
+                Some(ParameterValue::Length(
+                    Length::new(spacing).expect("finite spacing"),
+                )),
+            );
             let altered_index =
                 test_projection_index(&properties, &raw, &altered, &[], &[], &[], &transforms, &[]);
             assert!(!reads(source, &altered_index, &operands));
@@ -1150,7 +1153,7 @@ fn cached_work_axes_use_the_shared_grammar_and_direct_axes_stay_native() {
     let mut operands = Operands::default();
     assert!(direction(&source, 22, &index, &operands).is_none());
     operands.note_record("generated", 87, WORK_AXIS_TYPE);
-    let actual = FeatureDirection3::from(
+    let actual = NonzeroVector3::from(
         axis_direction(&properties[0], 25).expect("valid synthetic work axis"),
     );
     assert_eq!(actual, Vector3::new(0.0, 0.0, -1.0));

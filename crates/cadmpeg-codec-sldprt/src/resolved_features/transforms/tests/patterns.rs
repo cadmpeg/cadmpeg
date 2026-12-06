@@ -24,10 +24,10 @@ use crate::resolved_features::relation_geometry::project_relation_solved_line_ge
 use crate::resolved_features::relation_geometry::project_relation_solved_point_geometry;
 use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::typed_relation_definition;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn line_reference_direction(payload: &[u8], class_offset: u64) -> Option<Vector3> {

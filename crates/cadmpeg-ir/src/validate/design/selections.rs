@@ -14,6 +14,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::ConfigurationId;
 use crate::design::names::NameKind;
 use crate::design::ops::datum::DatumElement;
 use crate::design::refs::{EntityRef, Member, Position};
@@ -21,7 +22,6 @@ use crate::design::selection::{
     Anchor, DatumPart, DefinitionRef, OccurrencePath, PickContext, PickDomain, PickTarget, Picked,
     SelectionRule, SetSelection, StepRef,
 };
-use crate::features::ConfigurationId;
 use crate::ids::ProductDefinitionId;
 use crate::native::view::NativeView;
 use crate::report::check::{Check, Finding};

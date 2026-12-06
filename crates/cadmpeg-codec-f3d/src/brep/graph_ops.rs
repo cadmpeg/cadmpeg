@@ -11,30 +11,89 @@ use cadmpeg_ir::attributes::AttributeTarget;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
 use cadmpeg_ir::unknown::part::{DecodeParts, GivenUpPart};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 pub(super) mod ordered;
 
-use ordered::{select_links, select_rows};
+use ordered::{link_mask, retain_masked, row_mask};
 
-type BrepAdjacency = HashMap<String, HashSet<String>>;
-
-pub(super) fn insert_brep_adjacency(adjacency: &mut BrepAdjacency, source: &str, target: &str) {
-    adjacency
-        .entry(source.to_owned())
-        .or_default()
-        .insert(target.to_owned());
+/// The ids of a BREP graph, each held once, and the ids each one depends
+/// on. An id that a row of the graph holds is borrowed from it.
+#[derive(Default)]
+struct BrepAdjacency<'a> {
+    nodes: HashMap<Cow<'a, str>, usize, cadmpeg_ir::index::FastBuildHasher>,
+    edges: Vec<Vec<usize>>,
 }
 
+impl<'a> BrepAdjacency<'a> {
+    fn add(&mut self, id: Cow<'a, str>) -> usize {
+        let node = self.edges.len();
+        self.nodes.insert(id, node);
+        self.edges.push(Vec::new());
+        node
+    }
+
+    /// The node of `id`, which a row of the graph holds.
+    fn held(&mut self, id: &'a str) -> usize {
+        match self.nodes.get(id) {
+            Some(&node) => node,
+            None => self.add(Cow::Borrowed(id)),
+        }
+    }
+
+    /// The node of `id`.
+    fn node(&mut self, id: &str) -> usize {
+        match self.nodes.get(id) {
+            Some(&node) => node,
+            None => self.add(Cow::Owned(id.to_owned())),
+        }
+    }
+
+    /// Records that `source` depends on `target`.
+    fn insert(&mut self, source: &'a str, target: &'a str) {
+        let source = self.held(source);
+        let target = self.held(target);
+        self.edges[source].push(target);
+    }
+
+    /// Whether each node is one of `seeds` or one they reach.
+    fn reach<'s>(&self, seeds: impl IntoIterator<Item = &'s str>) -> Vec<bool> {
+        let mut visited = vec![false; self.edges.len()];
+        let mut pending = Vec::new();
+        for seed in seeds {
+            if let Some(&node) = self.nodes.get(seed) {
+                if !visited[node] {
+                    visited[node] = true;
+                    pending.push(node);
+                }
+            }
+        }
+        while let Some(node) = pending.pop() {
+            for &adjacent in &self.edges[node] {
+                if !visited[adjacent] {
+                    visited[adjacent] = true;
+                    pending.push(adjacent);
+                }
+            }
+        }
+        visited
+    }
+}
+
+/// Records that the node `source`, whose id is `owner`, depends on each id
+/// that `row` refers to other than `owner`.
 fn add_dependencies<T: RewriteIdentities>(
     ctx: &DecodeContext<'_>,
-    adjacency: &mut BrepAdjacency,
+    adjacency: &mut BrepAdjacency<'_>,
+    source: usize,
     owner: &str,
     row: &T,
 ) -> Result<(), CodecError> {
     row.visit_identity_references(ctx, &mut |target| {
         if owner != target {
-            insert_brep_adjacency(adjacency, owner, target);
+            let target = adjacency.node(target);
+            adjacency.edges[source].push(target);
         }
         Ok(())
     })
@@ -47,11 +106,11 @@ impl Brep {
         ctx: &DecodeContext<'_>,
         selected_keys: &HashSet<u64>,
     ) -> Result<(), CodecError> {
-        let selected = self
+        let selected: Vec<_> = self
             .body_selectors_for(selected_keys)?
             .into_keys()
             .collect();
-        self.retain_bodies(ctx, selected)
+        self.retain_bodies(ctx, &selected)
     }
 
     /// Remove the sketch-region bodies of a blob that stores no body key, when
@@ -85,7 +144,7 @@ impl Brep {
         if selected.len() != selector_count {
             return Ok(0);
         }
-        self.retain_bodies(ctx, selected)?;
+        self.retain_bodies(ctx, &selected)?;
         self.asm
             .body_native_keys
             .sort_by_key(|key| key.body_ordinal);
@@ -179,140 +238,165 @@ impl Brep {
     pub(crate) fn retain_bodies(
         &mut self,
         ctx: &DecodeContext<'_>,
-        selected: Vec<BodyId>,
+        selected: &[BodyId],
     ) -> Result<(), CodecError> {
-        let reachable = {
-            let mut native_bodies = HashSet::new();
-            for native in &self.asm.body_native_keys {
-                let body = native.body.as_str().to_owned();
-                native_bodies.insert(body);
-            }
-            let mut reachable = HashSet::new();
-            for body in selected {
-                reachable.insert(body.into_string());
-            }
-            for body in &self.asm.bodies {
-                if !native_bodies.contains(body.id.as_str()) {
-                    let id = body.id.as_str().to_owned();
-                    reachable.insert(id);
-                }
-            }
-            let mut adjacency = HashMap::new();
-            macro_rules! dependencies {
-                ($($field:ident),*) => {$(
-                    for row in &self.asm.$field {
-                        add_dependencies(ctx, &mut adjacency, row.id.as_str(), row)?;
-                    }
-                )*};
-            }
-            dependencies!(
-                bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces,
-                curves, pcurves
-            );
-            for region in &self.asm.regions {
-                insert_brep_adjacency(&mut adjacency, region.body.as_str(), region.id.as_str());
-            }
-            for shell in &self.asm.shells {
-                insert_brep_adjacency(&mut adjacency, shell.region.as_str(), shell.id.as_str());
-            }
-            for face in &self.asm.faces {
-                insert_brep_adjacency(&mut adjacency, face.shell.as_str(), face.id.as_str());
-            }
-            macro_rules! native_dependencies {
-                ($($field:ident => $owner:ident),*) => {$(
-                    for row in &self.asm.$field {
-                        add_dependencies(ctx, &mut adjacency, row.$owner.as_str(), row)?;
-                    }
-                )*};
-            }
-            native_dependencies!(edge_continuities => edge, edge_ownerships => edge,
-                vertex_ownerships => vertex, face_sidedness => face, face_native_keys => face,
-                tolerant_coedge_parameters => coedge, tolerant_edge_tails => edge,
-                tolerant_vertex_tails => vertex, mesh_surface_sentinels => surface,
-                transform_hints => body, body_native_keys => body, wire_topologies => shell);
-            for row in &self.asm.unknowns {
-                add_dependencies(ctx, &mut adjacency, row.id().as_str(), row)?;
-            }
-            // Definitions are attached to carriers even when the carrier has a solved cache.
-            // A tuple is an association, not an unowned row to retain indiscriminately.
-            for (carrier, definition) in &self.asm.procedural_surfaces {
-                add_dependencies(ctx, &mut adjacency, carrier.as_str(), definition)?;
-            }
-            for (carrier, definition) in &self.asm.procedural_curves {
-                add_dependencies(ctx, &mut adjacency, carrier.as_str(), definition)?;
-            }
-            let mut pending = reachable.iter().cloned().collect::<Vec<_>>();
-            while let Some(id) = pending.pop() {
-                for adjacent in adjacency.get(&id).into_iter().flatten() {
-                    if reachable.insert(adjacent.clone()) {
-                        pending.push(adjacent.clone());
-                    }
-                }
-            }
-            reachable
-        };
         macro_rules! select {
-            ($($field:ident => $owner:ident),*) => {$(
-                self.asm.$field = select_rows(std::mem::take(&mut self.asm.$field), &reachable, |row| row.$owner.as_str());
-            )*};
+            (rows {$($rows:expr => |$row:ident| $owner:expr;)*}
+             links {$($links:expr => |$link:ident| $target:expr;)*}) => {{
+                let (rows, links) = {
+                    let keep = self.reached(ctx, selected)?;
+                    (
+                        [$(row_mask(&$rows, |$row| keep($owner)),)*],
+                        [$(link_mask(&$links, &keep, |$link| $target),)*],
+                    )
+                };
+                let [$($row,)*] = rows;
+                $(retain_masked(&mut $rows, $row);)*
+                let [$($link,)*] = links;
+                $(retain_masked(&mut $links, $link);)*
+            }};
         }
-        select!(bodies => id, regions => id, shells => id, faces => id,
-            loops => id, coedges => id, edges => id, vertices => id,
-            points => id, surfaces => id, curves => id, pcurves => id,
-            edge_continuities => edge, edge_ownerships => edge,
-            vertex_ownerships => vertex, face_sidedness => face,
-            face_native_keys => face, tolerant_coedge_parameters => coedge,
-            tolerant_edge_tails => edge, tolerant_vertex_tails => vertex,
-            mesh_surface_sentinels => surface, transform_hints => body,
-            body_native_keys => body, wire_topologies => shell,
-            unbounded_faces => face);
-        self.asm.unknowns =
-            select_rows(std::mem::take(&mut self.asm.unknowns), &reachable, |row| {
-                row.id().as_str()
-            });
-        self.asm.procedural_surfaces = select_rows(
-            std::mem::take(&mut self.asm.procedural_surfaces),
-            &reachable,
-            |row| row.0.as_str(),
-        );
-        self.asm.procedural_curves = select_rows(
-            std::mem::take(&mut self.asm.procedural_curves),
-            &reachable,
-            |row| row.0.as_str(),
-        );
-        self.asm.attributes = select_links(
-            std::mem::take(&mut self.asm.attributes),
-            &reachable,
-            |row| &row.target.entity,
-        );
-        let mut annotations = Vec::new();
-        for row in std::mem::take(&mut self.asm.annotation_records) {
-            if reachable.contains(row.id.as_str()) {
-                annotations.push(row);
+        select!(
+            rows {
+            self.asm.bodies => |bodies| bodies.id.as_str();
+            self.asm.regions => |regions| regions.id.as_str();
+            self.asm.shells => |shells| shells.id.as_str();
+            self.asm.faces => |faces| faces.id.as_str();
+            self.asm.loops => |loops| loops.id.as_str();
+            self.asm.coedges => |coedges| coedges.id.as_str();
+            self.asm.edges => |edges| edges.id.as_str();
+            self.asm.vertices => |vertices| vertices.id.as_str();
+            self.asm.points => |points| points.id.as_str();
+            self.asm.surfaces => |surfaces| surfaces.id.as_str();
+            self.asm.curves => |curves| curves.id.as_str();
+            self.asm.pcurves => |pcurves| pcurves.id.as_str();
+            self.asm.edge_continuities => |continuities| continuities.edge.as_str();
+            self.asm.edge_ownerships => |edge_ownerships| edge_ownerships.edge.as_str();
+            self.asm.vertex_ownerships => |vertex_ownerships| vertex_ownerships.vertex.as_str();
+            self.asm.face_sidedness => |sidedness| sidedness.face.as_str();
+            self.asm.face_native_keys => |face_keys| face_keys.face.as_str();
+            self.asm.tolerant_coedge_parameters => |tolerant_coedges| tolerant_coedges.coedge.as_str();
+            self.asm.tolerant_edge_tails => |edge_tails| edge_tails.edge.as_str();
+            self.asm.tolerant_vertex_tails => |vertex_tails| vertex_tails.vertex.as_str();
+            self.asm.mesh_surface_sentinels => |sentinels| sentinels.surface.as_str();
+            self.asm.transform_hints => |hints| hints.body.as_str();
+            self.asm.body_native_keys => |body_keys| body_keys.body.as_str();
+            self.asm.wire_topologies => |wires| wires.shell.as_str();
+            self.asm.unbounded_faces => |unbounded| unbounded.face.as_str();
+            self.asm.unknowns => |unknowns| unknowns.id().as_str();
+            self.asm.procedural_surfaces => |procedural_surfaces| procedural_surfaces.0.as_str();
+            self.asm.procedural_curves => |procedural_curves| procedural_curves.0.as_str();
+            self.asm.annotation_records => |annotations| annotations.id.as_str();
             }
-        }
-        self.asm.annotation_records = annotations;
-        self.sketch_curve_links = select_links(
-            std::mem::take(&mut self.sketch_curve_links),
-            &reachable,
-            |row| &row.target,
-        );
-        self.persistent_design_links = select_links(
-            std::mem::take(&mut self.persistent_design_links),
-            &reachable,
-            |row| &row.target,
-        );
-        self.persistent_subentity_tags = select_links(
-            std::mem::take(&mut self.persistent_subentity_tags),
-            &reachable,
-            |row| &row.target,
-        );
-        self.creation_timestamps = select_links(
-            std::mem::take(&mut self.creation_timestamps),
-            &reachable,
-            |row| &row.target,
+            links {
+            self.asm.attributes => |attributes| &attributes.target.entity;
+            self.sketch_curve_links => |sketch_curve_links| &sketch_curve_links.target;
+            self.persistent_design_links => |design_links| &design_links.target;
+            self.persistent_subentity_tags => |subentity_tags| &subentity_tags.target;
+            self.creation_timestamps => |timestamps| &timestamps.target;
+            }
         );
         Ok(())
+    }
+
+    /// Whether an id of the graph is one of the bodies `selected`, a body
+    /// that stores no native key, or an id that they depend on.
+    fn reached<'a>(
+        &'a self,
+        ctx: &DecodeContext<'_>,
+        selected: &'a [BodyId],
+    ) -> Result<impl Fn(&str) -> bool + 'a, CodecError> {
+        let mut adjacency = BrepAdjacency::default();
+        macro_rules! dependencies {
+            ($($field:ident),*) => {
+                let sources = [$(
+                    self.asm.$field
+                        .iter()
+                        .map(|row| adjacency.held(row.id.as_str()))
+                        .collect::<Vec<_>>(),
+                )*];
+                let [$($field,)*] = sources;
+                $(
+                    for (row, source) in self.asm.$field.iter().zip($field) {
+                        add_dependencies(ctx, &mut adjacency, source, row.id.as_str(), row)?;
+                    }
+                )*
+            };
+        }
+        dependencies!(
+            bodies, regions, shells, faces, loops, coedges, edges, vertices, points, surfaces,
+            curves, pcurves
+        );
+        for region in &self.asm.regions {
+            adjacency.insert(region.body.as_str(), region.id.as_str());
+        }
+        for shell in &self.asm.shells {
+            adjacency.insert(shell.region.as_str(), shell.id.as_str());
+        }
+        for face in &self.asm.faces {
+            adjacency.insert(face.shell.as_str(), face.id.as_str());
+        }
+        macro_rules! native_dependencies {
+            ($($field:ident => $owner:ident),*) => {$(
+                for row in &self.asm.$field {
+                    let owner = row.$owner.as_str();
+                    let source = adjacency.held(owner);
+                    add_dependencies(ctx, &mut adjacency, source, owner, row)?;
+                }
+            )*};
+        }
+        native_dependencies!(edge_continuities => edge, edge_ownerships => edge,
+            vertex_ownerships => vertex, face_sidedness => face, face_native_keys => face,
+            tolerant_coedge_parameters => coedge, tolerant_edge_tails => edge,
+            tolerant_vertex_tails => vertex, mesh_surface_sentinels => surface,
+            transform_hints => body, body_native_keys => body, wire_topologies => shell);
+        for row in &self.asm.unknowns {
+            let owner = row.id().as_str();
+            let source = adjacency.held(owner);
+            add_dependencies(ctx, &mut adjacency, source, owner, row)?;
+        }
+        // Definitions are attached to carriers even when the carrier has a solved cache.
+        // A tuple is an association, not an unowned row to retain indiscriminately.
+        for (carrier, definition) in &self.asm.procedural_surfaces {
+            let source = adjacency.held(carrier.as_str());
+            add_dependencies(ctx, &mut adjacency, source, carrier.as_str(), definition)?;
+        }
+        for (carrier, definition) in &self.asm.procedural_curves {
+            let source = adjacency.held(carrier.as_str());
+            add_dependencies(ctx, &mut adjacency, source, carrier.as_str(), definition)?;
+        }
+        let native = self
+            .asm
+            .body_native_keys
+            .iter()
+            .map(|native| native.body.as_str())
+            .collect::<HashSet<_>>();
+        let seeds = selected
+            .iter()
+            .map(BodyId::as_str)
+            .chain(
+                self.asm
+                    .bodies
+                    .iter()
+                    .map(|body| body.id.as_str())
+                    .filter(|body| !native.contains(body)),
+            )
+            .collect::<Vec<_>>();
+        for &seed in &seeds {
+            adjacency.held(seed);
+        }
+        let visited = adjacency.reach(seeds);
+        Ok(move |id: &str| adjacency.nodes.get(id).is_some_and(|&node| visited[node]))
+    }
+
+    /// The id that [`Self::qualify_ids`] gives the body `body` under
+    /// `namespace`.
+    pub(crate) fn qualified_body(
+        format: IdFormat,
+        namespace: &str,
+        body: &BodyId,
+    ) -> Result<BodyId, CodecError> {
+        BodyId::mint(qualified_id(format, namespace, body.as_str())).map_err(CodecError::malformed)
     }
 
     /// Qualify identity fields while preserving ordinary text and numeric payloads.
@@ -427,10 +511,10 @@ mod tests {
     use cadmpeg_asm::brep::AsmBrep;
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::{BodyId, PointId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Body, BodyKind, Point};
+    use cadmpeg_ir::units::FinitePoint3;
     use std::collections::HashSet;
 
     fn graph() -> Brep {

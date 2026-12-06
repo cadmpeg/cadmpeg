@@ -4,12 +4,12 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{OperationFamily, StoredOrigin};
 use cadmpeg_ir::design::ids::ArrangementId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{Anchor, Picks};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::report::check::Check;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::topology::{Body, BodyKind};
 
 use super::*;
@@ -229,7 +229,7 @@ pub(super) fn install_expressions(ir: &mut CadIr, rows: &[(&str, &str, &str, Opt
 }
 
 fn design_findings(ir: &CadIr) -> Vec<String> {
-    cadmpeg_ir::validate::validate_neutral(ir, Vec::new())
+    cadmpeg_ir::validate::validate_neutral(ir)
         .expect("validation")
         .findings
         .into_iter()
@@ -1076,13 +1076,13 @@ fn a_body_operand_is_of_the_state_that_enters_its_operation() {
 #[test]
 fn a_hole_axis_is_a_coincidence_and_no_direction() {
     use cadmpeg_ir::design::ops::dressup::HolePositions;
-    use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
     use cadmpeg_ir::math::{Point3, Vector3};
+    use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
     use crate::native::operation::{Hole, HoleHead, HolePosition};
 
     let origin = FinitePoint3::new(Point3::new(1.0, 2.0, 3.0)).unwrap();
-    let axis = FeatureDirection3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
+    let axis = NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap();
     let hole = |position| {
         let hole = Hole {
             head: HoleHead::Plain,
@@ -1189,7 +1189,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
         match addend.value {
             Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => {
                 Some(Value::Number {
-                    value: value.get(),
+                    value,
                     quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
                 })
             }
@@ -1200,7 +1200,7 @@ fn a_write_carries_the_owner_and_value_of_an_nx_expression() {
     assert_eq!(
         evaluated,
         Value::Number {
-            value: 25.0,
+            value: cadmpeg_ir::scalar::FiniteReal::new(25.0).unwrap(),
             quantity: cadmpeg_ir::design::units::Quantity::LENGTH,
         }
     );

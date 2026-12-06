@@ -112,7 +112,7 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
     let ir = cadmpeg_ir::CadIr::empty();
     let read = crate::design_read::DesignRead {
         nodes: vec![crate::design_read::nodes::Node {
-            id: cadmpeg_ir::features::FeatureId::mint("sldprt:model:feature#47").unwrap(),
+            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#47").unwrap(),
             name: Some("Corner".into()),
             suppressed: false,
             native_ref: "history:corner".into(),
@@ -154,8 +154,10 @@ fn configuration(
     active: bool,
 ) -> crate::design_read::configurations::Configuration {
     crate::design_read::configurations::Configuration {
-        id: cadmpeg_ir::features::ConfigurationId::mint(format!("sldprt:model:configuration#{id}"))
-            .unwrap(),
+        id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
+            "sldprt:model:configuration#{id}"
+        ))
+        .unwrap(),
         ordinal: id,
         active,
         source_index: None,
