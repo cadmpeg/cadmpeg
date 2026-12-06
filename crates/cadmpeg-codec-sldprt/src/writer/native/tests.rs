@@ -57,7 +57,7 @@ fn object_streams_walk_to_their_end_with_a_reconciled_class_map() {
         assert_eq!(map.get(&4).map(String::as_str), Some("moNodeName_c"));
         let version = crate::carchive::walk_version(None, config);
         assert_eq!(version, Some(super::VERSION));
-        let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version)
+        let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
             .expect("walk")
             .expect("the walk runs");
         assert_eq!(walk.status, crate::carchive::Status::End, "{bodies} bodies");
@@ -293,7 +293,7 @@ fn a_user_sketch_walks_to_the_end_without_a_profile_body() {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION))
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
         .expect("walk")
         .expect("the walk runs");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -346,7 +346,7 @@ fn extruded_top_sketch_streams() -> (Vec<(String, Vec<u8>)>, crate::carchive::Wa
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION))
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(super::VERSION), &[])
         .expect("walk")
         .expect("the walk runs");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -507,7 +507,7 @@ fn a_sheet_body_takes_the_surface_body_class() {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version)
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
         .expect("walk")
         .expect("the walk runs");
     assert_eq!(walk.status, crate::carchive::Status::End);
