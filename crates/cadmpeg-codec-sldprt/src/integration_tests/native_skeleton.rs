@@ -22,6 +22,12 @@ use cadmpeg_test_support::design::{
     self, cube_with_constrained_sketches, cube_with_extrusion, cube_with_sketches,
 };
 
+const EPS_COORD: f64 = 1.0e-9;
+const EPS_PARAMETER: f64 = 1.0e-9;
+const EPS_VALUE_E12: f64 = 1.0e-12;
+const EPS_VALUE_E9: f64 = 1.0e-9;
+const EPS_SAME_POINT: f64 = 1.0e-9;
+
 fn written_cube() -> Vec<u8> {
     let ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
     let plan = SldprtCodec
@@ -53,7 +59,7 @@ fn generated_part_object_streams_walk_to_their_end() {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version)
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
         .expect("walk")
         .expect("the Config-0 class map reaches the ResolvedFeatures count");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -128,7 +134,7 @@ fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000))
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
         .expect("walk")
         .expect("the class map reconciles");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -247,7 +253,7 @@ fn generated_sketches_are_native_profile_features_that_decode_back() {
     let close = |left: &[f64; 3], right: &[f64; 3]| {
         left.iter()
             .zip(right)
-            .all(|(left, right)| (left - right).abs() < 1.0e-9)
+            .all(|(left, right)| (left - right).abs() < EPS_COORD)
     };
     let expect = |name: &str, expected: &[[f64; 3]]| {
         let points = model_points(decoded.ir(), name);
@@ -436,7 +442,7 @@ fn a_circle_about_the_origin_is_written_as_native_one_circle_sketches_hold_it() 
         .collect::<Vec<_>>();
     assert!(
         matches!(circles.as_slice(), [(centre, radius)]
-            if centre.u.abs() < 1.0e-9 && centre.v.abs() < 1.0e-9 && (radius - 5.0).abs() < 1.0e-9),
+            if centre.u.abs() < EPS_PARAMETER && centre.v.abs() < EPS_PARAMETER && (radius - 5.0).abs() < EPS_PARAMETER),
         "{circles:?}"
     );
 }
@@ -472,7 +478,7 @@ fn native_sketch_relations_decode_back_and_dimensions_hold_their_values() {
         assert!(
             values
                 .iter()
-                .any(|(read, value)| *read == name && (value - metres).abs() < 1.0e-12),
+                .any(|(read, value)| *read == name && (value - metres).abs() < EPS_VALUE_E12),
             "{name} in {values:?}"
         );
     }
@@ -519,7 +525,7 @@ fn native_sketch_relations_decode_back_and_dimensions_hold_their_values() {
     });
     for (read, written) in [(horizontal, [10.0, 0.0]), (vertical, [10.0, 6.0])] {
         assert!(
-            (read[0] - written[0]).hypot(read[1] - written[1]) < 1.0e-9,
+            (read[0] - written[0]).hypot(read[1] - written[1]) < EPS_SAME_POINT,
             "{read:?}"
         );
     }
@@ -593,7 +599,7 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let map = crate::archive::class_index_map(config, count, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
-    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000))
+    let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
         .expect("walk")
         .expect("the class map reconciles");
     assert_eq!(walk.status, crate::carchive::Status::End);
@@ -651,7 +657,7 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
         .dimension_value(depth)
         .expect("the depth resolves")
         .expect("the depth has a value");
-    assert!((depth.get() - 10.0).abs() < 1.0e-9, "{depth:?}");
+    assert!((depth.get() - 10.0).abs() < EPS_VALUE_E9, "{depth:?}");
     let Picks::Named(picks) = &extrude.profile.picks else {
         panic!("a named profile: {extrude:?}");
     };

@@ -153,8 +153,12 @@ pub(crate) enum SldprtLossCode {
     /// loops of the marker sketch that a sketch feature binds.
     SketchSecondReading,
     /// The marker sketch of a sketch feature stays unbound beside the
-    /// profile-stream circle bound to the feature.
+    /// profile-stream sketch bound to the feature.
     SketchMarkerReadingUnbound,
+    /// The marker sketch of a sketch feature stays unbound beside the
+    /// profile-stream sketch bound to the feature and is not read, because
+    /// one of its entities has no planar geometry.
+    SketchMarkerReadingDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
@@ -204,6 +208,8 @@ pub(crate) enum SldprtLossCode {
     SplitBodyDocumentsInferred,
     /// A source property is kept over a different decoded split-body value.
     SplitBodySourceValueKept,
+    /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
+    FeatureThinRevolveRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -597,6 +603,8 @@ pub(crate) enum SldprtLossCode {
     DesignOperandUnread,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
+    /// Hole starts read from the sole surface selection of the placement sketch.
+    DesignHoleStartAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -717,6 +725,7 @@ impl SldprtLossCode {
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
+            Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
@@ -732,6 +741,7 @@ impl SldprtLossCode {
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
             Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
             Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
+            Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
@@ -913,6 +923,7 @@ impl SldprtLossCode {
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
             Self::DesignOperandUnread => "design.operand-unread",
             Self::DesignOperandNative => "design.operand-native",
+            Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
@@ -1019,6 +1030,7 @@ impl SldprtLossCode {
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
+            | Self::SketchMarkerReadingDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1036,6 +1048,7 @@ impl SldprtLossCode {
             | Self::SplitBodyHeadInferred
             | Self::SplitBodyDocumentsInferred
             | Self::SplitBodySourceValueKept
+            | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1139,6 +1152,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignFeatureUnresolved
             | Self::DesignNativeValueOmitted
             | Self::DesignDatumUnresolved
@@ -1275,6 +1289,7 @@ impl SldprtLossCode {
             | Self::DesignExtrudeThroughNextUnmapped
             | Self::DesignOperandUnread
             | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1376,6 +1391,7 @@ impl SldprtLossCode {
             | Self::SketchMarkerRecordUnread
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
+            | Self::SketchMarkerReadingDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
@@ -1394,6 +1410,7 @@ impl SldprtLossCode {
             | Self::SplitBodyHeadInferred
             | Self::SplitBodyDocumentsInferred
             | Self::SplitBodySourceValueKept
+            | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
             | Self::FeatureInputArchiveWalkStopped
@@ -1645,6 +1662,7 @@ mod tests {
                 "sketch.marker-record-unread",
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
+                "sketch.marker-reading-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
@@ -1663,6 +1681,7 @@ mod tests {
                 "feature.split-body-head-inferred",
                 "feature.split-body-documents-inferred",
                 "feature.split-body-source-value-kept",
+                "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
@@ -1810,6 +1829,7 @@ mod tests {
                 "design.extrude-through-next-unmapped",
                 "design.operand-unread",
                 "design.operand-native",
+                "design.hole-start-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
