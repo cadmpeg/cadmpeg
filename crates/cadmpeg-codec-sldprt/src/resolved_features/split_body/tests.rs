@@ -241,13 +241,44 @@ fn a_tag_pair_that_opens_no_complete_document_is_unread() {
 }
 
 #[test]
-fn a_lane_without_a_declared_document_has_no_document_tag() {
+fn a_lane_whose_other_stream_declares_the_document_reads_the_pair_form() {
+    // The configuration's other stream declared `moExtObject_c`; this lane
+    // writes its documents with class tags only.
     let mut bytes = tagged_document(OTHER_PATH);
     bytes.extend(record());
+    with_context(&bytes, &DecodePolicy::desktop(), |ctx| {
+        assert_eq!(
+            document_tag(ctx, &bytes, &[]).unwrap(),
+            DocumentTag::Known(CLASS_TAG_BIT | DOCUMENT_INDEX)
+        );
+    });
+    assert_eq!(
+        paths(&bytes, &[], 0, bytes.len()),
+        (vec![OTHER_PATH.to_owned()], 0)
+    );
+}
+
+#[test]
+fn a_lane_with_no_pair_form_has_no_document_tag() {
+    let bytes = record();
     with_context(&bytes, &DecodePolicy::desktop(), |ctx| {
         assert_eq!(document_tag(ctx, &bytes, &[]).unwrap(), DocumentTag::Absent);
     });
     assert_eq!(paths(&bytes, &[], 0, bytes.len()), (vec![], 0));
+}
+
+#[test]
+fn a_complete_document_under_another_tag_is_counted_unread() {
+    let mut bytes = tagged_document(OTHER_PATH);
+    let start = bytes.len();
+    bytes.extend(tagged_document(PATH));
+    with_context(&bytes, &DecodePolicy::desktop(), |ctx| {
+        let known = DocumentTag::Known(CLASS_TAG_BIT | (DOCUMENT_INDEX + 7));
+        assert_eq!(
+            document_paths(ctx, &bytes, &[], known, start, bytes.len()).unwrap(),
+            (vec![], 1)
+        );
+    });
 }
 
 fn feature(id: &str) -> Feature {

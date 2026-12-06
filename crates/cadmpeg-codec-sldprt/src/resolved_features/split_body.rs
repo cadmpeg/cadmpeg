@@ -123,16 +123,20 @@ fn document_tag(
     payload: &[u8],
     classes: &[FeatureInputClass],
 ) -> Result<DocumentTag, CodecError> {
-    let Some(after) = classes
+    // The declaration pair, when this lane writes it, bounds where tagged
+    // objects can stand. A configuration declares each class once across
+    // its streams (§2.2), so a lane can hold tagged objects whose classes
+    // the other stream declared; the pair forms themselves are then scanned
+    // from the start of the lane, and each tag is confirmed by a complete
+    // read.
+    let after = classes
         .iter()
         .filter(|class| class.name == DOCUMENT_CLASS)
         .filter_map(|class| usize::try_from(class.offset).ok())
         .filter_map(|offset| Some((offset, adjacent_handle(offset)?)))
         .find(|&(_, handle)| declares_handle_at(classes, handle))
         .and_then(|(_, handle)| handle.checked_add(class_head::LEN + STRING_HANDLE_CLASS.len()))
-    else {
-        return Ok(DocumentTag::Absent);
-    };
+        .unwrap_or(0);
     let mut candidates = BTreeMap::<u16, Vec<usize>>::new();
     for at in after..payload.len() {
         if let Some(tag) = tagged_pair(payload, at) {
@@ -209,6 +213,9 @@ fn document_paths(
             };
             let path = match tag {
                 DocumentTag::Known(known) if known == pair => cstring_at(ctx, payload, at + 4)?,
+                // A complete document under another tag is a document whose
+                // path this reading does not take: it is counted unread.
+                DocumentTag::Known(_) if complete_document(ctx, payload, at, pair)? => None,
                 DocumentTag::Known(_) | DocumentTag::Absent => continue,
                 DocumentTag::Unproven => None,
             };
