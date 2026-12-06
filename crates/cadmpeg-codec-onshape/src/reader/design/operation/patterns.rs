@@ -50,7 +50,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                     .as_str()
                     .ok_or("instanceFunction has a non-string feature id")?;
                 let id =
-                    cadmpeg_ir::features::FeatureId::mint(crate::reader::id("feature", native))
+                    cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
                         .map_err(|_| "instanceFunction has an invalid feature id")?;
                 if !context.preceding.contains(id.as_str()) {
                     return Err(

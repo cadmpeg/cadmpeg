@@ -660,3 +660,41 @@ fn linear_and_circular_pattern_seed_kinds() {
         validate(result);
     }
 }
+
+#[test]
+fn a_variable_value_no_parameter_drives_is_a_named_loss() {
+    let bytes = crate::test_support::projection::with_variables(
+        &fixture("plate-fillet"),
+        &[crate::test_support::projection::variable(
+            "round-variable",
+            "round",
+            "LENGTH",
+            "lengthValue",
+            "1 mm",
+        )],
+        |response| {
+            let parameters = response["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap();
+            for p in parameters.iter_mut() {
+                if p["parameterId"] == "radius" {
+                    p["expression"] = json!("#round");
+                }
+            }
+            // No parameter of the fillet is owned for this key.
+            parameters.push(json!({"parameterId":"spacing","expression":"#round","value":1.0}));
+        },
+    );
+    let result = decode(&bytes);
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|l| crate::loss::OnshapeLossCode::VariableEvaluated.matches(l))
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", result.report().losses);
+    assert!(losses[0]
+        .message
+        .starts_with("spacing uses Part Studio variables"));
+    validate(result);
+}

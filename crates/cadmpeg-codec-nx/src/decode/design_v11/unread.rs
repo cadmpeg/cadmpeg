@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{Operands, Stated};
@@ -99,7 +99,7 @@ impl<'a> Unread<'a> {
         }
         self.native.charge(
             NxLossCode::FeatureNativeKindRetained,
-            "The label of these NX feature operations assigns no construction",
+            "The construction of these NX feature operations is not stated; their labels are retained as native",
             losses,
         );
         self.unresolved.charge(

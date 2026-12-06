@@ -7,15 +7,15 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, Length, NonNegativeLength, NonZeroLength, PositiveAngle, PositiveLength, SlopeAngle,
 };
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3, NonzeroVector3};
 
 use super::maps::{BodyOperand, ProfileRead};
 
@@ -61,8 +61,8 @@ pub(crate) enum PlaneSource {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct PlaneFrame {
     pub(crate) origin: FinitePoint3,
-    pub(crate) normal: FeatureDirection3,
-    pub(crate) u_axis: FeatureDirection3,
+    pub(crate) normal: NonzeroVector3,
+    pub(crate) u_axis: NonzeroVector3,
 }
 
 impl PlaneFrame {
@@ -71,8 +71,8 @@ impl PlaneFrame {
     pub(crate) fn new(origin: Point3, normal: Vector3, u_axis: Vector3) -> Option<Self> {
         Some(Self {
             origin: FinitePoint3::new(origin)?,
-            normal: FeatureDirection3::new(normal)?,
-            u_axis: FeatureDirection3::new(u_axis)?,
+            normal: NonzeroVector3::new(normal)?,
+            u_axis: NonzeroVector3::new(u_axis)?,
         })
     }
 }
@@ -126,7 +126,7 @@ pub(crate) enum Seed {
 /// The second direction of a rectangular pattern.
 #[derive(Clone)]
 pub(crate) struct LinearAxis {
-    pub(crate) direction: FeatureDirection3,
+    pub(crate) direction: NonzeroVector3,
     pub(crate) spacing: PositiveLength,
     pub(crate) count: u32,
     pub(crate) symmetric: bool,
@@ -136,7 +136,7 @@ pub(crate) struct LinearAxis {
 #[derive(Clone)]
 pub(crate) enum PatternLaw {
     Linear {
-        direction: Option<FeatureDirection3>,
+        direction: Option<NonzeroVector3>,
         spacing: PositiveLength,
         count: u32,
         symmetric: bool,
@@ -145,7 +145,7 @@ pub(crate) enum PatternLaw {
     },
     Mirror {
         origin: FinitePoint3,
-        normal: FeatureDirection3,
+        normal: NonzeroVector3,
     },
 }
 
@@ -216,7 +216,7 @@ pub(crate) enum Operation {
     Revolve {
         profile: ProfileRead,
         origin: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: NonzeroVector3,
         angle: PositiveAngle,
         op: BodyBoolean,
         unread_control: bool,
@@ -315,7 +315,7 @@ pub(crate) enum Operation {
 #[derive(Clone)]
 pub(crate) struct Turn {
     pub(crate) origin: FinitePoint3,
-    pub(crate) direction: FeatureDirection3,
+    pub(crate) direction: NonzeroVector3,
     pub(crate) angle: Angle,
 }
 
@@ -484,20 +484,6 @@ impl Operation {
         })
     }
 
-    /// Drop the draft or neutral factor a partial statement retries without.
-    /// Returns whether the record held one.
-    pub(crate) fn clear_partial(&mut self) -> bool {
-        match self {
-            Self::Extrude { extent, .. } => {
-                let had = extent_has_draft(extent);
-                clear_extent_draft(extent);
-                had
-            }
-            Self::Contour { neutral, .. } => neutral.take().is_some(),
-            _ => false,
-        }
-    }
-
     /// An operand the record holds that this decoder does not read.
     pub(crate) fn marks_unstated(&self) -> bool {
         matches!(
@@ -635,20 +621,3 @@ pub(crate) type Operations = std::collections::BTreeMap<String, Operation>;
 
 /// No operation records. Design tests that build none pass this.
 pub(crate) const NO_OPERATIONS: Operations = Operations::new();
-
-fn extent_has_draft(extent: &Extent) -> bool {
-    match extent {
-        Extent::One(side) | Extent::Symmetric(side) => side.draft.is_some(),
-        Extent::Two { first, second } => first.draft.is_some() || second.draft.is_some(),
-    }
-}
-
-fn clear_extent_draft(extent: &mut Extent) {
-    match extent {
-        Extent::One(side) | Extent::Symmetric(side) => side.draft = None,
-        Extent::Two { first, second } => {
-            first.draft = None;
-            second.draft = None;
-        }
-    }
-}

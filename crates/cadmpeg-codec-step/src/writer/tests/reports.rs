@@ -35,13 +35,13 @@ pub(super) fn edgeless_doc() -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#p0").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#p1").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -152,8 +152,6 @@ fn writer_reports_unhandled_neutral_arenas_and_product_metadata() {
     ir.model
         .product_definitions
         .push(cadmpeg_ir::products::ProductDefinition {
-            sketches: Vec::default(),
-
             id: "test:model:product#group"
                 .try_into()
                 .expect("valid identity"),

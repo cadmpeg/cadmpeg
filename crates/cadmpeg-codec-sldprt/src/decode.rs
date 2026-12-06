@@ -46,7 +46,8 @@ use crate::container::configuration_index;
 use crate::container::contains_ascii_case_insensitive;
 
 use crate::brep::feature_source::FeatureSourceId;
-use crate::brep::graph::{decode_bodies, Brep};
+use crate::brep::graph::{decode_bodies, decode_bodies_with_solves, Brep};
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::ObjectId;
@@ -62,6 +63,9 @@ struct DecodedBrep {
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     /// The configurations whose partition the decode gave up.
     given_up_partitions: BTreeSet<usize>,
+    /// The solves of the active site's decode, which the replay of the saved
+    /// states continues.
+    solves: ReplaySolves,
 }
 
 /// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
@@ -167,11 +171,7 @@ fn decode_scanned(
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
     // A scoped root lists only the bodies of its current states and its
-    // unproduced bodies. In a part with a timeline, a body of a configuration
-    // that is not active and whose state the design does not state stays in
-    // the geometry unlisted, as a scoped CATIA or Rhino root leaves its own
-    // (interim, errata A1). A part whose tree holds no feature lists such a
-    // body with its scope's unproduced bodies (interim).
+    // unproduced bodies.
     // Local digests are stamped after the root is complete.
     let current = if ctx.depth() == DecodeDepth::Geometry && part {
         decoded
@@ -1368,9 +1368,15 @@ fn try_decode_brep(
         sites.entry(stream.site_key()).or_default().push(index);
     }
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
+    let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
     for (site, indices) in &sites {
         let first = indices[0];
+        let replayed = ctx.depth() != DecodeDepth::Geometry
+            && active_site.as_ref() == Some(site)
+            && indices.iter().any(|&index| {
+                contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
+            });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
                 if active_site.as_ref() == Some(site) {
@@ -1385,7 +1391,12 @@ fn try_decode_brep(
                 .iter()
                 .map(|index| (streams[*index].payload, streams[*index].header))
                 .collect::<Vec<_>>();
-            decode_bodies(ctx, &bodies, streams[first].source_stream())
+            decode_bodies_with_solves(
+                ctx,
+                &bodies,
+                streams[first].source_stream(),
+                replayed.then_some(&solves),
+            )
         };
         match ctx.run_part(decode)? {
             Ok(decoded) => decoded_sites.push((site.clone(), first, decoded)),
@@ -1416,6 +1427,7 @@ fn try_decode_brep(
                 brep: decoded,
                 configuration_bodies: Vec::new(),
                 given_up_partitions,
+                solves,
             },
             report,
         )));
@@ -1557,6 +1569,7 @@ fn try_decode_brep(
             brep: decoded,
             configuration_bodies,
             given_up_partitions,
+            solves,
         },
         report,
     )))
@@ -2305,6 +2318,7 @@ fn build_ir(
         mut brep,
         configuration_bodies,
         given_up_partitions,
+        solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
         given_up_partitions: partitions_given_up(given_up),
         ..DecodedBrep::default()
@@ -3047,12 +3061,17 @@ fn build_ir(
         )?;
     }
     let projection = if let (Some(rollback), Some(equations)) = (rollback, equation_managers) {
+        let mut tree_histories = native.feature_histories.clone();
+        crate::history::enrich_scene_classes(
+            &mut tree_histories,
+            &design_history.scene_feature_classes,
+        );
         project_design(
             ctx,
             &mut ir,
             crate::design_v11::Part {
                 read: &read,
-                histories: &native.feature_histories,
+                histories: &tree_histories,
                 parameter_histories: &design_history.parameter_histories,
                 configuration_samples: &design_history.configuration_samples,
                 lanes: &native.feature_input_lanes,
@@ -3080,19 +3099,22 @@ fn build_ir(
                 given_up_configurations: &given_up_configurations,
                 scan: Some(&*scan),
                 marks: &stored_marks,
+                solves: &solves,
             },
             &mut pmi_losses,
         )?
     } else if geometry_only && part {
+        let current = crate::design_v11::state_current_model(
+            ctx,
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            length_unit,
+            current_bodies,
+        )?;
+        pmi_losses.extend(current.losses);
         crate::design_v11::Projection {
-            retired: crate::design_v11::state_current_model(
-                ctx,
-                &mut ir,
-                &read,
-                &native.feature_histories,
-                length_unit,
-                current_bodies,
-            )?,
+            retired: current.retired,
             ..Default::default()
         }
     } else {
@@ -3209,7 +3231,6 @@ fn build_ir(
         {
             retention.undelivered_embedded_design();
         }
-        ir.model.drop_omitted_arenas();
         retired_states::retire(
             &mut ir,
             &mut read.configurations,
@@ -3288,7 +3309,7 @@ fn finish_design_projection(
     let replaced = projection
         .shared_point_relations
         .iter()
-        .map(cadmpeg_ir::SketchConstraintId::as_str)
+        .map(cadmpeg_ir::design::ids::SketchConstraintId::as_str)
         .collect::<HashSet<_>>();
     annotations.retain_provenance(|id| !replaced.contains(id));
     let mut builder = AnnotationBuilder::resume(std::mem::take(annotations));
@@ -3601,15 +3622,15 @@ fn build_geometry_report(
     append_parasolid_container_losses(scan, &mut losses);
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
-    Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    Ok({
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             true,
-        ),
-        coverage: crate::archive::coverage(scan, ctx)?,
-        losses,
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.coverage = crate::archive::coverage(scan, ctx)?;
+        body.losses = losses;
+        body.notes = notes;
+        body
     })
 }
 
@@ -3845,11 +3866,12 @@ struct DesignHistoryInput<'a> {
 /// What the design reads of the history with the lanes.
 struct DesignHistory {
     read: DesignRead,
+    scene_feature_classes: HashMap<u32, String>,
     parameter_histories: Vec<crate::records::FeatureHistory>,
     configuration_samples: crate::history::configuration::ConfigurationSamples,
     datums: crate::resolved_features::datums::Datums,
     configuration_datums: Vec<(
-        cadmpeg_ir::features::ConfigurationId,
+        cadmpeg_ir::design::ids::ConfigurationId,
         crate::resolved_features::datums::Datums,
     )>,
 }
@@ -3959,6 +3981,7 @@ fn project_design_history(
             values: projection.values,
             ..DesignRead::default()
         },
+        scene_feature_classes,
         parameter_histories: parameter_projection,
         configuration_samples: projection.observed,
         datums,
@@ -4115,9 +4138,8 @@ fn assign_configuration_bodies(
             // A native record without a decoded partition keeps its body
             // membership unresolved instead of resolving to an empty set.
             if let Some(bodies) = partition_map.remove(&source_index) {
-                configuration.bodies = Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies)?,
-                );
+                configuration.bodies =
+                    Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
             }
         }
     }
@@ -4126,9 +4148,8 @@ fn assign_configuration_bodies(
             bind_active_configuration_partition(configurations, source)
         {
             if let Some(bodies) = partition_map.remove(&active_index) {
-                configurations[position].bodies = Some(
-                    cadmpeg_ir::features::selections::DistinctMembers::try_from(bodies)?,
-                );
+                configurations[position].bodies =
+                    Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?);
             }
         }
     }
@@ -4152,7 +4173,7 @@ fn assign_configuration_bodies(
             None => 0,
         };
         configurations.push(Configuration {
-            id: cadmpeg_ir::features::ConfigurationId::compose(
+            id: cadmpeg_ir::design::ids::ConfigurationId::compose(
                 &cadmpeg_ir::identity_namespace!("sldprt", "model", "configuration"),
                 cadmpeg_ir::identity_key!("partition:").then(source_index),
             ),
@@ -4162,9 +4183,7 @@ fn assign_configuration_bodies(
             name: name.into(),
             material: None,
             properties: std::collections::BTreeMap::new(),
-            bodies: Some(cadmpeg_ir::features::selections::DistinctMembers::try_from(
-                bodies,
-            )?),
+            bodies: Some(cadmpeg_ir::members::DistinctMembers::try_from(bodies)?),
             native_ref: None,
         });
     }
@@ -4656,15 +4675,15 @@ fn build_container_report(
     append_swift_pmi_losses(ctx, scan, &mut losses)?;
     classification.append_losses(&mut losses);
 
-    Ok(DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    Ok({
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: crate::archive::coverage(scan, ctx)?,
-        losses,
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.coverage = crate::archive::coverage(scan, ctx)?;
+        body.losses = losses;
+        body.notes = notes;
+        body
     })
 }
 

@@ -7,6 +7,7 @@ use cadmpeg_core::nonblank_literal;
 use super::{
     arc, arrange, circle, construction, entity, entity_id, line, point, sketch, square_and_cut,
 };
+use crate::design::ids::SketchId;
 use crate::design::names::{NativeName, NativeNameValue};
 use crate::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
 use crate::design::options::ProfileRef;
@@ -18,10 +19,9 @@ use crate::design::selection::{
 };
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::scalar::{FiniteReal, PositiveLength};
-use crate::sketches::SketchId;
 use crate::units::UnitVector2;
 
-fn key(entity: &crate::sketches::SketchEntityId) -> &str {
+fn key(entity: &crate::design::ids::SketchEntityId) -> &str {
     entity.as_str().rsplit('#').next().expect("key")
 }
 

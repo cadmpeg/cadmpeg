@@ -6,10 +6,10 @@ use crate::{fast_map, FastMap};
 use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::topology::Coedge;
+use cadmpeg_ir::units::FiniteVector3;
 
 use super::pcurve::Span;
 use crate::canonical::curve::CurveChart;

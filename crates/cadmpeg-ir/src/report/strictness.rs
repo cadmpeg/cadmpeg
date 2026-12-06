@@ -75,7 +75,7 @@ const COLON_NAMESPACES: [&str; 2] = ["export", "measure"];
 /// these names.
 ///
 /// - an `export` or `measure` code is `export:code` or `measure:code`;
-/// - a shared code §3.2 spells bare ([`BARE_SHARED_CODES`]) is that code,
+/// - a shared code §3.2 spells bare is that code,
 ///   whichever namespace holds it;
 /// - every other code is `namespace/code`: `decode/depth.not-delivered`,
 ///   `read/spelling.normalized`, `iges/global.metadata-field-unusable`, and
