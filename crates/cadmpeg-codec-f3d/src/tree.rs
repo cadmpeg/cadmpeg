@@ -284,6 +284,16 @@ pub(crate) fn parent_ids_in_members(
         .collect()
 }
 
+/// The final segment of an occurrence identity: the element that names the
+/// occurrence in an operand `occurrence_path`.
+pub(crate) fn identity_segment(identity: &OccurrenceId) -> &str {
+    identity
+        .as_str()
+        .rsplit(['#', ':'])
+        .next()
+        .unwrap_or_default()
+}
+
 /// Whether the identity of `child` extends that of `parent`.
 fn extends(child: &OccurrenceId, parent: &OccurrenceId) -> bool {
     child
@@ -852,10 +862,11 @@ pub(crate) fn own_once(
                 .rev()
                 .map(|at| {
                     let key = native_key(nodes[at].canonical)?;
+                    let identity = &identities[&nodes[at].canonical];
                     let target = keyed
                         .get(&(definition_id(nodes[at].owner), key.to_ascii_lowercase()))
                         .and_then(Option::as_ref);
-                    (target == Some(&identities[&nodes[at].canonical])).then_some(key)
+                    (target == Some(identity)).then(|| identity_segment(identity).to_owned())
                 })
                 .collect::<Option<Vec<_>>>();
             if let Some(keys) = keys {
