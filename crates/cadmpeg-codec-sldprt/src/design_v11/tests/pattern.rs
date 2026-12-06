@@ -22,6 +22,9 @@ use super::{
 };
 use crate::carchive::PatternSeeds as SeedList;
 use crate::loss::SldprtLossCode;
+use crate::records::{
+    FeatureInputComponentPathEntry, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+};
 use crate::resolved_features::axes::TypedRun;
 use crate::resolved_features::patterns::PatternOperands;
 use crate::resolved_features::walked_patterns::WalkedPatterns;
@@ -35,6 +38,8 @@ struct Stored<'a> {
     /// The tail of its axis: a value, a point in metres and a direction.
     axis: Option<[f64; 7]>,
     plane_source: bool,
+    /// One face the pattern's object stores.
+    face: bool,
 }
 
 /// The pattern of a part whose sketch `Sketch1` precedes it, with the
@@ -76,6 +81,30 @@ fn pattern(
         ir.tolerances.linear,
     )
     .unwrap();
+    let face = stored.face;
+    let mut native = native;
+    if face {
+        let feature_ref = native.feature_histories[0].features[1].id.clone();
+        native.feature_input_lanes[0]
+            .surface_selections
+            .push(FeatureInputSurfaceSelection {
+                id: "face:1".into(),
+                parent: "lane".into(),
+                ordinal: 1,
+                offset: 1,
+                selector: 0,
+                kind: FeatureInputSurfaceSelectionKind::Component,
+                object_name_ref: "name".into(),
+                feature_ref,
+                producer_feature_refs: Vec::new(),
+                terminal_feature_ref: None,
+                components: vec![FeatureInputComponentPathEntry {
+                    instance: Some(1),
+                    type_signature: [0; 12].into(),
+                    local_id: Some(1),
+                }],
+            });
+    }
     let list = SeedList {
         at: 40,
         pattern: Some("Pattern1".into()),
@@ -114,9 +143,11 @@ fn pattern(
     let native = matches!(&pattern.seeds, PatternSeeds::Features { features, .. }
         if matches!(&features.picks, Picks::Named(picks)
             if picks.as_slice().iter().any(|pick| pick.target == PickTarget::Native { within: None })));
+    // A stored face the pattern's object names by its native local identity
+    // is one more pick named natively.
     assert_eq!(
         super::dressup::named_natively(feature, &typed),
-        usize::from(native)
+        usize::from(native) + usize::from(face)
     );
     let parameter = |name: &str| entries.owned(&feature.id, name).unwrap().clone();
     let sketch = &timeline_feature(&timeline, "Sketch1").id;
@@ -453,5 +484,30 @@ fn a_mirror_plane_names_its_datum() {
             PickTarget::FeatureResult(datum.clone())
         );
         assert_eq!(pattern.instances, PatternInstances::Implicit(Vec::new()));
+    });
+}
+
+#[test]
+fn a_mirror_plane_keeps_its_stored_face_over_a_datum() {
+    let stored = Stored {
+        plane_source: true,
+        face: true,
+        ..Stored::default()
+    };
+    pattern("moMirrorPattern_c", &[], stored, |pattern, datum, _| {
+        let PatternLayout::Mirror(layout) = &pattern.layout else {
+            panic!("mirror layout");
+        };
+        let [input] = layout.plane.inputs.as_slice() else {
+            panic!("one plane input");
+        };
+        if let Some(InputReference::Picks(selection)) = &input.reference {
+            if let Picks::Named(picks) = &selection.picks {
+                assert!(picks
+                    .as_slice()
+                    .iter()
+                    .all(|pick| pick.target != PickTarget::FeatureResult(datum.clone())));
+            }
+        }
     });
 }

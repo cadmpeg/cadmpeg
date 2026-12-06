@@ -316,14 +316,14 @@ impl Reader<'_> {
                 )))))
             });
         let plane = match (datum, face) {
-            (Some(datum), _) => {
+            (_, Some(face)) => picks::coincident(face),
+            (Some(datum), None) => {
                 let selection = self.selection(datum);
                 let mut plane = picks::coincident(selection);
                 plane.resolved =
                     frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular));
                 plane
             }
-            (None, Some(face)) => picks::coincident(face),
             (None, None) => self.placed(
                 "the plane of a mirror",
                 frame.and_then(|frame| datum::plane_value(frame, self.context.read.angular)),
