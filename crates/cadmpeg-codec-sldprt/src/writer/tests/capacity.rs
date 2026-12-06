@@ -55,7 +55,6 @@ fn material_appearance(id: &str, name: &str, color: Option<Color>) -> Appearance
         base_color: color,
         properties: BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 
@@ -170,7 +169,6 @@ fn an_overlong_generated_unit_name_is_cut() {
             values: vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
                 "u".repeat(130),
             ))],
-            native_ref: None,
         });
     let mut cut = Vec::new();
     let (objects, _) = crate::writer::metadata_payloads(

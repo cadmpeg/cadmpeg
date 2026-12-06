@@ -233,7 +233,6 @@ fn switching_configurations_retargets_model_objects_and_tessellations() {
             appearance: id("appearance", 1),
             precedence: None,
             source_entity_id: None,
-            object_type: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -395,6 +394,7 @@ fn switching_exchanges_every_current_state_of_the_scope() {
         .bodies
         .push(id("body", 3));
     document.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", 2),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature(4))],

@@ -11,7 +11,6 @@ use crate::eval::model_surface_point_by_id;
 use crate::eval::nurbs_pcurve_parameter_domain;
 use crate::eval::pcurve_tangent;
 use crate::eval::EvaluationFailure;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::{
     pcurve::PcurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -22,6 +21,7 @@ use crate::report::{
 };
 use crate::scalar::{ExtendedReal, FiniteReal};
 use crate::topology::{ParameterInterval, Sense};
+use crate::units::{FinitePoint3, FiniteVector3};
 
 use crate::geometry::legacy_cache::FitTolerance;
 use crate::units::{
@@ -143,6 +143,33 @@ fn surface_cache_fit(index: &crate::index::ModelIndex<'_>, surface: &str) -> Opt
                 })
         })
         .map(FitTolerance::get)
+}
+
+/// A surface curve states its fit tolerance as a scalar or as an ASM
+/// cache-first tail. Both at once are two homes for one fact.
+pub(super) fn check_surface_curve_fit_home(ir: &CadIr, findings: &mut Vec<Finding>) {
+    for procedural in &ir.geometry.procedural_curves {
+        let crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
+            family,
+            fit_tolerance: Some(_),
+        } = procedural.definition()
+        else {
+            continue;
+        };
+        if !family.has_cache_first_tail() {
+            continue;
+        }
+        super::record_finding(
+            findings,
+            Check::GeometricConsistency,
+            Severity::Error,
+            Some(procedural.id.as_str()),
+            crate::rule!(
+                "geometry_consistency.surface-curve-states-fit-tolerance-and-cache-first-tail",
+                "a surface curve states a fit tolerance and a cache-first tail"
+            ),
+        );
+    }
 }
 
 /// Embedded support pcurves must map through their surfaces onto the curve
@@ -379,7 +406,7 @@ pub(super) fn check_procedural_support_consistency(
                     (std::borrow::Cow::Borrowed(context), None)
                 }
             }
-            crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve { family } => {
+            crate::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                 (std::borrow::Cow::Borrowed(family.context()), None)
             }
             crate::geometry::procedural_curves::ProceduralCurveDefinition::Spring(definition_payload) => (

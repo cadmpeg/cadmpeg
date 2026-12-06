@@ -152,10 +152,18 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         .iter()
         .map(|definition| definition.id.clone())
         .collect();
+    let inactive: HashSet<_> = graph
+        .definitions
+        .iter()
+        .filter(|definition| definition.active == Some(false))
+        .map(|definition| &definition.id)
+        .collect();
     let suppressed: HashSet<_> = graph
         .occurrences
         .iter()
-        .filter(|occurrence| occurrence.suppressed == Some(true))
+        .filter(|occurrence| {
+            occurrence.suppressed == Some(true) || inactive.contains(&occurrence.prototype)
+        })
         .map(|occurrence| occurrence.id.clone())
         .collect();
     let removed = graph

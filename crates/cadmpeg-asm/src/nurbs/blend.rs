@@ -27,7 +27,6 @@ use crate::nurbs::subtypes::subtype_span;
 use crate::nurbs::support_chart::SupportChart;
 use crate::nurbs::toks::{self, Cur, SubtypeTable};
 use crate::sab::Token;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::blends::{
     BlendCrossSection, RollingBallSide, RollingBallSideExtension, RollingBallSupportCurve,
     RollingBallSupportSurface,
@@ -39,6 +38,7 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveI64;
+use cadmpeg_ir::units::FiniteVector3;
 
 const UNSET_VARIABLE_BLEND_TANGENT: f64 = 1.0e37;
 

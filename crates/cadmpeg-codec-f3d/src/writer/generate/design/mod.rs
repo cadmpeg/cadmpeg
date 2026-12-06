@@ -53,20 +53,20 @@ use cadmpeg_ir::codec::write::{
     evaluation_missing, evaluation_stale, ArenaDisposition, DesignArenaDispositions,
     MissingStateForm,
 };
-use cadmpeg_ir::design::container::{Container, Rollback};
+use cadmpeg_ir::design::container::{Container, Rollback, UnorderedKind};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 use cadmpeg_ir::design::names::TopoName;
 use cadmpeg_ir::design::parameter::ParameterOwner;
 use cadmpeg_ir::design::refs::{Evaluated, Member, Position};
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::StepRef;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchConstraintId;
 
 use super::presentation::GeneratedDesignRegistry;
 use super::records::ParameterRecords;
@@ -240,11 +240,10 @@ pub(super) enum Culprit {
     /// The records of the geometry item of `feature`, rolled back after the
     /// timeline marker or written with its state.
     Item { feature: FeatureId, rolled: bool },
-    /// The records of the `Sketch` item of the feature.
-    Sketch(FeatureId),
-    /// The records of a `WorkPlane` item, with the features of the sketches
-    /// on it.
-    Plane(Vec<FeatureId>),
+    /// The records of the `Sketch` item of the sketch.
+    Sketch(SketchId),
+    /// The records of a `WorkPlane` item, with the sketches on it.
+    Plane(Vec<SketchId>),
     /// The records of the sketch dimension of the constraint.
     Dimension(SketchConstraintId),
     /// The records of a part, where the failure names no one record of it.
@@ -296,7 +295,7 @@ pub(super) struct Fallback {
     /// with the failure.
     rolled: BTreeMap<FeatureId, String>,
     /// The sketches the writer drops alone, each with why.
-    sketches: BTreeMap<FeatureId, String>,
+    sketches: BTreeMap<SketchId, String>,
     /// The sketch dimensions whose records the writer cannot write, each
     /// with the failure.
     dimensions: BTreeMap<SketchConstraintId, String>,
@@ -367,13 +366,13 @@ impl Fallback {
                 feature,
                 rolled: true,
             } => newly(&mut self.rolled, feature, reason.to_owned()),
-            Culprit::Sketch(feature) => {
+            Culprit::Sketch(sketch) => {
                 let dropped = newly(
                     &mut self.sketches,
-                    feature,
+                    sketch,
                     format!("is dropped because the writer cannot write its records ({reason})"),
                 );
-                if let Some(item) = dropped.then(|| first_item_on(target, feature)).flatten() {
+                if let Some(item) = dropped.then(|| first_item_on(target, sketch)).flatten() {
                     self.end_run(
                         target,
                         missing_states,
@@ -383,12 +382,12 @@ impl Fallback {
                 }
                 dropped
             }
-            Culprit::Plane(features) => {
+            Culprit::Plane(sketches) => {
                 let mut dropped = false;
-                for feature in features {
+                for sketch in sketches {
                     dropped |= newly(
                         &mut self.sketches,
-                        feature,
+                        sketch,
                         format!("is dropped because the writer cannot write the records of its construction plane ({reason})"),
                     );
                 }
@@ -671,7 +670,7 @@ pub(super) fn plan<'a>(
     let marker = sketches
         .items
         .iter()
-        .position(|planned| rolled_back.contains(planned.feature))
+        .position(|planned| rolled_back.contains(planned.owner))
         .unwrap_or(sketches.items.len());
     let writes_rolled =
         |feature: &FeatureId| rolled_items.iter().any(|item| item.feature() == feature);
@@ -679,7 +678,7 @@ pub(super) fn plan<'a>(
         before,
         first_item: writes_rolled(before)
             || sketches.items.get(marker).is_some_and(|planned| {
-                planned.feature == before
+                planned.owner == before
                     && !sketches.planes.iter().any(|plane| plane.first == marker)
             }),
     });
@@ -718,6 +717,12 @@ pub(super) fn plan<'a>(
         })
         .map(|feature| &feature.id)
         .collect::<BTreeSet<_>>();
+    let records = target
+        .design
+        .features
+        .iter()
+        .map(|record| (&record.id, record))
+        .collect::<BTreeMap<_, _>>();
     let unwritten = features
         .iter()
         .filter(|feature| {
@@ -740,7 +745,10 @@ pub(super) fn plan<'a>(
             if joints.contains(*feature) {
                 notes.push("the writer writes no joint or rigid group".to_owned());
             }
-            if let Some(reason) = sketches.unwritten.get(*feature) {
+            if let Some(reason) = records
+                .get(*feature)
+                .and_then(|record| sketches.why_unwritten(record))
+            {
                 notes.push(format!("its sketch {reason}"));
             }
             if let Some(reason) = item.reason(feature) {
@@ -875,8 +883,8 @@ fn history_reason(reason: &str) -> String {
 }
 
 /// The first stateful feature of the root scope of `target` whose profile
-/// lies on the sketch of `sketch`.
-fn first_item_on<'a>(target: &'a CadIr, sketch: &FeatureId) -> Option<&'a FeatureId> {
+/// lies on `sketch`.
+fn first_item_on<'a>(target: &'a CadIr, sketch: &SketchId) -> Option<&'a FeatureId> {
     let scope = root_scope(target)?;
     scope_features(target, scope).into_iter().find(|feature| {
         !target.is_stateless(feature, None).unwrap_or(false)
@@ -1186,7 +1194,6 @@ impl NeutralDesign<'_> {
     /// timeline holds no body").
     pub(super) fn archive(
         &mut self,
-        decode: &cadmpeg_core::decode::DecodeContext<'_>,
         target: &CadIr,
         configuration_source: &configurations::Source,
         rebased: Option<&crate::design_v11::configurations::rebase::Rebased>,
@@ -1231,7 +1238,6 @@ impl NeutralDesign<'_> {
         let mut records = DesignRecords::default();
         BaseFeaturePlan::roster_records(&ctx, &self.parameters, &mut records)?;
         let mut configurations = configurations::write(
-            decode,
             target,
             (configuration_source, rebased),
             &mut ctx,
@@ -1297,7 +1303,7 @@ fn sketch_plan<'a>(
     target: &'a CadIr,
     features: &[&'a FeatureId],
     planes: Option<&str>,
-    dropped: &BTreeMap<FeatureId, String>,
+    dropped: &BTreeMap<SketchId, String>,
 ) -> SketchPlan<'a> {
     if target.geometry.bodies.is_empty() {
         SketchPlan::default()
@@ -1308,7 +1314,7 @@ fn sketch_plan<'a>(
 
 /// The design scope of the root definition: the document's one scope, or
 /// the scope whose definition no occurrence places.
-pub(super) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
+pub(in crate::writer::generate) fn root_scope(target: &CadIr) -> Option<&DesignScope> {
     root_scope_at(target).map(|at| &target.design.scopes[at])
 }
 
@@ -1339,20 +1345,6 @@ pub(super) fn root_scope_at(target: &CadIr) -> Option<usize> {
                 .position(|scope| !placed.contains(&scope.definition))
         }
     }
-}
-
-/// The ids of the root scope's design parameters: the neutral parameters
-/// they restate are written or charged with them.
-pub(super) fn restated_parameters(target: &CadIr) -> BTreeSet<&str> {
-    root_scope(target).map_or_else(BTreeSet::new, |scope| {
-        target
-            .design
-            .parameters
-            .iter()
-            .filter(|parameter| parameter.scope == scope.definition)
-            .map(|parameter| parameter.id.as_str())
-            .collect()
-    })
 }
 
 /// The losses of a design the writer drops: every design scope, container,
@@ -1750,17 +1742,28 @@ fn unwritten_records(
 }
 
 /// The container the written Fusion timeline stands for: the root scope's
-/// one root, where it is ordered.
+/// one root that is ordered, where every other root is a group, whose
+/// members have no place in a timeline (cadir-v11.md §5.2).
 fn written_timeline<'a>(target: &'a CadIr, root: &DesignScope) -> Option<&'a Container> {
-    let [id] = root.roots.as_slice() else {
-        return None;
-    };
-    target
-        .design
-        .containers
-        .iter()
-        .find(|container| container.id() == id)
-        .filter(|container| matches!(container, Container::Ordered { .. }))
+    let mut timeline = None;
+    for id in &root.roots {
+        match target
+            .design
+            .containers
+            .iter()
+            .find(|root| root.id() == id)?
+        {
+            container @ Container::Ordered { .. } if timeline.is_none() => {
+                timeline = Some(container);
+            }
+            Container::Unordered {
+                kind: UnorderedKind::Group,
+                ..
+            } => {}
+            _ => return None,
+        }
+    }
+    timeline
 }
 
 fn member_id(member: &Member) -> &str {
@@ -1770,7 +1773,10 @@ fn member_id(member: &Member) -> &str {
     }
 }
 
-/// Every feature of the scope's containers, in container order.
+/// Every feature of the scope's containers, in container order. Beside the
+/// written timeline the stateless members of a group come first: they have
+/// no place in the timeline (cadir-v11.md §5.2), so no feature of it stands
+/// before them and its marker does not roll them back.
 fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a FeatureId> {
     let containers = target
         .design
@@ -1782,6 +1788,14 @@ fn scope_features<'a>(target: &'a CadIr, scope: &'a DesignScope) -> Vec<&'a Feat
     let mut visited = BTreeSet::new();
     for root in &scope.roots {
         walk(root, &containers, &mut visited, &mut features);
+    }
+    if let Some(Container::Ordered { id, .. }) = written_timeline(target, scope) {
+        let mut listed = Vec::new();
+        walk(id, &containers, &mut BTreeSet::new(), &mut listed);
+        let listed = listed.into_iter().collect::<BTreeSet<_>>();
+        features.sort_by_cached_key(|feature| {
+            listed.contains(feature) || !target.is_stateless(feature, None).unwrap_or(false)
+        });
     }
     features
 }
@@ -1800,7 +1814,9 @@ fn walk<'a>(
     };
     let members: Vec<&Member> = match container {
         Container::Ordered { members, .. } => members.iter().collect(),
-        Container::Unordered { members, .. } => members.iter().collect(),
+        Container::Unordered { members, .. } | Container::Unstated { members, .. } => {
+            members.iter().collect()
+        }
     };
     for member in members {
         match member {

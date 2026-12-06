@@ -208,28 +208,37 @@ fn design_records_project_from_design_depth() {
             )
             .expect("synthetic design envelope decodes")
     };
-    let full = decode(DecodeDepth::Full);
+    let full = decode(DecodeDepth::Design);
     let design = decode(DecodeDepth::Design);
     let geometry = decode(DecodeDepth::Geometry);
     let container = decode(DecodeDepth::Container);
 
-    assert_eq!(full.report().depth(), DecodeDepth::Full);
-    let [parameter] = full.ir().model.parameters.as_slice() else {
-        panic!("one projected parameter: {:#?}", full.ir().model.parameters)
+    assert_eq!(full.report().depth(), DecodeDepth::Design);
+    let [parameter] = full.ir().design.parameters.as_slice() else {
+        panic!(
+            "one projected parameter: {:#?}",
+            full.ir().design.parameters
+        )
     };
-    assert_eq!(parameter.name, "ratio");
+    assert_eq!(
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("ratio")
+    );
     assert_eq!(full.ir().geometry.faces.len(), 1);
 
     assert_eq!(design.report().depth(), DecodeDepth::Design);
     assert_eq!(design.ir().scope(), DecodeDepth::Design.scope());
-    assert_eq!(design.ir().model.parameters, full.ir().model.parameters);
+    assert_eq!(design.ir().design.parameters, full.ir().design.parameters);
 
     // A geometry request stops before design projection: the same geometry,
     // no design records.
     assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
     assert_eq!(geometry.ir().scope(), DecodeDepth::Geometry.scope());
     assert_eq!(geometry.ir().populated_arena(ArenaClass::Design), None);
-    assert!(geometry.ir().model.parameters.is_empty());
+    assert!(geometry.ir().design.parameters.is_empty());
     assert_eq!(geometry.ir().geometry.faces, full.ir().geometry.faces);
 
     assert_eq!(container.report().depth(), DecodeDepth::Container);

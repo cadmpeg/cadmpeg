@@ -2,6 +2,10 @@
 
 use super::*;
 
+const EPS_PARAMETER: f64 = 1.0e-12;
+const EPS_ANGLE: f64 = 1.0e-12;
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 const INVERSE_FIT_TOLERANCE: f64 = 1e-6;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -43,7 +47,7 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
     s.try_map_control_points(|_, p| {
         let mut p = p.get();
         p.z = p.x * p.y;
-        cadmpeg_ir::features::geometry::FinitePoint3::new(p).ok_or_else(|| {
+        cadmpeg_ir::units::FinitePoint3::new(p).ok_or_else(|| {
             cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                 "control_points contains a non-finite point".into(),
             )
@@ -105,7 +109,6 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     out.curves.push(Curve {
         parameter_range: None,
@@ -114,7 +117,6 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
             CircleCurve::try_new(center, axis, reference, 1.).unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     out.faces.push(Face {
         id: face.clone(),
@@ -127,13 +129,11 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     out.loops.push(Loop {
         id: owner_loop.clone(),
         face,
         boundary: LoopBoundary::Ring(LoopRing::single(coedge.clone())),
-        native_ref: None,
     });
     out.coedges.push(Coedge {
         id: coedge.clone(),
@@ -143,14 +143,12 @@ fn sphere_fixture(center: Point3, axis: Vector3, reference: Vector3) -> Brep {
         sense: Sense::Forward,
         pcurves: vec![],
         use_curve: None,
-        native_ref: None,
     });
     out.edges.push(Edge {
         id: edge,
         carrier: EdgeCarrier::new(Some(curve), Some([0., std::f64::consts::TAU])).unwrap(),
         ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex.clone(), vertex)),
         tolerance: None,
-        native_ref: None,
     });
     out
 }
@@ -162,13 +160,8 @@ fn derive_sphere(out: &mut Brep) {
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    derive_spherical_pcurves(
-        &ctx,
-        out,
-        &mut AnnotationBuilder::new(),
-        &StreamHandle::new(cadmpeg_ir::StreamName::try_from("audit".to_owned()).unwrap()),
-    )
-    .expect("spherical pcurve derivation");
+    derive_spherical_pcurves(&ctx, out, &mut AnnotationBuilder::new())
+        .expect("spherical pcurve derivation");
 }
 fn error_at(out: &Brep, t: f64) -> f64 {
     let uv = cadmpeg_ir::eval::decode::pcurve_uv(
@@ -223,7 +216,7 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
         let mut next = 0.0;
         for use_ in uses {
             let [start, end] = use_.parameter_range.expect("span range").endpoints();
-            assert!((start - next).abs() <= 1.0e-12);
+            assert!((start - next).abs() <= EPS_PARAMETER);
             next = end;
             let pcurve = out
                 .pcurves
@@ -238,7 +231,7 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
                     t,
                 )
                 .unwrap();
-                assert!(uv.v.abs() <= half_pi + 1.0e-12);
+                assert!(uv.v.abs() <= half_pi + EPS_ANGLE);
                 let hit = cadmpeg_ir::eval::decode::surface_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                     &out.surfaces[0].geometry,
@@ -252,10 +245,10 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
                     t,
                 )
                 .unwrap();
-                assert!(hit.distance(wanted.get()) <= 1.0e-12);
+                assert!(hit.distance(wanted.get()) <= EPS_SAME_POINT);
             }
         }
-        assert!((next - std::f64::consts::TAU).abs() <= 1.0e-12);
+        assert!((next - std::f64::consts::TAU).abs() <= EPS_ANGLE);
     }
 }
 #[test]

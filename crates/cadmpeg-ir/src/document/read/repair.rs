@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The repairs a record's value takes from the refusal its type states: a
 //! member or variant name that differs only in letter case from exactly one
-//! name of its type, a member the type does not know, and an omitted
-//! collection (§3.3, Reading CADIR).
+//! name of its type, and an omitted collection (§3.3, Reading CADIR).
 
 use serde_json::Value;
 
@@ -29,6 +28,13 @@ pub(super) fn refusal(message: &str) -> Option<Refusal> {
     };
     if let Some((name, expected)) = named("unknown field `") {
         return Some(Refusal::UnknownField { name, expected });
+    }
+    if let Some((before, _)) = message.split_once("\", expected \"kind\" or \"value\"") {
+        let (_, name) = before.rsplit_once("invalid value: string \"")?;
+        return Some(Refusal::UnknownField {
+            name: name.to_owned(),
+            expected: vec!["kind".to_owned(), "value".to_owned()],
+        });
     }
     if let Some((name, expected)) = named("unknown variant `") {
         return Some(Refusal::UnknownVariant { name, expected });
@@ -107,8 +113,6 @@ fn at<'a>(value: &'a Value, path: &[Step]) -> Option<&'a Value> {
 pub(super) enum MemberRepair {
     /// The member is read under the one name its letter case varies.
     Renamed { from: String, to: String },
-    /// The member is not stated.
-    Ignored(String),
     /// The member's letter case varies the name `to`, which the object also
     /// states. Where both hold one value, `to` is kept; otherwise neither is.
     Restated {
@@ -120,9 +124,11 @@ pub(super) enum MemberRepair {
 
 /// Repairs the member `name` that a type refused, in the object of `value`
 /// that holds it and the most of the `expected` names: renames it to the one
-/// expected name its letter case varies, or removes it. Where the object also
-/// states that name, the two are one member stated twice.
+/// expected name its letter case varies. Where the object also states that
+/// name, the two are one member stated twice. `None` where its letter case
+/// varies no one name: the type does not know the member.
 pub(super) fn member(value: &mut Value, name: &str, expected: &[String]) -> Option<MemberRepair> {
+    let to = case_variant(name, expected)?;
     let holder = objects(value)
         .into_iter()
         .filter_map(|path| {
@@ -142,27 +148,22 @@ pub(super) fn member(value: &mut Value, name: &str, expected: &[String]) -> Opti
         .1;
     let object = at_mut(value, &holder)?.as_object_mut()?;
     let member = object.remove(name)?;
-    match case_variant(name, expected) {
-        Some(to) if object.contains_key(to) => {
-            let one_value = object.get(to) == Some(&member);
-            if !one_value {
-                object.remove(to);
-            }
-            Some(MemberRepair::Restated {
-                from: name.to_owned(),
-                to: to.to_owned(),
-                one_value,
-            })
+    if object.contains_key(to) {
+        let one_value = object.get(to) == Some(&member);
+        if !one_value {
+            object.remove(to);
         }
-        Some(to) => {
-            object.insert(to.to_owned(), member);
-            Some(MemberRepair::Renamed {
-                from: name.to_owned(),
-                to: to.to_owned(),
-            })
-        }
-        None => Some(MemberRepair::Ignored(name.to_owned())),
+        return Some(MemberRepair::Restated {
+            from: name.to_owned(),
+            to: to.to_owned(),
+            one_value,
+        });
     }
+    object.insert(to.to_owned(), member);
+    Some(MemberRepair::Renamed {
+        from: name.to_owned(),
+        to: to.to_owned(),
+    })
 }
 
 /// Restates the first string or object key of `value` that is `name` as
@@ -230,6 +231,54 @@ mod tests {
 
     use super::{member, refusal, variant, MemberRepair, Refusal};
 
+    /// The readers of the types the model is made of word a member and a
+    /// variant they do not know as the classification reads them: a plain
+    /// struct, an enum with its payload beside its tag and one with its
+    /// fields beside it, and a string enum.
+    #[test]
+    fn a_member_or_a_variant_a_type_does_not_know_is_classified_by_its_refusal() {
+        use cadmpeg_core::serde_erase::json::from_value;
+
+        fn unknown<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> Option<Refusal> {
+            refusal(&from_value::<T>(value).err()?.to_string())
+        }
+        let member = |refusal: Option<Refusal>| matches!(refusal, Some(Refusal::UnknownField { name, .. }) if name == "later");
+        let variant = |refusal: Option<Refusal>| matches!(refusal, Some(Refusal::UnknownVariant { name, .. }) if name == "later");
+        assert!(member(unknown::<crate::topology::Point>(json!({
+            "id": "test:geometry:point#1", "position": {"x": 0.0, "y": 0.0, "z": 0.0}, "later": 1
+        }))));
+        assert!(member(unknown::<crate::design::container::Container>(
+            json!({
+                "kind": "unordered", "later": 1,
+                "value": {"id": "test:design:container#1", "kind": "group", "members": []}
+            })
+        )));
+        assert!(variant(unknown::<crate::design::container::Container>(
+            json!({
+                "kind": "later", "value": {}
+            })
+        )));
+        for record in [
+            json!({"kind": "copy", "count": {"kind": "literal", "value": 2}, "later": 1}),
+            json!({"kind": "move", "later": 1}),
+        ] {
+            assert!(member(unknown::<crate::design::ops::body::TransformMode>(
+                record
+            )));
+        }
+        assert!(variant(unknown::<crate::design::ops::body::TransformMode>(
+            json!({
+                "kind": "later"
+            })
+        )));
+        assert!(variant(unknown::<crate::design::expr::ExpressionDialect>(
+            json!({
+                "kind": "later"
+            })
+        )));
+        assert!(variant(unknown::<crate::topology::Sense>(json!("later"))));
+    }
+
     #[test]
     fn serde_refusals_name_the_member_or_variant_and_the_expected_names() {
         assert_eq!(
@@ -254,7 +303,7 @@ mod tests {
     }
 
     #[test]
-    fn a_member_is_renamed_where_its_case_varies_one_name_and_removed_otherwise() {
+    fn a_member_is_renamed_where_its_case_varies_one_name_and_kept_otherwise() {
         let mut value = json!({"id": "a", "inner": {"Radius": 1.0, "center": [0.0]}});
         let expected = vec!["radius".to_owned(), "center".to_owned()];
         assert_eq!(
@@ -269,11 +318,8 @@ mod tests {
             json!({"id": "a", "inner": {"radius": 1.0, "center": [0.0]}})
         );
         let mut value = json!({"id": "a", "extra": 1});
-        assert_eq!(
-            member(&mut value, "extra", &["id".to_owned()]),
-            Some(MemberRepair::Ignored("extra".into()))
-        );
-        assert_eq!(value, json!({"id": "a"}));
+        assert_eq!(member(&mut value, "extra", &["id".to_owned()]), None);
+        assert_eq!(value, json!({"id": "a", "extra": 1}));
     }
 
     #[test]

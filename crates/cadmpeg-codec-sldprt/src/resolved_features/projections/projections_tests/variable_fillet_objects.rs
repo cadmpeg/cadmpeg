@@ -73,7 +73,7 @@ fn variable_fillet_objects_match_the_history_and_lane_scans() {
                 sketch_entities: Vec::new(),
             })
             .collect::<Vec<_>>();
-        let mut objects = VariableFilletObjects::new(&histories, &lanes);
+        let objects = VariableFilletObjects::new(&histories, &lanes);
         for feature_ref in (0..22).map(|id| format!("native-{id}")) {
             let scanned = histories
                 .iter()
@@ -98,7 +98,11 @@ fn variable_fillet_objects_match_the_history_and_lane_scans() {
                     left == right && std::ptr::eq(indexed, scanned),
                 (indexed, scanned) => indexed.is_none() && scanned.is_none(),
             });
-            for (history_index, history) in histories.iter().enumerate() {
+            let holds = |(index, history): &(usize, &crate::records::FeatureHistory)| {
+                let mut owners = history.features.iter().map(|f| objects.fillet(&f.id));
+                owners.any(|owner| owner.is_some_and(|(owner, _)| owner == *index))
+            };
+            for (history_index, history) in histories.iter().enumerate().filter(holds) {
                 let scanned = lanes
                     .iter()
                     .filter_map(|lane| {

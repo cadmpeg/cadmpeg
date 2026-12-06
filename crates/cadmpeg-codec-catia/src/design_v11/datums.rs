@@ -1,62 +1,47 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The part's points, planes, and axis systems as datums (§6.2).
 
-use std::collections::BTreeMap;
-
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    kinds, Construction, ConstructionInput, InputReference, InputRole, Relation, Subject,
+    ConstructionInput, InputReference, InputRole, Relation, Subject,
 };
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
-use cadmpeg_ir::design::selection::{
-    Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, PrincipalEntity,
-};
-use cadmpeg_ir::features::PrincipalPlane;
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::{Anchor, PickTarget, PrincipalEntity};
 
-/// The origin feature of one of the part's xy, yz, and zx planes: one
-/// `Coincident` input on the matching principal plane.
-pub(super) fn principal(plane: PrincipalPlane, at: Anchor) -> Option<FeatureOperation> {
-    let entity = match plane {
-        PrincipalPlane::Top => PrincipalEntity::XyPlane,
-        PrincipalPlane::Right => PrincipalEntity::YzPlane,
-        PrincipalPlane::Front => PrincipalEntity::XzPlane,
-    };
-    let pick = Picked {
-        target: PickTarget::Principal {
-            entity,
-            container: None,
+use super::selections;
+use crate::operation::PrincipalPlane;
+
+pub(super) fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
+    FeatureOperation::Datum(Box::new(Datum {
+        element,
+        link: None,
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// An origin plane's construction: one `Coincident` input on the matching
+/// principal plane.
+pub(super) fn origin(plane: PrincipalPlane, at: Anchor) -> Result<DatumElement, CodecError> {
+    let pick = selections::picked(PickTarget::Principal {
+        entity: match plane {
+            PrincipalPlane::Xy => PrincipalEntity::XyPlane,
+            PrincipalPlane::Yz => PrincipalEntity::YzPlane,
+            PrincipalPlane::Zx => PrincipalEntity::XzPlane,
         },
-        native: None,
-        context: None,
-        domain: None,
-        witness: None,
-        resolved: None,
-    };
-    let selection = OrderedSelection {
-        at,
-        picks: Picks::Named(Members::new(vec![pick]).ok()?),
-        native: None,
-    };
-    let construction = Construction::<kinds::Plane> {
-        inputs: vec![ConstructionInput {
+        container: None,
+    });
+    Ok(DatumElement::Plane(selections::construction(
+        ConstructionInput {
             role: Some(InputRole {
                 subject: Subject::Whole,
                 relation: Relation::Coincident,
             }),
-            reference: Some(InputReference::Picks(selection)),
+            reference: Some(InputReference::Picks(selections::named(at, vec![pick])?)),
             value: None,
             reversed: None,
-        }],
-        after: Vec::new(),
-        solution: None,
-        mode: None,
-        resolved: None,
-        resolved_in: BTreeMap::default(),
-    };
-    Some(FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Plane(construction),
-        link: None,
-        native_options: BTreeMap::new(),
-        source_settings: BTreeMap::new(),
-    })))
+        },
+    )))
 }

@@ -1,6 +1,6 @@
 use super::{
-    at_cut_list_tail, axistail, cut_list_sort_head, is_turn_block, scaled_bodies, solidfolder,
-    turn_block_after_zeros, M12345,
+    at_cut_list_tail, axistail, cut_list_sort_head, favhandle, is_turn_block, scaled_bodies,
+    solidfolder, turn_block_after_zeros, weldment, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::V;
@@ -313,4 +313,128 @@ fn a_solid_body_folder_reads_its_cut_list_sort_head_and_sort_options() {
 fn a_cut_list_sort_head_cut_short_by_the_stream_end_is_not_a_head() {
     let bytes = sort_head(0, [0; 6], &[0xff]);
     assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
+}
+
+const WELDMENT: &[u8] = b"\xff\xff\x01\x00\x13\x00moWeldmentFeature_c";
+
+/// A `moWeldmentFeature_c` feature with an empty block, then `zero` and `one` as its own
+/// two u32.
+fn weldment_feature(zero: u32, one: u32) -> Vec<u8> {
+    let mut bytes = solid_body_folder_feature();
+    bytes.truncate(bytes.len() - 8);
+    bytes.extend(0u32.to_le_bytes());
+    bytes.extend(zero.to_le_bytes());
+    bytes.extend(one.to_le_bytes());
+    bytes
+}
+
+fn read_weldment(bytes: &[u8]) -> Result<usize, String> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, None);
+    weldment(&mut reader)
+        .map(|_| reader.p)
+        .map_err(|error| format!("{error:?}"))
+}
+
+#[test]
+fn a_weldment_feature_reads_u32_zero_and_u32_one_of_its_own() {
+    let mut bytes = WELDMENT.to_vec();
+    bytes.extend(weldment_feature(0, 1));
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let feature = reader.ptr(None).expect("weldment feature");
+    assert_eq!(feature.obj_class(), Some("moWeldmentFeature_c"));
+    assert_eq!(reader.p, bytes.len());
+}
+
+#[test]
+fn a_weldment_feature_with_other_own_words_is_refused() {
+    for (zero, one) in [(1, 1), (0, 0), (0, 2)] {
+        let bytes = weldment_feature(zero, one);
+        assert!(read_weldment(&bytes).is_err(), "{zero} {one}");
+    }
+    let bytes = weldment_feature(0, 1);
+    assert_eq!(read_weldment(&bytes), Ok(bytes.len()));
+}
+
+#[test]
+fn a_weldment_feature_cut_short_by_the_stream_end_is_refused() {
+    let mut bytes = weldment_feature(0, 1);
+    bytes.truncate(bytes.len() - 3);
+    assert!(read_weldment(&bytes).is_err());
+}
+
+#[test]
+fn a_weldment_feature_ends_where_the_next_object_starts() {
+    let mut bytes = weldment_feature(0, 1);
+    let end = bytes.len();
+    bytes.extend(LIST);
+    assert_eq!(read_weldment(&bytes), Ok(end));
+    let mut bytes = weldment_feature(0, 1);
+    bytes.extend(2u32.to_le_bytes());
+    bytes.extend(LIST);
+    assert!(read_weldment(&bytes).is_err());
+}
+
+/// A `moFavoriteHandle_c` with empty strings and flag word `0x380096` (bit 7
+/// set), `tail` zero bytes after its last `CString`, then `next`.
+fn bit7_handle(tail: usize, next: &[u8]) -> (Vec<u8>, usize) {
+    const EMPTY: [u8; 4] = [0xff, 0xfe, 0xff, 0];
+    let mut bytes = vec![0; 206];
+    for _ in 0..4 {
+        bytes.extend(EMPTY);
+    }
+    bytes.extend([0; 92]);
+    bytes.extend(EMPTY);
+    bytes.extend(EMPTY);
+    bytes.extend([0; 12]);
+    bytes.extend(EMPTY);
+    bytes.extend([0; 40]);
+    bytes.extend(EMPTY);
+    bytes.extend(0x0038_0096u32.to_le_bytes());
+    bytes.extend([0; 50 + 52]);
+    bytes.extend(EMPTY);
+    bytes.extend(vec![0; tail]);
+    let end = bytes.len();
+    bytes.extend(next);
+    bytes.extend([0xaa; 24]);
+    (bytes, end)
+}
+
+/// The reader position after `favhandle` reads `bytes` at `version`.
+fn favhandle_end(bytes: &[u8], version: Option<u32>) -> usize {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    favhandle(&mut reader).expect("the handle reads");
+    reader.p
+}
+
+#[test]
+fn a_bit_7_favourite_handle_tail_length_follows_the_version() {
+    for (version, tail) in [
+        (Some(12000), 14),
+        (Some(13000), 12),
+        (Some(13999), 12),
+        (Some(14000), 14),
+        (Some(15000), 14),
+        (Some(16000), 18),
+        (None, 18),
+    ] {
+        let (bytes, end) = bit7_handle(tail, &[]);
+        assert_eq!(favhandle_end(&bytes, version), end, "swVersion {version:?}");
+    }
+}
+
+#[test]
+fn a_swversion_13000_bit_7_tail_is_14_bytes_before_an_object_at_14() {
+    let (bytes, end) = bit7_handle(14, &[0xff, 0xff, 1, 0]);
+    assert_eq!(favhandle_end(&bytes, Some(13000)), end);
+    let (bytes, end) = bit7_handle(12, &[0xff, 0xff, 1, 0]);
+    assert_eq!(favhandle_end(&bytes, Some(13000)), end);
 }

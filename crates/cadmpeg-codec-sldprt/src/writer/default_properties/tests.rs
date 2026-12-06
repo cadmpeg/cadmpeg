@@ -67,7 +67,6 @@ fn property(id: &str, name: &str, value: AttributeValue) -> SourceAttribute {
         target: AttributeTarget::Document.into(),
         name: name.into(),
         values: vec![Some(value)],
-        native_ref: None,
     }
 }
 

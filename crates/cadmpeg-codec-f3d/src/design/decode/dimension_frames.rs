@@ -1073,6 +1073,24 @@ fn find_dimension_locus_pair(
     candidate
 }
 
+/// The kind mask of a frame with two measured members: the word before the
+/// owner reference, the member count, the members, and the zero byte that end
+/// the frame.
+fn pair_kind_mask(bytes: &[u8], paired_byte_offset: usize) -> Option<u64> {
+    const REFERENCE: usize = 11;
+    const MEMBERS: usize = 2;
+    let count = paired_byte_offset.checked_sub(1 + MEMBERS * REFERENCE + 4)?;
+    let owner = count.checked_sub(REFERENCE)?;
+    let referenced =
+        |at: usize| bytes.get(at) == Some(&1) && bytes.get(at + 5..at + REFERENCE) == Some(&[0; 6]);
+    let held = referenced(owner)
+        && View::u32_le_at(bytes, count).and_then(|count| usize::try_from(count).ok())
+            == Some(MEMBERS)
+        && (0..MEMBERS).all(|member| referenced(count + 4 + member * REFERENCE))
+        && bytes.get(paired_byte_offset - 1) == Some(&0);
+    held.then(|| View::u64_le_at(bytes, owner.checked_sub(8)?))?
+}
+
 fn parse_dimension_locus_pair(
     bytes: &[u8],
     start: usize,
@@ -1139,6 +1157,7 @@ fn parse_dimension_locus_pair(
                 role_offset: u64_from_index(start + 65),
             },
         ],
+        kind_mask: pair_kind_mask(bytes, paired_byte_offset),
         paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
             .ok()?,
         paired_byte_offset: u64_from_index(paired_byte_offset),
@@ -1312,6 +1331,7 @@ fn parse_dimension_null_locus_pair(
                 role_offset: u64_from_index(start + 50),
             },
         ],
+        kind_mask: None,
         paired_class_tag: crate::design::decode::text::class_tag_from_view(paired_class_tag)
             .ok()?,
         paired_byte_offset: u64_from_index(paired_byte_offset),
@@ -1336,12 +1356,17 @@ pub(crate) fn decode_dimension_annotation_frames(
         curves,
         ..
     } = inputs;
+    let document_parameters = parameters;
     let parameters = dimension_parameter_index(parameters);
     let dimension_companions = dimension_companion_keys(owners, &parameters);
     let bounds = CompanionBounds::new(parameters.values().copied(), owners, scopes, headers);
     let geometry = dimension_geometry_indices(points, curves);
     let entities = sketch_entity_indices(entities);
     let no_indices = HashSet::new();
+    let stored_records: HashSet<_> = headers
+        .iter()
+        .filter_map(|header| Some((native_stream(&header.id)?, header.record_index)))
+        .collect();
     let mut out = Vec::new();
     let mut decoded_offsets = HashSet::new();
     for (companion_ordinal, companion) in companions.iter().enumerate() {
@@ -1403,6 +1428,23 @@ pub(crate) fn decode_dimension_annotation_frames(
             (start < end).then_some((start, end, None))
         }) {
             intervals.push(interval);
+        }
+        for parameter in document_parameters.iter().filter(|parameter| {
+            native_stream(&parameter.id) == Some(stream)
+                && (parameter.kind() == DesignParameterKind::User
+                    || parameter
+                        .owner_record_index()
+                        .is_some_and(|owner_record_index| {
+                            !stored_records.contains(&(stream, owner_record_index))
+                                && !owners.iter().any(|owner| {
+                                    native_stream(owner.id()) == Some(stream)
+                                        && owner.record_index() == owner_record_index
+                                })
+                        }))
+        }) {
+            if let Some(interval) = bounds.after_record(stream, parameter.byte_offset()) {
+                intervals.push((interval.0, interval.1, None));
+            }
         }
         for (start, end, containing_companion_record_index) in intervals {
             let scan_end = end
@@ -2094,6 +2136,15 @@ impl<'a> CompanionBounds<'a> {
             record_offsets,
             member_headers,
         }
+    }
+
+    /// The bytes after `byte_offset` up to the next owner,
+    /// parameter, or scope record of `stream`.
+    fn after_record(&self, stream: &str, byte_offset: u64) -> Option<(usize, usize)> {
+        let offsets = self.record_offsets.get(stream)?;
+        let next = offsets.partition_point(|&offset| u64_from_index(offset) <= byte_offset);
+        let start = usize::try_from(byte_offset).ok()?.checked_add(1)?;
+        Some((start, *offsets.get(next)?))
     }
 
     /// The byte interval `companion` owns: from its payload to the next owner,
