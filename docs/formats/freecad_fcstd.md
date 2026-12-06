@@ -407,6 +407,10 @@ CADIR decision: non-boundary edges transfer as shell wire geometry. An edge that
 uses retains its boundary ownership. Repeated non-boundary uses share one shell wire edge. Their
 face incidence and native orientation remain in the native shape record, with
 `fcstd/topology.non-boundary-incidence-retained`.
+Across shells of one shape payload, boundary incidence has precedence over wire membership.
+An edge with no boundary incidence has its first listed shell as its neutral wire owner.
+Additional wire memberships remain in the native shape record with
+`fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
 
@@ -1132,7 +1136,7 @@ Part `Scale` carries `Uniform` as an `App::PropertyBool` with absent value `true
 CADIR decision: a present `UseAllEdges`, `FlipDirection`, or `Uniform` carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select the
 affected neutral operation. A dress-up with a cached `Shape` retains that geometry as
-`StoredGeometry`; without a cached shape it remains native. A malformed `Uniform` carrier
+`Stored`; without a cached shape it remains native. A malformed `Uniform` carrier
 retains `Part::Scale` natively.
 PartDesign Boolean `Type` is an `App::PropertyEnumeration` whose indices `0`, `1`, and `2` mean
 Fuse, Cut, and Common; these select neutral Join, Cut, and Intersect operations. PartDesign
@@ -2104,7 +2108,7 @@ lofts do not own that carrier. Standalone loft `Linearize` is an exact `App::Pro
 with absent default `false`; `true` simplifies linear edges and planar faces into lines and planes
 after loft construction. PartDesign lofts do not own `Linearize`. A present carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select a neutral
-loft. A malformed standalone loft uses its cached `Shape` as `StoredGeometry` when that shape is
+loft. A malformed standalone loft uses its cached `Shape` as `Stored` when that shape is
 present; a malformed PartDesign loft remains native when no cached shape is available. When
 carried, the interpolation degree limit remains explicit. CADIR decision:
 `CheckCompatibility` is not a Loft carrier. A native property with that name remains in the native

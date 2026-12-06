@@ -796,8 +796,7 @@ mod product_roundtrip {
             .decode(&mut Cursor::new(step), &DecodeOptions::default())
             .expect("decode STEP");
         let validation =
-            cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-                .expect("validate the round-tripped model");
+            cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the round-tripped model");
         let errors = validation
             .findings
             .iter()
@@ -1073,7 +1072,7 @@ mod subset_carriers {
     }
 
     fn assert_valid(ir: &CadIr, label: &str) {
-        let validation = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+        let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
         let errors = validation
             .findings
             .iter()
@@ -1088,7 +1087,7 @@ mod subset_carriers {
         for basis in [Basis::Ellipse, Basis::Parabola] {
             for sense in [true, false] {
                 let ir = cube(basis, sense);
-                let validation = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+                let validation = cadmpeg_ir::validate_neutral(&ir).unwrap();
                 assert!(
                     validation
                         .findings

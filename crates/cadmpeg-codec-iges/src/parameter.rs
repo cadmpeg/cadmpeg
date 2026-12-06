@@ -55,15 +55,16 @@ pub(crate) struct Token {
 
 impl Serialize for Token {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
-            start: usize,
             end: usize,
+            start: usize,
             value: &'a TokenValue,
         }
         Wire {
-            start: self.span.start,
             end: self.span.end,
+            start: self.span.start,
             value: &self.value,
         }
         .serialize(serializer)
@@ -149,6 +150,37 @@ pub(crate) enum TrailingPointerAnalysis {
     Unambiguous(ResolvedGroups),
     SingleInvalid(TrailingPointerGroups),
     Ambiguous { candidates: usize, valid: usize },
+}
+
+/// Each Parameter Data record's trailing pointer analysis, keyed by Directory
+/// sequence, and the property attachments that analysis states.
+#[derive(Debug, Default)]
+pub(crate) struct TrailingPointers {
+    pub(crate) analysis: BTreeMap<u32, TrailingPointerAnalysis>,
+    /// For each property, the records whose unambiguous trailing property
+    /// group names it, in ascending record sequence.
+    pub(crate) property_owners: BTreeMap<u32, Vec<u32>>,
+}
+
+impl TrailingPointers {
+    fn new(analysis: BTreeMap<u32, TrailingPointerAnalysis>) -> Self {
+        let mut property_owners = BTreeMap::<u32, Vec<u32>>::new();
+        for (sequence, record) in &analysis {
+            let TrailingPointerAnalysis::Unambiguous(groups) = record else {
+                continue;
+            };
+            for property in groups.properties() {
+                let owners = property_owners.entry(*property).or_default();
+                if owners.last() != Some(sequence) {
+                    owners.push(*sequence);
+                }
+            }
+        }
+        Self {
+            analysis,
+            property_owners,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2854,7 +2886,7 @@ pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, Codec
 /// Both parse results of the Parameter Data section.
 pub(crate) struct ParameterAssembly {
     pub(crate) records: Vec<ParameterRecord>,
-    pub(crate) trailing_pointer_analysis: BTreeMap<u32, TrailingPointerAnalysis>,
+    pub(crate) trailing: TrailingPointers,
     pub(crate) quarantined: Vec<QuarantinedParameterRecord>,
     pub(crate) recoveries: FramingRecoveries,
 }
@@ -3974,7 +4006,7 @@ pub(crate) fn assemble(
     }
     Ok(ParameterAssembly {
         records,
-        trailing_pointer_analysis,
+        trailing: TrailingPointers::new(trailing_pointer_analysis),
         quarantined,
         recoveries,
     })

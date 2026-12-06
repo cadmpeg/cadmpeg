@@ -55,6 +55,94 @@ fn decode(bytes: &[u8], depth: DecodeDepth) -> CadIr {
 }
 
 #[test]
+fn body_configuration_table_is_retained_native_and_reported() {
+    let document = r#"<Document SchemaVersion="4" FileVersion="1">
+<Objects Count="3"><Object type="PartDesign::Body" name="Body" id="1"/><Object type="Part::Feature" name="Base" id="2"/><Object type="Spreadsheet::Sheet" name="Sheet" id="3"/></Objects>
+<ObjectData Count="3">
+ <Object name="Body"><Properties Count="4">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="1"><Link value="Base"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Base"/></Property>
+  <Property name="Configuration" type="App::PropertyEnumeration" group="Custom" doc="" attr="0" ro="0" hide="0"><Integer value="1" CustomEnum="true"/><CustomEnumList count="2"><Enum value="Small"/><Enum value="Large"/></CustomEnumList></Property>
+  <Property name="ExpressionEngine" type="App::PropertyExpressionEngine"><ExpressionEngine count="1"><Expression path=".Configuration.Enum" expression="Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]"/></ExpressionEngine></Property>
+ </Properties></Object>
+ <Object name="Base"><Properties Count="0"/></Object>
+ <Object name="Sheet"><Properties Count="1"><Property name="cells" type="Spreadsheet::PropertySheet"><Cells Count="2"><Cell address="A1" content="Small"/><Cell address="A2" content="Large"/></Cells></Property></Properties></Object>
+</ObjectData></Document>"#;
+    let loss_code = crate::loss::FreecadLossCode::ParameterConfigurationTableNotTransferred
+        .note("")
+        .code;
+    let malformed = document.replace("CustomEnumList count=\"2\"", "CustomEnumList count=\"3\"");
+    let duplicate_binding = document.replace(
+        "<ExpressionEngine count=\"1\">",
+        "<ExpressionEngine count=\"2\"><Expression path=\".Configuration.Enum\" expression=\"Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]\"/>",
+    );
+    let unbound = document.replace(".Configuration.Enum", ".Configuration");
+    let two_tables = document
+        .replace("<Object name=\"Body\"><Properties Count=\"4\">", "<Object name=\"Body\"><Properties Count=\"5\">")
+        .replace("  <Property name=\"ExpressionEngine\"", "  <Property name=\"Variant\" type=\"App::PropertyEnumeration\" group=\"Custom\" doc=\"\" attr=\"0\" ro=\"0\" hide=\"0\"><Integer value=\"0\" CustomEnum=\"true\"/><CustomEnumList count=\"1\"><Enum value=\"A\"/></CustomEnumList></Property>\n  <Property name=\"ExpressionEngine\"")
+        .replace("<ExpressionEngine count=\"1\">", "<ExpressionEngine count=\"2\"><Expression path=\".Variant.Enum\" expression=\"Sheet.cells[&lt;&lt;A1:A2&gt;&gt;]\"/>");
+    for (xml, expected) in [
+        (document, 1),
+        (malformed.as_str(), 1),
+        (duplicate_binding.as_str(), 1),
+        (unbound.as_str(), 0),
+        (two_tables.as_str(), 2),
+    ] {
+        let decoded = FcstdCodec
+            .decode(&mut Cursor::new(archive(xml)), &DecodeOptions::default())
+            .unwrap();
+        let ir = decoded.ir();
+        assert!(ir
+            .model
+            .attributes
+            .iter()
+            .all(|attribute| attribute.name != "Configuration"));
+        assert!(ir.design.parameters.iter().all(|parameter| parameter
+            .name
+            .as_ref()
+            .is_none_or(|name| name.as_str() != "Configuration.Enum")));
+        let properties = ir
+            .native
+            .namespace("fcstd")
+            .unwrap()
+            .arena_as::<crate::native::PropertyRecord>("properties")
+            .unwrap();
+        let enumeration = properties
+            .iter()
+            .find(|property| property.owner.ends_with("#Body") && property.name == "Configuration")
+            .unwrap();
+        assert!(enumeration.xml.text().contains("<Enum value=\"Large\"/>"));
+        let engine = properties
+            .iter()
+            .find(|property| {
+                property.owner.ends_with("#Body") && property.name == "ExpressionEngine"
+            })
+            .unwrap();
+        assert!(engine.xml.text().contains("Sheet.cells"));
+        let losses = decoded
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code == loss_code)
+            .collect::<Vec<_>>();
+        assert_eq!(losses.len(), expected);
+        if expected > 0 {
+            assert!(losses
+                .iter()
+                .any(|loss| loss.message.contains("#Body:Configuration")));
+            assert!(losses.iter().all(|loss| loss
+                .message
+                .contains("configuration table is not stated as configurations")));
+        }
+        if expected == 2 {
+            assert!(losses
+                .iter()
+                .any(|loss| loss.message.contains("#Body:Variant")));
+        }
+    }
+}
+
+#[test]
 fn reports_unstated_feature_outputs_at_decode() {
     let decoded = FcstdCodec
         .decode(

@@ -328,8 +328,8 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
         .expect("a cycle between records does not refuse the decode");
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
-    let report = crate::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the decoded model");
+    let report =
+        crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
     let expected =
         format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
     assert!(report
@@ -1442,7 +1442,7 @@ fn assert_resolves(result: &DecodeResult) {
         .collect::<Vec<_>>();
     owned.sort_unstable();
     assert_eq!(owned, constructions.into_iter().collect::<Vec<_>>());
-    let unresolved = crate::validate::validate_neutral(ir, Vec::new())
+    let unresolved = crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -1945,4 +1945,5 @@ fn a_binding_on_a_charged_record_is_dropped() {
 }
 
 mod one_zero;
+mod spool;
 mod unread_xml;
