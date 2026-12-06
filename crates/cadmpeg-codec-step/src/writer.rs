@@ -183,6 +183,40 @@ impl Emitter {
         r
     }
 
+    /// The instance `reference` with the representation item name `name`,
+    /// or `None` when its name is not the unset `''`. An interned instance
+    /// keeps its name and the named one is a copy.
+    pub(crate) fn named(&mut self, reference: Ref, name: &str) -> Option<Ref> {
+        let index = usize::try_from(reference.0).ok()?.checked_sub(1)?;
+        let (line, tally) = self.lines.get(index)?.as_ref()?;
+        let tally = *tally;
+        let (_, body) = line.split_once(" = ")?;
+        let body = body.strip_suffix(';')?;
+        let named = if body.starts_with('(') {
+            let unset = "REPRESENTATION_ITEM('')";
+            (body.matches(unset).count() == 1).then(|| {
+                body.replacen(unset, &format!("REPRESENTATION_ITEM({})", string(name)), 1)
+            })?
+        } else {
+            let (entity, parameters) = body.split_once('(')?;
+            let rest = parameters.strip_prefix("''")?;
+            if !(rest.starts_with(',') || rest.starts_with(')')) {
+                return None;
+            }
+            format!("{entity}({}{rest}", string(name))
+        };
+        if self
+            .interned
+            .values()
+            .any(|interned| *interned == reference)
+        {
+            return Some(self.emit_raw(tally, &named));
+        }
+        let id = reference.0;
+        self.lines[index] = Some((format!("#{id} = {named};"), tally));
+        Some(reference)
+    }
+
     /// The number of instances emitted so far.
     pub(crate) fn instance_count(&self) -> usize {
         self.lines.len()
