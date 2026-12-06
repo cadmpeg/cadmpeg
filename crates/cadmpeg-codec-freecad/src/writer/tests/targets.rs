@@ -173,8 +173,9 @@ fn inherit_preserves_a_schema_four_source_entry_for_entry() {
 /// The canonical §8.2 case, in its preserving half: a schema-2 source with a
 /// usable retained document graph writes back as schema 2.
 ///
-/// `fcstd:schema-2` is not in `targets()` and never will be — this writer
-/// regenerates no `Document.xml`. Preservation is the other capability, and
+/// `fcstd:schema-2` is not in `targets()`: construction writes only schema 4,
+/// so a schema-2 `Document.xml` is only ever patched from a retained one.
+/// Preservation is the other capability, and
 /// it reaches every dialect the codec reads. Before the resolution existed,
 /// `plan` once hardcoded schema 4, and this source was either rewritten as
 /// schema 4 or refused.
@@ -384,8 +385,9 @@ fn an_explicit_target_writes_fcstd_entries_under_a_source_of_another_format() {
 /// An explicit `--to` that the retained graph cannot deliver is written as the
 /// dialect the retained graph declares (§3.4, Refusals).
 ///
-/// This writer patches the retained `Document.xml` and regenerates none, so a
-/// schema-2 source asked for schema 4 is written as schema 2. The report names
+/// A source with a retained archive entry is written by patching its
+/// `Document.xml`, not by schema-4 construction, so a schema-2 source asked for
+/// schema 4 is written as schema 2. The report names
 /// that dialect, `fcstd/target.request-displaced` names both, and the output
 /// decodes back as schema 2.
 #[test]
@@ -668,7 +670,7 @@ fn inherit_writes_a_source_that_records_no_dialect_as_its_declared_dialect() {
 /// The assertion is against the bytes, not against the report twice, and
 /// not against entry payloads. `target` comes from the resolution's write
 /// options; the `SchemaVersion` in the output comes from the retained
-/// `Document.xml`, which this writer patches and never regenerates. Those
+/// `Document.xml`, which the retained-document path patches and does not rebuild. Those
 /// values originate in the same native scan; the CADIR reader rejects a wire
 /// document that makes them disagree, and the writer consumes the resolved
 /// source witness without classifying the retained record again. Both bands

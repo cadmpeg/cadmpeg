@@ -30,9 +30,10 @@ use crate::persistence::Vocabulary;
 
 /// What resolving a [`cadmpeg_ir::codec::write::target::TargetRequest`] against the source decided.
 ///
-/// The retained-document path patches the retained
-/// `Document.xml` and regenerates none, so the only dialect it can deliver is
-/// the one the retained document declares, and a request for another row is
+/// The retained-document path patches the retained `Document.xml` and
+/// constructs no other; schema-4 construction ([`plan`]) applies only to an
+/// input with no retained archive entry and at least one body. So the only
+/// dialect this path can deliver is the one the retained document declares, and a request for another row is
 /// written as that dialect (§3.4, Refusals). Only [`resolve`] and
 /// [`retained_baseline`] build one: its fields are private, so a `Resolution`
 /// in hand proves that the retained archive entries hold a `Document.xml` that
@@ -100,11 +101,13 @@ impl<'a> Resolution<'a> {
 }
 
 const BASELINE_UNAVAILABLE: &str =
-    "the document holds no FCStd archive entry with a readable Document.xml, and this writer \
-     regenerates no Document.xml, so the target cannot be written";
+    "the retained FCStd archive entries hold no readable Document.xml, and schema-4 \
+     construction needs an input with no retained archive entry and at least one body, so \
+     the target cannot be written";
 const PATCH_ONLY: &str =
-    "this writer patches the retained FCStd Document.xml and regenerates none, so it writes \
-     the dialect the retained document declares";
+    "a document with a retained FCStd archive entry is written by patching its Document.xml, \
+     not by schema-4 construction, so it is written as the dialect the retained document \
+     declares";
 
 /// Patch an available `FCStd` graph, or construct schema 4 from neutral topology
 /// when the input has no retained `FCStd` graph.
@@ -299,8 +302,8 @@ fn resolve<'a>(
 /// The retained archive the write repacks, witnessed by its own
 /// `Document.xml`.
 ///
-/// The entries are the whole baseline: the writer never regenerates a
-/// `Document.xml`, so it writes exactly when the `fcstd` entry records hold a
+/// The entries are the whole baseline: this path patches the retained
+/// `Document.xml` and constructs none, so it writes exactly when the `fcstd` entry records hold a
 /// `Document.xml` that the decoder admits. Its `SchemaVersion` and
 /// document facts come from those bytes, which are what the output holds. A
 /// `Container` decode retains no entry. An entry record that does not read, or
