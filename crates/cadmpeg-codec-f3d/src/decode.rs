@@ -3180,6 +3180,11 @@ fn project_mesh_bodies(
     report: &mut DecodeBody,
     given_up: &mut Vec<GivenUpPart>,
 ) -> Result<MeshProjection, CodecError> {
+    match crate::design::decode::body::design_model_selection(scan) {
+        Ok(selection) => crate::report::record_body_inventory(report, None, selection.body_count),
+        Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+        Err(_) => {}
+    }
     let decoded = match crate::design::decode::mesh::decode_mesh_bodies(ctx, scan) {
         Ok(decoded) => decoded,
         Err(CodecError::ResourceLimit(e)) => return Err(CodecError::ResourceLimit(e)),
@@ -3210,6 +3215,7 @@ fn project_mesh_bodies(
             });
         }
     };
+    crate::report::record_body_inventory(report, decoded.body_count, None);
     native.design_mesh_features = decoded.features;
     report
         .losses
@@ -3662,6 +3668,17 @@ fn report_xref_placement_failures(report: &mut DecodeBody, table: &crate::xref::
             .map_or("an unresolved target", |reference| {
                 reference.relative_path.as_str()
             });
+        if failure.pose_unstated {
+            push_loss_vec(
+                &mut report.losses,
+                F3dLossCode::XrefPlacementPoseUnstated,
+                format_args!(
+                    "external occurrence {} has compact legacy placement carrier {:?} for roles {:?}; it stores only the insertion frame, which is taken as its pose because neither a direct operation table nor a component-path carrier states another",
+                    target, failure.carrier_record_index, failure.link_names
+                ),
+            );
+            continue;
+        }
         push_loss_vec(
             &mut report.losses,
             F3dLossCode::XrefPlacementUndecoded,
@@ -4525,10 +4542,15 @@ fn try_decode_brep(
     // A stream without a delta-state boundary is history-less: its final
     // `End-of-ASM-data` record ends at EOF without the `0x11` terminator, so
     // it needs the EOF-tolerant framer used for the history partition.
-    let framed = match *solved_record_limit {
-        Some(limit) => sab::frame(ctx, bytes, start, limit, width, None),
-        None => sab::frame_history(ctx, bytes, start, bytes.len(), width, None),
-    };
+    let framed = sab::frame_for_header(
+        ctx,
+        bytes,
+        start,
+        solved_record_limit.unwrap_or(bytes.len()),
+        width,
+        &header.metadata,
+        solved_record_limit.is_none(),
+    );
     let records = match framed {
         Ok(r) if !r.is_empty() => r,
         Err(cadmpeg_asm::stream_error::StreamFailure::Resource(error)) => return Err(error.into()),

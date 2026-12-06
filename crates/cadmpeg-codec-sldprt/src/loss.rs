@@ -233,6 +233,17 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// A loft keeps sections unread: the loft record has no object identifier,
+    /// its section records are unreadable or its configurations disagree on
+    /// them, or a section names no unique preceding sketch of the design.
+    FeatureLoftSectionsUnresolved,
+    /// A loft with three or more sections takes their stored order as the
+    /// section order.
+    FeatureLoftSectionOrderAssumed,
+    /// A loft keeps no guide curves: the loft record has no object identifier,
+    /// its section or guide-curve records are unreadable, or its
+    /// configurations disagree on them.
+    FeatureLoftGuidesUnresolved,
     /// Extrusion keeps the travel its solid shows against the reversal flag its
     /// record states.
     FeatureExtrudeReversalContradicted,
@@ -747,6 +758,9 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
+            Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
@@ -1052,6 +1066,9 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureLoftSectionsUnresolved
+            | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
@@ -1412,6 +1429,9 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureLoftSectionsUnresolved
+            | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
@@ -1680,6 +1700,9 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.loft-sections-unresolved",
+                "feature.loft-section-order-assumed",
+                "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
                 "feature.offset-plane-side-assumed",

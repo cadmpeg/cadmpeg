@@ -671,6 +671,15 @@ pub(crate) fn is_handle_block_version(r: &Reader<'_>, p: usize) -> bool {
         .is_ok_and(|x| (HANDLE_BLOCK_VERSION_MIN..=40000).contains(&x) && x % 100 == 0)
 }
 
+/// The end of a `moContourChooser_c` list: two zero bytes, or none when an
+/// object follows at once (parts of `swVersion` 10000; EV-49).
+pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
+    if r.zeros(r.p, 2) || !objat(r, r.p) {
+        r.expect_zeros(2, what)?;
+    }
+    Ok(())
+}
+
 /// `objat`: an object (a declaration or a known class's tag) at `q`.
 pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     if q + 2 > r.len() {
@@ -929,7 +938,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         for _ in 0..k {
             r.ptr(None)?;
         }
-        r.expect_bytes(&[0, 0], "geometry chooser zero")?;
+        chooser_end(r, "geometry chooser zero")?;
         return Ok(());
     }
     let w = r.pu16(r.p + 2)?;

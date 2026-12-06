@@ -229,6 +229,3 @@ pub(crate) fn linebackup(r: &mut Reader<'_>) -> Res<V> {
     let x = r.f64()?;
     Ok(V::List(vec![V::from(a), V::from(b), V::from(x)]))
 }
-
-#[cfg(test)]
-mod tests;

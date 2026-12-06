@@ -151,6 +151,79 @@ mod tests {
     use cadmpeg_ir::ids::{CurveId, SurfaceId};
     use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
+    fn cache_test_surface(name: &str) -> SurfaceId {
+        SurfaceId::mint(format!("test:model:entity#{name}")).expect("identity grammar")
+    }
+
+    #[test]
+    fn a_replayed_log_leaves_the_state_of_running_against_the_cache() {
+        let frame = (
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            1.0,
+        );
+        let (first, second) = (cache_test_surface("first"), cache_test_surface("second"));
+        let mut recording = BlendSurfaceFrameCache::recording();
+        assert!(recording.get(&first, 0.5, false).is_none());
+        recording.remember(&first, 0.5, false, frame);
+        assert!(recording.get(&first, 0.5, false).is_some());
+        assert!(recording.get_boundary_point(&second, 0.5, 1).is_none());
+        let log = recording.take_log();
+
+        let mut shared = BlendSurfaceFrameCache::default();
+        let undo = shared
+            .replay(&log)
+            .expect("an empty cache answers as the log did");
+        assert_eq!(shared.get(&first, 0.5, false), Some(frame));
+        shared.undo(undo);
+        assert!(shared.get(&first, 0.5, false).is_none());
+
+        let point = Point3::new(1.0, 2.0, 3.0);
+        shared.remember_boundary_point(&second, 0.5, 1, point);
+        assert!(shared.replay(&log).is_none());
+        assert!(shared.get(&first, 0.5, false).is_none());
+        assert_eq!(shared.get_boundary_point(&second, 0.5, 1), Some(point));
+    }
+
+    #[test]
+    fn undoing_a_replay_restores_evicted_entries() {
+        let point = Point3::new(1.0, 2.0, 3.0);
+        let mut shared = BlendSurfaceFrameCache::default();
+        for index in 0..MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES {
+            let parameter = cadmpeg_core::convert::f64_from_index(index)
+                .expect("bounded cache fixture index is exact");
+            shared.remember_boundary_point(&cache_test_surface("full"), parameter, 0, point);
+        }
+        let newest = cache_test_surface("newest");
+        let mut recording = BlendSurfaceFrameCache::recording();
+        recording.remember_boundary_point(&newest, 0.0, 0, point);
+        let undo = shared
+            .replay(&recording.take_log())
+            .expect("an insertion without lookups is consistent");
+        assert!(shared
+            .get_boundary_point(&cache_test_surface("full"), 0.0, 0)
+            .is_none());
+        shared.undo(undo);
+        assert_eq!(
+            shared.get_boundary_point(&cache_test_surface("full"), 0.0, 0),
+            Some(point)
+        );
+        assert!(shared.get_boundary_point(&newest, 0.0, 0).is_none());
+        let last =
+            cadmpeg_core::convert::f64_from_index(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES - 1)
+                .expect("bounded cache fixture index is exact");
+        shared.remember_boundary_point(&newest, 0.0, 0, point);
+        assert!(shared
+            .get_boundary_point(&cache_test_surface("full"), 0.0, 0)
+            .is_none());
+        assert_eq!(
+            shared.get_boundary_point(&cache_test_surface("full"), last, 0),
+            Some(point)
+        );
+    }
+
     #[test]
     fn blend_surface_frame_cache_evicts_old_entries_at_its_bound() {
         let mut cache = BlendSurfaceFrameCache::default();
@@ -1332,6 +1405,12 @@ struct BoundedSurfaceMap<K, V> {
     order: VecDeque<(String, K)>,
 }
 
+/// The state one [`BoundedSurfaceMap::insert`] replaced.
+enum BoundedSurfaceUndo<K, V> {
+    Replaced(String, K, V),
+    Added(Option<(String, K, V)>),
+}
+
 impl<K: Copy + Eq + Hash, V: Copy> BoundedSurfaceMap<K, V> {
     fn new(capacity: usize) -> Self {
         Self {
@@ -1341,35 +1420,71 @@ impl<K: Copy + Eq + Hash, V: Copy> BoundedSurfaceMap<K, V> {
         }
     }
 
-    fn get(&self, surface: &SurfaceId, key: K) -> Option<V> {
-        self.values.get(surface.as_str())?.get(&key).copied()
+    fn get(&self, surface: &str, key: K) -> Option<V> {
+        self.values.get(surface)?.get(&key).copied()
     }
 
-    fn insert(&mut self, surface: &SurfaceId, key: K, value: V) {
+    fn insert(&mut self, surface: &str, key: K, value: V) -> BoundedSurfaceUndo<K, V> {
         if let Some(existing) = self
             .values
-            .get_mut(surface.as_str())
+            .get_mut(surface)
             .and_then(|values| values.get_mut(&key))
         {
-            *existing = value;
-            return;
+            let previous = std::mem::replace(existing, value);
+            return BoundedSurfaceUndo::Replaced(surface.to_owned(), key, previous);
         }
+        let mut evicted = None;
         if self.order.len() == self.capacity {
             if let Some((oldest_surface, oldest_key)) = self.order.pop_front() {
                 if let Some(values) = self.values.get_mut(&oldest_surface) {
-                    values.remove(&oldest_key);
+                    if let Some(value) = values.remove(&oldest_key) {
+                        evicted = Some((oldest_surface.clone(), oldest_key, value));
+                    }
                     if values.is_empty() {
                         self.values.remove(&oldest_surface);
                     }
                 }
             }
         }
-        let surface = surface.as_str().to_owned();
+        let surface = surface.to_owned();
         self.values
             .entry(surface.clone())
             .or_default()
             .insert(key, value);
         self.order.push_back((surface, key));
+        BoundedSurfaceUndo::Added(evicted)
+    }
+
+    /// Reverts the most recent insertion that is not yet reverted.
+    fn undo(&mut self, undo: BoundedSurfaceUndo<K, V>) {
+        match undo {
+            BoundedSurfaceUndo::Replaced(surface, key, previous) => {
+                if let Some(value) = self
+                    .values
+                    .get_mut(&surface)
+                    .and_then(|values| values.get_mut(&key))
+                {
+                    *value = previous;
+                }
+            }
+            BoundedSurfaceUndo::Added(evicted) => {
+                if let Some((surface, key)) = self.order.pop_back() {
+                    if let Some(values) = self.values.get_mut(&surface) {
+                        values.remove(&key);
+                        if values.is_empty() {
+                            self.values.remove(&surface);
+                        }
+                    }
+                }
+                if let Some((surface, key, value)) = evicted {
+                    self.values
+                        .entry(surface.clone())
+                        .or_default()
+                        .insert(key, value);
+                    self.order.push_front((surface, key));
+                }
+            }
+        }
     }
 
     fn clear(&mut self) {
@@ -1377,6 +1492,27 @@ impl<K: Copy + Eq + Hash, V: Copy> BoundedSurfaceMap<K, V> {
         self.order.clear();
     }
 }
+
+/// One access to a [`BlendSurfaceFrameCache`]: a lookup and whether it found
+/// a value, or an insertion.
+enum BlendCacheAccess {
+    Frame(String, (u64, bool), BlendSurfaceFrame),
+    FrameFound(String, (u64, bool), bool),
+    BoundaryPoint(String, (u64, usize), Point3),
+    BoundaryPointFound(String, (u64, usize), bool),
+}
+
+/// The accesses of a cache that started empty, in the order they occurred.
+#[derive(Default)]
+pub(super) struct BlendCacheLog(Vec<BlendCacheAccess>);
+
+enum BlendCacheInsertion {
+    Frame(BoundedSurfaceUndo<(u64, bool), BlendSurfaceFrame>),
+    BoundaryPoint(BoundedSurfaceUndo<(u64, usize), Point3>),
+}
+
+/// Insertions that [`BlendSurfaceFrameCache::replay`] applied, newest last.
+pub(super) struct BlendCacheUndo(Vec<BlendCacheInsertion>);
 
 /// Bounded certificates for deterministic blend-geometry evaluations.
 ///
@@ -1386,6 +1522,7 @@ impl<K: Copy + Eq + Hash, V: Copy> BoundedSurfaceMap<K, V> {
 pub(super) struct BlendSurfaceFrameCache {
     frames: BoundedSurfaceMap<(u64, bool), BlendSurfaceFrame>,
     boundary_points: BoundedSurfaceMap<(u64, usize), Point3>,
+    log: Option<BlendCacheLog>,
 }
 
 impl Default for BlendSurfaceFrameCache {
@@ -1393,19 +1530,42 @@ impl Default for BlendSurfaceFrameCache {
         Self {
             frames: BoundedSurfaceMap::new(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES),
             boundary_points: BoundedSurfaceMap::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
+            log: None,
         }
     }
 }
 
 impl BlendSurfaceFrameCache {
+    /// An empty cache that logs each access for [`Self::replay`].
+    pub(super) fn recording() -> Self {
+        Self {
+            log: Some(BlendCacheLog::default()),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn take_log(&mut self) -> BlendCacheLog {
+        self.log.take().unwrap_or_default()
+    }
+
+    fn record(&mut self, access: impl FnOnce() -> BlendCacheAccess) {
+        if let Some(log) = &mut self.log {
+            log.0.push(access());
+        }
+    }
+
     fn get(
-        &self,
+        &mut self,
         surface: &SurfaceId,
         parameter: f64,
         allow_offset_contact: bool,
     ) -> Option<BlendSurfaceFrame> {
-        self.frames
-            .get(surface, (parameter.to_bits(), allow_offset_contact))
+        let key = (parameter.to_bits(), allow_offset_contact);
+        let frame = self.frames.get(surface.as_str(), key);
+        self.record(|| {
+            BlendCacheAccess::FrameFound(surface.as_str().to_owned(), key, frame.is_some())
+        });
+        frame
     }
 
     fn remember(
@@ -1415,18 +1575,23 @@ impl BlendSurfaceFrameCache {
         allow_offset_contact: bool,
         frame: BlendSurfaceFrame,
     ) {
-        self.frames
-            .insert(surface, (parameter.to_bits(), allow_offset_contact), frame);
+        let key = (parameter.to_bits(), allow_offset_contact);
+        self.frames.insert(surface.as_str(), key, frame);
+        self.record(|| BlendCacheAccess::Frame(surface.as_str().to_owned(), key, frame));
     }
 
     fn get_boundary_point(
-        &self,
+        &mut self,
         surface: &SurfaceId,
         parameter: f64,
         boundary: usize,
     ) -> Option<Point3> {
-        self.boundary_points
-            .get(surface, (parameter.to_bits(), boundary))
+        let key = (parameter.to_bits(), boundary);
+        let point = self.boundary_points.get(surface.as_str(), key);
+        self.record(|| {
+            BlendCacheAccess::BoundaryPointFound(surface.as_str().to_owned(), key, point.is_some())
+        });
+        point
     }
 
     fn remember_boundary_point(
@@ -1436,8 +1601,53 @@ impl BlendSurfaceFrameCache {
         boundary: usize,
         point: Point3,
     ) {
-        self.boundary_points
-            .insert(surface, (parameter.to_bits(), boundary), point);
+        let key = (parameter.to_bits(), boundary);
+        self.boundary_points.insert(surface.as_str(), key, point);
+        self.record(|| BlendCacheAccess::BoundaryPoint(surface.as_str().to_owned(), key, point));
+    }
+
+    /// Applies the accesses of `log`, recorded by a cache that started empty,
+    /// to this cache. Every lookup must find a value exactly when the
+    /// recording cache found one; then the recorded work would have run the
+    /// same way against this cache, and this cache ends in the state that
+    /// work leaves. Otherwise the cache is unchanged and the result is `None`.
+    pub(super) fn replay(&mut self, log: &BlendCacheLog) -> Option<BlendCacheUndo> {
+        let mut undo = BlendCacheUndo(Vec::new());
+        for access in &log.0 {
+            let consistent = match access {
+                BlendCacheAccess::FrameFound(surface, key, found) => {
+                    self.frames.get(surface, *key).is_some() == *found
+                }
+                BlendCacheAccess::BoundaryPointFound(surface, key, found) => {
+                    self.boundary_points.get(surface, *key).is_some() == *found
+                }
+                BlendCacheAccess::Frame(surface, key, frame) => {
+                    let insertion = self.frames.insert(surface, *key, *frame);
+                    undo.0.push(BlendCacheInsertion::Frame(insertion));
+                    true
+                }
+                BlendCacheAccess::BoundaryPoint(surface, key, point) => {
+                    let insertion = self.boundary_points.insert(surface, *key, *point);
+                    undo.0.push(BlendCacheInsertion::BoundaryPoint(insertion));
+                    true
+                }
+            };
+            if !consistent {
+                self.undo(undo);
+                return None;
+            }
+        }
+        Some(undo)
+    }
+
+    /// Reverts a [`Self::replay`].
+    pub(super) fn undo(&mut self, undo: BlendCacheUndo) {
+        for insertion in undo.0.into_iter().rev() {
+            match insertion {
+                BlendCacheInsertion::Frame(undo) => self.frames.undo(undo),
+                BlendCacheInsertion::BoundaryPoint(undo) => self.boundary_points.undo(undo),
+            }
+        }
     }
 
     pub(super) fn clear(&mut self) {
@@ -1825,7 +2035,7 @@ fn blend_surface_frame_with_index_and_budget_and_options(
         if let Some(frame) =
             geometry_budget
                 .blend_frame_cache()
-                .borrow()
+                .borrow_mut()
                 .get(surface, u, allow_offset_contact)
         {
             if !geometry_budget.charge() {
@@ -1975,7 +2185,7 @@ fn blend_boundary_point_with_index_and_budget(
     }
     let cached = geometry_budget
         .blend_frame_cache()
-        .borrow()
+        .borrow_mut()
         .get_boundary_point(surface, parameter, boundary);
     if let Some(point) = cached {
         if !geometry_budget.charge() {

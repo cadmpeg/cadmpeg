@@ -46,7 +46,7 @@ fn walk_version(bytes: &[u8], version: u32) -> super::Walk {
     let arena = DecodeArena::new();
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
-    super::walk(&ctx, &known(), bytes, Some(version)).expect("the stream holds a count")
+    super::walk(&ctx, &known(), bytes, Some(version), &[]).expect("the stream holds a count")
 }
 
 /// A stream of one declared folder object whose block has the layout of a
