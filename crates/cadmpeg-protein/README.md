@@ -1,15 +1,8 @@
 # cadmpeg-protein
 
-`cadmpeg-protein` is the bounded, schema-driven decoder for Autodesk Protein
-asset packages. It reads the XML schemas and paged `InstanceProperties` stream
-used by Autodesk Fusion `.f3d` assets and Inventor `.ipt`/`.iam` documents. It
-returns typed asset-instance records and preserves connection identifiers for
-the format codec that owns appearance or material binding.
+Read-only, schema-driven decoder for Autodesk Protein appearance and material asset packages.
 
-This crate is not an outer-container reader. The calling codec selects and
-opens the Protein package and supplies both views through one `DecodeContext`.
-This crate does not resolve library paths,
-decode image files, or infer assignments to bodies and faces.
+Reads the ZIP-packaged XML schema definitions and paged `InstanceProperties` binary stream used inside Autodesk Fusion (`.f3d`) and Autodesk Inventor (`.ipt`/`.iam`) files, returning typed asset records (`DecodedRecord`) with preserved connection identifiers. Higher-level container opening, image decoding, and body/face appearance joins are handled by the calling format codec (`cadmpeg-codec-f3d`, `cadmpeg-codec-inventor`).
 
 ## Install
 
@@ -19,8 +12,7 @@ cargo add cadmpeg-protein cadmpeg-core
 
 ## Decode an instance stream
 
-Use [`decode_detailed`][decode-detailed] when the caller must account for
-records that have valid page framing but invalid headers or property values:
+Use [`decode_detailed`][decode-detailed] to preserve zero-based record ordinals and collect record-level rejections ([`RejectedRecord`][rejected-record]) without aborting later framed records:
 
 ```rust,no_run
 use std::fs;
@@ -34,20 +26,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let protein_len = protein.len();
     let mut input = protein;
     input.extend_from_slice(&instance_properties);
+
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, root) = DecodeContext::from_root_bytes(&input, &arena, &policy)?;
-    let protein_view = root.child(0, protein_len).ok_or_else(|| {
-        std::io::Error::other("Protein range is outside the input")
-    })?;
-    let instance_view = root.child(protein_len, input.len()).ok_or_else(|| {
-        std::io::Error::other("instance range is outside the input")
-    })?;
-    let outcome = decode_detailed(&ctx, protein_view, instance_view)?;
+    let protein_view = root
+        .child(0, protein_len)
+        .ok_or_else(|| std::io::Error::other("Protein range is outside input"))?;
+    let instance_view = root
+        .child(protein_len, input.len())
+        .ok_or_else(|| std::io::Error::other("instance range is outside input"))?;
 
+    let outcome = decode_detailed(&ctx, protein_view, instance_view)?;
     for record in &outcome.records {
         println!(
-            "{}: {} properties from {}",
+            "{}: {} properties ({})",
             record.guid,
             record.properties.len(),
             record.schema,
@@ -60,128 +53,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-`decode_detailed` preserves serialized
-record order. `DecodedRecord::ordinal` remains the zero-based position from
-the paged stream, including rejected records.
+[`has_schemas`][has-schemas] provides a non-throwing probe to check whether a ZIP archive contains recognized `Schemas/*Schema.xml` entries before full decoding.
 
-Use [`has_schemas`][has-schemas] as a cheap non-throwing probe before decoding
-an archive. It returns `false` for invalid ZIP bytes and for valid archives
-that contain no recognized schema XML; it is a probe, not a replacement for
-`decode` validation.
+## Framing and property mapping
 
-## Input framing
+- **Schema archive:** ZIP entries matching `Schemas/*Schema.xml` or `*/Schemas/*Schema.xml` (capped at 128 MiB per schema XML). Each schema declares a unique root `UID` and resolves `Base` inheritance chains; cycles, missing bases, and duplicate IDs fail.
+- **Paged instance stream:** 16-byte header (`0x88` page size) followed by 136-byte pages (`80 00 01 00` record start, `80 00 00 00` continuation, `ff ff ff ff` terminal with `u16` used length). Fixed offsets live in [`docs/layouts/protein.md`][protein-layout].
+- **Header fields:** each logical record begins with four length-prefixed UTF-8 strings (`schema`, `guid`, base asset ID, and `AssetLibID`, exposed on [`DecodedRecord`][decoded-record]).
 
-The `protein` argument is a ZIP archive containing schema XML entries. A schema
-entry is a file whose path begins with `Schemas/` or contains `/Schemas/` and
-ends with `Schema.xml`. Every schema declares its identifier in the root
-`UID` element. Duplicate ZIP entry names and duplicate schema identifiers are
-malformed.
+| Schema carrier | Serialized form | [`PropertyValue`][property-value] |
+| --- | --- | --- |
+| `Boolean` | 1 byte | `Boolean(bool)` |
+| `Integer`, `Choice` | LE `u32` | `Integer(u32)` |
+| `Float` | LE `f64` | `Float(f64)` |
+| Unit-bearing `Float` | `u32` unit + `f64` | `UnitFloat { unit, value }` |
+| `Distance` | `u32` unit + `f64` | `Distance { unit, value }` |
+| `String`, `Uuid`, `URL` | length-prefixed UTF-8 | `String(String)` |
+| `Color` | 4x LE `f64` | `Color([r, g, b, a])` |
+| `Reference` | empty value bytes | `Reference` |
+| `TextureURI` | kind `0` list or kind `1` path | `TextureUri(Vec<String>)` |
 
-The `instance` argument has a 16-byte stream header followed by fixed 136-byte
-pages. The first header word is the page size (`0x88`); the remaining header
-bytes are retained only by the caller. The numbers are tabulated in
-[`docs/layouts/protein.md`][protein-layout]. Each page has a 128-byte body after its
-8-byte page header:
-
-| Page         | Marker                      | Contribution                                                                                                      |
-| ------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Record start | `80 00 01 00` at bytes 4..8 | Opens a logical record and contributes the complete body at bytes 8..136.                                         |
-| Continuation | `80 00 00 00` at bytes 4..8 | Extends the current record with its complete body.                                                                |
-| Terminal     | `ff ff ff ff` at bytes 0..4 | Closes the current record; bytes 8..`8 + used` contribute, where `used` is the little-endian `u16` at bytes 4..6. |
-
-A start page closes any open record. A terminal page can close an open record
-or carry a standalone record. A continuation page requires an open record.
-A stream ending with an open record is valid: the last open record is complete.
-A valid logical record begins with four length-prefixed UTF-8 strings:
-schema identifier, asset GUID, base asset identifier, and `AssetLibID`.
-
-## Schema resolution and values
-
-The decoder follows each schema's `Base` inheritance chain and builds the
-effective property set by property identifier. Cycles and missing base
-schemas are errors. `PropertyAlias` does not rename a serialized property.
-`readonly="true"` and `definitionIteratorData="true"` properties are not part
-of the value block. `public="false"` and `metadata` do not suppress a
-serialized property. Effective properties are exposed in the
-[`DecodedRecord::properties`][decoded-record] `BTreeMap`.
-
-The fourth record-header string is `AssetLibID`, so it is exposed as
-[`DecodedRecord::asset_lib_id`][decoded-record] rather than as a property.
-The inherited `texture_MapChannel_ID_Advanced` slot is excluded from the
-serialized property sequence because the format does not identify which of
-two default-equivalent texture slots it represents.
-
-Supported schema carriers map to [`PropertyValue`][property-value] as follows:
-
-| Schema carrier          | Serialized value                            | Public value                                           |
-| ----------------------- | ------------------------------------------- | ------------------------------------------------------ |
-| `Boolean`               | one byte                                    | `Boolean(bool)`                                        |
-| `Integer`, `Choice`     | little-endian `u32`                         | `Integer(u32)`                                         |
-| `Float`                 | little-endian `f64`                         | `Float(f64)`                                           |
-| unit-bearing `Float`    | a unit `u32`, then an `f64`                 | `UnitFloat { unit, value }` |
-| `Distance`              | a unit `u32`, then an `f64`                 | `Distance { unit, value }`                             |
-| `String`, `Uuid`, `URL` | length-prefixed UTF-8                       | `String(String)`                                       |
-| `Color`                 | four little-endian `f64` channels           | `Color([r, g, b, a])`                                  |
-| `Reference`             | no value bytes                              | `Reference`                                            |
-| `TextureURI`            | kind `0` counted paths or kind `1` one path | `TextureUri(Vec<String>)`                              |
-
-Properties declared with `allowmultiplevalues="true"`, except `TextureURI`,
-start with a `u32` value count and become `Multiple(Vec<PropertyValue>)`.
-Connectable properties and `Reference` values are followed by a connection
-block. Its form is a presence byte, kind byte `1`, a `u32` count, and that many
-length-prefixed connected asset identifiers. The identifiers remain in
-`DecodedProperty::connections`; the crate does not interpret their ownership.
-
-Floating-point values must be finite. Length-prefixed strings are bounded, and
-schema XML entries are bounded to 128 MiB. Implausible value and connection
-counts, truncated values, invalid connection kinds, invalid texture kinds, and
-trailing bytes in a logical record are rejected.
-
-## Rejection and ownership model
-
-Package ZIP errors, malformed schema XML, duplicate schema definitions, and
-invalid page framing return `CodecError::Malformed`. Invalid inheritance and
-other record-level failures are represented by [`RejectedRecord`][rejected-record]
-and do not prevent later correctly framed records from decoding through
-`decode_detailed`.
-Resource-limit refusals return `CodecError::ResourceLimit`.
-
-The format codec owns the higher-level joins:
-
-- `cadmpeg-codec-f3d` joins decoded Protein records to Fusion appearance and
-  material assignments.
-- `cadmpeg-codec-inventor` projects decoded records into its document-local
-  asset and appearance model.
-- Neither codec treats a catalog entry or a connection identifier as proof of
-  a body or face assignment without a separate typed source link.
-
-The crate has no writer and does not reassemble or patch a Protein archive.
+Multi-value properties (`allowmultiplevalues="true"`, excluding `TextureURI`) decode as `Multiple(Vec<PropertyValue>)`. Connectable properties and `Reference` values carry trailing connection IDs preserved in `DecodedProperty::connections`. Floating-point values must be finite; malformed framing or XML returns `CodecError::Malformed`, and cap violations return `CodecError::ResourceLimit`.
 
 ## Documentation
 
 - [API documentation][docs]
 - [Protein format specification][protein-spec]
-- [F3D format notes][f3d]
-- [Inventor format notes][inventor]
+- [Protein layout table][protein-layout]
 - [Format support][support]
-- [Architecture and crate map][architecture]
+- [Architecture][architecture]
 - [Clean-room and legal policy][legal]
 - [Repository][repo]
 
 Requires Rust 1.88 or later. Licensed under Apache-2.0.
 
-Autodesk, Autodesk Fusion, Inventor, and other product names are trademarks of
-their respective owners. cadmpeg uses them only to identify the file formats
-this crate supports and is not affiliated with, endorsed by, or sponsored by
-any CAD vendor. See the [clean-room and legal policy][legal].
+Autodesk, Autodesk Fusion, Inventor, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
 
 [architecture]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/architecture.md
 [decode-detailed]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/fn.decode_detailed.html
 [decoded-record]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/struct.DecodedRecord.html
 [docs]: https://docs.rs/cadmpeg-protein
-[f3d]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md
 [has-schemas]: https://docs.rs/cadmpeg-protein/latest/cadmpeg_protein/fn.has_schemas.html
-[inventor]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/inventor.md
 [legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
 [protein-layout]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/layouts/protein.md
 [protein-spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/protein.md

@@ -16,7 +16,7 @@
 //! the part (§3.4).
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use cadmpeg_core::decode::{ArenaClass, DecodeArena, DecodeContext, DecodePolicy};
@@ -30,7 +30,7 @@ use crate::design::feature::FeatureOperation;
 use crate::design::refs::{EntityRef, Member, RecordRef};
 use crate::document::{ArenaHome, ArenaName, CadIr};
 use crate::ids::{BodyId, ProductDefinitionId};
-use crate::index::identities::MixedBuildHasher;
+use crate::index::identities::FastBuildHasher;
 use crate::products::RepresentationContent;
 use crate::report::loss::LossNote;
 use crate::schema::{ArenaRecord, EntitySchema};
@@ -368,7 +368,7 @@ pub(crate) enum NativeLinks {
 pub(crate) struct References {
     pub(crate) native_links: NativeLinks,
     /// The index of each id that a record holds or that a removal names.
-    ids: HashMap<String, usize, MixedBuildHasher>,
+    ids: HashMap<String, usize, FastBuildHasher>,
     /// The number of records that hold each id, by its index.
     held: Vec<usize>,
     /// The holders that name each id, by its index, as slots of `holders`.
@@ -634,7 +634,7 @@ impl Walk {
 /// where `ctx` refuses the walk or the serialization of `entity` fails.
 fn typed_targets<T: EntitySchema>(
     ctx: &DecodeContext<'_>,
-    ids: &HashMap<String, usize, MixedBuildHasher>,
+    ids: &HashMap<String, usize, FastBuildHasher>,
     entity: &T,
 ) -> Option<Vec<usize>> {
     let mut targets = Vec::new();
@@ -907,6 +907,10 @@ struct Lazy {
     /// The entries of the name table whose entity or name holds each id, by
     /// id.
     names: OnceCell<HashMap<String, BTreeSet<EntityRef>>>,
+    /// The ids the `unknowns` stubs of each codec link, or `None` for a
+    /// codec whose stubs do not read. A removal only takes links from a
+    /// stub, so each id a stub links later is among these.
+    stub_links: OnceCell<Vec<(String, Option<HashSet<String>>)>>,
 }
 
 impl Cascade {
@@ -1628,7 +1632,7 @@ fn release(
         gone = next;
     }
     release_names(ir, lazy, &all_gone);
-    release_stub_links(ctx, ir, &all_gone)?;
+    release_stub_links(ctx, ir, lazy, &all_gone)?;
     released
         .marked
         .retain(|record| !released.dropped.contains(record));
@@ -2611,24 +2615,26 @@ fn keep_feature(ir: &mut CadIr, holder: &Holder, gone: &BTreeSet<String>) -> boo
 }
 
 /// Removes each id of `gone` from the links of every `unknowns` stub: a
-/// stub's links are a set.
+/// stub's links are a set. Reads the stubs of a codec only where one links
+/// an id of `gone`.
 fn release_stub_links(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
+    lazy: &Lazy,
     gone: &BTreeSet<String>,
 ) -> Result<(), CodecError> {
     if gone.is_empty() {
         return Ok(());
     }
-    let namespaces: Vec<String> = ir
-        .native
-        .0
-        .iter()
-        .filter(|(_, namespace)| namespace.arenas().contains_key("unknowns"))
-        .map(|(codec, _)| codec.as_str().to_owned())
-        .collect();
-    for codec in namespaces {
-        let Ok(mut stubs) = ir.native_unknowns(&codec) else {
+    let linked = lazy.stub_links.get_or_init(|| stub_links(ir));
+    for (codec, links) in linked {
+        if links
+            .as_ref()
+            .is_some_and(|links| !gone.iter().any(|id| links.contains(id)))
+        {
+            continue;
+        }
+        let Ok(mut stubs) = ir.native_unknowns(codec) else {
             continue;
         };
         let mut changed = false;
@@ -2638,10 +2644,29 @@ fn release_stub_links(
             changed |= stub.links.len() != before;
         }
         if changed {
-            ir.set_native_unknowns(ctx, &codec, &stubs)?;
+            ir.set_native_unknowns(ctx, codec, &stubs)?;
         }
     }
     Ok(())
+}
+
+/// The ids the `unknowns` stubs of each codec that holds them link.
+fn stub_links(ir: &CadIr) -> Vec<(String, Option<HashSet<String>>)> {
+    ir.native
+        .0
+        .iter()
+        .filter(|(_, namespace)| namespace.arenas().contains_key("unknowns"))
+        .map(|(codec, _)| {
+            let links = ir.native_unknowns(codec.as_str()).ok().map(|stubs| {
+                stubs
+                    .into_iter()
+                    .flat_map(|stub| stub.links)
+                    .map(|link| link.as_str().to_owned())
+                    .collect()
+            });
+            (codec.as_str().to_owned(), links)
+        })
+        .collect()
 }
 
 #[cfg(test)]

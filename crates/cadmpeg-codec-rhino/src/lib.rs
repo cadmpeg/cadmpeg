@@ -7,7 +7,7 @@
 //! archive versions 50, 60, 70, and 80.
 //!
 //! <!-- generated: capability rhino -->
-//! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#rhino-3dm)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#rhino-3dm)).
 //! <!-- /generated: capability rhino -->
 
 use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};

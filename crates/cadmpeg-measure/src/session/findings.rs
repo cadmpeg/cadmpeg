@@ -26,11 +26,12 @@
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_core::decode::{DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::LoopBoundary;
+use cadmpeg_ir::topology::{Face, LoopBoundary};
 
 use super::{faces_by_inverted_boundary, Measurer};
 use crate::body::{closure, BodyInput};
@@ -535,7 +536,27 @@ impl<'ir> CombinedPass<'_, 'ir> {
     }
 }
 
+/// One face measured by a parallel worker, with the work its slice used and
+/// the decode operations to apply in face order.
+struct ParallelFace<'ir> {
+    position: usize,
+    result: FaceResult<'ir>,
+    slice_exhausted: bool,
+    used: usize,
+    trace: DecodeTrace,
+}
+
 impl<'ir> Measurer<'ir> {
+    /// Whether a loop of `face` uses an edge in `starved`.
+    fn uses_starved_edge(&self, face: &Face, starved: &BTreeSet<&str>) -> bool {
+        face.loops
+            .stated()
+            .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
+            .flat_map(cadmpeg_ir::topology::Loop::coedges)
+            .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
+            .any(|coedge| starved.contains(coedge.edge.as_str()))
+    }
+
     /// The findings under `pass`. A face or edge whose slice refused a
     /// charge is starved: no finding names it or the body that owns it, and
     /// the info finding counts the faces and bodies left unchecked.
@@ -622,26 +643,39 @@ impl<'ir> Measurer<'ir> {
         let edge_limit = pass.edge_limit();
         let mut measured_parallel = false;
         if parallel_workers > 1 && geometry.faces.len() >= 16 && pass_remaining >= face_limit {
-            let chunk_size = geometry.faces.len().div_ceil(parallel_workers);
             let checkpoint = ctx.checkpoint();
-            let chunks: Vec<_> = geometry.faces.chunks(chunk_size).collect();
+            let next = AtomicUsize::new(0);
+            // Set when the parallel result is certain to be discarded: a
+            // face was refused, a worker pass ran out, or the workers used
+            // more than the pass can commit while keeping one face slice.
+            let stop = AtomicBool::new(false);
+            let used = AtomicUsize::new(0);
+            let spare = pass_remaining - face_limit;
+            let all_faces = geometry.faces.as_slice();
             let owners = &self.owners;
             let index = &self.owners.index;
             let edges_ref = &edges;
             let placements_ref = &placements;
             let flux_origins_ref = &flux_origins;
-            let outcomes = std::thread::scope(|scope| {
-                let handles: Vec<_> = chunks
-                    .into_iter()
-                    .map(|chunk| {
-                        let cp = checkpoint.clone();
+            let workers = std::thread::scope(|scope| {
+                let handles: Vec<_> = (0..parallel_workers)
+                    .map(|_| {
+                        let (checkpoint, next, stop, used) = (&checkpoint, &next, &stop, &used);
                         scope.spawn(move || {
-                            let arena = cadmpeg_core::decode::DecodeArena::new();
-                            let local_ctx = cp.resume(&arena);
                             let local_pass =
                                 PassAllowance::with_limits(pass_remaining, face_limit, edge_limit);
-                            let mut chunk_results = Vec::with_capacity(chunk.len());
-                            for face in chunk {
+                            let mut measured = Vec::new();
+                            loop {
+                                if stop.load(Ordering::Relaxed) {
+                                    return None;
+                                }
+                                let position = next.fetch_add(1, Ordering::Relaxed);
+                                let Some(face) = all_faces.get(position) else {
+                                    return Some(measured);
+                                };
+                                let arena = cadmpeg_core::decode::DecodeArena::new();
+                                let local_ctx = checkpoint.resume(&arena);
+                                let before = local_pass.used();
                                 let body = owners.face_body(face);
                                 let slice = local_pass.face_slice();
                                 let eval = Eval {
@@ -663,78 +697,54 @@ impl<'ir> Measurer<'ir> {
                                     flux_origin: body
                                         .and_then(|body| flux_origins_ref.get(body).copied()),
                                 };
-                                match input.measure(&eval, face) {
-                                    Ok(result) => {
-                                        chunk_results.push((face, result, slice.exhausted()));
-                                    }
-                                    Err(limit) => {
-                                        return (
-                                            Err(limit),
-                                            local_pass.used(),
-                                            local_pass.exhausted(),
-                                            local_ctx.take_trace(),
-                                        );
-                                    }
+                                let Ok(result) = input.measure(&eval, face) else {
+                                    stop.store(true, Ordering::Relaxed);
+                                    return None;
+                                };
+                                let face_used = local_pass.used() - before;
+                                let total = used
+                                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
+                                        total.checked_add(face_used)
+                                    })
+                                    .ok()
+                                    .map(|total| total + face_used);
+                                if local_pass.exhausted() || total.is_none_or(|total| total > spare)
+                                {
+                                    stop.store(true, Ordering::Relaxed);
+                                    return None;
                                 }
+                                measured.push(ParallelFace {
+                                    position,
+                                    result,
+                                    slice_exhausted: slice.exhausted(),
+                                    used: face_used,
+                                    trace: local_ctx.take_trace(),
+                                });
                             }
-                            (
-                                Ok(chunk_results),
-                                local_pass.used(),
-                                local_pass.exhausted(),
-                                local_ctx.take_trace(),
-                            )
                         })
                     })
                     .collect();
                 handles
                     .into_iter()
-                    .map(|handle| handle.join().ok())
-                    .collect::<Vec<_>>()
+                    .map(|handle| handle.join().ok().flatten())
+                    .collect::<Option<Vec<_>>>()
             });
-            let mut total_used = Some(0_usize);
-            let mut all_ok = true;
-            for outcome in &outcomes {
-                match outcome {
-                    Some((Ok(_), used, false, _)) => {
-                        total_used = total_used.and_then(|acc| acc.checked_add(*used));
-                    }
-                    _ => {
-                        all_ok = false;
+            if let Some(workers) = workers {
+                let mut in_order: Vec<ParallelFace<'ir>> = workers.into_iter().flatten().collect();
+                in_order.sort_unstable_by_key(|measured| measured.position);
+                debug_assert_eq!(in_order.len(), all_faces.len());
+                measured_parallel = true;
+                for (face, measured) in all_faces.iter().zip(in_order) {
+                    if !ctx.accept_trace(&measured.trace) {
+                        measured_parallel = false;
                         break;
                     }
-                }
-            }
-            let fits_without_truncation =
-                all_ok && total_used.is_some_and(|used| used <= pass_remaining - face_limit);
-            if fits_without_truncation {
-                let mut accepted = true;
-                for outcome in outcomes {
-                    let Some((Ok(chunk_results), used, false, trace)) = outcome else {
-                        accepted = false;
-                        break;
-                    };
-                    if !ctx.accept_trace(&trace) {
-                        accepted = false;
-                        break;
+                    // discarded-value: the workers used at most pass_remaining - face_limit.
+                    let _ = pass.charge_committed(measured.used);
+                    if measured.slice_exhausted || self.uses_starved_edge(face, &starved) {
+                        starved.insert(face.id.as_str());
                     }
-                    // discarded-value: total_used <= pass_remaining - face_limit verified above.
-                    let _ = pass.charge_committed(used);
-                    for (face, result, slice_exhausted) in chunk_results {
-                        let uses_starved = face
-                            .loops
-                            .stated()
-                            .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
-                            .flat_map(cadmpeg_ir::topology::Loop::coedges)
-                            .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
-                            .any(|coedge| starved.contains(coedge.edge.as_str()));
-                        if slice_exhausted || uses_starved {
-                            starved.insert(face.id.as_str());
-                        }
-                        faces.insert(face.id.as_str(), result);
-                    }
-                }
-                if accepted {
-                    measured_parallel = true;
+                    faces.insert(face.id.as_str(), measured.result);
                 }
             }
         }
@@ -760,14 +770,7 @@ impl<'ir> Measurer<'ir> {
                     flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
                 };
                 let result = input.measure(&eval, face)?;
-                let uses_starved = face
-                    .loops
-                    .stated()
-                    .filter_map(|loop_id| self.owners.loop_(loop_id.as_str()))
-                    .flat_map(cadmpeg_ir::topology::Loop::coedges)
-                    .filter_map(|coedge| self.owners.coedge(coedge.as_str()))
-                    .any(|coedge| starved.contains(coedge.edge.as_str()));
-                if slice.exhausted() || uses_starved {
+                if slice.exhausted() || self.uses_starved_edge(face, &starved) {
                     starved.insert(face.id.as_str());
                 }
                 faces.insert(face.id.as_str(), result);
