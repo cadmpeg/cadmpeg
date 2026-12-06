@@ -587,6 +587,7 @@ pub(crate) fn fixture(
         SelectedEdge {
             owners: 1,
             generators: 1,
+            secondary: 0,
             owner: 1,
             item,
             geometry: sample,
@@ -1036,6 +1037,7 @@ fn every_member_of_a_historical_group_must_join_a_distinct_revision() {
             let second = SelectedEdge {
                 owners: if change == 2 { 2 } else { 1 },
                 generators: 1,
+                secondary: 0,
                 owner: if change == 2 { 1 } else { 2 },
                 item: first.item,
                 geometry: first.geometry.clone(),
@@ -1115,5 +1117,55 @@ fn historical_projection_checks_the_fillet_class_control_tuple() {
         let states = project(&ctx, std::slice::from_mut(&mut feature), &inventory)
             .expect("historical projection");
         assert_eq!(states.len(), 1);
+    }
+}
+
+#[test]
+fn secondary_names_charge_an_assumption_only_for_selected_operands() {
+    let ctx = crate::native::test_ctx();
+    for chamfer in [false, true] {
+        for secondary in [0, 1, 2] {
+            let (mut inventory, mut feature) = fixture(&ctx, chamfer);
+            let token = inventory.features[0]
+                .identity
+                .segment_token
+                .as_str()
+                .to_owned();
+            inventory
+                .edge_inputs
+                .historical
+                .get_mut(&(token, 9))
+                .expect("revision")
+                .secondary = secondary;
+            assert!(super::secondary_losses(
+                &inventory,
+                &operations(std::slice::from_ref(&feature))
+            )
+            .is_empty());
+            project(&ctx, std::slice::from_mut(&mut feature), &inventory).expect("projection");
+            let losses =
+                super::secondary_losses(&inventory, &operations(std::slice::from_ref(&feature)));
+            assert_eq!(losses.len(), usize::from(secondary > 0));
+            if let Some(loss) = losses.first() {
+                assert_eq!(
+                    loss.code.local_code(),
+                    "feature.edge-selector-secondary-assumed"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn secondary_names_survive_the_matching_pair_join() {
+    let ctx = crate::native::test_ctx();
+    for schema in [38, 40, 42, 43, 44] {
+        let bytes = selector_bytes(&[31, 37], &[3, 5], 29);
+        let selector = parse(View::over_retained(&bytes), 29)
+            .expect("framed")
+            .expect("selector");
+        let edges = selected(&ctx, &records(schema, &[31, 37]), &[selector], schema).expect("join");
+        assert_eq!(edges[&9].secondary, 2);
+        assert_eq!(edges[&9].item, 7);
     }
 }

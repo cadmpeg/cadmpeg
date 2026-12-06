@@ -103,6 +103,36 @@ fn two_distances_of_opposite_sign_leave_one_side_between_them() {
 }
 
 #[test]
+fn a_zero_first_side_takes_its_direction_from_the_second_side_sign() {
+    for (against, reversed) in [(-0.4, false), (0.4, true)] {
+        let travel = stated(
+            to(DesignExtrudeExtent::TwoSidedDistance),
+            &[
+                ("AlongDistance", "mm", 0.0),
+                ("AgainstDistance", "mm", against),
+            ],
+            &[],
+        );
+        assert_eq!(travel.reversed, Some(reversed));
+        assert_eq!(travel.start, TravelStart::ProfilePlane);
+        assert_eq!(travel.sides, TravelSides::One(distance(4.0)));
+    }
+}
+
+#[test]
+fn two_coincident_ends_state_no_length() {
+    let travel = stated(
+        to(DesignExtrudeExtent::TwoSidedDistance),
+        &[
+            ("AlongDistance", "mm", 0.44),
+            ("AgainstDistance", "mm", -0.44),
+        ],
+        &[],
+    );
+    assert_eq!(travel.sides, TravelSides::One(TravelEnd::Unread));
+}
+
+#[test]
 fn a_side_to_faces_names_their_group_and_its_offset() {
     let travel = stated(
         to(DesignExtrudeExtent::OneSidedToFace),
