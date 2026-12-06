@@ -19,6 +19,7 @@ use crate::native::features::construction_records::feature_surface_construction_
 use crate::native::features::construction_records::feature_swp104_leading_branches;
 use crate::native::features::construction_records::feature_swp104_parameter_classes;
 use crate::native::features::construction_records::feature_thru_curve_construction_envelopes;
+use crate::native::features::construction_records::swp104_parameter_class;
 use crate::native::features::draft::feature_draft_construction_binary32_lanes;
 use crate::native::features::draft::feature_draft_construction_binary64_lanes;
 use crate::native::features::draft::feature_draft_construction_graph_payloads;
@@ -633,4 +634,37 @@ fn draft_graph_payload_route_admits_fixture() {
     )
     .expect("admitted draft graph payload");
     assert_eq!(payloads.len(), 1);
+}
+
+#[test]
+fn swp104_class_needs_the_profile_class_and_names_declared_once() {
+    let declare = |names: &[&'static str]| {
+        names
+            .iter()
+            .enumerate()
+            .map(|(offset, name)| crate::om::TypeDefinition {
+                offset,
+                name,
+                registry_tail: &[],
+            })
+            .collect::<Vec<_>>()
+    };
+    let index = |value| std::num::NonZeroU8::new(value).expect("one-based index");
+    let classes = declare(&["UGS::SWEEP_swept_parms", "UGS::CM_profile"]);
+    assert_eq!(
+        swp104_parameter_class(&classes, index(1), index(2)),
+        Some("UGS::SWEEP_swept_parms")
+    );
+    assert_eq!(swp104_parameter_class(&classes, index(1), index(1)), None);
+    assert_eq!(swp104_parameter_class(&classes, index(3), index(2)), None);
+    assert_eq!(swp104_parameter_class(&classes, index(1), index(3)), None);
+    // A fallback scan that keeps a reference-list run declares the names twice.
+    let shifted = declare(&[
+        "UGS::SWEEP_revolved_parms_mbf",
+        "UGS::CM_profile",
+        "UGS::SWEEP_swept_parms",
+        "UGS::CM_profile",
+    ]);
+    assert_eq!(swp104_parameter_class(&shifted, index(1), index(2)), None);
+    assert_eq!(swp104_parameter_class(&shifted, index(3), index(4)), None);
 }

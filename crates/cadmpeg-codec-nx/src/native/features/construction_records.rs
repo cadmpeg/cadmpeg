@@ -587,6 +587,22 @@ pub(in crate::native) fn feature_thru_curve_construction_envelopes(
     Ok(envelopes)
 }
 
+/// The parameter-class name that a `SWP104` branch's one-based class indices
+/// select, when the profile class is `UGS::CM_profile` and each selected name
+/// is declared once. A reference-list run that a fallback registry scan keeps
+/// shifts class ordinals; a name declared twice leaves the shift undecided.
+pub(in crate::native) fn swp104_parameter_class<'a>(
+    types: &[crate::om::TypeDefinition<'a>],
+    parameter: std::num::NonZeroU8,
+    profile: std::num::NonZeroU8,
+) -> Option<&'a str> {
+    let class = |index: std::num::NonZeroU8| types.get(usize::from(index.get()) - 1);
+    let (class, profile) = (class(parameter)?, class(profile)?);
+    let declared_once = |name: &str| types.iter().filter(|class| class.name == name).count() == 1;
+    (profile.name == "UGS::CM_profile" && declared_once(profile.name) && declared_once(class.name))
+        .then_some(class.name)
+}
+
 /// The parameter-class name of each exact leading `SWP104` construction
 /// branch, by the operation-label id of its operation.
 pub(in crate::native) fn feature_swp104_parameter_classes(
@@ -608,20 +624,16 @@ pub(in crate::native) fn feature_swp104_parameter_classes(
                     return;
                 }
             };
-            let class =
-                |index: std::num::NonZeroU8| section.types.get(usize::from(index.get()) - 1);
-            let (Some(class), Some(profile)) = (
-                class(branch.parameter_class_index),
-                class(branch.profile_class_index),
+            let Some(class) = swp104_parameter_class(
+                &section.types,
+                branch.parameter_class_index,
+                branch.profile_class_index,
             ) else {
                 return;
             };
-            if profile.name != "UGS::CM_profile" {
-                return;
-            }
             classes.insert(
                 format_feature_history_id("operation-label", section_key, operation_ordinal, None),
-                class.name.to_owned(),
+                class.to_owned(),
             );
         },
     )?;
