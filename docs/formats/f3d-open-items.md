@@ -371,6 +371,14 @@ The class-290 primary paired with class-261 uses the same six-byte fields on its
 
 **Need.** Independently authored horizontal-only and vertical-only flips must distinguish the legacy orientation flags. An authoring control that changes the serialized style payload must identify each residual style bit or field. API text-style enum values alone do not assign serialized italic or underline bits.
 
+### DR-1241. Final byte of a sketch relation
+
+**Question.** What does value `1` in the final u8 of a sketch relation select?
+
+**Known.** `f3d.md` §3.1 "A sketch relation is the leading-block presence byte" places the u8 after the return run. An offset-class relation (`D3BD153B-EB8A-405E-9D29-69EE0C3D227C`, version `0`) with eight members stores `1`; the other offset relations and the relations of every other class store `0`. The decoder reads the members, mask, and return run of a relation with value `1` as for `0` and emits `sketch.relation-final-byte-assumed`.
+
+**Need.** Saves of one sketch offset that change one offset option at a time, and of the other relation kinds, each recording the final byte.
+
 ### DR-27. Remaining sketch-pattern state
 
 **Question.** What do the third rectangular-pattern flag and the positive circular closing flag select, and how are rectangular map keys assigned with two active directions?

@@ -394,12 +394,13 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             let lost_edge_references =
                 crate::design::decode::sketch::decode_lost_edge_references(scan)?;
             let mut given_up_frames = Vec::new();
+            let mut sketch_losses = Vec::new();
             let sketch_relations = crate::design::decode::sketch::decode_sketch_relations(
                 scan,
                 &prereqs.design_record_headers,
+                &mut sketch_losses,
                 &mut given_up_frames,
             )?;
-            let mut sketch_losses = Vec::new();
             let mut sketch_points = crate::design::decode::sketch::decode_sketch_points(
                 scan,
                 &mut sketch_losses,

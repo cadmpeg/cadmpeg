@@ -2127,6 +2127,7 @@ fn decode_headers_for_indices_from_stream(
 pub(crate) fn decode_sketch_relations(
     scan: &ContainerScan,
     records: &[DesignRecordHeader],
+    losses: &mut Vec<LossNote>,
     given_up: &mut Vec<GivenUpFrame>,
 ) -> Result<Vec<SketchRelation>, CodecError> {
     let mut out = Vec::new();
@@ -2143,6 +2144,7 @@ pub(crate) fn decode_sketch_relations(
         let scope = ids::native_scope(&entry.name);
         let bytes = scan.entry_bytes(&entry.name)?;
         let mut framed_offsets = std::collections::HashSet::new();
+        let mut final_ones = 0usize;
         if let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? {
             for frame in scan_design_primary_frames(scan, &entry.name, &meta)? {
                 let design_type = frame.design_type;
@@ -2189,7 +2191,7 @@ pub(crate) fn decode_sketch_relations(
                     &record,
                     &bytes[frame.start..frame.end],
                     (design_type.type_guid.as_str(), design_type.version),
-                    given_up,
+                    (&mut final_ones, given_up),
                 )?;
             }
         }
@@ -2216,8 +2218,14 @@ pub(crate) fn decode_sketch_relations(
                 record,
                 payload,
                 (design_type.type_guid.as_str(), design_type.version),
-                given_up,
+                (&mut final_ones, given_up),
             )?;
+        }
+        if final_ones != 0 {
+            losses.push(F3dLossCode::SketchRelationFinalByteAssumed.note(format!(
+                "{final_ones} sketch relation(s) in {} store 1 in their final byte; their members, mask and return order are read as for 0.",
+                entry.name
+            )));
         }
     }
     Ok(out)
@@ -2229,16 +2237,19 @@ fn decode_sketch_relation_or_give_up(
     record: &DesignRecordHeader,
     payload: &[u8],
     (type_guid, version): (&str, u32),
-    given_up: &mut Vec<GivenUpFrame>,
+    (final_ones, given_up): (&mut usize, &mut Vec<GivenUpFrame>),
 ) -> Result<(), CodecError> {
     let previous = out.len();
-    let result = decode_sketch_relation_record(out, stream, record, payload, type_guid, version)
-        .and_then(|()| {
+    let result = decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version)
+        .and_then(|final_byte| {
             if out.len() == previous && SketchRelationClass::of(type_guid, version).is_some() {
                 Err(CodecError::malformed(
                     "F3D sketch relation has an unread member sequence",
                 ))
             } else {
+                if final_byte == Some(1) {
+                    *final_ones += 1;
+                }
                 Ok(())
             }
         });
@@ -2257,6 +2268,7 @@ fn decode_sketch_relation_or_give_up(
     .map(|_| ())
 }
 
+#[cfg(test)]
 pub(crate) fn decode_sketch_relation_record(
     out: &mut Vec<SketchRelation>,
     stream: &str,
@@ -2265,25 +2277,39 @@ pub(crate) fn decode_sketch_relation_record(
     type_guid: &str,
     version: u32,
 ) -> Result<(), CodecError> {
+    decode_admitted_sketch_relation(out, stream, record, payload, type_guid, version).map(|_| ())
+}
+
+/// Decode one sketch relation and return its final byte when it is admitted.
+fn decode_admitted_sketch_relation(
+    out: &mut Vec<SketchRelation>,
+    stream: &str,
+    record: &DesignRecordHeader,
+    payload: &[u8],
+    type_guid: &str,
+    version: u32,
+) -> Result<Option<u8>, CodecError> {
     let Some(class) = SketchRelationClass::of(type_guid, version) else {
-        return Ok(());
+        return Ok(None);
     };
     let Some(mut parsed) = parse_classed_sketch_relation(payload, class)? else {
-        return Ok(());
+        return Ok(None);
     };
     if payload
         .get(parsed.parsed_end..)
         .is_none_or(|padding| padding.iter().any(|byte| *byte != 0))
     {
-        return Ok(());
+        return Ok(None);
     }
+    let final_byte = parsed.final_byte;
     let pattern = decode_pattern_definition(payload, &mut parsed);
     let Ok(definition) =
         crate::records::sketch_relations::SketchRelationDefinition::new(parsed.state, pattern)
     else {
-        return Ok(());
+        return Ok(None);
     };
-    admit_sketch_relation(out, stream, record, payload, parsed, definition)
+    admit_sketch_relation(out, stream, record, payload, parsed, definition)?;
+    Ok(Some(final_byte))
 }
 
 pub(crate) fn rectangular_pattern_flags(payload: &[u8]) -> Option<[u8; 3]> {
@@ -5834,6 +5860,7 @@ struct ParsedSketchRelation {
     entity_genesis: Option<u64>,
     class_members: RelationClassMembers,
     return_members: Vec<crate::records::identity::Located<u32, usize>>,
+    final_byte: u8,
     parsed_end: usize,
 }
 
@@ -6250,7 +6277,8 @@ fn parse_classed_sketch_relation(
         for _ in 0..return_count {
             return_members.push(take_relation_reference(payload, &mut cursor)?);
         }
-        if payload.get(cursor) != Some(&0) {
+        let final_byte = *payload.get(cursor)?;
+        if final_byte > 1 {
             return None;
         }
         let parsed_end = cursor + 1;
@@ -6264,6 +6292,7 @@ fn parse_classed_sketch_relation(
             entity_genesis,
             class_members,
             return_members,
+            final_byte,
             parsed_end,
         }))
     })();
