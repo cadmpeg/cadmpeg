@@ -544,3 +544,50 @@ fn a_trimmed_face_writes_the_covered_part_of_each_edge_use() {
 fn a_brep_face_writes_the_covered_part_of_each_edge_use() {
     assert_covered_parts_written(&cube_with_pcurves(true));
 }
+
+#[test]
+fn an_unbounded_parameter_curve_keeps_the_solid_and_its_other_faces() {
+    let mut ir = cube_with_pcurves(false);
+    let pcurve_id = ir.geometry.coedges[0].pcurves[0].pcurve.clone();
+    let pcurve = ir
+        .geometry
+        .pcurves
+        .iter_mut()
+        .find(|p| p.id == pcurve_id)
+        .expect("pcurve");
+    pcurve.metadata = PcurveMetadata::general(None, None, None);
+    let (losses, read) = written(&ir);
+    assert_eq!(read.geometry.bodies.len(), 1);
+    assert_eq!(read.geometry.faces.len(), 6);
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code.to_string() == "iges/writer.pcurve-omitted"
+            && loss.message.contains(pcurve_id.as_str())));
+    assert!(!losses.iter().any(|loss| matches!(
+        loss.code.to_string().as_str(),
+        "iges/writer.face-omitted" | "iges/writer.body-omitted"
+    )));
+}
+
+#[test]
+fn an_unbounded_parameter_curve_on_a_seam_is_not_discarded() {
+    let mut ir = cube_with_pcurves(false);
+    let coedge = ir.geometry.coedges[0].clone();
+    let pcurve_id = coedge.pcurves[0].pcurve.clone();
+    ir.geometry
+        .pcurves
+        .iter_mut()
+        .find(|p| p.id == pcurve_id)
+        .expect("pcurve")
+        .metadata = PcurveMetadata::general(None, None, None);
+    let other = ir
+        .geometry
+        .coedges
+        .iter_mut()
+        .find(|other| other.owner_loop == coedge.owner_loop && other.id != coedge.id)
+        .expect("another use");
+    other.edge = coedge.edge;
+    let (result, losses) = super::super::unbounded_uses::omit_unbounded_uses(&ir);
+    assert!(losses.is_empty());
+    assert_eq!(result.geometry.coedges[0].pcurves[0].pcurve, pcurve_id);
+}

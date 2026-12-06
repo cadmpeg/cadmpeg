@@ -6,7 +6,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
@@ -27,6 +26,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -70,15 +70,6 @@ impl From<String> for CandidateError {
 impl From<cadmpeg_core::CodecError> for CandidateError {
     fn from(error: cadmpeg_core::CodecError) -> Self {
         Self::Codec(error)
-    }
-}
-
-impl From<crate::history::ProjectionError> for CandidateError {
-    fn from(error: crate::history::ProjectionError) -> Self {
-        match error {
-            crate::history::ProjectionError::Admission(message) => Self::Admission(message),
-            crate::history::ProjectionError::Codec(error) => Self::Codec(error),
-        }
     }
 }
 
@@ -694,7 +685,7 @@ impl<'a> DecodeContext<'a> {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("valid identity"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -703,7 +694,7 @@ impl<'a> DecodeContext<'a> {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("valid identity"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             );
@@ -2487,15 +2478,14 @@ impl<'a> DecodeContext<'a> {
         )?);
         Ok(Decoded {
             ir,
-            body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            body: {
+                let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                     cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
-                ),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes,
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+                ));
+                body.losses = losses;
+                body.notes = notes;
+                body
             },
             source_fidelity,
         })
@@ -2881,10 +2871,7 @@ impl<'a> DecodeContext<'a> {
                 if vertices.is_empty() {
                     self.scan_warning(
                         source_order,
-                        format_args!(
-                            "{}",
-                            cadmpeg_ir::features::selections::BodySelectionError::Empty
-                        ),
+                        format_args!("{}", cadmpeg_ir::members::BodySelectionError::Empty),
                     );
                     return Ok(false);
                 }
@@ -3776,8 +3763,8 @@ fn stage_extrusion_caps(
             "extrusion cap staging: PlaneSurface.normal/u_axis must form an orthonormal frame"
                 .to_string()
         })?;
-        let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(extrusion.cap_origins[cap])
-            .ok_or_else(|| {
+        let origin =
+            cadmpeg_ir::units::FinitePoint3::new(extrusion.cap_origins[cap]).ok_or_else(|| {
                 "extrusion cap staging: PlaneSurface.origin must be finite".to_string()
             })?;
         ir.geometry.surfaces.push(Surface {
@@ -4786,7 +4773,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         };
         if shell_faces.is_empty() && shell_free_vertices.is_empty() {
             return Err(crate::curves::GeometryError::unpositioned(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
+                cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
             ));
         }
         staged.draft.geometry_mut().shells.push(Shell::with_members(
@@ -6027,9 +6014,8 @@ pub(crate) fn decode(
     context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
-    let dependencies = context.validate_candidate_fallible(|candidate, _annotations| {
-        crate::history::project(expand.ctx(), &scan.history, candidate)
-    });
+    let dependencies =
+        crate::history::project(expand.ctx(), &scan.history, context.session.document_mut()?);
     match dependencies {
         Ok(dropped) => {
             context.history = &scan.history;
@@ -6042,10 +6028,10 @@ pub(crate) fn decode(
                 )));
             }
         }
-        Err(CandidateError::Codec(error)) => return Err(error),
-        Err(error) => context.scan_warnings_for_class(
+        Err(crate::history::ProjectionError::Codec(error)) => return Err(error),
+        Err(crate::history::ProjectionError::Admission(error)) => context.scan_warnings_for_class(
             "history",
-            format_args!("history projection rejected atomically by IR validation: {error}"),
+            format_args!("history projection rejected atomically: {error}"),
         ),
     }
     context.commit()

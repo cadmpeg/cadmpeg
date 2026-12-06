@@ -8,8 +8,8 @@ use crate::decode::sketch_transfer::constraints::section_dimension_constraints;
 use crate::decode::with_service_context;
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_linear_dimensions_require_complete_unique_semantics() {

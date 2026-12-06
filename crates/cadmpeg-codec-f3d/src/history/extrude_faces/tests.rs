@@ -10,11 +10,11 @@ use crate::records::topology::construction::DesignConstructionOperandRole;
 use crate::records::topology::extrude_selection::DesignExtrudeFaceEncoding;
 use crate::records::topology::face::DesignFaceOperand;
 use crate::test_support::extrusion::{distance, extrusion, travel as travel_of};
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::FaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::topology::Face;
 
 const LINEAR_TOLERANCE: f64 = 1.0e-9;

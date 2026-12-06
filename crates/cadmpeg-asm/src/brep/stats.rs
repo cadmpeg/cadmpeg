@@ -8,7 +8,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub(crate) const INVALID_USE_CURVE_INTERVAL: &str = "tcoedge-use-curve-invalid-interval";
 
 /// Counts used to construct the B-rep loss report.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Stats {
     /// Omitted face counts by null/dangling surface-reference condition.
     pub missing_face_surface_kinds: std::collections::BTreeMap<String, usize>,
@@ -73,7 +73,7 @@ impl Stats {
         self.other_record_kinds.values().sum()
     }
 
-    pub(super) fn merge(&mut self, other: Self) {
+    pub(super) fn merge(&mut self, other: &Self) {
         macro_rules! add_counts {
             ($($field:ident),+ $(,)?) => {
                 $(self.$field += other.$field;)+
@@ -88,21 +88,24 @@ impl Stats {
         for (target, source) in [
             (
                 &mut self.missing_face_surface_kinds,
-                other.missing_face_surface_kinds,
+                &other.missing_face_surface_kinds,
             ),
-            (&mut self.unknown_surface_kinds, other.unknown_surface_kinds),
+            (
+                &mut self.unknown_surface_kinds,
+                &other.unknown_surface_kinds,
+            ),
             (
                 &mut self.procedural_curve_kinds,
-                other.procedural_curve_kinds,
+                &other.procedural_curve_kinds,
             ),
             (
                 &mut self.undecoded_pcurve_kinds,
-                other.undecoded_pcurve_kinds,
+                &other.undecoded_pcurve_kinds,
             ),
-            (&mut self.other_record_kinds, other.other_record_kinds),
+            (&mut self.other_record_kinds, &other.other_record_kinds),
         ] {
             for (kind, count) in source {
-                *target.entry(kind).or_default() += count;
+                *target.entry(kind.clone()).or_default() += count;
             }
         }
     }

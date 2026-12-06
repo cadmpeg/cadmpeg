@@ -30,10 +30,12 @@ pub(crate) enum F3dLossCode {
     /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
     /// form, or its two copies differ; the document states no up axis.
     SettingsUpAxisUnrecognized,
-    /// Record 0 is present in a design stream but is not a whole
-    /// `AssetSettings` record of the 494-byte type-17 form, or holds another
-    /// key; the document states no up axis.
+    /// Record 0 is present in a design stream but closes no `AssetSettings`
+    /// form and holds no agreeing stored pairs at the offsets of the 494-byte
+    /// form, or holds another key; the document states no up axis.
     SettingsUpAxisRecordUnreadable,
+    /// Saved scene visibility names retain their native display state.
+    SceneVisibilityNative,
     DraftPartingControlsPartial,
     DraftNeutralAnchorAssumed,
     ContourVectorOwnerDistanceRoleAssumed,
@@ -183,6 +185,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceEnvelopeSuperseded,
     /// A registered unnamed local occurrence has an unresolved envelope.
     LocalOccurrenceEnvelopeNative,
+    /// A hidden path retains carriers without neutral occurrence bindings.
+    OccurrenceVisibilityNative,
     /// A component-path record with only local elements matches no admitted
     /// local path form.
     LocalComponentPathNative,
@@ -273,6 +277,8 @@ pub(crate) enum F3dLossCode {
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
     DecalPlacementNormalAssumed,
+    /// A Decal placement is read with its image unreflected from the side that the stored normal points away from, or with a set flag byte after `V` as a reversed image axis.
+    DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
@@ -359,7 +365,7 @@ pub(crate) enum F3dLossCode {
     FeatureBoxSupportFrameAssumed,
     FeatureBoxSupportFlagsAssumed,
     /// Sheet-metal base flanges projected with their stored thickness copy because
-    /// their rule states no thickness.
+    /// no resolved rule states a thickness that gives a finite length.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
     /// Base flanges with a read operation frame project the Forward material side, which the frame does not store.
@@ -457,6 +463,8 @@ pub(crate) enum F3dLossCode {
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve state their native kind.
     DesignSketchEntityNative,
+    /// Body ownership outside a sketch group scope stays in the model.
+    DesignScopeBodyUnspanned,
     /// Sketch dimensions that bind no design parameter of their scope state
     /// the stored value of their parameter record, or no value.
     DesignSketchDimensionUnbound,
@@ -887,6 +895,8 @@ pub(crate) enum F3dLossCode {
 
     /// A typed occurrence placement failed its frame grammar.
     XrefPlacementUndecoded,
+    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,
     /// An external reference keeps the identity fallback without placement proof.
@@ -936,6 +946,10 @@ pub(crate) enum F3dLossCode {
     /// carriers all name an expanded occurrence and none names this carrier;
     /// the reference frame of that matrix is assumed.
     LocalOccurrenceObjectPreludeAssumed,
+    /// An object-prelude carrier with the one-byte ordinal prefix value `1`
+    /// is placed by the rules of the zero prefix; the meaning of that value
+    /// is assumed.
+    LocalOccurrenceOrdinalPrefixOneAssumed,
     /// A nested occurrence that only some placements of its definition hold
     /// is owned by the definition, so every placement shows it.
     PlacementChildrenDiffer,
@@ -1122,6 +1136,7 @@ impl F3dLossCode {
             Self::SceneOverrideRefused => "scene.override-refused",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
+            Self::SceneVisibilityNative => "scene.visibility-native",
             Self::DraftPartingControlsPartial => "feature.draft-parting-controls-partial",
             Self::DraftNeutralAnchorAssumed => "feature.draft-neutral-anchor-assumed",
             Self::ContourVectorOwnerDistanceRoleAssumed => {
@@ -1237,6 +1252,7 @@ impl F3dLossCode {
             Self::RootInstanceDefinitionUnbound => "assembly.root-instance-definition-unbound",
             Self::SavedFreeEdgeBodyUnowned => "assembly.saved-free-edge-body-unowned",
             Self::LocalOccurrenceEnvelopeNative => "assembly.local-occurrence-envelope-native",
+            Self::OccurrenceVisibilityNative => "assembly.occurrence-visibility-native",
             Self::LocalComponentPathNative => "assembly.local-component-path-native",
             Self::LocalOccurrenceSourceUnregistered => {
                 "assembly.local-occurrence-source-unregistered"
@@ -1284,6 +1300,9 @@ impl F3dLossCode {
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
             Self::DecalPlacementNormalAssumed => "appearance.decal-placement-normal-assumed",
+            Self::DecalPlacementOrientationAssumed => {
+                "appearance.decal-placement-orientation-assumed"
+            }
             Self::DecalImageUnresolved => "appearance.decal-image-unresolved",
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
@@ -1432,6 +1451,7 @@ impl F3dLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
             Self::ParameterNameBlank => "parameter.name-blank",
@@ -1794,6 +1814,7 @@ impl F3dLossCode {
             Self::XrefArchiveIdentityDisagrees => "xref.archive-identity-disagrees",
 
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
+            Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
             Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
@@ -1821,6 +1842,9 @@ impl F3dLossCode {
             }
             Self::LocalOccurrenceObjectPreludeAssumed => {
                 "assembly.local-occurrence-object-prelude-assumed"
+            }
+            Self::LocalOccurrenceOrdinalPrefixOneAssumed => {
+                "assembly.local-occurrence-ordinal-prefix-one-assumed"
             }
             Self::PlacementChildrenDiffer => "assembly.placement-children-differ",
             Self::InstanceReferenceShared => "assembly.instance-reference-shared",
@@ -1913,6 +1937,7 @@ impl F3dLossCode {
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
+            Self::SceneVisibilityNative => Severity::Warning,
             Self::BendStationaryRoleAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
@@ -2062,6 +2087,7 @@ impl F3dLossCode {
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
             | Self::LocalOccurrenceEnvelopeNative
+            | Self::OccurrenceVisibilityNative
             | Self::LocalComponentPathNative
             | Self::LocalOccurrenceEnvelopeSuperseded
             | Self::LocalOccurrenceTypeUnregistered
@@ -2096,6 +2122,7 @@ impl F3dLossCode {
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
+            | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -2415,6 +2442,7 @@ impl F3dLossCode {
             | Self::XrefIdentityBlank
             | Self::XrefArchiveIdentityDisagrees
             | Self::XrefPlacementUndecoded
+            | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
@@ -2426,6 +2454,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPoseDisagrees
@@ -2462,6 +2491,7 @@ impl F3dLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
@@ -2477,6 +2507,8 @@ impl F3dLossCode {
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
+            Self::OccurrenceVisibilityNative => LossTaxonomy::AttributesNotTransferred,
+            Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::BendStationaryRoleAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
@@ -2572,6 +2604,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPose
@@ -2599,6 +2632,7 @@ impl F3dLossCode {
             | Self::XrefMemberMissing
             | Self::XrefMemberUndecoded
             | Self::XrefPlacementUndecoded
+            | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
@@ -2982,6 +3016,7 @@ impl F3dLossCode {
             | Self::ReferenceImageFlagAssumed
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
+            | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -3007,6 +3042,7 @@ impl F3dLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
@@ -3115,6 +3151,7 @@ mod tests {
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
                 "settings.up-axis-record-unreadable",
+                "scene.visibility-native",
                 "feature.draft-parting-controls-partial",
                 "feature.draft-neutral-anchor-assumed",
                 "feature.contour-vector-owner-distance-role-assumed",
@@ -3206,6 +3243,7 @@ mod tests {
                 "assembly.root-instance-definition-unbound",
                 "assembly.local-occurrence-envelope-superseded",
                 "assembly.local-occurrence-envelope-native",
+                "assembly.occurrence-visibility-native",
                 "assembly.local-component-path-native",
                 "assembly.local-occurrence-type-unregistered",
                 "assembly.local-occurrence-source-unregistered",
@@ -3245,6 +3283,7 @@ mod tests {
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-placement-layout-assumed",
                 "appearance.decal-placement-normal-assumed",
+                "appearance.decal-placement-orientation-assumed",
                 "appearance.decal-image-unresolved",
                 "appearance.decal-definition-unresolved",
                 "appearance.body-override-precedence-assumed",
@@ -3344,6 +3383,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",
                 "parameter.name-blank",
@@ -3581,6 +3621,7 @@ mod tests {
                 "xref.identity-blank",
                 "xref.archive-identity-disagrees",
                 "xref.placement-undecoded",
+                "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
@@ -3597,6 +3638,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",
+                "assembly.local-occurrence-ordinal-prefix-one-assumed",
                 "assembly.placement-children-differ",
                 "assembly.instance-reference-shared",
                 "xref.contained-pose",

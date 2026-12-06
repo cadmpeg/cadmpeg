@@ -3,7 +3,7 @@
 use super::{bodies_topology, native_base_feature, state};
 use crate::history_records::AsmHistory;
 use crate::loss::F3dLossCode;
-use crate::test_support::producers::bind_feature_outputs;
+use crate::test_support::producers::{bind_feature_outputs, FeatureRow, Made};
 use std::collections::HashMap;
 
 type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
@@ -11,7 +11,7 @@ type Bound = (Vec<cadmpeg_ir::ids::BodyId>, Vec<String>);
 /// A scope that stores state 1 and no previous state, its feature, the
 /// history that holds states 1 and 0, and the active body of its output.
 fn unstored_previous() -> (
-    cadmpeg_ir::features::Feature,
+    FeatureRow,
     crate::records::feature::scope::DesignParameterScope,
     AsmHistory,
     cadmpeg_ir::topology::Body,
@@ -49,7 +49,7 @@ fn linked_tail(previous: i64) -> AsmHistory {
 }
 
 fn bind(
-    feature: &cadmpeg_ir::features::Feature,
+    feature: &FeatureRow,
     scope: &crate::records::feature::scope::DesignParameterScope,
     histories: &mut [AsmHistory],
     body: &cadmpeg_ir::topology::Body,
@@ -71,10 +71,10 @@ fn bind(
         .filter(|loss| loss.code == F3dLossCode::FeatureOutputStateChainUnbound.kind())
         .map(|loss| loss.message.clone())
         .collect();
-    (feature.evaluation.outputs().clone(), charged)
+    (feature.outputs, charged)
 }
 
-fn unlinked(feature: &cadmpeg_ir::features::FeatureId, scope: &str, reason: &str) -> String {
+fn unlinked(feature: &cadmpeg_ir::design::ids::FeatureId, scope: &str, reason: &str) -> String {
     format!("{feature} has state 1 of scope {scope} in the body history, and {reason}.")
 }
 
@@ -539,20 +539,9 @@ fn a_stored_copy_paste_result_survives_an_interval_in_another_history() {
 /// copies takes the copies, so neither drops anything at an unlinked state.
 #[test]
 fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
-    use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, InsertedBodies};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, history, body) = unstored_previous();
     let mut inserted = feature.clone();
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved {
-                    bodies: DistinctMembers::try_from(vec![body.id.clone()]).unwrap(),
-                    native: scope.id.clone(),
-                },
-            },
-        ));
+    feature.made = Made::Stored(vec![body.id.clone()]);
     assert_eq!(
         bind(
             &feature,
@@ -563,18 +552,8 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
         ),
         (vec![body.id.clone()], Vec::new())
     );
-    inserted
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::InsertBodies {
-                bodies: InsertedBodies::Resolved {
-                    native: scope.id.clone(),
-                },
-            },
-        ));
-    inserted
-        .evaluation
-        .set_outputs(DistinctMembers::try_from(vec![body.id.clone()]).unwrap());
+    inserted.made = Made::Inserted;
+    inserted.outputs = vec![body.id.clone()];
     assert_eq!(
         bind(
             &inserted,
@@ -589,35 +568,15 @@ fn a_resolved_base_feature_with_an_unlinked_state_is_not_charged() {
 
 #[test]
 fn a_base_feature_with_an_owned_result_does_not_require_an_output_chain() {
-    use cadmpeg_ir::features::selections::{BodySelection, DistinctMembers, InsertedBodies};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, history, body) = unstored_previous();
     let abstaining = abstaining_tail();
     let bound = HashMap::from([(scope.id.clone(), abstaining.id.clone())]);
-    let outputs = DistinctMembers::try_from(vec![body.id.clone()]).unwrap();
-    for (operation, initial_outputs) in [
-        (
-            FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved {
-                    bodies: outputs.clone(),
-                    native: scope.id.clone(),
-                },
-            },
-            Default::default(),
-        ),
-        (
-            FeatureOperation::InsertBodies {
-                bodies: InsertedBodies::Resolved {
-                    native: scope.id.clone(),
-                },
-            },
-            outputs,
-        ),
+    for (made, initial_outputs) in [
+        (Made::Stored(vec![body.id.clone()]), Vec::new()),
+        (Made::Inserted, vec![body.id.clone()]),
     ] {
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(operation));
-        feature.evaluation.set_outputs(initial_outputs);
+        feature.made = made;
+        feature.outputs = initial_outputs;
         assert_eq!(
             bind(
                 &feature,

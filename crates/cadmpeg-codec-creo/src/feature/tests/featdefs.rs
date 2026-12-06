@@ -6,8 +6,8 @@ use crate::test_support::build_prt;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{Operand, SketchPlane, SketchRelation};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use crate::container::{self};
 use crate::CreoCodec;
@@ -1257,6 +1257,29 @@ fn parameter_transform_in_an_unrelated_section_has_no_definition_owner() {
             .decoded_values
             .map(cadmpeg_ir::units::FiniteVector::get),
         Some([0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    );
+}
+
+#[test]
+fn compact_identity_section_location_places_the_section_in_xy() {
+    let definition = b"feat_defs_40\0local_sys\0\xf9\x04\x03\x0f\x18\xe5\x0f\x18\xe5\x0f\x18\xe5\xe0\x00rigid_data\0\xf6".to_vec();
+    let data = build_prt("c", &[("FeatDefs", definition)]);
+    let scan = container::scan_bytes_ok(data);
+    let [definition] = scan.features.definitions.as_slice() else {
+        panic!("one bounded feature definition");
+    };
+    let [frame] = definition.parameter_frames.as_slice() else {
+        panic!("one section-location frame");
+    };
+    assert_eq!(
+        frame.owner,
+        crate::feature::definitions::FeatureParameterFrameOwner::SectionLocation
+    );
+    assert_eq!(
+        frame
+            .decoded_values
+            .map(cadmpeg_ir::units::FiniteVector::get),
+        Some([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
     );
 }
 

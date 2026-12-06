@@ -393,7 +393,7 @@ fn inspect_source_body(
 pub(crate) struct Projection {
     pub(crate) results: Vec<FeatureResult>,
     pub(crate) options: std::collections::BTreeMap<
-        cadmpeg_ir::features::FeatureId,
+        cadmpeg_ir::design::ids::FeatureId,
         cadmpeg_ir::design::options::NativeOptions,
     >,
     pub(crate) losses: Vec<LossNote>,

@@ -17,7 +17,7 @@ mod incidence;
 /// pieces.
 pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     entities: &[crate::design::sketches::SketchEntity],
-    first: &[(cadmpeg_ir::sketches::SketchEntityId, [u32; 2])],
+    first: &[(cadmpeg_ir::design::ids::SketchEntityId, [u32; 2])],
     boundary: &[crate::design::profiles::SketchProfileBoundaryUse],
     tolerance: f64,
     work: &ProfileGeometryWork,

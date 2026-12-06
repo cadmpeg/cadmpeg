@@ -33,12 +33,14 @@ use crate::design::parameter::{
 use crate::design::refs::{ConfigurationRef, Member, Position};
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::spreadsheet::Spreadsheet;
+use crate::design::spreadsheet::{
+    CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange,
+};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::{Design, Topology};
 use crate::pmi::{FitStandard, FitZone, LimitsAndFits};
 use crate::products::{NestedOverride, RepresentationRef};
 use crate::scalar::{Fraction, PositiveReal};
-use crate::spreadsheets::{CellAddress, SpreadsheetCell, SpreadsheetDimension, SpreadsheetRange};
 use crate::transform::Transform;
 
 fn frame() -> Box<crate::design::construction::Construction<kinds::Frame>> {

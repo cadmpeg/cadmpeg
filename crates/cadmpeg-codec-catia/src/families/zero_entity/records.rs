@@ -8,7 +8,6 @@ use cadmpeg_core::decode::index_from_u32;
 use cadmpeg_core::decode::{DecodeContext, View};
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -18,6 +17,7 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveReal};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroUsize;
 use std::ops::Range;
@@ -1677,7 +1677,7 @@ fn zero_entity_model_curve(
                 Some((
                     CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                         cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                                 origin.x + height * axis.x,
                                 origin.y + height * axis.y,
                                 origin.z + height * axis.z,
@@ -1739,7 +1739,7 @@ fn zero_entity_model_curve(
                 Some((
                     CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                         cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                                 origin.x + slant * half_angle.cos() * axis.x,
                                 origin.y + slant * half_angle.cos() * axis.y,
                                 origin.z + slant * half_angle.cos() * axis.z,
@@ -1796,7 +1796,7 @@ fn zero_entity_model_curve(
                 Some((
                     CurveGeometry::Solved(SolvedCurveGeometry::Circle(
                         cadmpeg_ir::geometry::analytic::CircleCurve::new(
-                            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                                 center.x + minor_radius * angle.sin() * axis.x,
                                 center.y + minor_radius * angle.sin() * axis.y,
                                 center.z + minor_radius * angle.sin() * axis.z,
@@ -2451,7 +2451,6 @@ mod tests {
         zero_entity_surfaces, zero_entity_torus, zero_entity_vertex_incidences,
         ZeroEntityFaceControl, ZeroEntityLoopMembers, ZeroEntityUseSlot,
     };
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::pcurve::PcurveGeometry;
     use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
     use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -2462,6 +2461,7 @@ mod tests {
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::scalar::FiniteReal;
+    use cadmpeg_ir::units::FinitePoint3;
     use std::num::NonZeroUsize;
 
     fn zero_entity_model_curve(

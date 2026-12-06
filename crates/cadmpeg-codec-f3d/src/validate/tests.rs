@@ -603,7 +603,7 @@ fn validation_scopes_direct_body_operand_ordinals_by_owning_scope() {
         {
             slot.operation = (!hole_scope).then_some(DesignCombineOperation {
                 form: DesignCombineForm::Standard,
-                operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+                operation: crate::records::feature::combine::BooleanKind::Join,
                 operation_offset: 0,
                 keep_tools: false,
                 keep_tools_offset: 0,
@@ -941,6 +941,7 @@ fn validation_checks_generic_sweep_group_carriers() {
                 values: crate::test_support::reals([0.0; 6]).to_vec(),
                 record_indexes: vec![11, 12, 13, 14, 15, 16],
                 value_offsets: vec![0; 6],
+                orientation: None,
             },
         ));
         scope

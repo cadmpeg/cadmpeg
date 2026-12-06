@@ -142,8 +142,6 @@ fn projection_links_unique_prior_producers_and_preserves_native_parameters() {
         .expect("history projection"),
         0
     );
-
-    assert!(ir.model.features.is_empty());
     let records = ir
         .native
         .namespace("rhino")
@@ -171,7 +169,6 @@ fn projection_keeps_a_dependency_on_a_later_producer() {
         .expect("history projection"),
         0
     );
-    assert!(ir.model.features.is_empty());
 }
 
 #[test]
@@ -191,7 +188,6 @@ fn projection_counts_dependency_with_ambiguous_producers() {
         .expect("history projection"),
         1
     );
-    assert!(ir.model.features.is_empty());
 }
 
 #[test]
@@ -282,7 +278,6 @@ fn full_history_document_retains_geometry_without_a_physical_binding() {
                 .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
                 .expect("complete history document"),
         );
-        assert!(result.ir().model.features.is_empty());
         assert_eq!(result.ir().design.features.len(), 1);
         if retained {
             let Some((_, source)) = result
@@ -434,8 +429,6 @@ fn projection_preserves_duplicate_values_and_same_record_descendants() {
         .expect("history projection"),
         0
     );
-
-    assert!(ir.model.features.is_empty());
     assert_eq!(
         ir.native
             .namespace("rhino")
@@ -745,7 +738,6 @@ pub(crate) fn scan_decodes_history_identity_dependencies_and_typed_values() {
     assert_eq!(history.copy_on_replace, Some(true));
 
     let decoded = crate::decode::decode_for_test(&scan);
-    assert!(decoded.ir().model.features.is_empty());
     assert_eq!(decoded.ir().design.features.len(), 1);
     assert_eq!(
         decoded.ir().design.features[0]

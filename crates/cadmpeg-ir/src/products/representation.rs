@@ -9,8 +9,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::ExternalDocument;
+use crate::design::ids::FeatureId;
 use crate::design::selection::OccurrencePath;
-use crate::features::FeatureId;
 use crate::ids::{BodyId, OccurrenceId};
 
 /// A named content of a definition. Its name is unique in the definition.

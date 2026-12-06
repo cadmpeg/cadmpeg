@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use serde::{Deserialize, Serialize};
@@ -549,7 +549,7 @@ pub(crate) enum ParameterValue {
 #[derive(Clone)]
 pub(crate) struct ReadParameter {
     pub(crate) id: ParameterId,
-    pub(crate) owner: Option<cadmpeg_ir::features::FeatureId>,
+    pub(crate) owner: Option<cadmpeg_ir::design::ids::FeatureId>,
     /// Source order. Graph closure uses it as the heap key.
     pub(crate) source_ordinal: u32,
     /// Evaluation order assigned by graph closure.
@@ -881,7 +881,7 @@ fn close_parameter_graph(
         let scope = parameters[source]
             .owner
             .as_ref()
-            .map(cadmpeg_ir::features::FeatureId::as_str);
+            .map(cadmpeg_ir::design::ids::FeatureId::as_str);
         let length = scope_lengths.entry(scope).or_default();
         position[source] = Some(*length);
         *length = length
@@ -1728,7 +1728,7 @@ mod tests {
     use cadmpeg_core::decode::{DecodeContext, View};
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
     use cadmpeg_ir::scalar::{FiniteReal, Length};
     use std::collections::HashMap;
 
@@ -2680,7 +2680,7 @@ mod tests {
         let id = |name: &str| {
             ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
         };
-        let owner = cadmpeg_ir::features::FeatureId::mint("synthetic:test:feature#flat")
+        let owner = cadmpeg_ir::design::ids::FeatureId::mint("synthetic:test:feature#flat")
             .expect("identity grammar");
         let make =
             |name: &str, ordinal: u32, dependency: Option<&str>, owned: bool| ReadParameter {

@@ -267,8 +267,7 @@ fn a_pole_loop_is_dropped_and_its_face_written() {
     let pole = cadmpeg_ir::ids::LoopId::mint("generated:test:pole-loop#0").expect("identity");
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0))
-            .expect("finite"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.5, 0.5, 0.0)).expect("finite"),
         None,
     ));
     ir.geometry.vertices.push(Vertex {
@@ -397,12 +396,8 @@ fn an_open_edge_whose_vertex_misses_its_spline_is_written_with_record_invalid() 
     // The fixture's line runs along x; the vertex moves 1 mm off it.
     *row = cadmpeg_ir::topology::Point::new(
         point,
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-            position.x,
-            position.y + 1.0,
-            position.z,
-        ))
-        .expect("finite"),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(position.x, position.y + 1.0, position.z))
+            .expect("finite"),
         None,
     );
     // The writer states a range from the vertices' feet on a line or conic
@@ -553,7 +548,7 @@ fn cube_with_cacheless_blend(face: usize) -> CadIr {
 
 fn assert_valid(ir: &CadIr) {
     let validation =
-        cadmpeg_ir::validate::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate::validate_neutral(ir).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:#?}",
@@ -663,8 +658,8 @@ fn faces_left_apart_are_written_in_separate_shells() {
             1
         );
     }
-    let validation = cadmpeg_ir::validate::validate_neutral(&decoded, Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(&decoded).expect("validate the neutral model");
     assert!(
         !validation.findings.iter().any(|finding| finding.check
             == cadmpeg_ir::report::check::Check::ShellTopology
