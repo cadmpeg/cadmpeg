@@ -72,6 +72,8 @@ pub(super) const fn clear_revision_form_tolerance<P>(
 #[serde(try_from = "f64", into = "f64")]
 pub struct FitTolerance(f64);
 
+one_zero_wrapper!(FitTolerance);
+
 impl FitTolerance {
     /// A zero fit tolerance.
     pub const ZERO: Self = Self(0.0);
@@ -287,7 +289,7 @@ pub enum ProceduralGeometryError {
     Cache(#[from] CacheContractError),
     /// A member list violates its member contract.
     #[error(transparent)]
-    Members(#[from] crate::features::selections::BodySelectionError),
+    Members(#[from] crate::members::BodySelectionError),
 }
 
 /// A construction whose layout states no solved-cache fit tolerance.

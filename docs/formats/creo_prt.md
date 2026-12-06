@@ -5173,6 +5173,9 @@ definition references that record through `native_ref`; ambiguous ownership
 does not produce a reference. An unlabeled positional definition has no
 record-name identifier; until an exact owner join supplies one, its native
 record identity is `creo:featdefs:feature_definition#offset:<offset>`.
+Each definition also states its ordinary section-segment and dimension row
+counts. Its uniquely joined section profiles state the sketch identity, owner
+feature identifier, and section normal.
 
 Feature-definition `local_sys f9 04 03` and `transf f9 04 03` bodies use the
 twelve-slot local-system language. `18 e5` expands to `[0, 1, 0]`; `18 10`,
@@ -5182,6 +5185,10 @@ as twelve slots.
 When four slots precede `18 e5`, the token expands to `[0, 0, 1, 0, 0]`. This
 rank-two form completes the zero local-y triple and supplies the local-z unit
 direction.
+The section-location frame also admits a compact identity rotation with a
+zero origin. Its axes are the model X, Y, and Z axes. This interpretation
+belongs to the section-location field; it does not select an interpretation
+of a placement record or another frame owner.
 The four consecutive triples are the local x axis, local y axis, local z axis,
 and origin. A frame belongs to the record that encloses it. The
 `place_rec_ptr` placement record opens with its own `local_sys` field. The
@@ -5232,6 +5239,28 @@ entity. Both cap identifiers must be materialized by the table and resolve to
 unique same-feature plane rows. Parallel placed cap equations define a blind
 extent: their absolute normal separation is the length, and their ordered
 signed separation is the direction.
+For a NURBS side-carrier span without a resolved section frame, a unique
+class-`29` table can also identify the end-cap plane when the start and end
+caps each have one same-feature plane row, including a nonvisible row. The
+table must name a source-linked side; an unlinked class-`200` side must name
+one same-feature extrusion row. The end cap selects which end of the carrier
+span is the end of travel. Conflicting cap and carrier evidence leaves this
+carrier inference unresolved.
+An ordered class-`29` sweep table or four-entry class-`79` circular cut table
+can retain either cap in the nonvisible surface namespace. Its first two
+entries are source-less class-`204` and class-`203` plane uses, followed by
+class-`200` side uses including at least one source-linked use. In a class-`79`
+table the sole unlinked side is an owned cylinder; an unlinked class-`29`
+side is an owned cylinder or extrusion. Unique same-feature cap rows with
+complete standard envelopes, one common held axis, and matching transverse
+corners define the ordered direction and distance. When these retained cap
+uses are present, an unlinked visible cylinder alone does not establish the
+original sweep extent.
+When a class-`29` table has one linked side and one unlinked cylinder, the
+start envelope may also be paired with a trimmed end envelope. The end-plane
+frame and cylinder axis must agree with the start cap normal; the cylinder
+starts on that cap, fits its circular bounds, and ends no farther than the
+end plane. The ordered cap stations then determine the sweep distance.
 Once an admitted recipe establishes linear extrusion, missing placement,
 ordered cap equations, or the rectilinear section-flag witness leave its
 direction and extent unresolved. A history feature identified only by
@@ -5577,12 +5606,18 @@ containment.
 regeneration-parent table. Its compact integers are modeling feature
 identifiers. Both `parent_table` and `strong_parents` contribute dependency
 edges; neither establishes feature-tree containment.
+An unlabelled two-parent datum replay is admitted only when a named
+two-parent prototype in the same stream establishes its preceding structural
+prefix. Both prototype and replay must name the datum in a unique owned
+single-entry class-zero table. The replay's complete array and terminator must
+identify one unambiguous pair of distinct parent features.
 
 A generated sketch-plane datum is identified by its unique `DatumIds` entry.
 Its section plane is the parent datum other than the `gsec3d` orientation
 reference in the unique `Parents` row containing that orientation-reference
-feature. The `DatumIds` table owner and `Parents` row owner occupy independent
-feature namespaces and need not be equal.
+feature. Its owning feature has a unique single-entry class-29 or class-64
+table naming that non-surface datum as a class-zero entity.
+An unrelated feature's parent row does not select the section plane.
 
 `dtm_id_tab [f1|f2] f8 <count> f7 <class> fb e2` is followed by exactly
 `count` named `dtm_id` compact integers. These identifiers occupy the outer
@@ -6273,6 +6308,8 @@ When its saved entity identifier joins `order_table.int_id`, the corresponding
 class-200 entry with that source identifier binds the spline into the owning
 sweep profile and to its generated spline surface. Clamped spline profile
 connectivity uses the first and last evaluated control points.
+
+A native curve-expression record states `entity_type: crv_fr_eqn` and whether the source record is a backup.
 
 A curve-from-equation entity stores `expression f8 <count>` followed by exactly `count` NUL-terminated UTF-8 source lines. `entity(crv_fr_eqn)` is the active equation record and `backup_ents(crv_fr_eqn)` is its separately identified backup record. Source-line order is significant. Lines beginning with `/*` are comments. Executable lines use `identifier = expression`; identifiers referenced on the right-hand side are expression dependencies. Identifier binding is ASCII case-insensitive while source spelling is retained. A dependency symbol may carry one or more colon-delimited alphanumeric or underscore scope segments; the complete scoped symbol is one dependency. Numeric literals, quoted UTF-8 string literals, previously assigned identifiers, the reserved immutable geometric constant `PI`, and parentheses form expressions. Literal contents are not dependencies. `PI` has the value π and is not a dependency. Operator precedence from highest to lowest is grouping and function calls, right-associative exponentiation `^`, unary `+`, `-`, `!`, and `~`, multiplication and division, addition and subtraction, one comparison, logical AND `&`, and logical OR `|`. Numeric `+` adds; string `+` concatenates. Comparisons are `==`, `>`, `>=`, `<`, `<=`, and the equivalent not-equal forms `!=`, `<>`, and `~=`. Strings admit equality and inequality comparisons. Comparisons and logical operators return numeric one or zero; zero is false and every nonzero scalar is true. Function names followed by an argument list are operators rather than dependencies. The scalar function set is `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `sinh`, `cosh`, `tanh`, `sign`, `mod`, `if`, `bound`, `dead`, `near`, `min`, `max`, `log`, `ln`, `exp`, `pow`, `sqrt`, `abs`, `ceil`, `floor`, and `dbl_in_tol`. Deterministic string functions are `itos`, `rtos`, `search`, `extract`, `string_length`, `string_starts`, `string_ends`, `string_match`, and `string_pattern`; function names are case-insensitive. `itos` rounds its numeric argument to an integer. `rtos(real)` uses the real's decimal representation, `rtos(real, decimals)` emits the requested fixed number of decimal places, and a true third argument selects scientific notation. Scientific exponents contain at least two digits and omit a leading plus sign. Both conversion functions return an empty string for zero. `search` returns the one-based character position of the first substring occurrence or zero. `extract` uses a one-based character position and character count. `string_match` tests exact whole-string equality. `string_pattern` applies its regular-expression pattern to the complete string; an invalid or resource-exceeding pattern remains unresolved. `rel_model_name()` returns the current model name from the unique counted part filename; `rel_model_type()` returns `part` for a part document. `exists(string)` returns true when the case-insensitive string names an identifier declared by any assignment in the same complete program, independent of source order or conditional activation, or a decoded section dimension identified by `d<external_id>`. A decoded section dimension initializes `d<external_id>` with its value when every occurrence of that identifier has one equal decoded value. Linear and schema-defined values retain their stored scalar; angular values convert from stored radians to relation degrees. An unresolved or conflicting occurrence leaves the value unresolved while preserving existence. A name absent from those decoded namespaces remains unresolved. Circular trigonometric arguments and inverse-trigonometric results use degrees. `log` is base ten and `ln` is natural logarithm. A right-hand reference to a uniquely assigned program identifier binds to that assignment independent of source order. Evaluate assignments in source order; an assignment remains symbolic when a dependency has not yet acquired a value or an operation is outside its domain. Reassigning an identifier in any letter case replaces its preceding value; an unresolved reassignment leaves the identifier unresolved for following lines.
 
@@ -6976,12 +7013,16 @@ that occurs more than once has the list of its values in row order.
 | `creo:loop_restore.direction`, `creo:loop_restore.direction2` | The stored direction code. |
 | `creo:revolution_extent` | `full_turn`, where the operation states no angle. |
 | `creo:generated_entities` | For each entity table, its entries that name a section entity, each as the list of entity id, section entity id, and entry class. |
-| `creo:row_classes` | The schema classes of the feature's rows, where they establish none. |
+| `creo:schema_class` | The feature's selected schema class. |
+| `creo:row_classes` | The schema classes stated by the feature's rows. |
 | `creo:faces` | The faces a surface merge names. |
 | `creo:bore_axes` | Each axis of a hole, as a point and a direction. |
 
-A parent that the stored order puts after the feature is not in `creo:parents`.
-`feature.parent-after-feature` reports it.
+The `creo:recipe` source setting keeps the admitted recipe's stored name.
+
+A recipe parent is in `creo:parents` even where an operand also names the
+feature. Where the stored order puts a parent after its feature, the
+`creo:parents` selection is anchored at the current state after the timeline.
 
 ### 8.11 General tolerance record
 

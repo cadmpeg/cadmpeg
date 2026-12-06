@@ -9,12 +9,12 @@ use cadmpeg_core::decode::index_from_u32;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, NonNegativeLength, NonZeroAngle, NonZeroLength, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use std::collections::{BTreeMap, HashMap, HashSet};
 

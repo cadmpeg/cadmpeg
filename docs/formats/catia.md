@@ -378,7 +378,7 @@ Each control byte contains four two-bit codes from least-significant to most-sig
 - `2`: repeat X and Y, then read Z;
 - `3`: repeat X, then read Y and Z.
 
-The first row uses code `0`. The decoder must consume exactly `scalar_count` values after reconstructing `entry_count` rows.
+The preceding row before row `0` is the origin `(0, 0, 0)`, so any two-bit code `0` through `3` can start the table. The decoder must consume exactly `scalar_count` values after reconstructing `entry_count` rows.
 
 In both modes, the first and last handles of an edge-table row select that row's endpoint coordinates in trim-occurrence order. Multiple unequal handles can select bit-identical coordinates and thereby identify one logical vertex. A same-id object-stream edge record gives physical edge direction independently. When both relations exist, their unordered endpoint pairs must agree; the object-stream order remains the physical edge direction. The relation is complete only when the marker is unique, every declared extent is present, every terminal handle is less than `entry_count`, every selected coordinate equals one `05 08 01` row bit-for-bit as f32, and every coordinate row is selected. Other modes use a different coordinate coding.
 

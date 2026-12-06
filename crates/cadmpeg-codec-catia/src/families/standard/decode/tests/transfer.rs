@@ -373,8 +373,8 @@ fn decode_standard_transfers_vertices_and_cylinder() {
     );
 
     // The produced IR validates (free carriers, no dangling references).
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
@@ -1139,10 +1139,8 @@ fn copying_a_revolution_procedure_preserves_it() {
     let procedure = super::super::StandardSurfaceProcedure::Revolution(Box::new(
         crate::families::b5::transfer::ResolvedRevolutionSurface {
             directrix,
-            axis_origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                0.0, 0.0, 0.0,
-            ))
-            .expect("finite origin"),
+            axis_origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                .expect("finite origin"),
             axis_direction: cadmpeg_ir::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("unit axis"),
             angular_interval: [0.0, 1.0],

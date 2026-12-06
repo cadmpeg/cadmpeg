@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::design::{ParameterValue, PmDcUnitDimension, ReadParameter};
 use crate::feature::sheet_metal::style;
 use crate::record_identity::{Located, RecordTypeId};
-use crate::test_support::records::read_parameters;
 use crate::test_support::root_part_ir;
 use crate::test_support::test_fixtures::parse;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
-use cadmpeg_ir::features::parameters::ParameterValue;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::scalar::FiniteReal;
 
@@ -103,7 +102,10 @@ fn sheet_metal_style_states_literal_thickness_radius_and_k() {
     );
     assert_eq!(rule.bend.radius_side, None);
     assert_eq!(rule.name, None);
-    assert_eq!(rule.native_ref, Some(style.id()));
+    assert_eq!(
+        rule.native_ref,
+        cadmpeg_ir::native::native_record_id(style.id())
+    );
 }
 
 #[test]
@@ -203,14 +205,12 @@ fn projected_document(
 ) -> (Vec<SheetMetalRule>, Vec<LossNote>) {
     use crate::design::{PmDcParameter, PmDcParameterPayload};
     use crate::pmdc::PmDcContentHeader;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
     let mut ir = root_part_ir();
     let null = PmDcReference::from_packed(0);
     let mut parameters: Vec<PmDcParameter> = Vec::new();
-    let mut legacy_parameters = Vec::new();
+    let mut reads = Vec::new();
     if let Some(value) = style_factor {
         let value = FiniteReal::new(value).expect("K");
         let raw: PmDcParameter = Located::new(
@@ -239,19 +239,18 @@ fn projected_document(
             IdentityKey::try_new("fixture").expect("token"),
             70,
         );
-        legacy_parameters.push(DesignParameter {
-            product_definition: None,
+        reads.push(ReadParameter {
             id: ParameterId::mint("inventor:design:parameter#kfactor").expect("id"),
             owner: None,
-            ordinal: 0,
+            source_ordinal: 0,
+            closure_ordinal: 0,
             name: STYLE_FACTOR_NAME.into(),
             expression: "0.44".into(),
-            display: None,
-            value: Some(ParameterValue::Real(value)),
-            dependencies: DistinctMembers::default(),
-            properties: BTreeMap::default(),
-            pmi: None,
-            native_ref: Some(raw.id()),
+            dependencies: Vec::new(),
+            dimension: PmDcUnitDimension::Dimensionless,
+            number: Some(value),
+            symbol: None,
+            native_ref: raw.id(),
         });
         parameters.push(raw);
     }
@@ -263,15 +262,7 @@ fn projected_document(
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut losses = Vec::new();
-    project(
-        &ctx,
-        &mut ir,
-        &inventory,
-        &parameters,
-        &read_parameters(&legacy_parameters),
-        &mut losses,
-    )
-    .expect("project");
+    project(&ctx, &mut ir, &inventory, &parameters, &reads, &mut losses).expect("project");
     (ir.design.sheet_metal_rules, losses)
 }
 
@@ -379,9 +370,7 @@ fn sheet_metal_no_unfold_rule_with_unresolved_style_k_parameter_is_a_conflict() 
 fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
     use crate::design::{PmDcParameter, PmDcParameterPayload};
     use crate::pmdc::PmDcContentHeader;
-    use cadmpeg_ir::features::parameters::DesignParameter;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::ParameterId;
+    use cadmpeg_ir::design::ids::ParameterId;
 
     let mut ir = root_part_ir();
     let null = PmDcReference::from_packed(0);
@@ -411,19 +400,18 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
         IdentityKey::try_new("fixture").expect("token"),
         0,
     );
-    let legacy = DesignParameter {
-        product_definition: None,
+    let parameter_read = ReadParameter {
         id: ParameterId::mint("inventor:design:parameter#thickness").expect("id"),
         owner: None,
-        ordinal: 0,
+        source_ordinal: 0,
+        closure_ordinal: 0,
         name: "Thickness".into(),
         expression: "width / 2".into(),
-        display: None,
-        value: Some(ParameterValue::Length(Length::new(0.75).expect("length"))),
-        dependencies: DistinctMembers::default(),
-        properties: BTreeMap::default(),
-        pmi: None,
-        native_ref: Some(raw.id()),
+        dependencies: Vec::new(),
+        dimension: PmDcUnitDimension::Length,
+        number: Some(FiniteReal::new(0.75).expect("length")),
+        symbol: None,
+        native_ref: raw.id(),
     };
     let mut inventory = FeatureInventory::default();
     inventory.sheet_metal_styles.extend([style(30), style(20)]);
@@ -436,7 +424,7 @@ fn sheet_metal_projection_joins_parameter_literals_and_retains_unread_fields() {
         &mut ir,
         &inventory,
         std::slice::from_ref(&raw),
-        &read_parameters(&[legacy]),
+        &[parameter_read],
         &mut losses,
     )
     .expect("project");
@@ -461,11 +449,11 @@ fn sheet_metal_binds_projected_length_parameters() {
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
     let mut ir = root_part_ir();
-    let (raw, legacy) = crate::feature::fillet::tests::parameter(
+    let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
         0,
         ParameterValue::Length(Length::new(0.75).expect("length")),
     );
-    let id = legacy.id.clone();
+    let id = parameter_read.id.clone();
     ir.design.parameters.push(DesignParameter {
         id: id.clone(),
         scope: ir.model.product_definitions[0].id.clone(),
@@ -486,7 +474,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         comment: None,
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),
-        native_ref: Some(raw.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
     });
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
@@ -505,7 +493,7 @@ fn sheet_metal_binds_projected_length_parameters() {
         &mut ir,
         &inventory,
         &[raw],
-        &read_parameters(&[legacy]),
+        &[parameter_read],
         &mut losses,
     )
     .expect("projection");
@@ -543,14 +531,14 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
         },
     ));
     let mut parameters = Vec::new();
-    let mut legacy_parameters = Vec::new();
+    let mut reads = Vec::new();
     for (index, value) in [(0, 0.25), (1, -0.5)] {
-        let (raw, legacy) = crate::feature::fillet::tests::parameter(
+        let (raw, parameter_read) = crate::feature::fillet::tests::parameter(
             index,
             ParameterValue::Length(Length::new(value).expect("length")),
         );
         parameters.push(raw);
-        legacy_parameters.push(legacy);
+        reads.push(parameter_read);
     }
     let token = parameters[0].identity.segment_token.clone();
     inventory.sheet_metal_styles[0].identity.segment_token = token.clone();
@@ -563,7 +551,7 @@ fn relief_keeps_enumeration_pair_and_positive_dimensions() {
         &mut ir,
         &inventory,
         &parameters,
-        &read_parameters(&legacy_parameters),
+        &reads,
         &mut Vec::new(),
     )
     .expect("projection");
@@ -593,13 +581,13 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
     let mut ir = root_part_ir();
-    let (mut raw, mut legacy) = crate::feature::fillet::tests::parameter(
+    let (mut raw, mut parameter_read) = crate::feature::fillet::tests::parameter(
         0,
         ParameterValue::Real(FiniteReal::new(0.42).expect("factor")),
     );
     raw.edit(|payload| payload.name = STYLE_FACTOR_NAME.into());
-    legacy.name = STYLE_FACTOR_NAME.into();
-    let id = legacy.id.clone();
+    parameter_read.name = STYLE_FACTOR_NAME.into();
+    let id = parameter_read.id.clone();
     ir.design.parameters.push(DesignParameter {
         id: id.clone(),
         scope: ir.model.product_definitions[0].id.clone(),
@@ -622,7 +610,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         comment: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: Some(raw.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(raw.id()),
     });
     let mut inventory = FeatureInventory::default();
     let mut style = style(20);
@@ -637,7 +625,7 @@ fn style_factor_fallback_binds_the_decoded_unitless_parameter() {
         &mut ir,
         &inventory,
         &[raw],
-        &read_parameters(&[legacy]),
+        &[parameter_read],
         &mut losses,
     )
     .expect("projection");
@@ -706,7 +694,7 @@ fn equal_style_relief_forms_admit_both_boolean_values() {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(fixture.plate.id()),
+        native_ref: cadmpeg_ir::native::native_record_id(fixture.plate.id()),
     });
     for control in [false, true] {
         let index = inventory

@@ -7,7 +7,7 @@ use super::parameter::{self, Kind, Parameter, Row};
 use super::refusal::{Cause, Control, Reading, Refusal};
 use super::Report;
 pub(super) const DRILL_TIP_ANGLE_TOLERANCE: f64 = 1e-9;
-use super::operation::{ChamferSize, End, Fit, Head, Hole, Operation, Standard, Thread, Tip};
+use super::operation::{End, Operation};
 use super::selection::{Axis, Entities, Profile};
 use super::{id, rows, sketch, text, topology};
 
@@ -367,9 +367,7 @@ pub(super) fn owned_formula(
         .and_then(Value::as_str)
         .is_some_and(|expression| expression.contains('#'))
     {
-        let owner = parameter::owner(text(feature, "featureId")?)?;
-        let owned = staged.owned(history, &owner);
-        if let Some(parameter) = formula(feature, ordinal, key, role, dimension, history, owned)? {
+        if let Some(parameter) = formula(feature, ordinal, key, role, dimension, history)? {
             staged.parameters.push(parameter);
         }
     }
@@ -385,7 +383,6 @@ pub(super) fn formula(
     role: &'static str,
     dimension: Dimension,
     history: &History,
-    owned: usize,
 ) -> Reading<Option<Parameter>> {
     let source = parameter(feature, key)?;
     let Some(expression) = source
@@ -408,7 +405,6 @@ pub(super) fn formula(
     Ok(Some(Parameter {
         id: parameter::mint(&format!("{native}/{key}"))?,
         owner: Some(parameter::owner(native)?),
-        ordinal: owned,
         name: format!("{key}{ordinal}"),
         dimension,
         value,
@@ -466,23 +462,24 @@ pub(super) fn report_evaluated_variables(
     Ok(())
 }
 
-pub(super) fn dependencies(
+pub(super) fn validate_dependencies(
     source: &Value,
     operation: &Operation,
     ordinal: usize,
     inputs: &topology::Inputs<'_>,
     history: &History,
-) -> Reading<Vec<String>> {
-    let mut result = Vec::new();
-    if matches!(operation, Operation::Sketch(_)) && sketch::built_in_frame(source)
-        || matches!(operation, Operation::OffsetPlane(_)) && super::planes::built_in(source)
+) -> Reading<std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>> {
+    let mut dependencies =
+        std::collections::BTreeMap::<String, std::collections::BTreeMap<String, String>>::new();
+    if matches!(operation, Operation::Sketch) && sketch::built_in_frame(source)
+        || matches!(operation, Operation::OffsetPlane) && super::planes::built_in(source)
     {
-        return Ok(result);
+        return Ok(dependencies);
     }
-    let reference = |native: &str| -> Reading<String> {
+    let reference = |native: &str| -> Reading<()> {
         let feature = id("feature", native);
         if history.features.contains_key(&feature) {
-            return Ok(feature);
+            return Ok(());
         }
         Err(format!("feature dependency {native:?} is unresolved before this feature").into())
     };
@@ -505,16 +502,17 @@ pub(super) fn dependencies(
             };
             for face in &face.ids {
                 let producer = inputs.producer(ordinal, face, topology::OperandKind::Face)?;
-                let feature = reference(&producer)?;
-                if !result.contains(&feature) {
-                    result.push(feature);
-                }
+                reference(&producer)?;
+                dependencies
+                    .entry(key.to_owned())
+                    .or_default()
+                    .insert(face.clone(), producer);
             }
             continue;
         }
         let consumed = match operation {
-            Operation::OffsetPlane(_) => key == "entities",
-            Operation::Sketch(_) => key == "sketchPlane",
+            Operation::OffsetPlane => key == "entities",
+            Operation::Sketch => key == "sketchPlane",
             Operation::Extrude { .. } => {
                 key == if value(source, "bodyType") == Some("THIN") {
                     "wallShape"
@@ -524,27 +522,27 @@ pub(super) fn dependencies(
                     && value(source, "endBound") == Some("UP_TO_SURFACE")
                     || key == "booleanScope" && value(source, "operationType") != Some("NEW")
             }
-            Operation::Revolve { .. } => {
+            Operation::Revolve => {
                 matches!(key, "entities" | "axis")
                     || key == "booleanScope" && value(source, "operationType") != Some("NEW")
             }
-            Operation::Sweep { .. } => {
+            Operation::Sweep => {
                 matches!(key, "profiles" | "path")
                     || key == "booleanScope" && value(source, "operationType") != Some("NEW")
             }
-            Operation::Fillet { .. } | Operation::Chamfer { .. } | Operation::Shell { .. } => {
+            Operation::Fillet { .. } | Operation::Chamfer { .. } | Operation::Shell => {
                 key == "entities"
             }
-            Operation::Hole(_) => key == "scope" || key == hole_profile,
+            Operation::Hole => key == "scope" || key == hole_profile,
             Operation::StoredGeometry
             | Operation::Variable
-            | Operation::Cut { .. }
-            | Operation::Native(_) => false,
+            | Operation::Cut
+            | Operation::Native => false,
         };
         if !consumed {
             continue;
         }
-        if matches!(operation, Operation::Sweep { .. }) && key == "path" {
+        if matches!(operation, Operation::Sweep) && key == "path" {
             for source in rows(parameter, "queries")? {
                 for query in super::query::resolved_leaves(source)? {
                     for operation in rows(&query, "operationId")? {
@@ -552,10 +550,11 @@ pub(super) fn dependencies(
                             .as_str()
                             .and_then(|operation| operation.strip_suffix(".wireOp"))
                             .ok_or("the sweep path producer is unresolved")?;
-                        let feature = reference(native)?;
-                        if !result.contains(&feature) {
-                            result.push(feature);
-                        }
+                        reference(native)?;
+                        dependencies
+                            .entry(key.to_owned())
+                            .or_default()
+                            .insert(native.to_owned(), native.to_owned());
                     }
                 }
             }
@@ -594,20 +593,20 @@ pub(super) fn dependencies(
             }
             let historical = match (operation, key) {
                 (
-                    Operation::Extrude { .. } | Operation::Revolve { .. } | Operation::Sweep { .. },
+                    Operation::Extrude { .. } | Operation::Revolve | Operation::Sweep,
                     "booleanScope",
                 )
-                | (Operation::Hole(_), "scope") => Some(topology::OperandKind::Body),
-                (Operation::OffsetPlane(_), "entities")
-                | (Operation::Sketch(_), "sketchPlane")
+                | (Operation::Hole, "scope") => Some(topology::OperandKind::Body),
+                (Operation::OffsetPlane, "entities")
+                | (Operation::Sketch, "sketchPlane")
                 | (Operation::Extrude { .. }, "endBoundEntityFace") => {
                     Some(topology::OperandKind::Face)
                 }
                 (Operation::Fillet { .. } | Operation::Chamfer { .. }, "entities") => {
                     Some(topology::OperandKind::Edge)
                 }
-                (Operation::Shell { .. }, "entities") => Some(topology::OperandKind::Face),
-                (Operation::Revolve { .. }, "axis")
+                (Operation::Shell, "entities") => Some(topology::OperandKind::Face),
+                (Operation::Revolve, "axis")
                     if query.get("queryType").and_then(Value::as_str) != Some("SKETCH_ENTITY") =>
                 {
                     Some(topology::OperandKind::Edge)
@@ -619,32 +618,56 @@ pub(super) fn dependencies(
                 query.get("deterministicIds").is_some()
                     && !explicit.iter().any(|native| history.plane(native).is_ok())
             }) {
+                // A creation query names the feature that made the operand; a later
+                // feature may have re-identified it, and that feature produces the
+                // stored id.
+                let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
                 }
                 for native in ids {
-                    let producer = inputs.producer(
-                        ordinal,
-                        native
-                            .as_str()
-                            .ok_or("feature dependency deterministic id must be a string")?,
-                        kind,
-                    )?;
-                    if explicit.iter().any(|named| named != &producer) {
+                    let selected = native
+                        .as_str()
+                        .ok_or("feature dependency deterministic id must be a string")?;
+                    let producer = inputs.producer(ordinal, selected, kind)?;
+                    if explicit.iter().any(|named| {
+                        named != &producer && !(created && inputs.created_before(named, &producer))
+                    }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"
                                 .into(),
                         );
                     }
+                    dependencies
+                        .entry(key.to_owned())
+                        .or_default()
+                        .insert(selected.to_owned(), producer.clone());
                     producers.push(producer);
+                }
+                if created {
+                    for named in explicit.iter().rev() {
+                        if !producers.contains(named) {
+                            producers.insert(0, named.clone());
+                        }
+                    }
                 }
             } else {
                 producers = explicit;
+                for producer in &producers {
+                    dependencies
+                        .entry(key.to_owned())
+                        .or_default()
+                        .insert(producer.clone(), producer.clone());
+                }
             }
             if let Operation::Fillet { edges, .. } | Operation::Chamfer { edges, .. } = operation {
                 for edge in &edges.ids {
                     let producer = inputs.producer(ordinal, edge, topology::OperandKind::Edge)?;
+                    dependencies
+                        .entry(key.to_owned())
+                        .or_default()
+                        .insert(edge.clone(), producer.clone());
                     if !producers.contains(&producer) {
                         producers.push(producer);
                     }
@@ -654,14 +677,11 @@ pub(super) fn dependencies(
                 return Err("feature dependency has no resolved producer".into());
             }
             for producer in producers {
-                let feature = reference(&producer)?;
-                if !result.contains(&feature) {
-                    result.push(feature);
-                }
+                reference(&producer)?;
             }
         }
     }
-    Ok(result)
+    Ok(dependencies)
 }
 
 /// Refuse a negative revolve angle.
@@ -812,7 +832,6 @@ pub(super) fn map(
             staged.parameters.push(Parameter {
                 id: parameter::mint(native)?,
                 owner: suppressed.then(|| parameter::owner(native)).transpose()?,
-                ordinal: if suppressed { 0 } else { history.owned(None) },
                 name: name.to_owned(),
                 dimension,
                 value: evaluated
@@ -853,7 +872,10 @@ pub(super) fn map(
                 return Err("symmetric extrudes with this bound are not supported yet".into());
             }
             let end = match value(feature, "endBound") {
-                Some("BLIND") => End::Blind(length(feature, "depth", history)?),
+                Some("BLIND") => {
+                    length(feature, "depth", history)?;
+                    End::Blind
+                }
                 Some("THROUGH_ALL") => End::ThroughAll,
                 Some("UP_TO_SURFACE") => {
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
@@ -863,7 +885,6 @@ pub(super) fn map(
                         topology::OperandKind::Face,
                     )?;
                     state.require_planes(&face)?;
-                    staged.state = Some(state.input);
                     End::Face(face)
                 }
                 Some("UP_TO_NEXT") => {
@@ -875,7 +896,6 @@ pub(super) fn map(
                     let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
                     let face = state.next_face(feature, &profile, &inputs.sketches.borrow())?;
                     state.require_planes(&face)?;
-                    staged.state = Some(state.input);
                     End::Face(face)
                 }
                 _ => return Err("this extrude bound is not supported yet".into()),
@@ -895,22 +915,19 @@ pub(super) fn map(
                     staged,
                 )?;
             }
-            Ok(Operation::Extrude {
-                profile,
-                reversed: enabled(feature, "oppositeDirection")?,
-                symmetric: enabled(feature, "symmetric")?,
-                end,
-                op: operation(feature)?,
-            })
+            enabled(feature, "oppositeDirection")?;
+            enabled(feature, "symmetric")?;
+            operation(feature)?;
+            Ok(Operation::Extrude { end })
         }
         "sweep" => super::sweep::map(feature, inputs),
         "revolve" => {
             if value(feature, "bodyType") != Some("SOLID") {
                 return Err("non-solid revolves are not supported yet".into());
             }
-            let profile = profile(feature, "entities", inputs)?;
+            profile(feature, "entities", inputs)?;
             let axis_queries = queries(feature, "axis")?;
-            let axis = if axis_queries.iter().any(|q| {
+            if axis_queries.iter().any(|q| {
                 super::query::resolved(q).is_ok_and(|q| {
                     q.get("queryType").and_then(Value::as_str) == Some("SKETCH_ENTITY")
                 })
@@ -950,17 +967,9 @@ pub(super) fn map(
                     staged,
                 )?;
             }
-            let angle = if enabled(feature, "oppositeDirection")? {
-                -angle
-            } else {
-                angle
-            };
-            Ok(Operation::Revolve {
-                profile,
-                axis,
-                angle,
-                op: operation(feature)?,
-            })
+            enabled(feature, "oppositeDirection")?;
+            operation(feature)?;
+            Ok(Operation::Revolve)
         }
         kind @ ("fillet" | "chamfer") => {
             if kind == "fillet"
@@ -973,36 +982,29 @@ pub(super) fn map(
             let mut edges = state.selection(feature, "entities", topology::OperandKind::Edge)?;
             let tangent = enabled(feature, "tangentPropagation")?;
             if tangent {
-                edges = state.tangent_chain(edges)?;
+                edges = state.tangent_chain(&edges)?;
             }
             state.require_edges(&edges)?;
             let operation = if kind == "fillet" {
-                Operation::Fillet {
-                    edges,
-                    radius: length(feature, "radius", history)?,
-                    tangent,
-                }
+                length(feature, "radius", history)?;
+                Operation::Fillet { edges }
             } else {
-                let size = match value(feature, "chamferType") {
+                match value(feature, "chamferType") {
                     Some("EQUAL_OFFSETS") => {
-                        ChamferSize::Distance(length(feature, "width", history)?)
+                        length(feature, "width", history)?;
                     }
-                    Some("TWO_OFFSETS") => ChamferSize::Distances(
-                        length(feature, "width1", history)?,
-                        length(feature, "width2", history)?,
-                    ),
-                    Some("OFFSET_ANGLE" | "DISTANCE_ANGLE") => ChamferSize::DistanceAngle(
-                        length(feature, "width", history)?,
-                        quantity(parameter(feature, "angle")?, true, history)?,
-                    ),
+                    Some("TWO_OFFSETS") => {
+                        length(feature, "width1", history)?;
+                        length(feature, "width2", history)?;
+                    }
+                    Some("OFFSET_ANGLE" | "DISTANCE_ANGLE") => {
+                        length(feature, "width", history)?;
+                        quantity(parameter(feature, "angle")?, true, history)?;
+                    }
                     _ => return Err("this chamfer type is not supported yet".into()),
-                };
-                Operation::Chamfer {
-                    edges,
-                    size,
-                    flipped: enabled(feature, "oppositeDirection")?,
-                    tangent,
                 }
+                enabled(feature, "oppositeDirection")?;
+                Operation::Chamfer { edges }
             };
             let owned: &[(&str, &str, bool)] = match (kind, value(feature, "chamferType")) {
                 ("fillet", _) => &[("radius", "Radius", false)],
@@ -1028,13 +1030,12 @@ pub(super) fn map(
                     staged,
                 )?;
             }
-            staged.state = Some(state.input);
             Ok(operation)
         }
         "hole" => hole(feature, ordinal, inputs, history, staged, report),
         "shell" => {
             let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
-            shell(feature, ordinal, state, history, staged)
+            shell(feature, ordinal, &state, history, staged)
         }
         other => Err(format!("{other} features are not supported yet").into()),
     }
@@ -1070,7 +1071,7 @@ pub(super) fn shell_record_valid(feature: &Value) -> bool {
 fn shell(
     feature: &Value,
     ordinal: usize,
-    state: topology::State,
+    state: &topology::State,
     history: &History,
     staged: &mut Staged,
 ) -> Reading<Operation> {
@@ -1109,7 +1110,7 @@ fn shell(
             "no faces to remove are selected",
         ));
     }
-    let thickness = length(feature, "thickness", history)?;
+    length(feature, "thickness", history)?;
     owned_formula(
         feature,
         ordinal,
@@ -1119,8 +1120,7 @@ fn shell(
         history,
         staged,
     )?;
-    staged.state = Some(state.input);
-    Ok(Operation::Shell { faces, thickness })
+    Ok(Operation::Shell)
 }
 
 fn hole(
@@ -1154,7 +1154,7 @@ fn hole(
     if enabled(feature, "isTapped")? && !tapped {
         return Err("a tapped hole without a thread standard is not supported yet".into());
     }
-    let profile = profile(
+    profile(
         feature,
         if rows(feature, "parameters")?
             .iter()
@@ -1169,51 +1169,45 @@ fn hole(
     if present_scope(feature, "scope")? {
         load(inputs, ordinal, feature)?.whole_body_scope_key(feature, "scope")?;
     }
-    let head = match value(feature, "style") {
-        Some("SIMPLE") => Head::Simple,
-        Some("C_BORE") => Head::Counterbore {
-            diameter: length(feature, "cBoreDiameter", history)?,
-            depth: length(feature, "cBoreDepth", history)?,
-        },
-        Some("C_SINK") => Head::Countersink {
-            diameter: length(feature, "cSinkDiameter", history)?,
-            angle: quantity(parameter(feature, "cSinkAngle")?, true, history)?,
-        },
+    match value(feature, "style") {
+        Some("SIMPLE") => {}
+        Some("C_BORE") => {
+            length(feature, "cBoreDiameter", history)?;
+            length(feature, "cBoreDepth", history)?;
+        }
+        Some("C_SINK") => {
+            length(feature, "cSinkDiameter", history)?;
+            quantity(parameter(feature, "cSinkAngle")?, true, history)?;
+        }
         _ => return Err("this hole style is not supported yet".into()),
-    };
+    }
     let through = match value(feature, "endStyle") {
         Some("THROUGH" | "THROUGH_ALL") => true,
         Some("BLIND") => false,
         _ => return Err("this hole end is not supported yet".into()),
     };
-    let diameter = if tapped && parameter(feature, "tapDrillDiameter").is_ok() {
-        length(feature, "tapDrillDiameter", history)?
+    if tapped && parameter(feature, "tapDrillDiameter").is_ok() {
+        length(feature, "tapDrillDiameter", history)?;
     } else {
-        length(feature, "holeDiameter", history)?
-    };
-    let standard = standard
-        .map(|standard| specification(feature, standard, tapped, history, report))
-        .transpose()?;
-    let blind = if through {
-        None
-    } else {
+        length(feature, "holeDiameter", history)?;
+    }
+    if let Some(standard) = standard {
+        specification(feature, standard, tapped, history, report)?;
+    }
+    if !through {
         let tip = if let Some(preset) = tip_angle_preset(feature) {
             preset
         } else {
             quantity(parameter(feature, "tipAngle")?, true, history)?
         };
-        let bottom = if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
-            Tip::Flat
+        if (tip - std::f64::consts::PI).abs() < DRILL_TIP_ANGLE_TOLERANCE {
         } else if tip > 0.0 && tip < std::f64::consts::PI {
-            Tip::Angled {
-                angle: tip,
-                depth_to_tip: required_boolean(feature, "depthToTip")?,
-            }
+            required_boolean(feature, "depthToTip")?;
         } else {
             return Err("this drill point angle is not supported yet".into());
-        };
-        Some((length(feature, "holeDepth", history)?, bottom))
-    };
+        }
+        length(feature, "holeDepth", history)?;
+    }
     let mut owned = vec![(
         if tapped && parameter(feature, "tapDrillDiameter").is_ok() {
             "tapDrillDiameter"
@@ -1255,13 +1249,7 @@ fn hole(
             staged,
         )?;
     }
-    Ok(Operation::Hole(Hole {
-        profile,
-        diameter,
-        head,
-        standard,
-        blind,
-    }))
+    Ok(Operation::Hole)
 }
 fn specification(
     feature: &Value,
@@ -1269,8 +1257,8 @@ fn specification(
     tapped: bool,
     history: &History,
     report: &mut Report,
-) -> Reading<Standard> {
-    let name = standard
+) -> Reading<()> {
+    standard
         .get("standard")
         .and_then(Value::as_str)
         .map(str::trim)
@@ -1280,34 +1268,15 @@ fn specification(
     if !matches!(hand, "left" | "right") {
         return Err("thread hand is unresolved".into());
     }
-    let modeled = super::boolean_field(standard, "modeled")?;
-    let cosmetic = super::boolean_field(standard, "cosmetic")?;
+    super::boolean_field(standard, "modeled")?;
+    super::boolean_field(standard, "cosmetic")?;
     if standard.get("modeled").is_none() || standard.get("cosmetic").is_none() {
         return Err("hole standard modeled and cosmetic facts are unresolved".into());
     }
-    let size = standard
-        .get("size")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let fit = if tapped {
-        Fit::Threaded(thread(feature, standard, history, report)?)
-    } else {
-        let fit = standard
-            .get("fit")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        Fit::Clearance(fit.map(str::to_owned))
-    };
-    Ok(Standard {
-        name: name.to_owned(),
-        hand: hand.to_owned(),
-        modeled,
-        cosmetic,
-        size: size.map(str::to_owned),
-        fit,
-    })
+    if tapped {
+        thread(feature, standard, history, report)?;
+    }
+    Ok(())
 }
 
 fn thread(
@@ -1315,15 +1284,12 @@ fn thread(
     standard: &Value,
     history: &History,
     report: &mut Report,
-) -> Reading<Thread> {
-    let depth = if enabled(feature, "isTappedThrough")? {
-        None
-    } else {
-        Some(length(feature, "tappedDepth", history)?)
-    };
-    let mut pitch = None;
+) -> Reading<()> {
+    if !enabled(feature, "isTappedThrough")? {
+        length(feature, "tappedDepth", history)?;
+    }
     if let Some(source_pitch) = standard.get("pitch") {
-        pitch = source_pitch
+        let pitch = source_pitch
             .as_str()
             .and_then(pitch_mm)
             .filter(|p| p.is_finite() && *p > 0.0);
@@ -1335,16 +1301,10 @@ fn thread(
             );
         }
     }
-    let major_diameter = if parameter(feature, "majorDiameter").is_ok() {
-        Some(length(feature, "majorDiameter", history)?)
-    } else {
-        None
-    };
-    Ok(Thread {
-        depth,
-        pitch,
-        major_diameter,
-    })
+    if parameter(feature, "majorDiameter").is_ok() {
+        length(feature, "majorDiameter", history)?;
+    }
+    Ok(())
 }
 
 pub(super) fn tip_angle_preset(feature: &Value) -> Option<f64> {

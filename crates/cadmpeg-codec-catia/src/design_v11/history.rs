@@ -9,11 +9,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::sketch::{Planar, Sketch, SketchConstraint};
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::CadIr;
 
@@ -133,6 +134,7 @@ pub(super) fn project(
             .map_err(CodecError::malformed)?;
         roots.push(id.clone());
         stated.containers.push(Container::Unordered {
+            name: None,
             id,
             kind: UnorderedKind::Group,
             members: group,
@@ -247,6 +249,7 @@ impl Statements<'_, '_> {
             self.ctx
                 .charge_entities(1, "project a CATIA geometrical set")?;
             self.containers.push(Container::Unordered {
+                name: None,
                 id: id.clone(),
                 kind: UnorderedKind::GeometricalSet,
                 members,
@@ -290,6 +293,7 @@ impl Statements<'_, '_> {
         self.rollback_stated |= rollback.is_some();
         self.ctx.charge_entities(1, "project a CATIA body")?;
         self.containers.push(Container::Ordered {
+            name: None,
             id: id.clone(),
             kind: OrderedKind::Body,
             members,
@@ -431,7 +435,7 @@ fn feature(id: FeatureId, stated: Stated, native_ref: Option<String>) -> Feature
         placement: None,
         component: None,
         driven_by: None,
-        native_ref,
+        native_ref: native_ref.and_then(native_record_id),
     }
 }
 

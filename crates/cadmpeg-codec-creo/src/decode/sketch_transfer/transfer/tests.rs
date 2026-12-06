@@ -6,7 +6,7 @@ use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -38,7 +38,7 @@ fn empty_section_scan() -> crate::container::ContainerScan<'static> {
 }
 
 #[test]
-fn empty_section_transfer_preserves_sketch_and_feature() {
+fn empty_section_transfer_preserves_the_section() {
     let scan = empty_section_scan();
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
@@ -53,12 +53,11 @@ fn empty_section_transfer_preserves_sketch_and_feature() {
         )
     })
     .expect("transfer the sketches");
-    crate::decode::arenas::fill(&carriers, &mut ir);
-    assert_eq!(ir.model.sketches.len(), 1);
-    let [feature] = carriers.features() else {
-        panic!("one section feature expected");
+    let [section] = carriers.sections() else {
+        panic!("one section expected");
     };
-    assert_eq!(feature.copy.source_tag.as_deref(), Some("section"));
+    assert_eq!(section.id.as_str(), "creo:model:sketch#7");
+    assert!(carriers.features().is_empty());
 }
 
 #[test]
@@ -100,7 +99,6 @@ fn fixture() -> SectionEntity {
         },
         construction: false,
         endpoint_refs: Vec::new(),
-        geometry_ref: None,
         native_ref: None,
     }
 }
@@ -171,7 +169,7 @@ fn equation_annotation_uses_definition_source_base() {
     assert_eq!(equations.len(), 1);
     assert_eq!(
         equations[0].offset,
-        cadmpeg_core::decode::u64_from_index(1000 + row_start)
+        Some(cadmpeg_core::decode::u64_from_index(1000 + row_start))
     );
 }
 

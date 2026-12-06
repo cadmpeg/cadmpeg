@@ -60,7 +60,7 @@ fn own_once_with(
     let policy = cadmpeg_core::decode::DecodePolicy::default();
     let (ctx, _) =
         cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
-    super::own_once(&ctx, ir, joints, scopes)
+    super::own_once(&ctx, ir, joints, &mut [], scopes)
         .unwrap()
         .into_iter()
         .map(|loss| loss.code)
@@ -223,6 +223,102 @@ fn a_definition_placed_twice_owns_its_children_once() {
 }
 
 #[test]
+fn a_scope_placement_follows_its_occurrence_when_the_tree_is_folded() {
+    use crate::records::feature::assembly_features::DesignPlacedOccurrences;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut ir = shared_bracket();
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::ComponentInsert,
+        10,
+    );
+    scope.placed_occurrences = Some(DesignPlacedOccurrences::joined(occurrence_id(
+        "f3d:model:occurrence#b:bolt",
+    )));
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    ir.native
+        .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+        .set_arena(
+            &ctx,
+            "design_parameter_scopes",
+            std::slice::from_ref(&scope),
+        )
+        .unwrap();
+    let mut scopes = [scope];
+    super::own_once(
+        &ctx,
+        &mut ir,
+        &mut Vec::new(),
+        &mut scopes,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    let expected = occurrence_id("f3d:model:occurrence#bolt");
+    assert_eq!(
+        scopes[0]
+            .placed_occurrences
+            .as_ref()
+            .unwrap()
+            .occurrences
+            .as_slice(),
+        std::slice::from_ref(&expected)
+    );
+    let stored: Vec<DesignParameterScope> = ir
+        .native
+        .namespace("f3d")
+        .unwrap()
+        .arena_as_for_decode(&ctx, "design_parameter_scopes")
+        .unwrap();
+    assert_eq!(
+        stored[0].placed_occurrences.as_ref().unwrap().occurrences,
+        [expected]
+    );
+}
+
+#[test]
+fn a_scope_does_not_merge_two_placements_that_fold_to_one_occurrence() {
+    use crate::records::feature::assembly_features::DesignPlacedOccurrences;
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let mut ir = shared_bracket();
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::ComponentInsert,
+        10,
+    );
+    let original = vec![
+        occurrence_id("f3d:model:occurrence#a:bolt"),
+        occurrence_id("f3d:model:occurrence#b:bolt"),
+    ];
+    scope.placed_occurrences = Some(DesignPlacedOccurrences {
+        occurrences: original.clone(),
+        unjoined: Vec::new(),
+    });
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut scopes = [scope];
+    let losses = super::own_once(
+        &ctx,
+        &mut ir,
+        &mut Vec::new(),
+        &mut scopes,
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        scopes[0].placed_occurrences.as_ref().unwrap().occurrences,
+        original
+    );
+    assert!(losses.iter().any(|loss| loss.code
+        == crate::loss::F3dLossCode::FeatureOccurrencePathUnresolved.kind()
+        && loss.message.contains(&scopes[0].id)));
+}
+
+#[test]
 fn placements_that_agree_state_no_override() {
     let mut ir = shared_bracket();
     let bolt = ir
@@ -321,7 +417,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with(":bolt"))
     {
-        row.native_ref = Some(CARRIER.to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id(CARRIER.to_owned());
     }
     let carrier = DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
         id: CARRIER.to_owned(),
@@ -378,7 +474,7 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with(":bolt"))
     {
-        row.native_ref = Some(SCOPE.to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id(SCOPE.to_owned());
     }
     let mut canonical_key_only = ir.clone();
     canonical_key_only
@@ -387,12 +483,12 @@ fn shared_references_use_unique_native_keys_and_preserve_existing_paths() {
         .iter_mut()
         .find(|row| row.id.as_str() == "f3d:model:occurrence#b:bolt")
         .unwrap()
-        .native_ref = Some("f3d:design:record#missing".to_owned());
+        .native_ref = cadmpeg_ir::native::native_record_id("f3d:design:record#missing");
     let mut ambiguous = ir.clone();
     for parent in ["a", "b"] {
         let id = format!("f3d:model:occurrence#{parent}:nut");
         let mut nut = occurrence(&id, BOLT, 1.0);
-        nut.native_ref = Some(CARRIER.to_owned());
+        nut.native_ref = cadmpeg_ir::native::native_record_id(CARRIER.to_owned());
         ambiguous.model.occurrences.push(nut);
         ambiguous
             .model
@@ -444,7 +540,7 @@ fn a_shared_reference_without_its_native_key_keeps_the_loss() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with(":bolt"))
     {
-        row.native_ref = Some("f3d:design:record#missing".to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id("f3d:design:record#missing");
     }
     let mut joints = bolt_joint("f3d:model:occurrence#b:bolt", &[]);
     assert_eq!(
@@ -505,7 +601,7 @@ fn a_shared_reference_keeps_the_instance_world_pose() {
     assert_eq!(original, translated(27.0));
     own_once_with(&mut ir, &mut joints, &BTreeMap::new());
     assert_eq!(selected_world_pose(&ir, &joints), original);
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     assert!(
         !report
             .findings
@@ -666,7 +762,7 @@ fn an_archive_member_placed_twice_is_its_root_component_once() {
         .iter_mut()
         .filter(|row| row.id.as_str().ends_with("#g"))
     {
-        row.native_ref = Some(native_id.to_owned());
+        row.native_ref = cadmpeg_ir::native::native_record_id(native_id.to_owned());
     }
     state_native_occurrence_key(&mut referenced, native_id, native_key);
     let mut joints = bolt_joint("f3d:s2@model:occurrence#g", &[]);

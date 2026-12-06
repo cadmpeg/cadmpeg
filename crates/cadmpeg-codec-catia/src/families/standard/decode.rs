@@ -31,7 +31,6 @@ use crate::families::standard::records::{AnalyticSurfaceKind, StandardSurfaceRec
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::{CadIr, EntityRewrite};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsPoleGrid, NurbsSurface};
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
@@ -54,6 +53,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, LoopBoundaryRole, Point, Region,
     Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::Exactness;
 use cadmpeg_ir::{AnnotationBuilder, Annotations};
@@ -531,7 +531,7 @@ mod consolidated_revolution_binding_tests {
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point_id.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(7.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(7.0, 0.0, 0.0))
                     .expect("finite endpoint"),
                 None,
             ));
@@ -645,7 +645,7 @@ mod consolidated_revolution_binding_tests {
                 .expect("identity grammar");
             ir.geometry.points.push(Point::new(
                 point.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -781,8 +781,7 @@ mod consolidated_revolution_binding_tests {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(Point::new(
             PointId::mint("catia:test:point#revolution-limit").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
-                .expect("finite point"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).expect("finite point"),
             None,
         ));
         assert_eq!(
@@ -1173,7 +1172,7 @@ fn attach_free_vertices(
     }
     if free_vertices.is_empty() {
         return Err(cadmpeg_core::CodecError::malformed(
-            cadmpeg_ir::features::selections::BodySelectionError::Empty,
+            cadmpeg_ir::members::BodySelectionError::Empty,
         ));
     }
     let shell = Shell::with_members(
@@ -1191,7 +1190,7 @@ fn attach_free_vertices(
             annotations,
             &key,
             "MainDataStream+SurfacicReps",
-            0,
+            None,
             "unbound_point_owner",
             Exactness::Inferred,
         )?;
@@ -1237,7 +1236,7 @@ fn standard_extrusion_support_id(
         annotations,
         &id,
         "object_stream_b5_03",
-        0,
+        None,
         format_args!("surface:{surface_object_id:08x}"),
         Exactness::ByteExact,
     )?;
@@ -1279,7 +1278,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &directrix_id,
                 "object_stream_surface_curve",
-                0,
+                None,
                 "support_pcurve_lift",
                 Exactness::Derived,
             )?;
@@ -1307,7 +1306,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &source_id,
                 "object_stream_surface_curve",
-                0,
+                None,
                 "support_pcurve_lift",
                 Exactness::Derived,
             )?;
@@ -1322,7 +1321,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &directrix_id,
                 "object_stream_b5_03_14",
-                0,
+                None,
                 "fixed_direction_offset_curve",
                 Exactness::Unknown,
             )?;
@@ -1345,7 +1344,7 @@ fn emit_standard_extrusion_definition(
                 annotations,
                 &procedure_id,
                 "object_stream_b5_03_14",
-                0,
+                None,
                 "fixed_direction_offset_curve",
                 Exactness::ByteExact,
             )?;
@@ -1835,17 +1834,6 @@ fn retain_standard_population_model(ir: &mut CadIr) {
     retain_standard!(
         model:
         assets,
-        features,
-        feature_input_topologies,
-        feature_result_topologies,
-        configurations,
-        parameters,
-        sketches,
-        sketch_entities,
-        sketch_constraints,
-        spatial_sketches,
-        spatial_sketch_entities,
-        spatial_sketch_constraints,
         product_definitions,
         occurrences,
         drawings,
@@ -2547,7 +2535,7 @@ fn try_decode_standard_population(
                                     "procedural-support"
                                 ),
                                 support_object_id, SurfaceId::mint));
-                            admitted!(annotate(&mut annotations, &id, "object_stream_b5_03", 0, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
+                            admitted!(annotate(&mut annotations, &id, "object_stream_b5_03", None, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
                             admitted!(admission.charge());
                             surfaces.push(Surface {
                                 id: id.clone(),
@@ -2567,7 +2555,7 @@ fn try_decode_standard_population(
                                 "procedural-support"
                             ),
                             support_object_id, SurfaceId::mint));
-                        admitted!(annotate(&mut annotations, &support_id, "object_stream_b5_03_2c", 0, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
+                        admitted!(annotate(&mut annotations, &support_id, "object_stream_b5_03_2c", None, format_args!("surface:{support_object_id:08x}"), Exactness::ByteExact));
                         admitted!(admission.charge());
                         surfaces.push(Surface {
                             id: support_id.clone(),
@@ -2653,7 +2641,7 @@ fn try_decode_standard_population(
                 let directrix_id = admitted!(crate::resource::compose_u32_id(
                     &cadmpeg_ir::identity_namespace!("catia", "standard", "revolution-profile"),
                     tag, CurveId::mint));
-                admitted!(annotate(&mut annotations, &directrix_id, "object_stream_b5_03_2d", 0, "profile_curve", Exactness::Derived));
+                admitted!(annotate(&mut annotations, &directrix_id, "object_stream_b5_03_2d", None, "profile_curve", Exactness::Derived));
                 admitted!(annotations.derived(&directrix_id, "geometry").map_err(cadmpeg_core::CodecError::from));
                 admitted!(admission.charge());
                 ir.geometry.curves.push(Curve {
@@ -2703,7 +2691,7 @@ fn try_decode_standard_population(
         } else {
             false
         };
-        admitted!(annotate(&mut annotations, &procedural_id, source, 0, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
+        admitted!(annotate(&mut annotations, &procedural_id, source, None, format_args!("face_object_id:{tag:08x}:result_carrier:{carrier:08x}"), exactness));
         if attached {
             admitted!(admission.charge());
             ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -2736,7 +2724,7 @@ fn try_decode_standard_population(
         let point_id = admitted!(crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "standard", "pt"),
             i, PointId::mint));
-        admitted!(annotate(&mut annotations, &point_id, "MainDataStream+SurfacicReps", 0, "vertex_05_08_01", Exactness::ByteExact));
+        admitted!(annotate(&mut annotations, &point_id, "MainDataStream+SurfacicReps", None, "vertex_05_08_01", Exactness::ByteExact));
         admitted!(admission.charge());
         let source_object = match vertex_roster.as_ref() {
             Some(roster) => Some(admitted!(cgm_source( "vertex", roster[i]))),
@@ -2750,7 +2738,7 @@ fn try_decode_standard_population(
         let vertex_id = admitted!(crate::resource::compose_index_id(
             &cadmpeg_ir::identity_namespace!("catia", "standard", "v"),
             i, VertexId::mint));
-        admitted!(annotate(&mut annotations, &vertex_id, "MainDataStream+SurfacicReps", 0, "vertex_05_08_01", Exactness::ByteExact));
+        admitted!(annotate(&mut annotations, &vertex_id, "MainDataStream+SurfacicReps", None, "vertex_05_08_01", Exactness::ByteExact));
         admitted!(annotations.derived(&vertex_id, "point").map_err(cadmpeg_core::CodecError::from));
         admitted!(admission.charge());
         ir.geometry.vertices.push(Vertex {
@@ -4220,7 +4208,7 @@ fn attach_standard_faces(
         annotations,
         &body_id,
         "MainDataStream+SurfacicReps",
-        0,
+        None,
         "standard_body",
         Exactness::Inferred,
     )?;
@@ -4239,7 +4227,7 @@ fn attach_standard_faces(
         annotations,
         &region_id,
         "MainDataStream+SurfacicReps",
-        0,
+        None,
         "derived_region",
         Exactness::Inferred,
     )?;
@@ -4254,7 +4242,7 @@ fn attach_standard_faces(
         annotations,
         &shell_id,
         "MainDataStream+SurfacicReps",
-        0,
+        None,
         "derived_shell",
         Exactness::Inferred,
     )?;
@@ -4329,7 +4317,7 @@ fn partition_standard_face_components(
                 annotations,
                 &key,
                 "MainDataStream+SurfacicReps",
-                0,
+                None,
                 tag,
                 Exactness::Inferred,
             )?;
@@ -7743,7 +7731,7 @@ fn emit_standard_topology(
                 let vertex = standard_id("v", format_args!("{point}"), VertexId::mint)?;
                 vertices.push(vertex);
             }
-            let vertices: cadmpeg_ir::features::selections::NonEmptyMembers<VertexId> =
+            let vertices: cadmpeg_ir::members::NonEmptyMembers<VertexId> =
                 vertices.try_into().map_err(CodecError::malformed)?;
             let mut coedges = Vec::new();
             let mut vertex_uses = Vec::new();
@@ -7866,7 +7854,7 @@ refusal)?
                     annotations,
                     &id,
                     "MainDataStream+SurfacicReps",
-                    0,
+                    None,
                     "trim_mesh_boundary_run",
                     Exactness::ByteExact,
                 )?;
@@ -7911,7 +7899,7 @@ refusal)?
                 annotations,
                 &loop_id,
                 "MainDataStream+SurfacicReps",
-                0,
+                None,
                 "trim_mesh_boundary_cycle",
                 Exactness::ByteExact,
             )?;
@@ -9532,6 +9520,11 @@ fn point_on_nurbs_surface(
     // inside that bound is unknown, so conservative topology admission needs
     // only the negative bound test; strict membership still searches below.
     if point_outside_nurbs_control_bounds(point, surface) {
+        return Ok(Some(false));
+    }
+    // A witness search confirms a miss only by exhausting every seed; a
+    // subdivided control-net bound proves most misses directly.
+    if surface_membership::nurbs_surface_excludes_point(surface, point) {
         return Ok(Some(false));
     }
     let Some(distance) = surface_membership::nurbs_surface_witness_distance(ctx, surface, point)?

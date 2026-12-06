@@ -14,7 +14,7 @@ use crate::design::sketches::{Sketches, Sources};
 use crate::history_records::AsmHistory;
 use crate::ids::document_prefix;
 use crate::native::F3dNative;
-use crate::records::bodies::DesignBodyBinding;
+use crate::records::bodies::{BodyVisibility, DesignBodyBinding};
 use crate::records::canvas::DesignCanvasImage;
 use crate::records::configuration::DesignConfiguration;
 use crate::records::decal::DesignDecalImage;
@@ -28,6 +28,7 @@ use crate::records::dimensions::{
 use crate::records::entity_header::{DesignFeatureTimeline, SegmentType};
 use crate::records::feature::assembly_features::DesignComponentOccurrence;
 use crate::records::feature::joint_motion::DesignJointMotion;
+use crate::records::feature::new_component::DesignNewComponent;
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::surface_ops::DesignSurfaceTrimOperation;
 use crate::records::mesh::DesignMeshFeature;
@@ -39,6 +40,7 @@ use crate::records::sketch_geometry::{
 };
 use crate::records::sketch_placement::DesignSketchPlacement;
 use crate::records::sketch_relations::SketchRelation;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::edge_identity::{DesignEdgeIdentityOperand, DesignEdgeOperand};
 use crate::records::topology::entity_selection::{
@@ -58,9 +60,11 @@ macro_rules! declare_records {
         #[derive(Default)]
         pub(crate) struct Records {
             $(pub(super) $field: Vec<$record>,)*
+            pub(crate) design_parameter_scopes: Vec<DesignParameterScope>,
             pub(super) design_dimension_locus_pairs: DesignDimensionLocusPairs,
             pub(super) design_dimension_null_locus_pairs: DesignDimensionNullLocusPairs,
             pub(super) design_configurations: Vec<DesignConfiguration>,
+            pub(super) histories: Vec<AsmHistory>,
             /// Whether the document stores an ASM history.
             pub(super) stored_histories: bool,
             /// The native ids of the ASM history states that hold a body.
@@ -76,6 +80,7 @@ macro_rules! declare_records {
             ) -> Result<Self, CodecError> {
                 Ok(Self {
                     $($field: namespace.arena_as_for_decode(ctx, stringify!($field))?,)*
+                    design_parameter_scopes: namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
                     design_dimension_locus_pairs: namespace
                         .arena_as_for_decode::<DesignDimensionLocusPair>(
                             ctx,
@@ -88,6 +93,7 @@ macro_rules! declare_records {
                     )?,
                     design_configurations: namespace
                         .arena_as_for_decode(ctx, "design_configurations")?,
+                    histories: namespace.arena_as_for_decode(ctx, HISTORIES)?,
                     stored_histories: namespace
                         .arenas()
                         .iter()
@@ -99,12 +105,14 @@ macro_rules! declare_records {
 
         impl From<F3dNative> for Records {
             fn from(mut native: F3dNative) -> Self {
+                native.design_parameter_scopes.sort_by(|left, right| left.id.cmp(&right.id));
                 $(
                     let id: fn(&$record) -> &str = |$held| $id;
                     native.$field.sort_by(|left, right| id(left).cmp(id(right)));
                 )*
                 Self {
                     $($field: native.$field,)*
+                    design_parameter_scopes: native.design_parameter_scopes,
                     design_dimension_locus_pairs: native.design_dimension_locus_pairs,
                     design_dimension_null_locus_pairs: native.design_dimension_null_locus_pairs,
                     design_configurations: native.design_configurations,
@@ -115,6 +123,7 @@ macro_rules! declare_records {
                         .flat_map(AsmHistory::body_states)
                         .map(str::to_owned)
                         .collect(),
+                    histories: native.asm_histories,
                 }
             }
         }
@@ -123,14 +132,15 @@ macro_rules! declare_records {
 
 declare_records! {
     design_feature_timelines: DesignFeatureTimeline, |record| record.id();
+    design_new_components: DesignNewComponent, |record| &record.id;
     design_types: SegmentType, |record| record.id();
-    design_parameter_scopes: DesignParameterScope, |record| &record.id;
     design_parameter_owners: DesignParameterOwner, |record| record.id();
     design_parameters: DesignParameter, |record| &record.id;
     design_dimension_annotation_frames: DesignDimensionAnnotationFrame, |record| &record.id;
     design_dimension_presentation_frames: DesignDimensionPresentationFrame, |record| &record.id;
     design_construction_operand_groups: DesignConstructionOperandGroup, |record| &record.id;
     design_face_operands: DesignFaceOperand, |record| &record.id;
+    design_body_recipe_operands: DesignBodyRecipeOperand, |record| &record.id;
     design_face_source_groups: DesignFaceSourceGroup, |record| &record.id;
     design_entity_selection_operands: DesignEntitySelectionOperand, |record| &record.id;
     design_profile_curve_selections: DesignProfileCurveSelection, |record| &record.id;
@@ -156,6 +166,7 @@ declare_records! {
     design_mesh_features: DesignMeshFeature, |record| &record.id;
     design_component_occurrences: DesignComponentOccurrence, |record| &record.id;
     xref_references: XrefReference, |record| &record.id;
+    body_visibilities: BodyVisibility, |record| record.id();
 }
 
 /// The records of an arena by the document that holds them.
