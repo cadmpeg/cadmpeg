@@ -92,6 +92,8 @@ pub(crate) enum CatiaLossCode {
     GeometryUnresolvedCarriers,
     /// No B-rep geometry was transferred for this storage variant.
     GeometryBrepNotTransferred,
+    /// Standard points remain separate from the wire edge endpoints.
+    TopologyStandardPointsUnlinked,
     /// Plane surface records lacked valid tag-bridged parameter records.
     GeometryPlaneParametersInvalid,
     /// Analytic surface records had a non-finite or out-of-range payload.
@@ -261,6 +263,7 @@ impl CatiaLossCode {
             Self::GeometrySheetSurfaceFitted => "geometry.sheet-surface-fitted",
             Self::GeometryRollingBallRailsAdjusted => "geometry.rolling-ball-rails-adjusted",
             Self::GeometryUnresolvedCarriers => "geometry.unresolved-carriers",
+            Self::TopologyStandardPointsUnlinked => "topology.standard-points-unlinked",
             Self::GeometryBrepNotTransferred => "geometry.brep-not-transferred",
             Self::GeometryPlaneParametersInvalid => "geometry.plane-parameters-invalid",
             Self::GeometryAnalyticPayloadInvalid => "geometry.analytic-payload-invalid",
@@ -418,6 +421,7 @@ impl CatiaLossCode {
             | Self::TopologyZeroEntitySupportsRetained
             | Self::TopologyZeroEntityNotTransferred
             | Self::TopologyZeroEntityFaceUnresolved
+            | Self::TopologyStandardPointsUnlinked
             | Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::TopologyZeroEntityGaugeSubstituted
             | Self::TopologyAffineVertexReconciled
