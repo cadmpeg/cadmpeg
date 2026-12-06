@@ -495,7 +495,15 @@ impl<'a> Nodes<'a> {
         for node in &nodes {
             references.push(node.plane.and_then(|plane| {
                 if let Some(source) = &plane.source {
-                    return index.get(source.as_str()).copied().map(Reference::Node);
+                    // An offset plane is offset from a plane, so a named record
+                    // of another class is no reference.
+                    return index
+                        .get(source.as_str())
+                        .copied()
+                        .filter(|named| {
+                            classify(nodes[*named].record) == Some(FeatureClass::ReferencePlane)
+                        })
+                        .map(Reference::Node);
                 }
                 plane
                     .support

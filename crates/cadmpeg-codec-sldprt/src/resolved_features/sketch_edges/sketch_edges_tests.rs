@@ -227,6 +227,78 @@ fn sketch_projection_shares_endpoint_constraint() {
 }
 
 #[test]
+fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
+    use crate::design_read::relations::SketchLocus;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+
+    let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
+    let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+        center: Point2::new(2.5, -1.5),
+        radius: cadmpeg_ir::scalar::Length::from(length(3.25)),
+    })
+    .expect("valid circle");
+    let line = |end: f64| {
+        SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(end, 0.0),
+        })
+        .expect("valid line")
+    };
+    let entity = |name: &str, geometry, refs: [&str; 2]| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("test:model:sketch-entity#{name}")).expect("entity ID"),
+            sketch.clone(),
+            geometry,
+        )
+        .with_endpoint_refs(refs.map(str::to_owned).into())
+    };
+    let project = |entities: &[SketchEntity]| {
+        let mut constraints = Vec::new();
+        super::project_endpoint_constraints(
+            super::EndpointConstraintSource {
+                sketch: &sketch,
+                entities,
+                block_offset: 0,
+                stream_ordinal: 0,
+                face_ordinal: 0,
+                stream: &cadmpeg_ir::stream_name!("test:circle-endpoint"),
+            },
+            &mut cadmpeg_ir::annotations::Annotations::default(),
+            &mut constraints,
+        )
+        .expect("project endpoint constraints");
+        constraints
+    };
+    // A circle and a line meet at one vertex: the circle states no locus, so
+    // no coincidence of two entities remains.
+    let circle_and_line = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("line", line(4.0), ["seam", "tail"]),
+    ];
+    assert!(project(&circle_and_line).is_empty());
+    // Two lines still meet at that vertex beside the circle, and the circle
+    // takes no part in their constraint.
+    let with_second_line = [
+        entity("circle", circle, ["seam", "seam"]),
+        entity("first", line(4.0), ["seam", "tail"]),
+        entity("second", line(5.0), ["head", "seam"]),
+    ];
+    let constraints = project(&with_second_line);
+    assert_eq!(constraints.len(), 1);
+    let crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci { loci } =
+        constraints[0].definition.kind()
+    else {
+        panic!("a shared endpoint is a coincidence");
+    };
+    assert_eq!(loci.len(), 2);
+    assert!(loci.iter().all(
+        |locus| matches!(locus, SketchLocus::Start(_) | SketchLocus::End(_))
+            && !locus.entity().as_str().ends_with("circle")
+    ));
+}
+
+#[test]
 fn sketch_projection_projects_opaque_curve() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::ids::{CurveId, EdgeId, PointId, UnknownId, VertexId};
