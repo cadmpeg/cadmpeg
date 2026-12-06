@@ -138,6 +138,8 @@ pub(super) fn from_nodes_of<N: NodeFields>(
     body_offset: usize,
 ) -> Option<HashMap<u32, OffsetCarrier>> {
     let mut out = HashMap::new();
+    // The first node of each index, and whether another node repeats it.
+    let mut by_index: Option<HashMap<u32, (usize, bool)>> = None;
     for node in nodes.iter().filter(|node| node.kind() == OFFSET_SURF) {
         let sense = node.char("sense")?;
         let sensed = matches!(sense, b'+' | b'-');
@@ -154,12 +156,21 @@ pub(super) fn from_nodes_of<N: NodeFields>(
         let Some(finite) = FiniteReal::new(distance).filter(|_| admitted) else {
             continue;
         };
-        let mut supports = nodes
-            .iter()
-            .filter(|candidate| candidate.index() == support);
-        let positive_support = sense == b'+'
-            && supports.next().and_then(|support| support.char("sense")) == Some(b'+')
-            && supports.next().is_none();
+        let positive_support = sense == b'+' && {
+            let by_index = by_index.get_or_insert_with(|| {
+                let mut by_index = HashMap::with_capacity(nodes.len());
+                for (position, candidate) in nodes.iter().enumerate() {
+                    by_index
+                        .entry(candidate.index())
+                        .and_modify(|(_, repeated): &mut (usize, bool)| *repeated = true)
+                        .or_insert((position, false));
+                }
+                by_index
+            });
+            by_index.get(&support).is_some_and(|&(position, repeated)| {
+                !repeated && nodes[position].char("sense") == Some(b'+')
+            })
+        };
         let carrier = OffsetCarrier {
             support,
             distance: finite,
@@ -175,6 +186,8 @@ pub(super) fn from_nodes_of<N: NodeFields>(
 #[cfg(test)]
 mod tests {
     use super::TAG;
+
+    const EPS_RADIUS: f64 = 1.0e-12;
 
     fn partition(discriminator: u8, flag: u8, support: u16, distance: f64) -> Vec<u8> {
         let mut bytes = TAG.to_vec();
@@ -216,12 +229,12 @@ mod tests {
         let partition = super::scan(&partition(b'V', 1, 6, -0.0025));
         let carrier = partition.get(&12).expect("partition offset surface");
         assert_eq!(carrier.support, 6);
-        assert!((carrier.distance.get() + 2.5).abs() < 1.0e-12);
+        assert!((carrier.distance.get() + 2.5).abs() < EPS_RADIUS);
 
         let deltas = super::scan(&deltas(0.0045));
         let carrier = deltas.get(&12).expect("deltas offset surface");
         assert_eq!(carrier.support, 6);
-        assert!((carrier.distance.get() - 4.5).abs() < 1.0e-12);
+        assert!((carrier.distance.get() - 4.5).abs() < EPS_RADIUS);
     }
 
     #[test]
@@ -338,7 +351,7 @@ mod tests {
         let offsets = super::from_nodes(&records, body_offset).unwrap();
         assert_eq!(offsets.len(), 2);
         assert_eq!(offsets[&3].support, 20);
-        assert!((offsets[&3].distance.get() - 2.0).abs() < 1.0e-12);
+        assert!((offsets[&3].distance.get() - 2.0).abs() < EPS_RADIUS);
         assert!(offsets[&3].transferable);
         assert!(!offsets[&4].transferable);
         let first = records.nodes().next().unwrap();
