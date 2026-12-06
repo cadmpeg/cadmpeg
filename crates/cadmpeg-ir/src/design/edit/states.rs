@@ -15,7 +15,7 @@ use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
-use crate::index::identities::FastBuildHasher;
+use crate::index::identities::MixedBuildHasher;
 use crate::schema::ArenaRecord;
 use crate::transform::Transform;
 use crate::CadIr;
@@ -218,8 +218,8 @@ pub(crate) fn reached(
 fn reach<'t>(
     topology: &'t Topology,
     bodies: &[BodyId],
-) -> Result<HashSet<&'t str, FastBuildHasher>, EditError> {
-    let mut records: HashMap<&str, &dyn ErasedSerialize, FastBuildHasher> = HashMap::default();
+) -> Result<HashSet<&'t str, MixedBuildHasher>, EditError> {
+    let mut records: HashMap<&str, &dyn ErasedSerialize, MixedBuildHasher> = HashMap::default();
     macro_rules! index {
         ($($field:ident $arm:ident),*) => {
             $(for record in &topology.$field {
@@ -228,8 +228,8 @@ fn reach<'t>(
         };
     }
     topology_arenas!(index);
-    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> = HashMap::default();
-    let mut parents: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
+    let mut children: HashMap<&str, Vec<&str>, MixedBuildHasher> = HashMap::default();
+    let mut parents: HashSet<(&str, &str), MixedBuildHasher> = HashSet::default();
     macro_rules! adopt {
         ($arena:ident, $parent:ident) => {
             for record in &topology.$arena {
