@@ -163,7 +163,7 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
     };
     Some(UnitSystem {
         length: length?,
-        angle: angle?,
+        angle,
         mass: None,
         time: None,
     })

@@ -76,7 +76,7 @@ fn length_and_angle_codes_select_the_unit_system() {
             let mut losses = Vec::new();
             let system = unit_system(&sets(&units(code, angle)), &mut losses).unwrap();
             assert_eq!(system.length, unit);
-            assert_eq!(system.angle, angle_unit);
+            assert_eq!(system.angle, Some(angle_unit));
             assert!(losses.is_empty());
         }
     }
@@ -118,7 +118,7 @@ fn malformed_set_is_skipped_and_a_later_set_is_read() {
     let system = unit_system(&found, &mut losses).unwrap();
     assert_eq!(
         (system.length, system.angle),
-        (UnitSymbol::In, UnitSymbol::Rad)
+        (UnitSymbol::In, Some(UnitSymbol::Rad))
     );
 }
 
@@ -140,7 +140,7 @@ fn only_the_set_with_index_2_states_the_document_units() {
     let system = unit_system(&found, &mut losses).unwrap();
     assert_eq!(
         (system.length, system.angle),
-        (UnitSymbol::Mm, UnitSymbol::Deg)
+        (UnitSymbol::Mm, Some(UnitSymbol::Deg))
     );
     assert!(losses.is_empty());
 }
@@ -188,4 +188,25 @@ fn set_form_does_not_change_the_record_grammar() {
         let system = unit_system(&sets(&bytes), &mut losses).unwrap();
         assert_eq!(system.length, UnitSymbol::Cm);
     }
+}
+
+#[test]
+fn missing_angle_keeps_the_length_unit() {
+    let bytes = property_set(2, &[("DefaultDistancePrimary", RecordValue::Word(2, 61))]);
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&bytes), &mut losses).unwrap();
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, None);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code.local_code(), "units.unread");
+}
+
+#[test]
+fn unknown_angle_keeps_the_length_unit() {
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&units(61, 1000)), &mut losses).unwrap();
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, None);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code.local_code(), "units.code-unknown");
 }

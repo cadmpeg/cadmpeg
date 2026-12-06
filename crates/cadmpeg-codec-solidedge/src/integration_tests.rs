@@ -1296,7 +1296,7 @@ fn full_decode_states_the_document_unit_system() {
     let units = definitions[0].units.as_ref().unwrap();
     assert_eq!(
         (units.length, units.angle),
-        (UnitSymbol::In, UnitSymbol::Deg)
+        (UnitSymbol::In, Some(UnitSymbol::Deg))
     );
 }
 
@@ -1367,7 +1367,11 @@ fn full_decode_states_the_feature_order_as_one_timeline() {
                 .operation
         })
         .collect();
-    let family = |family| FeatureOperation::Unresolved { family };
+    let family = |family| FeatureOperation::Unresolved {
+        family,
+        native_options: Default::default(),
+        source_settings: Default::default(),
+    };
     assert_eq!(ordered.len(), 6);
     assert_eq!(*ordered[0], family(OperationFamily::Extrude));
     assert_eq!(*ordered[1], family(OperationFamily::Revolve));

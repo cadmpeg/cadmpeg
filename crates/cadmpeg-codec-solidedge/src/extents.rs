@@ -249,7 +249,7 @@ fn extrude(
         if both {
             // The stored depth is the total extent of both sides.
             Span::Symmetric {
-                amount,
+                amount: Some(amount),
                 measure: Some(SymmetricMeasure::Total),
             }
         } else {
@@ -404,9 +404,9 @@ fn revolve(
     let span = if is(side, SIDE_BOTH) {
         // The stored angle is the total sweep of both sides.
         Span::Symmetric {
-            amount: Dimension::Literal(
+            amount: Some(Dimension::Literal(
                 Angle::new(angle).ok_or_else(|| "the sweep angle is not finite".to_owned())?,
-            ),
+            )),
             measure: Some(SymmetricMeasure::Total),
         }
     } else {

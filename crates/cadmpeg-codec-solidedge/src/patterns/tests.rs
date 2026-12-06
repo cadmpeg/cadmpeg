@@ -78,6 +78,8 @@ fn unresolved(result: &DecodeResult) -> bool {
     operation(result)
         == &FeatureOperation::Unresolved {
             family: OperationFamily::Pattern,
+            native_options: Default::default(),
+            source_settings: Default::default(),
         }
 }
 
@@ -118,8 +120,8 @@ fn circular(counts: u32, step: f64, centre: [f64; 2]) -> DecodeResult {
 fn length_run(run: &PatternRun<cadmpeg_ir::scalar::Length>) -> (u32, f64) {
     match &run.spacing {
         Spacing::Pitch {
-            count: Dimension::Literal(count),
-            pitch: Dimension::Literal(pitch),
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(pitch)),
         } => (*count, pitch.get()),
         other => panic!("expected a literal pitch, found {other:?}"),
     }
@@ -227,8 +229,8 @@ fn circular_full_turn_has_no_sense_note() {
     ));
     match &angular.spacing {
         Spacing::Pitch {
-            count: Dimension::Literal(count),
-            pitch: Dimension::Literal(step),
+            count: Some(Dimension::Literal(count)),
+            pitch: Some(Dimension::Literal(step)),
         } => {
             assert_eq!(*count, 6);
             assert!(near(step.get(), FRAC_PI_3));

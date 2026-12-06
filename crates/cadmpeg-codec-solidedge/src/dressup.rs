@@ -320,11 +320,11 @@ fn variable_size(
         points.push(ValueStation {
             at: StationAt::Parameter {
                 along: Along::Chain {},
-                fraction: Dimension::Literal(
+                fraction: Some(Dimension::Literal(
                     Fraction::new(fraction).ok_or_else(|| "the fraction is invalid".to_owned())?,
-                ),
+                )),
             },
-            value: Dimension::Literal(value),
+            value: Some(Dimension::Literal(value)),
         });
     }
     Ok(FilletSize::Variable(Stations {
@@ -634,16 +634,16 @@ fn chamfer(
     } else if is(kind, CHAMFER_TWO_DISTANCES) {
         (
             ChamferSize::Distances {
-                first: length(first, "first setback")?,
-                second: length(second("second setback")?, "second setback")?,
+                first: Some(length(first, "first setback")?),
+                second: Some(length(second("second setback")?, "second setback")?),
             },
             Some(unread()),
         )
     } else if is(kind, CHAMFER_DISTANCE_ANGLE) {
         (
             ChamferSize::DistanceAngle {
-                distance: length(first, "setback")?,
-                angle: angle(second("angle")?, "angle")?,
+                distance: Some(length(first, "setback")?),
+                angle: Some(angle(second("angle")?, "angle")?),
             },
             Some(unread()),
         )

@@ -215,7 +215,10 @@ fn count(value: u32, what: &str) -> Result<Dimension<u32>, String> {
 
 fn run<Q>(count: Dimension<u32>, pitch: Dimension<Q>) -> PatternRun<Q> {
     PatternRun {
-        spacing: Spacing::Pitch { count, pitch },
+        spacing: Spacing::Pitch {
+            count: Some(count),
+            pitch: Some(pitch),
+        },
         sides: Some(RunSides::One),
         seed: None,
         increments: Vec::new(),

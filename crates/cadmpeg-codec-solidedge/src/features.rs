@@ -280,7 +280,14 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         Kind::Folder | Kind::Unreadable => return None,
     };
     if let Some(family) = family {
-        return Some((FeatureOperation::Unresolved { family }, None));
+        return Some((
+            FeatureOperation::Unresolved {
+                family,
+                native_options: BTreeMap::new(),
+                source_settings: BTreeMap::new(),
+            },
+            None,
+        ));
     }
     let name = match kind {
         Kind::Function(Some(function)) => function.as_str(),
@@ -353,6 +360,7 @@ fn timeline(listed: &[Listed], losses: &mut Vec<LossNote>) -> Option<Vec<Feature
             placement: None,
             component: None,
             driven_by: None,
+            unstated: None,
             native_ref: None,
         });
     }
@@ -450,6 +458,7 @@ pub(crate) fn project<'a>(
         placement: None,
     };
     ir.design.scopes.push(DesignScope {
+        unstated: None,
         definition: definition.clone(),
         roots: vec![id],
         active_configuration: None,

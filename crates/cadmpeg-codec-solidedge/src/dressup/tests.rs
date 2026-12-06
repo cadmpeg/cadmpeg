@@ -54,7 +54,12 @@ fn operation(result: &DecodeResult) -> &FeatureOperation {
 }
 
 fn unresolved(result: &DecodeResult, family: OperationFamily) -> bool {
-    operation(result) == &FeatureOperation::Unresolved { family }
+    operation(result)
+        == &FeatureOperation::Unresolved {
+            family,
+            native_options: Default::default(),
+            source_settings: Default::default(),
+        }
 }
 
 /// Whether the feature stays untyped and names its sketch natively.
@@ -458,13 +463,13 @@ fn stations(result: &DecodeResult) -> Vec<(f64, f64)> {
                 .iter()
                 .map(|point| {
                     let StationAt::Parameter {
-                        fraction: Dimension::Literal(fraction),
+                        fraction: Some(Dimension::Literal(fraction)),
                         ..
                     } = &point.at
                     else {
                         panic!("expected a station at a fraction");
                     };
-                    let Dimension::Literal(value) = &point.value else {
+                    let Some(Dimension::Literal(value)) = &point.value else {
                         panic!("expected a literal radius");
                     };
                     (fraction.get(), value.get())
@@ -578,8 +583,8 @@ fn two_distance_chamfer() {
     assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
     match set.size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(length(first), 3.0));
-            assert!(near(length(second), 5.0));
+            assert!(near(length(first.as_ref().unwrap()), 3.0));
+            assert!(near(length(second.as_ref().unwrap()), 5.0));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
@@ -590,8 +595,8 @@ fn two_distance_chamfer_keeps_slot_order_when_values_exchange() {
     let result = chamfer_with(43.0, Slot::Dim(0.005), Slot::Dim(0.003));
     match chamfer(&result).sets[0].size.as_ref().unwrap() {
         ChamferSize::Distances { first, second } => {
-            assert!(near(length(first), 5.0));
-            assert!(near(length(second), 3.0));
+            assert!(near(length(first.as_ref().unwrap()), 5.0));
+            assert!(near(length(second.as_ref().unwrap()), 3.0));
         }
         other => panic!("expected two distances, found {other:?}"),
     }
@@ -604,8 +609,8 @@ fn distance_and_angle_chamfer() {
     assert_eq!(set.reference.as_ref().unwrap().picks, Picks::Unread);
     match set.size.as_ref().unwrap() {
         ChamferSize::DistanceAngle { distance, angle } => {
-            assert!(near(length(distance), 3.0));
-            assert!(near(radians(Some(angle)), FRAC_PI_4));
+            assert!(near(length(distance.as_ref().unwrap()), 3.0));
+            assert!(near(radians(angle.as_ref()), FRAC_PI_4));
         }
         other => panic!("expected a distance and angle, found {other:?}"),
     }
