@@ -3208,22 +3208,21 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
           "bodies": [],
-          "bom_properties": {},
+          "bom_properties": {
+            "ModelGUID": "{88ABD94A-F55C-4ADE-A340-ECD7F8A500D3}"
+          },
           "id": "ironcad:model:assembly-definition#0",
           "instance_bodies": [],
           "kind": "assembly",
           "label": "Assembly1",
-          "native_ref": "{88ABD94A-F55C-4ADE-A340-ECD7F8A500D3}",
           "occurrences": [
             "ironcad:model:occurrence#0",
             "ironcad:model:occurrence#1"
           ],
-          "representations": [],
           "source_name": "Assembly1",
           "storage": {
             "kind": "embedded"
@@ -3235,6 +3234,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{744C58E7-D057-4BAF-BA1F-7D98E8B07079}",
             "SizeboxHeight": "0.025",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.04",
@@ -3244,9 +3244,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Part1",
-          "native_ref": "{744C58E7-D057-4BAF-BA1F-7D98E8B07079}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Part1",
           "storage": {
             "kind": "embedded"
@@ -3258,6 +3256,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{7207540A-E8A0-4305-8690-E9F18779E991}",
             "SizeboxHeight": "0.025",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.04",
@@ -3267,9 +3266,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Part2",
-          "native_ref": "{7207540A-E8A0-4305-8690-E9F18779E991}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Part2",
           "storage": {
             "kind": "embedded"
@@ -3283,7 +3280,6 @@
           "occurrences": [
             "ironcad:model:assembly-occurrence#2"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3296,10 +3292,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "ironcad": {
@@ -3331,7 +3325,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -3650,7 +3644,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -3662,7 +3656,7 @@
       "provenance": {}
     },
     "codec_digests": {},
-    "content_digest": "d57353206c4033707ee85bdb47d8de912e185ea58c9a05065b5738e3eb1d4f96",
+    "content_digest": "65d9fee6dc6b82835b4a8af3707fd5483e2631f5273e751c9ee0df6fa9a90e56",
     "decode_digest": "d05b429a8b45bf384abf6d2b0d3e6a2af780253578529c9dfa8b9e424f3bb4cc",
     "file_digests": {},
     "retained_records": {

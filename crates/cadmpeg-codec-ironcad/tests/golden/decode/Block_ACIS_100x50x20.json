@@ -2488,7 +2488,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -2497,6 +2496,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{60DB022E-22E5-4345-9DB1-B1DC117E7618}",
             "SizeboxHeight": "0.02",
             "SizeboxLength": "0.1",
             "SizeboxWidth": "0.05",
@@ -2506,9 +2506,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Block_ACIS_100x50x20",
-          "native_ref": "{60DB022E-22E5-4345-9DB1-B1DC117E7618}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Block_ACIS_100x50x20",
           "storage": {
             "kind": "embedded"
@@ -2522,7 +2520,6 @@
           "occurrences": [
             "ironcad:model:occurrence#0"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -2535,10 +2532,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "ironcad": {
@@ -2831,7 +2826,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -3142,7 +3137,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -3855,7 +3850,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "018f1a14a9e664941bc4891d24a00f0940ef22befb9a166e33a34ee8fcbd2549",
+    "content_digest": "51865b3abcf4aa5d28c7b4335fc8a31e31dadc27517ae45f80cb1704b97da8b2",
     "decode_digest": "7ecf075d0e83a221c2c79a6ec97ae4434c9cc5cd46d9ea457f24a3da65eaed2f",
     "file_digests": {},
     "retained_records": {

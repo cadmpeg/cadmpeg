@@ -7134,22 +7134,21 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
           "bodies": [],
-          "bom_properties": {},
+          "bom_properties": {
+            "ModelGUID": "{0706A9DD-7BD2-444D-B4B9-25C93FE973E2}"
+          },
           "id": "ironcad:model:assembly-definition#0",
           "instance_bodies": [],
           "kind": "assembly",
           "label": "Assembly",
-          "native_ref": "{0706A9DD-7BD2-444D-B4B9-25C93FE973E2}",
           "occurrences": [
             "ironcad:model:occurrence#3",
             "ironcad:model:occurrence#4"
           ],
-          "representations": [],
           "source_name": "Assembly",
           "storage": {
             "kind": "embedded"
@@ -7161,6 +7160,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{B39BCC94-9644-48E0-A134-2C2BD8244D97}",
             "SizeboxHeight": "0.025",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.04",
@@ -7170,9 +7170,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Box_Parasolid",
-          "native_ref": "{B39BCC94-9644-48E0-A134-2C2BD8244D97}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Box_Parasolid",
           "storage": {
             "kind": "embedded"
@@ -7184,6 +7182,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{8F2756D5-2582-452A-8C1C-B5E8D15011EA}",
             "SizeboxHeight": "0.05",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.05",
@@ -7193,9 +7192,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Cylinder_ACIS",
-          "native_ref": "{8F2756D5-2582-452A-8C1C-B5E8D15011EA}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Cylinder_ACIS",
           "storage": {
             "kind": "embedded"
@@ -7207,6 +7204,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{D511A408-89F1-4138-8BAE-FC2721E6DBAE}",
             "SizeboxHeight": "0.07500000000000001",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.04",
@@ -7216,9 +7214,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Compound_part",
-          "native_ref": "{D511A408-89F1-4138-8BAE-FC2721E6DBAE}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Compound_part",
           "storage": {
             "kind": "embedded"
@@ -7230,6 +7226,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{7B791132-D4A3-4C5F-BDDC-CDB4A128DD99}",
             "SizeboxHeight": "0.025",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.04",
@@ -7239,9 +7236,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Part6",
-          "native_ref": "{7B791132-D4A3-4C5F-BDDC-CDB4A128DD99}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Part6",
           "storage": {
             "kind": "embedded"
@@ -7253,6 +7248,7 @@
           ],
           "bom_properties": {
             "EndTaper": "0",
+            "ModelGUID": "{9B8E0EA2-FC0A-4DBD-BCA2-7CF2C708AC9E}",
             "SizeboxHeight": "0.05",
             "SizeboxLength": "0.05",
             "SizeboxWidth": "0.05",
@@ -7262,9 +7258,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Part4",
-          "native_ref": "{9B8E0EA2-FC0A-4DBD-BCA2-7CF2C708AC9E}",
           "occurrences": [],
-          "representations": [],
           "source_name": "Part4",
           "storage": {
             "kind": "embedded"
@@ -7281,7 +7275,6 @@
             "ironcad:model:occurrence#2",
             "ironcad:model:assembly-occurrence#5"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -7294,10 +7287,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "ironcad": {
@@ -7448,7 +7439,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -8051,7 +8042,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -8287,7 +8278,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "7ff1d57d7ca7fa95bfeaed0032298a97b4e48cc187e75e3944a2793fcb2e5858",
+    "content_digest": "f71460dd5763eafe53d65c6e3971610a0a8a4f547a8a86980ce8334dbb475d89",
     "decode_digest": "03c05ecf71888373235c49c01568f4930ee66ef907a791c00cfac59510b3e8c0",
     "file_digests": {},
     "retained_records": {
