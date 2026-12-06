@@ -333,6 +333,10 @@ fn material_name(
         .ok_or("its item states no material name in its description")
 }
 
+/// A density with its unit record and the records of the conversion-based
+/// units under it, or why the item states none.
+type DensityRead = Result<(Value, Option<u64>, Vec<u64>), &'static str>;
+
 /// The density in kilograms per cubic millimetre that a
 /// `MEASURE_REPRESENTATION_ITEM` states in its unit, with that unit's record
 /// and the records of the conversion-based units under it.
@@ -340,7 +344,7 @@ fn density(
     exchange: &Exchange,
     record: &RawRecord,
     ctx: &DecodeContext<'_>,
-) -> Result<Result<(Value, Option<u64>, Vec<u64>), &'static str>, CodecError> {
+) -> Result<DensityRead, CodecError> {
     let Some(item) = record.partial("MEASURE_REPRESENTATION_ITEM") else {
         return Ok(Err("its item is not a measure representation item"));
     };

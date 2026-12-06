@@ -492,7 +492,7 @@ fn densities_agree_only_when_every_two_agree() {
     let (ir, unread) = decode(&format!(
         "{KG_PER_M3}{}{}{}",
         density_property(&part, 930, 6, 1000.0),
-        density_property(&part, 940, 6, 1000.000_000_000_9),
+        density_property(&part, 940, 6, 1_000.000_000_000_9),
         density_property(&part, 950, 6, 999.999_999_999_1)
     ));
     let [message] = unread.as_slice() else {
