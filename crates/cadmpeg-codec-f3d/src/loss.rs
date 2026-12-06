@@ -890,6 +890,8 @@ pub(crate) enum F3dLossCode {
 
     /// A typed occurrence placement failed its frame grammar.
     XrefPlacementUndecoded,
+    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,
     /// An external reference keeps the identity fallback without placement proof.
@@ -939,6 +941,10 @@ pub(crate) enum F3dLossCode {
     /// carriers all name an expanded occurrence and none names this carrier;
     /// the reference frame of that matrix is assumed.
     LocalOccurrenceObjectPreludeAssumed,
+    /// An object-prelude carrier with the one-byte ordinal prefix value `1`
+    /// is placed by the rules of the zero prefix; the meaning of that value
+    /// is assumed.
+    LocalOccurrenceOrdinalPrefixOneAssumed,
     /// A nested occurrence that only some placements of its definition hold
     /// is owned by the definition, so every placement shows it.
     PlacementChildrenDiffer,
@@ -1797,6 +1803,7 @@ impl F3dLossCode {
             Self::XrefArchiveIdentityDisagrees => "xref.archive-identity-disagrees",
 
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
+            Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
             Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
@@ -1824,6 +1831,9 @@ impl F3dLossCode {
             }
             Self::LocalOccurrenceObjectPreludeAssumed => {
                 "assembly.local-occurrence-object-prelude-assumed"
+            }
+            Self::LocalOccurrenceOrdinalPrefixOneAssumed => {
+                "assembly.local-occurrence-ordinal-prefix-one-assumed"
             }
             Self::PlacementChildrenDiffer => "assembly.placement-children-differ",
             Self::InstanceReferenceShared => "assembly.instance-reference-shared",
@@ -2419,6 +2429,7 @@ impl F3dLossCode {
             | Self::XrefIdentityBlank
             | Self::XrefArchiveIdentityDisagrees
             | Self::XrefPlacementUndecoded
+            | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
@@ -2430,6 +2441,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPoseDisagrees
@@ -2579,6 +2591,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPose
@@ -2606,6 +2619,7 @@ impl F3dLossCode {
             | Self::XrefMemberMissing
             | Self::XrefMemberUndecoded
             | Self::XrefPlacementUndecoded
+            | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
@@ -3590,6 +3604,7 @@ mod tests {
                 "xref.identity-blank",
                 "xref.archive-identity-disagrees",
                 "xref.placement-undecoded",
+                "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
@@ -3606,6 +3621,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",
+                "assembly.local-occurrence-ordinal-prefix-one-assumed",
                 "assembly.placement-children-differ",
                 "assembly.instance-reference-shared",
                 "xref.contained-pose",

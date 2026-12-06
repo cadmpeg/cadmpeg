@@ -2,6 +2,10 @@
 
 use super::*;
 
+const EPS_PARAMETER: f64 = 1.0e-12;
+const EPS_ANGLE: f64 = 1.0e-12;
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 const SMALL_PARAMETER_DOMAIN: f64 = 1e-12;
 const INVERSE_FIT_TOLERANCE: f64 = 1e-6;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
@@ -212,7 +216,7 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
         let mut next = 0.0;
         for use_ in uses {
             let [start, end] = use_.parameter_range.expect("span range").endpoints();
-            assert!((start - next).abs() <= 1.0e-12);
+            assert!((start - next).abs() <= EPS_PARAMETER);
             next = end;
             let pcurve = out
                 .pcurves
@@ -227,7 +231,7 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
                     t,
                 )
                 .unwrap();
-                assert!(uv.v.abs() <= half_pi + 1.0e-12);
+                assert!(uv.v.abs() <= half_pi + EPS_ANGLE);
                 let hit = cadmpeg_ir::eval::decode::surface_point(
                     cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
                     &out.surfaces[0].geometry,
@@ -241,10 +245,10 @@ fn a_meridian_through_both_poles_stays_on_the_sphere_chart() {
                     t,
                 )
                 .unwrap();
-                assert!(hit.distance(wanted.get()) <= 1.0e-12);
+                assert!(hit.distance(wanted.get()) <= EPS_SAME_POINT);
             }
         }
-        assert!((next - std::f64::consts::TAU).abs() <= 1.0e-12);
+        assert!((next - std::f64::consts::TAU).abs() <= EPS_ANGLE);
     }
 }
 #[test]
