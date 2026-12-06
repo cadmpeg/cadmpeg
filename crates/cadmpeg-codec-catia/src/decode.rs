@@ -276,27 +276,21 @@ fn decode_over_routes(
         let stated = refusal.note_count();
         let mut output = (route.decode)(ctx, &scan, refusal)?;
         let mut standard_face_population = route.standard_face_population;
-        if route.standard_face_population
-            && output.as_ref().is_some_and(|out| {
-                out.ir.geometry.faces.is_empty()
-                    && out.ir.geometry.edges.is_empty()
-                    && out.ir.geometry.surfaces.is_empty()
-            })
-        {
+        if let Some(standard) = output.take_if(|out| {
+            route.standard_face_population
+                && out.ir.geometry.faces.is_empty()
+                && out.ir.geometry.edges.is_empty()
+                && out.ir.geometry.surfaces.is_empty()
+        }) {
             let mut fallback_refusal = refusal.clone();
-            if let Some(fallback) =
-                families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)?
-            {
-                if !fallback.ir.geometry.edges.is_empty() {
-                    output = Some(merge_standard_with_wire(
-                        ctx,
-                        output.take().expect("standard result"),
-                        fallback,
-                    )?);
+            output = match families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)? {
+                Some(fallback) if !fallback.ir.geometry.edges.is_empty() => {
                     *refusal = fallback_refusal;
                     standard_face_population = false;
+                    Some(merge_standard_with_wire(ctx, standard, fallback)?)
                 }
-            }
+                _ => Some(standard),
+            };
         }
         if let Some(out) = output {
             return finish_decode(

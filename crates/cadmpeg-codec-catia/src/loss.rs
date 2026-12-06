@@ -518,6 +518,7 @@ mod tests {
                 "geometry.rolling-ball-rails-adjusted",
                 "geometry.unresolved-carriers",
                 "geometry.brep-not-transferred",
+                "topology.standard-points-unlinked",
                 "geometry.plane-parameters-invalid",
                 "geometry.analytic-payload-invalid",
                 "geometry.parameter-range-invalid",
