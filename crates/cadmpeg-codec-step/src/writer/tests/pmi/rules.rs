@@ -161,7 +161,7 @@ pub(super) fn aspect(record: &RawRecord) -> Option<&[Parameter]> {
 
 /// The shape of which the record `id` is an aspect.
 fn shape(exchange: &Exchange, id: u64) -> Option<u64> {
-    let parameters = aspect(exchange.records().get(&id)?)?;
+    let parameters = aspect(exchange.records().get(id)?)?;
     references(&parameters[2]).first().copied()
 }
 

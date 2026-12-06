@@ -111,6 +111,7 @@ pub(in crate::design_v11) fn project_from_read(
             given_up_configurations: &BTreeSet::new(),
             scan: None,
             marks: &crate::rollback::StoredMarks::new(),
+            solves: &crate::brep::replay_solves::ReplaySolves::default(),
         },
         &mut losses,
     )

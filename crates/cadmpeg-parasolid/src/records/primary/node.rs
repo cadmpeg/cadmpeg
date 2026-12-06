@@ -37,6 +37,12 @@ impl<'a> PrimaryRecords<'a> {
         }
     }
 
+    /// The stream the node sequence frames.
+    #[must_use]
+    pub const fn source(&self) -> &'a [u8] {
+        self.source
+    }
+
     /// Whether the node sequence ends at its terminator.
     #[must_use]
     pub const fn is_terminated(&self) -> bool {
