@@ -343,9 +343,19 @@ pub(super) fn resolve_named(
         return Ok(None);
     }
     let island_absence = selected.assumptions.island_absence;
+    let coincident = selected.assumptions.coincident;
+    let joined_rings = selected.joined_rings;
     let result = PlanarProfileRef::sketch_regions(sketch.id.clone(), selected.regions).ok();
-    if result.is_some() && island_absence {
-        resolution.profile_work.note_island_absence_assumed();
+    if result.is_some() {
+        if island_absence {
+            resolution.profile_work.note_island_absence_assumed();
+        }
+        if coincident {
+            resolution.profile_work.note_coincident_direction_assumed();
+        }
+        if joined_rings != 0 {
+            resolution.profile_work.note_piece_partition_assumed();
+        }
     }
     Ok(result)
 }
