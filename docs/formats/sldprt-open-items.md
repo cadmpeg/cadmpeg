@@ -1815,6 +1815,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save a part with an annotations folder. Change one annotation display control per save. Compare the cabinet selector, f64 values, link word, and object references.
 
+### EV-210. Intersection chart with null chordal bound
+
+**Question.** Which record bounds the positional error of a chart whose `chordal_error` is null?
+
+**Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
+
+**Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
+
 ### EV-240. Hole placement support selection roles
 
 **Question.** Which surface selection identifies the entry face when a hole's placement sketch has multiple surface selections?
