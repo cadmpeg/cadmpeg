@@ -127,7 +127,7 @@ fn supertypes(name: &'static str, found: &mut BTreeSet<&'static str>) {
 
 fn string(value: &Parameter) -> String {
     match value {
-        Parameter::String(text) => String::from_utf8(text.clone()).expect("text"),
+        Parameter::String(text) => String::from_utf8(text.to_vec()).expect("text"),
         value => panic!("{value:?}"),
     }
 }

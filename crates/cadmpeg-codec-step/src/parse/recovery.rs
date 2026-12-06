@@ -502,7 +502,8 @@ fn drop_unordered_entries(
             if !unordered_attribute(name, index, simple) {
                 continue;
             }
-            entries.retain(|entry| match untyped(entry) {
+            let mut kept = std::mem::take(entries).into_vec();
+            kept.retain(|entry| match untyped(entry) {
                 Value::Reference(id) => match removed(*id) {
                     Some(part) => {
                         lost.push((part, *id));
@@ -512,6 +513,7 @@ fn drop_unordered_entries(
                 },
                 _ => true,
             });
+            *entries = kept.into_boxed_slice();
         }
     }
 }

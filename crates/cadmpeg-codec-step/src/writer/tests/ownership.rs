@@ -124,12 +124,15 @@ fn independent_curve_preserves_its_active_parameter_interval() {
     for (slot, expected) in [(2, 2.0), (3, 3.0)] {
         assert_eq!(
             trimmed.parameters[slot],
-            crate::parse::Value::List(vec![crate::parse::Value::Typed(
-                "PARAMETER_VALUE".into(),
-                Box::new(crate::parse::Value::Real(
-                    cadmpeg_ir::scalar::FiniteReal::new(expected).unwrap()
-                ))
-            )])
+            crate::parse::Value::List(
+                vec![crate::parse::Value::Typed(
+                    "PARAMETER_VALUE".into(),
+                    Box::new(crate::parse::Value::Real(
+                        cadmpeg_ir::scalar::FiniteReal::new(expected).unwrap()
+                    ))
+                )]
+                .into()
+            )
         );
     }
 }
@@ -266,7 +269,7 @@ fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
                 .flat_map(|record| &record.partials)
                 .filter(|partial| partial.name == "GEOMETRIC_SET")
                 .flat_map(|partial| match &partial.parameters[1] {
-                    crate::parse::Value::List(items) => items.as_slice(),
+                    crate::parse::Value::List(items) => &items[..],
                     _ => panic!("root members are a list"),
                 })
                 .map(|value| match value {

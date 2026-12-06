@@ -202,7 +202,7 @@ fn a_set_loses_only_its_given_up_entries_and_a_positional_list_drops_its_record(
     for id in [4, 6] {
         assert_eq!(
             parsed.records()[&id].partials[0].parameters[1],
-            Value::List(vec![Value::Reference(1)])
+            Value::List(vec![Value::Reference(1)].into())
         );
     }
     let [statement] = parsed.given_up() else {
@@ -287,11 +287,11 @@ fn a_closed_shell_that_loses_a_face_keeps_the_rest_and_the_loss_names_both() {
     let (parsed, _) = with_service_context(source.as_bytes(), parse_inner).expect("bounded graph");
     assert_eq!(
         parsed.records()[&30].partials[0].parameters[1],
-        Value::List(vec![Value::Reference(20), Value::Reference(22)])
+        Value::List(vec![Value::Reference(20), Value::Reference(22)].into())
     );
     assert_eq!(
         parsed.records()[&31].partials[0].parameters[0],
-        Value::List(vec![Value::Reference(22)])
+        Value::List(vec![Value::Reference(22)].into())
     );
     let [statement] = parsed.given_up() else {
         panic!("one given-up statement");
@@ -331,7 +331,7 @@ fn a_face_that_loses_a_bound_and_a_solid_that_loses_a_void_are_dropped() {
     );
     assert_eq!(
         parsed.records()[&40].partials[0].parameters[1],
-        Value::List(vec![Value::Reference(20)])
+        Value::List(vec![Value::Reference(20)].into())
     );
     let [statement] = parsed.given_up() else {
         panic!("one given-up statement");
@@ -665,7 +665,7 @@ fn a_pinned_decode_admits_a_real_past_the_binary64_range() {
 
 #[test]
 fn reference_walk_allocates_only_reference_outputs() {
-    let value = crate::parse::Value::List(vec![crate::parse::Value::Integer(1); 32]);
+    let value = crate::parse::Value::List(vec![crate::parse::Value::Integer(1); 32].into());
     let policy = DecodePolicy::service();
     with_policy_context(b"", &policy, |_, ctx| {
         super::visit_references(&value, ctx, &mut |_, _| panic!("scalar has no reference"))

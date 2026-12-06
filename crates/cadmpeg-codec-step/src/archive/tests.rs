@@ -691,7 +691,7 @@ fn valid_resource_pair_keeps_target_anchor_and_root_graph_separate() {
         subsidiary_exchange.records()[&1].partials[0]
             .parameters
             .as_slice(),
-        vec![crate::parse::Value::String(b"remote".to_vec())]
+        vec![crate::parse::Value::String(b"remote".to_vec().into())]
     );
 
     let bytes = step_zip(&[
@@ -772,7 +772,7 @@ fn distinct_external_resources_keep_reused_numeric_targets_separate() {
         );
         assert_eq!(
             exchange.records()[&1].partials[0].parameters.as_slice(),
-            vec![crate::parse::Value::String(value.to_vec())]
+            vec![crate::parse::Value::String(value.to_vec().into())]
         );
     }
 
@@ -866,7 +866,7 @@ fn valid_forwarded_root_anchor_keeps_archive_target_resource_qualified() {
         subsidiary_exchange.records()[&1].partials[0]
             .parameters
             .as_slice(),
-        vec![crate::parse::Value::String(b"remote".to_vec())]
+        vec![crate::parse::Value::String(b"remote".to_vec().into())]
     );
 
     let bytes = step_zip(&[
