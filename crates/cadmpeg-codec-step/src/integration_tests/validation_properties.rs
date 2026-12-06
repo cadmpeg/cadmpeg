@@ -12,10 +12,13 @@ use cadmpeg_ir::declared_measures::{
 };
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::ids::DeclaredMeasureId;
+use cadmpeg_ir::ids::{BodyId, DeclaredMeasureId, ProductDefinitionId};
+use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal};
+use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_test_support::polyhedron::{box_faces, polyhedron};
 
 use crate::export::write_step;
 use crate::loss::StepLossCode;
@@ -55,7 +58,7 @@ fn write_in(ir: &CadIr, schema: StepSchema) -> (Vec<u8>, Vec<LossNote>) {
     (output, report.losses)
 }
 
-fn named<'a>(losses: &'a [LossNote], code: StepLossCode) -> Vec<&'a str> {
+fn named(losses: &[LossNote], code: StepLossCode) -> Vec<&str> {
     let mut named: Vec<&str> = losses
         .iter()
         .filter(|loss| loss.code == code.kind())
@@ -87,13 +90,38 @@ fn same_quantity(left: &DeclaredQuantity, right: &DeclaredQuantity) -> bool {
     }
 }
 
-/// Whether `read` reads back as `written`: the same quantity, label and basis,
-/// and a target of the same kind over as many bodies.
-fn same_measure(written: &DeclaredMeasure, read: &DeclaredMeasure) -> bool {
+/// The names of the bodies that `measure` targets in `ir`, sorted.
+fn target_names<'a>(ir: &'a CadIr, measure: &DeclaredMeasure) -> Vec<Option<&'a str>> {
+    let DeclaredTarget::Bodies { bodies } = &measure.target else {
+        return Vec::new();
+    };
+    let mut names: Vec<Option<&str>> = bodies
+        .iter()
+        .map(|body| {
+            ir.geometry
+                .bodies
+                .iter()
+                .find(|candidate| candidate.id == *body)
+                .and_then(|candidate| candidate.name.as_deref())
+        })
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Whether `read` of `reread` reads back as `written` of `source`: the same
+/// quantity, label and basis, and a target of the same kind over as many
+/// bodies with the same names.
+fn same_measure(
+    source: &CadIr,
+    written: &DeclaredMeasure,
+    reread: &CadIr,
+    read: &DeclaredMeasure,
+) -> bool {
     let target = match (&written.target, &read.target) {
         (DeclaredTarget::Definition { .. }, DeclaredTarget::Definition { .. }) => true,
         (DeclaredTarget::Bodies { bodies: a }, DeclaredTarget::Bodies { bodies: b }) => {
-            a.len() == b.len()
+            a.len() == b.len() && target_names(source, written) == target_names(reread, read)
         }
         _ => false,
     };
@@ -125,7 +153,8 @@ fn the_validation_properties_of_each_specimen_read_back() {
                 .any(|loss| loss.message.contains("`declared_measures`")),
             "{name}: {losses:?}"
         );
-        let mut reread = read(bytes).model.declared_measures;
+        let reread_ir = read(bytes);
+        let mut reread = reread_ir.model.declared_measures.clone();
         let mut written = 0;
         for measure in &source.model.declared_measures {
             if not_written
@@ -145,7 +174,7 @@ fn the_validation_properties_of_each_specimen_read_back() {
             }
             let found = reread
                 .iter()
-                .position(|candidate| same_measure(measure, candidate))
+                .position(|candidate| same_measure(&source, measure, &reread_ir, candidate))
                 .unwrap_or_else(|| panic!("{name}: {} is not read back", measure.id));
             reread.remove(found);
         }
@@ -238,11 +267,11 @@ fn a_measure_of_the_bodies_of_a_document_reads_back() {
         named(&losses, StepLossCode::DeclaredMeasureNotWritten).is_empty(),
         "{losses:?}"
     );
-    let reread = read(bytes).model.declared_measures;
-    let [read_back] = reread.as_slice() else {
-        panic!("one measure: {reread:?}");
+    let reread = read(bytes);
+    let [read_back] = reread.model.declared_measures.as_slice() else {
+        panic!("one measure: {:?}", reread.model.declared_measures);
     };
-    assert!(same_measure(&written, read_back), "{read_back:?}");
+    assert!(same_measure(&ir, &written, &reread, read_back), "{read_back:?}");
     assert_eq!(read_back.label, None);
 }
 
@@ -281,7 +310,7 @@ fn a_state_or_an_unwritten_definition_takes_no_measure() {
     ir.model.declared_measures = vec![measure(
         "synthetic:test:declared_measure#definition",
         DeclaredTarget::Definition {
-            definition: cadmpeg_ir::ids::ProductDefinitionId::mint(
+            definition: ProductDefinitionId::mint(
                 "synthetic:test:product_definition#absent",
             )
             .expect("identity"),
@@ -311,5 +340,182 @@ fn the_precision_of_a_written_measure_is_named() {
         named(&losses, StepLossCode::DeclaredMeasurePrecisionOmitted).len(),
         1,
         "{losses:?}"
+    );
+}
+
+/// A unit cube named `first`, and a cube of side 3 named `second` that is a
+/// sheet body, in a document that states no product structure.
+fn solid_and_sheet() -> CadIr {
+    let mut ir = unit_cube().expect("unit cube");
+    let second = polyhedron(
+        &[
+            [20.0, 0.0, 0.0],
+            [23.0, 0.0, 0.0],
+            [23.0, 3.0, 0.0],
+            [20.0, 3.0, 0.0],
+            [20.0, 0.0, 3.0],
+            [23.0, 0.0, 3.0],
+            [23.0, 3.0, 3.0],
+            [20.0, 3.0, 3.0],
+        ],
+        &box_faces([0, 1, 2, 3, 4, 5, 6, 7])
+            .iter()
+            .map(<[usize; 4]>::as_slice)
+            .collect::<Vec<_>>(),
+    )
+    .expect("second cube");
+    ir.geometry.bodies.extend(second.geometry.bodies);
+    ir.geometry.regions.extend(second.geometry.regions);
+    ir.geometry.shells.extend(second.geometry.shells);
+    ir.geometry.faces.extend(second.geometry.faces);
+    ir.geometry.loops.extend(second.geometry.loops);
+    ir.geometry.coedges.extend(second.geometry.coedges);
+    ir.geometry.edges.extend(second.geometry.edges);
+    ir.geometry.vertices.extend(second.geometry.vertices);
+    ir.geometry.points.extend(second.geometry.points);
+    ir.geometry.curves.extend(second.geometry.curves);
+    ir.geometry.surfaces.extend(second.geometry.surfaces);
+    ir.geometry.bodies[0].name = Some("first".to_owned());
+    ir.geometry.bodies[1].name = Some("second".to_owned());
+    ir.geometry.bodies[1].kind = BodyKind::Sheet;
+    ir
+}
+
+/// A measure of each of two bodies names its own body, also a sheet body
+/// whose items a representation related to the solid's holds.
+#[test]
+fn a_measure_of_each_of_two_bodies_names_its_own_body() {
+    let mut ir = solid_and_sheet();
+    let first = ir.geometry.bodies[0].id.clone();
+    let second = ir.geometry.bodies[1].id.clone();
+    let mut sheet = measure(
+        "synthetic:test:declared_measure#sheet",
+        DeclaredTarget::Bodies {
+            bodies: vec![second],
+        },
+        Some(MeasureBasis::Validation),
+    );
+    sheet.quantity = DeclaredQuantity::SheetArea {
+        value: FiniteReal::new(54.0).expect("finite"),
+    };
+    let measures = vec![
+        measure(
+            "synthetic:test:declared_measure#solid",
+            DeclaredTarget::Bodies {
+                bodies: vec![first],
+            },
+            Some(MeasureBasis::Validation),
+        ),
+        sheet,
+    ];
+    ir.model.declared_measures.clone_from(&measures);
+    let (bytes, losses) = write(&ir);
+    assert!(
+        named(&losses, StepLossCode::DeclaredMeasureNotWritten).is_empty(),
+        "{losses:?}"
+    );
+    let reread = read(bytes);
+    assert_eq!(reread.model.declared_measures.len(), 2);
+    for written in &measures {
+        assert!(
+            reread
+                .model
+                .declared_measures
+                .iter()
+                .any(|candidate| same_measure(&ir, written, &reread, candidate)),
+            "{} is not read back: {:?}",
+            written.id,
+            reread.model.declared_measures
+        );
+    }
+}
+
+/// A measure of the one product definition of a document that states no
+/// product structure is written on the document's product definition.
+#[test]
+fn a_measure_of_the_document_definition_reads_back() {
+    let mut ir = unit_cube().expect("unit cube");
+    let [definition] = ir.model.product_definitions.as_slice() else {
+        panic!("one document definition");
+    };
+    let written = measure(
+        "synthetic:test:declared_measure#document",
+        DeclaredTarget::Definition {
+            definition: definition.id.clone(),
+        },
+        Some(MeasureBasis::Validation),
+    );
+    ir.model.declared_measures = vec![written.clone()];
+    let (bytes, losses) = write(&ir);
+    assert!(
+        named(&losses, StepLossCode::DeclaredMeasureNotWritten).is_empty(),
+        "{losses:?}"
+    );
+    let reread = read(bytes);
+    let [read_back] = reread.model.declared_measures.as_slice() else {
+        panic!("one measure: {:?}", reread.model.declared_measures);
+    };
+    assert!(same_measure(&ir, &written, &reread, read_back), "{read_back:?}");
+}
+
+#[test]
+fn bodies_of_no_one_definition_or_no_body_take_no_measure() {
+    let mut ir = solid_and_sheet();
+    let first = ir.geometry.bodies[0].id.clone();
+    let second = ir.geometry.bodies[1].id.clone();
+    let definition = |name: &str, body: &BodyId| {
+        let mut product = ProductDefinition::new(
+            ProductDefinitionId::mint(format!("synthetic:test:product_definition#{name}"))
+                .expect("identity"),
+            Storage::Embedded,
+        );
+        product.kind = Some(ProductDefinitionKind::Part);
+        product.label = Some(name.to_owned());
+        product.bodies = vec![body.clone()];
+        product
+    };
+    ir.model.product_definitions = vec![definition("a", &first), definition("b", &second)];
+    ir.model.declared_measures = vec![
+        measure(
+            "synthetic:test:declared_measure#both",
+            DeclaredTarget::Bodies {
+                bodies: vec![first, second],
+            },
+            Some(MeasureBasis::Validation),
+        ),
+        measure(
+            "synthetic:test:declared_measure#empty",
+            DeclaredTarget::Bodies { bodies: Vec::new() },
+            Some(MeasureBasis::Validation),
+        ),
+    ];
+    let (_, losses) = write(&ir);
+    assert_eq!(
+        named(&losses, StepLossCode::DeclaredMeasureNotWritten),
+        [
+            "declared measure 'synthetic:test:declared_measure#both' is not written as a \
+             geometric validation property: its bodies are not the bodies of one product \
+             definition",
+            "declared measure 'synthetic:test:declared_measure#empty' is not written as a \
+             geometric validation property: its target does not resolve to bodies",
+        ]
+    );
+}
+
+#[test]
+fn an_absent_body_takes_no_measure() {
+    let mut ir = unit_cube().expect("unit cube");
+    ir.model.declared_measures = vec![measure(
+        "synthetic:test:declared_measure#absent",
+        DeclaredTarget::Bodies {
+            bodies: vec![BodyId::mint("synthetic:test:body#absent").expect("identity")],
+        },
+        Some(MeasureBasis::Validation),
+    )];
+    let (_, losses) = write(&ir);
+    assert_eq!(
+        named(&losses, StepLossCode::DeclaredMeasureNotWritten),
+        ["declared measure 'synthetic:test:declared_measure#absent' is not written as a \
+          geometric validation property: a target body is not written"]
     );
 }

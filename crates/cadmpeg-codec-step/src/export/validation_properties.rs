@@ -18,24 +18,9 @@ use crate::StepSchema;
 enum Validated {
     /// A product definition shape.
     Shape(Ref),
-    /// A shape aspect of `shape` to write, identifying `items` of
-    /// `representation`.
-    Aspect {
-        shape: Ref,
-        representation: Ref,
-        items: Vec<Ref>,
-    },
-}
-
-/// The bodies of a document that states no product structure.
-fn ir_bodies<'a>(builder: &Builder<'a>) -> Vec<&'a cadmpeg_ir::ids::BodyId> {
-    builder
-        .ir
-        .geometry
-        .bodies
-        .iter()
-        .map(|body| &body.id)
-        .collect()
+    /// A shape aspect of `shape` to write, identifying each item of the
+    /// representation that holds it.
+    Aspect { shape: Ref, items: Vec<(Ref, Ref)> },
 }
 
 /// The derived units of the written measures, in the writer's millimetres.
@@ -95,15 +80,11 @@ impl Builder<'_> {
         self.emitter.write_for(Some(measure.id.as_str()));
         let definition = match target {
             Validated::Shape(shape) => shape,
-            Validated::Aspect {
-                shape,
-                representation,
-                items,
-            } => {
+            Validated::Aspect { shape, items } => {
                 let aspect = self
                     .emitter
                     .emit("SHAPE_ASPECT", &format!("'','',{shape},.F."));
-                for item in items {
+                for (representation, item) in items {
                     self.emitter.emit(
                         "GEOMETRIC_ITEM_SPECIFIC_USAGE",
                         &format!("'','',{aspect},{representation},{item}"),
@@ -133,53 +114,54 @@ impl Builder<'_> {
 
     /// What a validation property of `target` names: the shape of a written
     /// product definition, or a shape aspect of the shape of the one written
-    /// product definition whose shape representation holds the items of the
-    /// target bodies, each written without a placement.
+    /// product definition whose shape representation, or a representation
+    /// related to it, holds the items of the target bodies, each written
+    /// without a placement.
     fn validated_target(&self, target: &DeclaredTarget) -> Result<Validated, &'static str> {
         match target {
-            DeclaredTarget::Definition { definition } => self
-                .definition_shapes
-                .get(definition.as_str())
-                .copied()
-                .map(Validated::Shape)
-                .ok_or("its product definition is not written"),
+            DeclaredTarget::Definition { definition } => {
+                if let Some(shape) = self.definition_shapes.get(definition.as_str()) {
+                    return Ok(Validated::Shape(*shape));
+                }
+                let definitions = &self.ir.model.product_definitions;
+                let document = !self.states_structure
+                    && definitions.len() == 1
+                    && definitions[0].id == *definition;
+                document
+                    .then_some(self.default_product_definition_shape)
+                    .flatten()
+                    .map(Validated::Shape)
+                    .ok_or("its product definition is not written")
+            }
+            DeclaredTarget::Bodies { bodies } if bodies.is_empty() => {
+                Err("its target does not resolve to bodies")
+            }
             DeclaredTarget::Bodies { bodies } => {
-                let (shape, owned): (Ref, Vec<&cadmpeg_ir::ids::BodyId>) =
-                    if self.states_structure {
-                        let ir = self.ir;
-                        let mut owners = ir.model.product_definitions.iter().filter(|product| {
+                let shape = if self.states_structure {
+                    let ir = self.ir;
+                    let mut owners =
+                        ir.model.product_definitions.iter().filter(|product| {
                             bodies.iter().any(|body| product.bodies.contains(body))
                         });
-                        let (Some(owner), None) = (owners.next(), owners.next()) else {
-                            return Err("its bodies are not the bodies of one product definition");
-                        };
-                        if !bodies.iter().all(|body| owner.bodies.contains(body)) {
-                            return Err("its bodies are not the bodies of one product definition");
-                        }
-                        let shape = self
-                            .definition_shapes
-                            .get(owner.id.as_str())
-                            .copied()
-                            .ok_or("its product definition is not written")?;
-                        (shape, owner.bodies.iter().collect())
-                    } else {
-                        let shape = self
-                            .default_product_definition_shape
-                            .ok_or("the document's product definition is not written")?;
-                        (shape, ir_bodies(self))
+                    let (Some(owner), None) = (owners.next(), owners.next()) else {
+                        return Err("its bodies are not the bodies of one product definition");
                     };
+                    if !bodies.iter().all(|body| owner.bodies.contains(body)) {
+                        return Err("its bodies are not the bodies of one product definition");
+                    }
+                    self.definition_shapes
+                        .get(owner.id.as_str())
+                        .copied()
+                        .ok_or("its product definition is not written")?
+                } else {
+                    self.default_product_definition_shape
+                        .ok_or("the document's product definition is not written")?
+                };
                 let representation = self
                     .shape_representations
                     .get(&shape)
                     .copied()
                     .ok_or("its product definition has no written shape representation")?;
-                let solids_present = owned.iter().any(|body| {
-                    self.body_item_refs.get(body.as_str()).is_some_and(|items| {
-                        items
-                            .iter()
-                            .any(|item| self.advanced_brep_items.contains(item))
-                    })
-                });
                 let mut items = Vec::new();
                 for body in bodies {
                     let placed = self
@@ -196,26 +178,25 @@ impl Builder<'_> {
                     let written = self
                         .body_item_refs
                         .get(body.as_str())
-                        .filter(|written| !written.is_empty())
-                        .ok_or("a target body is not written")?;
+                        .into_iter()
+                        .flatten()
+                        .filter(|item| !self.region_recovery_items.contains(item))
+                        .collect::<Vec<_>>();
+                    if written.is_empty() {
+                        return Err("a target body is not written");
+                    }
                     for item in written {
-                        let held = if self.advanced_brep_items.contains(item) {
-                            true
-                        } else {
-                            !solids_present && !self.surface_set_items.contains(item)
-                        };
-                        if !held {
-                            return Err("a target body's items are not in its definition's shape \
-                                 representation");
+                        match self.item_representations.get(item) {
+                            Some((holding, of_shape)) if *of_shape == representation => {
+                                items.push((*holding, *item));
+                            }
+                            _ => {
+                                return Err("a target body's items are not in its definition's shape representation");
+                            }
                         }
                     }
-                    items.extend(written.iter().copied());
                 }
-                Ok(Validated::Aspect {
-                    shape,
-                    representation,
-                    items,
-                })
+                Ok(Validated::Aspect { shape, items })
             }
             DeclaredTarget::State(_) => Err("its target is a state of the design"),
             DeclaredTarget::Unresolved => Err("its target does not resolve to bodies"),

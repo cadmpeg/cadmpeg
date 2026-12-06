@@ -2419,19 +2419,23 @@ sheet areas are `surface area measure`, `wetted area measure` and
 squared; the solid and sheet centroids are `CARTESIAN_POINT`s named
 `centre point` and `surface centre point` in the context's length unit. The
 property's definition is the `PRODUCT_DEFINITION_SHAPE` of a written product
-definition for a measure of that definition. For a measure of bodies it is a
-`SHAPE_ASPECT` of the shape of the one written product definition that owns
-them all, or of the document's product definition where the document states
-no product structure, with one `GEOMETRIC_ITEM_SPECIFIC_USAGE` for each item
-of the bodies; the bodies are written without a placement and their items
-are in the definition's shape representation. The writer reports each other
-measure with `validation.declared-measure-not-written`: the target schema
-AP203 edition 1, a basis that is not a validation value, a state or
-unresolved target, a product definition that is not written, bodies of
-several product definitions, or a target body that is not written, is
-written in a placement, or whose items are outside the definition's shape
-representation. It reports the precision of a written measure with
-`validation.declared-measure-precision-omitted`.
+definition for a measure of that definition, and of the document's product
+definition for a measure of the one product definition of a document that
+states no product structure. For a measure of bodies it is a `SHAPE_ASPECT`
+of the shape of the one written product definition that owns them all, or of
+the document's product definition where the document states no product
+structure, with one `GEOMETRIC_ITEM_SPECIFIC_USAGE` for each item of the
+bodies, which names the shape representation of the definition or the
+representation related to it that holds the item. Points and wires that
+stand for lost region topology are not identified. The bodies are written
+without a placement. The writer reports each other measure with
+`validation.declared-measure-not-written`: the target schema AP203 edition 1,
+a basis that is not a validation value, a state target, a target that names
+no bodies or does not resolve, a product definition that is not written,
+bodies that are not all bodies of one product definition, or a target body
+that is not written, is written in a placement, or whose items are outside
+the definition's shape representations. It reports the precision of a written
+measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a
 complex instance, its name, item list, and context use the populated

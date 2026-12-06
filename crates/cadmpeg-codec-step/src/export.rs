@@ -417,6 +417,11 @@ pub(crate) struct Builder<'a> {
     advanced_brep_items: std::collections::HashSet<Ref>,
     /// Geometric sets of bounded surfaces that stand for sheet bodies.
     surface_set_items: std::collections::HashSet<Ref>,
+    /// The representation that holds each shape item, and the
+    /// representation of the product definition shape it is written for.
+    item_representations: HashMap<Ref, (Ref, Ref)>,
+    /// Points and wires that stand for topology a region lost.
+    region_recovery_items: HashSet<Ref>,
     body_step_item_refs: HashMap<String, Vec<Ref>>,
     product_step_refs: HashMap<String, Ref>,
     occurrence_step_refs: HashMap<String, Ref>,
@@ -685,6 +690,8 @@ impl<'a> Builder<'a> {
             body_item_refs: HashMap::new(),
             advanced_brep_items: std::collections::HashSet::new(),
             surface_set_items: std::collections::HashSet::new(),
+            item_representations: HashMap::new(),
+            region_recovery_items: HashSet::new(),
             body_step_item_refs: HashMap::new(),
             product_step_refs: HashMap::new(),
             occurrence_step_refs: HashMap::new(),
@@ -2443,6 +2450,7 @@ impl<'a> Builder<'a> {
         items: &mut Vec<Ref>,
     ) {
         let shape_item = self.place_body_item(&region.body, item, context);
+        self.region_recovery_items.insert(shape_item);
         items.push(shape_item);
         self.body_shape_refs
             .entry(region.body.as_str().to_owned())
