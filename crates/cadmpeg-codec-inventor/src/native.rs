@@ -1075,6 +1075,8 @@ pub(crate) struct SegmentMetaRecord {
     pub(crate) terminal_id: String,
 }
 
+cadmpeg_core::named_optional_field!(deserialize_untyped_payload, NativeBytes, "untyped_payload");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct MetaSectionRecord {
     pub(crate) id: String,
@@ -1083,6 +1085,12 @@ pub(crate) struct MetaSectionRecord {
     pub(crate) discriminator: u32,
     pub(crate) payload_len: u64,
     pub(crate) payload_sha256: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_untyped_payload",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) untyped_payload: Option<NativeBytes>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1704,6 +1712,25 @@ mod tests {
     };
     use cadmpeg_core::serde_erase::json;
     use cadmpeg_test_support::native_serialization::assert_native_limit;
+
+    #[test]
+    fn auxiliary_section_retains_exact_payload_bytes() {
+        let record = super::MetaSectionRecord {
+            id: "inventor:rse:meta-section#synthetic-5".into(),
+            token: "synthetic".into(),
+            number: crate::records::MetaSectionNumber::Five,
+            discriminator: u32::MAX,
+            payload_len: 3,
+            payload_sha256: cadmpeg_ir::hash::sha256_hex(&[0x35, 0xa2, 0x17]),
+            untyped_payload: Some(vec![0x35, 0xa2, 0x17].into()),
+        };
+        let wire = json::to_value(&record).expect("serialize section");
+        assert_eq!(wire["untyped_payload"], "35a217");
+        assert_eq!(
+            json::from_value::<super::MetaSectionRecord>(wire).expect("read section"),
+            record
+        );
+    }
 
     #[test]
     fn graphics_style_collection_checks_location_and_reference_indices() {

@@ -1013,6 +1013,7 @@ pub(crate) fn native_losses(
     let mut losses = empty_item_losses(inventory, nodes);
     losses.extend(empty_set_losses(inventory, operations));
     losses.extend(historical::native_losses(operations));
+    losses.extend(historical::input_state_losses(operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::generator_losses(inventory, operations));
     losses

@@ -1813,7 +1813,7 @@ kind = "byte"
 section = "9"
 anchor = "A visibility-off record has type"
 size = 22
-note = "The occurrence keys follow at offset 22, then one zero trailer byte; later bytes are retained."
+note = "The ordered occurrence keys follow at offset 22. The complete key array and one zero trailer byte fit within the payload; later bytes are retained."
 parsed_by = "crates/cadmpeg-codec-inventor/src/assembly.rs"
 
 [[record.field]]
@@ -2057,6 +2057,7 @@ anchor = "second_operand u32"
 
 [[record]]
 name = "pm_dc_edge_selector_prefix"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs"
 kind = "byte"
 section = "13"
 anchor = "The fixed selector prefix after the content header contains"
@@ -6118,3 +6119,118 @@ offset = 9
 type = "u32"
 source = "spec"
 anchor = "`third:u32`"
+
+
+[[record]]
+name = "pm_dc_member_curve_weight_lane"
+kind = "slot"
+section = "12"
+anchor = "`weight_count` and `pole_count` bound separate lanes"
+parsed_by = "crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs"
+note = "The weight lane follows the variable-length knot lane. Its count is independent of the pole count."
+
+[[record.field]]
+name = "weight_count"
+type = "u32"
+source = "spec"
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "weight_value"
+type = "u32"
+source = "spec"
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "scalar_width"
+type = "u32"
+source = "spec"
+value = 8
+anchor = "`weight_count`, weight value, scalar width `8`"
+
+[[record.field]]
+name = "weights"
+type = "array"
+source = "spec"
+anchor = "`weight_count` f64 values"
+
+[[record]]
+name = "ole_typed_property_header"
+kind = "byte"
+section = "6"
+anchor = "A typed-property header"
+size = 4
+parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type u16"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "zero padding u16"
+
+[[record]]
+name = "ole_code_page_property"
+kind = "byte"
+section = "6"
+anchor = "A code-page property"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/property_set.rs"
+
+[[record.field]]
+name = "type"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "type VT_I2"
+
+[[record.field]]
+name = "padding"
+offset = 2
+type = "u16"
+source = "spec"
+anchor = "zero padding u16"
+
+[[record.field]]
+name = "code_page"
+offset = 4
+type = "u16"
+source = "spec"
+anchor = "code-page u16"
+
+[[record.field]]
+name = "value_padding"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "zero value-padding u16"
+
+
+[[record]]
+name = "meta_reverse_header"
+kind = "byte"
+section = "3"
+anchor = "The reverse-section header stores"
+size = 8
+parsed_by = "crates/cadmpeg-codec-inventor/src/records.rs"
+
+[[record.field]]
+name = "previous_span"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`previous_span:u32`"
+
+[[record.field]]
+name = "discriminator"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "`discriminator:u32`"

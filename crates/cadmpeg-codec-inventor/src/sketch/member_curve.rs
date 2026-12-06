@@ -151,11 +151,6 @@ fn stored_curve(
     let pole_count = cursor.u32("member curve pole count")?;
     let pole_value = cursor.u32("member curve pole value")?;
     width(cursor)?;
-    if weight_count != 0 && weight_count != pole_count {
-        return Err(CodecError::NotImplemented(
-            "Inventor member curve weight and pole counts differ".into(),
-        ));
-    }
     let scalar_count = pole_count
         .checked_mul(2)
         .ok_or_else(|| CodecError::malformed("Inventor member curve pole count overflows"))?;
@@ -227,11 +222,27 @@ pub(crate) fn parse(
 }
 
 impl MemberCurveRecord {
+    pub(super) fn native_loss_code(&self) -> crate::loss::InventorLossCode {
+        match &self.body {
+            MemberCurveBody::Curve(curve)
+                if !curve.weights.is_empty() && curve.weights.len() != curve.poles.len() =>
+            {
+                crate::loss::InventorLossCode::SketchMemberCurveWeightsNative
+            }
+            _ => crate::loss::InventorLossCode::SketchMemberCurveNative,
+        }
+    }
+
     /// Why the record stays native.
     pub(super) fn native_reason(&self) -> &'static str {
-        match self.body {
+        match &self.body {
             MemberCurveBody::Reference { .. } => {
                 "curve is stored as a reference value whose referent is unresolved"
+            }
+            MemberCurveBody::Curve(curve)
+                if !curve.weights.is_empty() && curve.weights.len() != curve.poles.len() =>
+            {
+                "curve weight and pole counts differ; weight association remains unresolved"
             }
             MemberCurveBody::Curve(_) => {
                 "curve knot, weight, and pole lanes require an exact curve rule"
