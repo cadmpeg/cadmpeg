@@ -520,3 +520,8 @@ pub(crate) fn matches_alnum_ascii(value: &str, expected: &[u8]) -> bool {
         .map(|byte| byte.to_ascii_lowercase())
         .eq(expected.iter().copied())
 }
+
+pub(crate) fn is_thin_revolve(feature: &Feature) -> bool {
+    matches_alnum_ascii(&feature.kind, b"revolvethin")
+        || matches_alnum_ascii(&feature.kind, b"cutrevolvethin")
+}

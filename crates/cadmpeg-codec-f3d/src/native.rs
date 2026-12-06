@@ -45,8 +45,9 @@ use crate::records::{
     },
     entity_header::{DesignEntityHeader, DesignFeatureTimeline, SegmentType},
     feature::{
-        assembly_features::DesignComponentOccurrence, scope::DesignParameterScope,
-        surface_ops::DesignSurfaceTrimOperation, work_geometry::DesignEdgeTreatmentVertexOperand,
+        assembly_features::DesignComponentOccurrence, new_component::DesignNewComponent,
+        scope::DesignParameterScope, surface_ops::DesignSurfaceTrimOperation,
+        work_geometry::DesignEdgeTreatmentVertexOperand,
     },
     mesh::DesignMeshFeature,
     parameters::{DesignParameter, DesignParameterCompanion, DesignParameterOwner},
@@ -209,11 +210,13 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "design_face_source_groups",
     "design_feature_timelines",
     "design_fillet_radius_groups",
+    "design_hidden_occurrences",
     "design_intent_failures",
     "design_joint_motions",
     "design_loft_legacy_body_carriers",
     "design_material_assignments",
     "design_mesh_features",
+    "design_new_components",
     "design_parameter_companions",
     "design_parameter_owners",
     "design_parameter_scopes",
@@ -1128,6 +1131,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
+        arena: "design_new_components",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena(ctx, row.arena, &model.design_new_components)
+        },
+        len: |model| model.design_new_components.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
         arena: "design_fillet_radius_groups",
         exactness: (),
         phase: Phase::ArenaOnly,
@@ -1195,6 +1208,16 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             namespace.set_arena(ctx, row.arena, &model.design_joint_motions)
         },
         len: |model| model.design_joint_motions.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "design_hidden_occurrences",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena(ctx, row.arena, &model.design_hidden_occurrences)
+        },
+        len: |model| model.design_hidden_occurrences.len(),
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
@@ -1767,6 +1790,9 @@ pub(crate) struct F3dNative {
     /// Counted Design scope lists in authored feature order.
     #[serde(default)]
     pub(crate) design_feature_timelines: Vec<DesignFeatureTimeline>,
+    /// New-component groups joined to their occurrence steps.
+    #[serde(default)]
+    pub(crate) design_new_components: Vec<DesignNewComponent>,
     /// Counted construction-operand groups owned by feature parameter scopes.
     #[serde(default)]
     pub(crate) design_construction_operand_groups: Vec<DesignConstructionOperandGroup>,
@@ -1805,6 +1831,11 @@ pub(crate) struct F3dNative {
     /// Freedoms and limits of assembly joints with relative motion.
     #[serde(default)]
     pub(crate) design_joint_motions: Vec<crate::records::feature::joint_motion::DesignJointMotion>,
+    /// Hidden-occurrence records resolved against the occurrence carriers of
+    /// their stream.
+    #[serde(default)]
+    pub(crate) design_hidden_occurrences:
+        Vec<crate::design::decode::hidden_occurrences::DesignHiddenOccurrence>,
     /// MetaStream-bounded common sheet-metal settings frames.
     #[serde(default)]
     pub(crate) design_sheet_metal_settings:
@@ -2332,6 +2363,7 @@ impl F3dNative {
             design_face_operands: read_arena!("design_face_operands"),
             design_face_source_groups: read_arena!("design_face_source_groups"),
             design_feature_timelines: read_arena!("design_feature_timelines"),
+            design_new_components: read_arena!("design_new_components"),
             design_construction_operand_groups: read_arena!("design_construction_operand_groups"),
             design_construction_operand_identities: read_arena!(
                 "design_construction_operand_identities"
@@ -2346,6 +2378,7 @@ impl F3dNative {
             design_parameter_scopes: read_arena!("design_parameter_scopes"),
             design_sheet_metal_settings: read_arena!("design_sheet_metal_settings"),
             design_joint_motions: read_arena!("design_joint_motions"),
+            design_hidden_occurrences: read_arena!("design_hidden_occurrences"),
             design_surface_trim_operations: read_arena!("design_surface_trim_operations"),
             design_parameters: read_arena!("design_parameters"),
             design_entity_headers: read_arena!("design_entity_headers"),

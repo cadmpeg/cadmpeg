@@ -244,7 +244,7 @@ pub(in crate::design) struct ParsedDesignParameter {
 #[derive(Clone, Copy, Default)]
 struct TrailerFlagNotes {
     /// Whether the expression trailer sets a flag the decoder does not
-    /// interpret: the compact opaque flag, or a flag byte of a nine-byte or
+    /// interpret: a compact opaque, third, or fourth flag, or a flag byte of a nine-byte or
     /// ten-byte trailer that `DiscriminatedTrailer.uninterpreted` names.
     uninterpreted: bool,
     /// Whether the driven flag of a nine-byte or ten-byte trailer is set.
@@ -436,6 +436,12 @@ pub(in crate::design) fn parse_design_parameter(
                 parse_comment_discriminated_parameter(payload, class_tag.clone(), record_index)
             })
             .or_else(|| {
+                match parse_legacy_287_design_parameter(payload, class_tag.clone(), record_index) {
+                    Ok(value) => value.map(Ok),
+                    Err(error) => Some(Err(error)),
+                }
+            })
+            .or_else(|| {
                 match parse_compact_null_owner_design_parameter(payload, class_tag, record_index) {
                     Ok(value) => value.map(Ok),
                     Err(error) => Some(Err(error)),
@@ -558,15 +564,21 @@ fn wide_expression_trailer_flags(bytes: &[u8]) -> Option<WideTrailerFlags> {
 }
 
 fn compact_owned_trailer_flags(trailer: &[u8]) -> Option<(bool, bool)> {
-    if trailer.len() != compact_trailer::LEN
-        || trailer.get(compact_trailer::ZERO_RUN_3..) != Some(&[0; 3][..])
-    {
+    if trailer.len() != compact_trailer::LEN || trailer.get(compact_trailer::ZERO) != Some(&0) {
         return None;
     }
+    trailer_flag(trailer, compact_trailer::THIRD_FLAG)?;
+    trailer_flag(trailer, compact_trailer::FOURTH_FLAG)?;
     Some((
         trailer_flag(trailer, compact_trailer::DRIVEN)?,
         trailer_flag(trailer, compact_trailer::OPAQUE_FLAG)?,
     ))
+}
+
+fn compact_owned_trailer_sets_a_later_flag(trailer: &[u8]) -> bool {
+    [compact_trailer::THIRD_FLAG, compact_trailer::FOURTH_FLAG]
+        .iter()
+        .any(|&at| trailer.get(at) == Some(&1))
 }
 
 /// Parse the discriminated or ordinary compact owned form. `shift` counts the
@@ -739,7 +751,10 @@ fn parse_header_form(
             offset: FrameRelative(i128::from(u64_from_index(source_kind_end + 4))),
         }),
         trailer_flags: TrailerFlagNotes {
-            uninterpreted: compact_flag || flagged.is_some_and(|flagged| flagged.uninterpreted),
+            uninterpreted: compact_flag
+                || (compact_flags.is_some()
+                    && compact_owned_trailer_sets_a_later_flag(expression_trailer))
+                || flagged.is_some_and(|flagged| flagged.uninterpreted),
             assumed_driven: flagged.is_some_and(|flagged| flagged.record.driven),
         },
         compact_null_owner: false,
@@ -872,7 +887,8 @@ fn parameter_comment(payload: &[u8], shift: usize) -> Option<(String, usize)> {
     lp_utf16_bounded(payload, prefix::COMMENT_LENGTH + shift, 0..=4096)
 }
 
-/// Parse the class-287 owned parameter family.
+/// Parse the class-287 owned parameter family, which a frame of each class
+/// tag can store.
 ///
 /// This family uses the compact-owned prefix. Its expression is followed by one
 /// of the two fixed five-byte trailers.
@@ -904,7 +920,7 @@ fn parse_legacy_287_design_parameter(
 }
 
 /// Read a frame in the compact prefix with the null owner: a document
-/// parameter under each class tag, or a class-372 feature parameter.
+/// parameter or a feature parameter.
 fn parse_compact_null_owner_design_parameter(
     payload: &[u8],
     class_tag: crate::records::references::DesignClassTag,
@@ -916,11 +932,6 @@ fn parse_compact_null_owner_design_parameter(
         {
             return None;
         }
-        let trailers = if class_tag.as_str() == COMPACT_NULL_OWNER_CLASS_TAG {
-            CompactTrailers::FeatureOrDocument
-        } else {
-            CompactTrailers::Document
-        };
         let source_ordinal = View::u32_le_at(payload, null_owner::SOURCE_ORDINAL)?;
         compact_trailer_parameter(
             payload,
@@ -929,7 +940,7 @@ fn parse_compact_null_owner_design_parameter(
             source_ordinal,
             None,
             null_owner::EXPRESSION_LENGTH,
-            trailers,
+            CompactTrailers::FeatureOrDocument,
         )
     })();
     parsed.transpose()
@@ -940,9 +951,7 @@ fn parse_compact_null_owner_design_parameter(
 enum CompactTrailers {
     /// Three zero bytes, the compact flag, and a zero byte.
     Feature,
-    /// Four zero bytes and the document flag `1`.
-    Document,
-    /// Either trailer.
+    /// The feature trailer, or four zero bytes and the document flag `1`.
     FeatureOrDocument,
 }
 
@@ -963,9 +972,7 @@ fn compact_trailer_parameter(
     let expression_trailer_end = expression_end.checked_add(CLASS_287_EXPRESSION_TRAILER_LEN)?;
     let expression_trailer = payload.get(expression_end..expression_trailer_end)?;
     let (compact_flag, document) = match expression_trailer {
-        [0, 0, 0, flag @ (0 | 1), 0] if trailers != CompactTrailers::Document => {
-            (*flag == 1, false)
-        }
+        [0, 0, 0, flag @ (0 | 1), 0] => (*flag == 1, false),
         trailer
             if trailer == TYPED_DOCUMENT_EXPRESSION_TRAILER
                 && trailers != CompactTrailers::Feature =>
@@ -1032,9 +1039,6 @@ fn compact_trailer_parameter(
 }
 
 const CLASS_287_EXPRESSION_TRAILER_LEN: usize = 5;
-
-/// Class tag of the compact null-owner feature parameter form.
-const COMPACT_NULL_OWNER_CLASS_TAG: &str = "372";
 
 /// Design type of a parameter collection, which every parameter tail names.
 const PARAMETER_TAIL_TYPE_GUID: &str = "B0556F58-EE09-46A7-B18F-E296F48E5B13";

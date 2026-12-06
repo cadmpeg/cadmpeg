@@ -24,7 +24,7 @@ use cadmpeg_registry::{
     Inspected,
 };
 
-use crate::application::artifact_store::{self, FileDestination};
+use crate::application::artifact_store::{self, FileDestination, PayloadSpool};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::transcoder::{
     self, emit_export_plan, export_target, ConversionPolicy, DestinationPolicy, SourceRequest,
@@ -339,7 +339,7 @@ pub(crate) fn inspect(
 
 fn inspect_unrecognized(path: &Path) -> anyhow::Error {
     anyhow!(
-        "no codec recognized {}; inspect supports container inputs only, not .cadir.json IR documents; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT, OpenUSD usda/usd; use --input-format to override detection",
+        "no codec recognized {}; inspect supports container inputs only, not .cadir.json IR documents; supported: FCStd, f3d, Inventor IPT/IAM, sldprt, CATPart, NX/Creo prt, Rhino 3DM, IGES, STEP, Creo View pvz, eDrawings easm/eprt, Alibre AD_PRT/AD_ASM, OpenUSD usda/usd; use --input-format to override detection",
         path.display()
     )
 }
@@ -378,20 +378,23 @@ pub(crate) fn dump(
                 )?;
             }
         }
-        let loaded = loader::load_artifact(inputs, path, &args.options(), forced)?;
+        let spool = destination.path().and_then(PayloadSpool::beside);
+        let loaded =
+            loader::load_artifact_spooled(inputs, path, &args.options(), forced, spool.as_ref())?;
         let encoder = build_encoder(Format::Cadir);
-        let plan = encoder
-            .plan(
-                cadmpeg_ir::codec::write::EncodeInput::new(&loaded.ir, loaded.fidelity())
-                    .with_limits(args.options().policy.limits),
-            )
-            .map_err(|error| {
-                ApplicationError::from(error)
-                    .at_stage(RefusalStage::Plan)
-                    .with_load(&loaded)
-            })?;
-        let emission = emit_export_plan(plan, Format::Cadir, &destination, &loaded.origin)
-            .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
+        let mut input = cadmpeg_ir::codec::write::EncodeInput::new(&loaded.ir, loaded.fidelity())
+            .with_limits(args.options().policy.limits);
+        if let Some(spool) = &spool {
+            input = input.with_spool(spool, loaded.rendering.as_ref());
+        }
+        let plan = encoder.plan(input).map_err(|error| {
+            ApplicationError::from(error)
+                .at_stage(RefusalStage::Plan)
+                .with_load(&loaded)
+        })?;
+        let emission =
+            emit_export_plan(plan, Format::Cadir, &destination, &loaded.origin, spool)
+                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Export))?;
         print_export_emission(&mut io::stderr(), &emission)?;
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report)?;
@@ -639,6 +642,9 @@ pub(crate) fn diff(
                 reporting::render_scope(before),
                 reporting::render_scope(after)
             );
+        }
+        if let Some((before, after)) = result.fragment_change {
+            println!("  fragment: {before} → {after}");
         }
         print_source_diff(&result.source)?;
         for arena in &result.per_arena {

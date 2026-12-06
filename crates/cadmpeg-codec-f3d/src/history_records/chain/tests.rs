@@ -1455,3 +1455,37 @@ fn a_changed_envelope_bound_has_a_row_delta() {
     assert_eq!(delta.set, vec![after]);
     assert!(delta.removed.is_empty());
 }
+
+#[test]
+fn visiting_states_matches_their_materializations() {
+    let mut broken = chain();
+    transition_mut(&mut broken, 3)
+        .rows
+        .face_surfaces
+        .removed
+        .push(99);
+    for mut history in [chain(), broken] {
+        for _ in 0..2 {
+            let wanted = (0..=history.states().len()).collect::<BTreeSet<_>>();
+            let mut visited = BTreeMap::new();
+            history.visit_topologies(&wanted, |index, topology| {
+                assert!(visited.insert(index, topology.cloned()).is_none());
+            });
+            assert!(history.materialized.states.get().is_none());
+            let expected = wanted
+                .iter()
+                .map(|&index| {
+                    let state = history.states().get(index);
+                    (
+                        index,
+                        state.and_then(|state| history.topology(state)).cloned(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(visited, expected);
+            assert!(expected.values().any(Option::is_some));
+            assert!(expected.values().any(Option::is_none));
+            crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
+        }
+    }
+}

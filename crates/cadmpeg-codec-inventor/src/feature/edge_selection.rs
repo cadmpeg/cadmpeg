@@ -149,7 +149,7 @@ fn generated_candidate(record: &Record) -> bool {
             .any(|token| matches!(token, Token::SubIdent(name) if name == "NMx_Brep_Name_tag"))
 }
 
-/// The leading class of an `NMx` naming attribute in a schema-38, 40, or 42
+/// The leading class of an `NMx` naming attribute in a schema-38, 40, 41, or 42
 /// carrier, for an active record or an `End-of-ASM-History-Section` snapshot.
 pub(super) fn legacy_family(record: &Record) -> Option<&str> {
     if record.name == "End-of-ASM-History-Section" {
@@ -162,10 +162,9 @@ pub(super) fn legacy_family(record: &Record) -> Option<&str> {
     }
 }
 
-/// Whether an ASM carrier schema stores the `NMx` naming attributes in the
-/// class-chain form instead of the `ATTRIB_CUSTOM` form.
+/// Whether an ASM carrier schema admits class-chain generated names.
 pub(super) const fn legacy_schema(schema: u32) -> bool {
-    matches!(schema, 38 | 40 | 42)
+    matches!(schema, 38 | 40 | 41 | 42)
 }
 
 pub(super) fn source_names(
@@ -179,7 +178,7 @@ pub(super) fn source_names(
         return None;
     };
     if custom(record) {
-        if schema != 44 {
+        if !matches!(schema, 41 | 44) {
             return None;
         }
         let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), ..] =
@@ -329,7 +328,7 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
         }
         (owner, source, key, qualifier)
     } else {
-        if !custom(record) {
+        if schema != 44 || !custom(record) {
             return None;
         }
         let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), Token::Long(key), Token::Long(qualifier)] =
@@ -359,7 +358,7 @@ fn matched(record: &Record, schema: u32) -> Option<(u32, u32, i64)> {
 }
 
 fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
-    if legacy_schema(schema) {
+    if legacy_schema(schema) && (schema != 41 || !custom(record)) {
         return legacy_generated(record, schema);
     }
     if !custom(record) {
@@ -396,7 +395,7 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
     ))
 }
 
-/// A generated edge name of a schema-38, 40, or 42 carrier. A name with one
+/// A generated edge name of a schema-38, 40, 41, or 42 carrier. A name with one
 /// source pair carries the same generator, associative identifier, and role
 /// as the `ATTRIB_CUSTOM` name of a schema-44 carrier.
 fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
@@ -479,7 +478,7 @@ fn names(
 }
 
 /// Whether the selector-to-name join runs for a carrier schema. A schema-44
-/// carrier joins in every document; a schema-38, 40, or 42 carrier joins in a
+/// carrier joins in every document; a schema-38, 40, 41, or 42 carrier joins in a
 /// document with a sheet-metal flange.
 const fn names_joined(schema: u32, has_flange: bool) -> bool {
     schema == 44 || (legacy_schema(schema) && has_flange)
@@ -636,7 +635,7 @@ pub(super) fn inventory(
             keep
         });
     }
-    let name_corners = has_flange && matches!(carrier.schema, 38 | 40 | 42 | 44);
+    let name_corners = has_flange && matches!(carrier.schema, 38 | 40 | 41 | 42 | 44);
     if tokens.len() != 1
         || (stored_selectors.is_empty()
             && face_selectors.is_empty()
@@ -1015,6 +1014,7 @@ pub(crate) fn native_losses(
     losses.extend(historical::native_losses(operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::generator_losses(inventory, operations));
+    losses.extend(historical::secondary_losses(inventory, operations));
     losses
 }
 

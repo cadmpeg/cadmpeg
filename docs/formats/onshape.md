@@ -9,8 +9,9 @@ compression. JSON members carry UTF-8 text. Each member name is unique. A name u
 forward slashes between nonempty components. Components exclude `.`, `..`,
 colons and backslashes. Every member names a file.
 
-The root member `manifest.json` is a JSON object. Its `schema` string is
-`dutchman.onshape-bundle/1`. The integer after `/` selects the bundle schema.
+The root member `manifest.json` is a JSON object. The `schema` strings
+`dutchman.onshape-bundle/1` and `onshape-bundle/1` both select schema version 1.
+The integer after `/` selects the bundle schema.
 A schema selects the manifest and member semantics together.
 
 The optional `consistent` field is Boolean. `true` identifies a pinned
@@ -248,7 +249,9 @@ feature to its Part Studio model.
 
 `UP_TO_NEXT` ends on the first stored planar face that every ray of the profile
 meets. The Boolean operation does not select the face. The profile is a closed
-convex line boundary. The rollback state lists the faces of every body before
+convex line boundary or one full circle. A profile of one region of a sketch
+uses the curves of the region boundary over their stored intervals; a region
+with a hole does not qualify. The rollback state lists the faces of every body before
 the feature. Each body stores a `type` and a `consumedByComposite` flag. A live
 body is a body that no composite consumes. Candidate faces and blocking faces
 belong to live bodies of every type. Each face stores a plane, line carriers,
@@ -268,9 +271,20 @@ list retains the implicit scope. `endStyle` selects the bore termination.
 `isTappedThrough` selects thread termination: `true` uses the bore depth;
 `false` uses the finite `tappedDepth` quantity.
 
+The `standardTappedOrClearance` value is a lookup path. Its `standard`,
+`type`, `size`, `pitch` and `engagement` fields identify the table entry.
+Explicit `hand`, `modeled` and `cosmetic` fields state thread construction
+and presentation. `tipAngle` states the blind drill-point angle;
+`tipAngleStyle` can select `FLAT`, `DEGREE118` or `DEGREE135` instead.
+Boolean `depthToTip` selects the tip rather than the shoulder as the depth
+reference.
+
 Explicit feature and operation provenance refers to the producer of the
 selected geometry revision. Rollback transitions establish that revision's
-producer interval. The final consumed selection includes edges reached by
+producer interval. A query with `historyType: "CREATION"` names the feature
+that created the operand; a later feature may have re-identified the operand,
+and the deterministic ID then belongs to that later feature. The operand
+depends on both features. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 
@@ -484,3 +498,29 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Surface feature parameters
+
+`offsetSurface` stores the query list `surfacesAndFaces`, the length `offset`,
+and the Boolean `oppositeDirection`. The operation creates a sheet copy. The
+signed offset follows the oriented face normal; `oppositeDirection` reverses
+its sign.
+
+`extendSurface` stores `entities` and `tangentPropagation`. `endCondition`
+selects the extension bound. `BLIND` uses `extendDistance` and
+`oppositeDirection`. Target bounds use `targetPart`, `targetFace`, or
+`targetVertex`; `hasOffset`, `offset`, and `offsetOppositeDirection` state a
+target offset. `maintainCurvature` selects the continuation control.
+
+`fill` stores an `edges` array. Each item has `entities`, `continuity`, and
+`adjacentFaces`. `addGuides` enables `guideEntities`. `constraintMode` and
+`sampleSize` control the fit. `boundarySurface` stores `uProfilesArray` and
+`vProfilesArray`; each item holds profile entities, an end condition, a
+magnitude, a reference, and a direction. `ruledSurface` stores `edges`,
+`ruledType`, direction and angle controls, `distance`, `referenceFaces`, and
+`vertexOverrides`. Overrides carry a vertex, direction, angle, boundary, and
+distance controls. `cornerType` selects the corner treatment.
+
+Surface extrusion and revolution use `bodyType: SURFACE` and
+`surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
