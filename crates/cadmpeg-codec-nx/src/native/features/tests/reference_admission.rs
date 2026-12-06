@@ -667,4 +667,10 @@ fn swp104_class_needs_the_profile_class_and_names_declared_once() {
     ]);
     assert_eq!(swp104_parameter_class(&shifted, index(1), index(2)), None);
     assert_eq!(swp104_parameter_class(&shifted, index(3), index(4)), None);
+    let repeated = declare(&[
+        "UGS::SWEEP_swept_parms",
+        "UGS::SWEEP_swept_parms",
+        "UGS::CM_profile",
+    ]);
+    assert_eq!(swp104_parameter_class(&repeated, index(1), index(3)), None);
 }
