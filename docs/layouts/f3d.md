@@ -545,7 +545,9 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `opaque_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 | 1 | 1 | `driven` | `u8` | little | spec | The compact owned expression trailer is five bytes |
-| 2 | 3 | `zero_run_3` | `bytes[3]` | little | spec | The compact owned expression trailer is five bytes |
+| 2 | 1 | `third_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
+| 3 | 1 | `fourth_flag` | `u8` | little | spec | The compact owned expression trailer is five bytes |
+| 4 | 1 | `zero` | `u8` | little | spec | The compact owned expression trailer is five bytes |
 
 ## `design_parameter_owner_prefix`
 
@@ -792,7 +794,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A chamfer set is one indexed record |
 | 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
-| 21 | 1 | `flag` | `u8` | little | spec | `+21: u8 flag` |
+| 21 | 1 | `tangent_chain` | `u8` | little | spec | `+21: u8 tangent chain` |
 | 22 | 1 | `distance_reversed` | `u8` | little | spec | `+22: u8 distance reversal` |
 | 23 | 1 | `zero_at_23` | `u8` | little | spec | Every byte that the form does not name is zero |
 | 24 | 11 | `first_distance_owner_reference` | `bytes[11]` | little | spec | `+24: first distance owner reference` |
@@ -818,7 +820,7 @@ Parsed by:
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A chamfer set is one indexed record |
 | 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
-| 21 | 1 | `flag` | `u8` | little | spec | `+21: u8 flag` |
+| 21 | 1 | `tangent_chain` | `u8` | little | spec | `+21: u8 tangent chain` |
 | 22 | 1 | `distance_reversed` | `u8` | little | spec | `+22: u8 distance reversal` |
 | 23 | 11 | `angle_owner_reference` | `bytes[11]` | little | spec | `+23: angle owner reference` |
 | 34 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | `+34: distance owner reference` |
@@ -13823,7 +13825,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `ordinal_prefix` | `u8` | little | spec | A version-two attributed local occurrence also permits a one-byte zero ordinal prefix · value `0` |
+| 0 | 1 | `ordinal_prefix` | `u8` | little | spec | Zero, or one after an object prelude with property names and a persistent key. |
 | 1 | 4 | `occurrence_ordinal` | `u32` | little | spec | A version-two attributed local occurrence also permits a one-byte zero ordinal prefix |
 
 ## `local_component_occurrence_attributed_ordinal`
@@ -16442,6 +16444,38 @@ Parsed by:
 | 1 | 1 | `rolled_back` | `bool8` | little | spec | `s1` at offset 1 |
 | 2 | 11 | `timestamp_reference` | `bytes[11]` | little | spec | the reference at offset 2 |
 | 13 | 2 | `zero_bytes` | `bytes[2]` | little | spec | two zero bytes at offset 13 · value `[0, 0]` |
+
+## `coil_matrix_boolean_section`
+
+Spec §3.1 · layout: byte offsets · size: 239 B
+
+Offsets are relative to the primary indexed scope header.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 220 | 4 | `section_placement` | `u32` | little | spec | The matrix forms store the section position |
+| 235 | 4 | `section_shape` | `u32` | little | spec | The section-shape word is 15 bytes after the position word |
+
+Unstated regions:
+
+- `0..220` (220 B): The scope prologue and matrix precede the section fields.
+- `224..235` (11 B): The section fields have eleven intervening bytes.
+
+## `coil_matrix_new_body_section`
+
+Spec §3.1 · layout: byte offsets · size: 235 B
+
+Offsets are relative to the primary indexed scope header.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 216 | 4 | `section_placement` | `u32` | little | spec | The matrix forms store the section position |
+| 231 | 4 | `section_shape` | `u32` | little | spec | The section-shape word is 15 bytes after the position word |
+
+Unstated regions:
+
+- `0..216` (216 B): The scope prologue and matrix precede the section fields.
+- `220..231` (11 B): The section fields have eleven intervening bytes.
 
 ## Not tabulated
 
