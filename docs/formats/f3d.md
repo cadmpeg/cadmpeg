@@ -3003,6 +3003,16 @@ names the joint. Version-2 motion names a version-4 joint. Version-3 motion
 names a version-5 joint. The preceding entries, when present, name
 occurrence records of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA` version 2.
 
+Each freedom entry stores the lock byte at entry offset 4: `1` locks the
+joint and `0` leaves it free. Every entry of one motion record stores the same
+lock byte. The f64 `0` after the leading byte `1` is the value of a free
+joint. Entry offset 21 stores the u32 freedom code. A motion record that names
+its joint at offset 24 ends with a 64-byte suffix. Suffix offset 0 stores the
+suppression byte: `1` suppresses the joint and `0` keeps it active. Offset 1
+stores the joint type: `1` revolute, `2` slider, `3` cylindrical, `4`
+pin-slot, `5` planar, and `6` ball. Offsets 2 through 4 store zero bytes.
+Offset 5 stores the light-bulb byte: `1` shows the joint and `0` hides it.
+
 The class-363 carrier subform uses the operand-frame reference as its locator.
 The class-363 frame is 389 bytes and has a paired class-264 header. Its rigid
 transform starts at +49 and equals the operand-frame transform. References at

@@ -359,6 +359,25 @@ pub(super) fn project(
     }
 }
 
+/// Give each `Assemble` feature of `stored` the suppression its joint's
+/// motion record stores.
+pub(super) fn motion_suppression(
+    stored: &mut [crate::design::features::Feature<'_>],
+    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+) {
+    for feature in stored {
+        let Some(stream) = crate::ids::native_stream(&feature.scope.id) else {
+            continue;
+        };
+        if let Some(activation) = crate::design::assembly::assemble_joint_activation(
+            feature.scope,
+            crate::design::assembly::scope_joint_motion(feature.scope, stream, motions),
+        ) {
+            feature.suppressed = activation.suppressed.value;
+        }
+    }
+}
+
 /// The loss that names each of `joints` whose scope has no joint feature in
 /// `design`, the design's features.
 pub(super) fn unbound(joints: &[ScopeJoint], design: &[Feature]) -> Option<LossNote> {

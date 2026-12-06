@@ -13,12 +13,15 @@ use crate::design::assembly::{
     compact_placement_as_built_scope, rigid_as_built_scope, scope_joint_motions,
 };
 use crate::design::{design_feature_family, DesignFeatureFamily};
+use crate::layout::assembly_freedom_entry as entry;
 use crate::layout::assembly_motion_parent_entry as parent_entry;
 use crate::layout::assembly_motion_parent_run as parents;
+use crate::layout::assembly_motion_suffix as suffix;
 use crate::loss::F3dLossCode;
 use crate::records::entity_header::SegmentType;
 use crate::records::feature::joint_motion::{
-    DesignJointFreedomWord, DesignJointLimitLanes, DesignJointMotion, DesignJointRest,
+    DesignJointActivation, DesignJointFreedomWord, DesignJointLimitLanes, DesignJointMotion,
+    DesignJointRest,
 };
 use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::scope_joint::ScopeJoint;
@@ -28,15 +31,23 @@ use cadmpeg_core::container::ContainerRole;
 use super::scopes::shared_frames::marked_record_reference;
 use super::sketch::IndexedRecordOffsets;
 
-/// A freedom entry before its word: byte `1`, f64 `0`, and f64 π. The u32
-/// word, `1` or `3`, and the u32 code follow; a word-`1` entry then stores an
-/// f64.
+/// A freedom entry of a free joint before its word: byte `1`, f64 `0`, and
+/// f64 π. The u32 word, `1` or `3`, and the u32 code follow; a word-`1` entry
+/// then stores an f64.
 const FREEDOM_ENTRY_PREFIX: [u8; 17] = [
     1, 0, 0, 0, 0, 0, 0, 0, 0, 0x18, 0x2d, 0x44, 0x54, 0xfb, 0x21, 0x09, 0x40,
 ];
+/// [`FREEDOM_ENTRY_PREFIX`] with the lock byte of a locked joint.
+const LOCKED_FREEDOM_ENTRY_PREFIX: [u8; 17] = {
+    let mut prefix = FREEDOM_ENTRY_PREFIX;
+    prefix[entry::LOCKED] = 1;
+    prefix
+};
 /// A word-`1` freedom entry whose second f64 is `0` rather than π.
 const ZERO_LANE_FREEDOM_ENTRY_PREFIX: [u8; 17] =
     [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+/// The joint types a motion record's suffix stores, revolute through ball.
+const JOINT_TYPES: std::ops::RangeInclusive<u8> = 1..=6;
 /// The words a freedom entry stores before its code.
 const FREEDOM_ENTRY_WORDS: [u32; 2] = [1, 3];
 /// The freedom entries of one record: each code with its word.
@@ -208,6 +219,10 @@ fn decode_stream(
     // Freedom entries grouped by the record that holds them.
     let mut by_record: Vec<(usize, u32, FreedomEntries)> = Vec::new();
     let mut starts = memchr::memmem::find_iter(bytes, &FREEDOM_ENTRY_PREFIX)
+        .chain(memchr::memmem::find_iter(
+            bytes,
+            &LOCKED_FREEDOM_ENTRY_PREFIX,
+        ))
         .map(|at| (at, false))
         .chain(
             memchr::memmem::find_iter(bytes, &ZERO_LANE_FREEDOM_ENTRY_PREFIX).map(|at| (at, true)),
@@ -286,10 +301,19 @@ fn decode_stream(
         let Some(&joint_start) = records.offsets(joint_index).first() else {
             continue;
         };
+        let current = marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE)
+            == Some(joint_index)
+            && joint_index
+                .checked_add(1)
+                .and_then(|scope| assemble_scopes.get(&scope))
+                == Some(&true);
         let (freedoms, words): (Vec<_>, Vec<_>) = entries.into_iter().unzip();
         let usual = words.iter().all(|entry| entry.word == 3);
         out.push(DesignJointMotion {
             id: crate::ids::native_scoped_id(entry_name, "design-joint-motion", motion_start),
+            activation: current
+                .then(|| activation(bytes, &freedoms, &words, motion.end))
+                .flatten(),
             joint_record_index: joint_index,
             joint_byte_offset: u64_from_index(joint_start),
             motion_record_index: motion_index,
@@ -300,6 +324,61 @@ fn decode_stream(
         });
     }
     (out, unbound)
+}
+
+/// The lock, suppression, and light-bulb bytes of a motion record that ends
+/// at `end` and whose freedom entries each store word `3` and π.
+fn activation(
+    bytes: &[u8],
+    freedoms: &[Located<u32>],
+    words: &[DesignJointFreedomWord],
+    end: usize,
+) -> Option<DesignJointActivation> {
+    if words
+        .iter()
+        .any(|word| word.word != 3 || word.zero_second_value)
+    {
+        return None;
+    }
+    let flag = |at: usize| {
+        let value = match bytes.get(at)? {
+            0 => false,
+            1 => true,
+            _ => return None,
+        };
+        Some(Located {
+            value,
+            offset: u64_from_index(at),
+        })
+    };
+    let mut locks = Vec::new();
+    let mut entries_end = 0;
+    for code in freedoms {
+        let entry_start = usize::try_from(code.offset)
+            .ok()?
+            .checked_sub(entry::CODE)?;
+        locks.push(flag(entry_start.checked_add(entry::LOCKED)?)?);
+        entries_end = entry_start.checked_add(entry::LEN)?;
+    }
+    let (&locked, rest) = locks.split_first()?;
+    let suffix_start = end.checked_sub(suffix::LEN)?;
+    let suffix = bytes.get(suffix_start..end)?;
+    if suffix_start < entries_end
+        || rest.iter().any(|lock| lock.value != locked.value)
+        || !suffix
+            .get(suffix::JOINT_TYPE)
+            .is_some_and(|joint_type| JOINT_TYPES.contains(joint_type))
+        || !suffix
+            .get(suffix::JOINT_TYPE + 1..suffix::LIGHT_BULB)
+            .is_some_and(|run| run.iter().all(|byte| *byte == 0))
+    {
+        return None;
+    }
+    Some(DesignJointActivation {
+        locked,
+        suppressed: flag(suffix_start + suffix::SUPPRESSED)?,
+        light_bulb: flag(suffix_start + suffix::LIGHT_BULB)?,
+    })
 }
 
 /// A record holding freedom entries: its header offset, end, and index.

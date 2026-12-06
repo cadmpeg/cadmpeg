@@ -12304,6 +12304,32 @@ pub(crate) mod assembly_motion_parent_entry {
     pub(crate) const REFERENCE: usize = 0;
 }
 
+/// Byte offsets for the `assembly_freedom_entry` record.
+///
+/// Spec §Assembly operands. Record length 25 B.
+pub(crate) mod assembly_freedom_entry {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 25;
+    /// Offset of `locked` (`u8`). Spec §Assembly operands.
+    pub(crate) const LOCKED: usize = 4;
+    /// Offset of `code` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const CODE: usize = 21;
+}
+
+/// Byte offsets for the `assembly_motion_suffix` record.
+///
+/// Spec §Assembly operands. Record length 64 B.
+pub(crate) mod assembly_motion_suffix {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 64;
+    /// Offset of `suppressed` (`u8`). Spec §Assembly operands.
+    pub(crate) const SUPPRESSED: usize = 0;
+    /// Offset of `joint_type` (`u8`). Spec §Assembly operands.
+    pub(crate) const JOINT_TYPE: usize = 1;
+    /// Offset of `light_bulb` (`u8`). Spec §Assembly operands.
+    pub(crate) const LIGHT_BULB: usize = 5;
+}
+
 /// Byte offsets for the `motion_link_rotation_scope` record.
 ///
 /// Spec §Assembly operands. Record length 297 B.

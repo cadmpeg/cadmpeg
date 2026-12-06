@@ -7,7 +7,10 @@ use cadmpeg_ir::products::{ExternalDocument, Storage};
 use crate::records::feature::assembly_features::{
     DesignComponentOccurrence, DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
 };
-use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointRest};
+use crate::records::feature::joint_motion::{
+    DesignJointActivation, DesignJointLimitLanes, DesignJointRest,
+};
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::identity::Located;
 
 const STREAM: &str = "f3d:FusionAssetName[Active]/Design1/BulkStream.dat";
@@ -165,6 +168,7 @@ fn unresolved(key: &str, joint: &ScopeJoint) -> Feature {
 fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> DesignJointMotion {
     DesignJointMotion {
         id: format!("{STREAM}:design-joint-motion#{ordinal}"),
+        activation: None,
         joint_record_index: ordinal - 1,
         joint_byte_offset: 0,
         motion_record_index: ordinal + 1,
@@ -1467,4 +1471,49 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
         F3dLossCode::AssemblyDesignJointUnprojected.kind()
     );
     assert!(losses[0].message.contains(features[0].id.as_str()));
+}
+
+#[test]
+fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
+    let flag = |value| Located { value, offset: 0 };
+    let stated = |ordinal, suppressed| DesignJointMotion {
+        activation: Some(DesignJointActivation {
+            locked: flag(false),
+            suppressed: flag(suppressed),
+            light_bulb: flag(true),
+        }),
+        ..motion(ordinal, &[2], None)
+    };
+    let scopes = [
+        (11, DesignFeatureKind::Assemble),
+        (21, DesignFeatureKind::Assemble),
+        (31, DesignFeatureKind::Assemble),
+        (41, DesignFeatureKind::Extrude),
+    ]
+    .map(|(ordinal, kind)| DesignParameterScope::empty(&scope(ordinal), kind, ordinal));
+    let mut stored = scopes
+        .iter()
+        .map(|scope| crate::design::features::Feature {
+            scope,
+            id: FeatureId::mint(format!("f3d:model:feature#{}", scope.record_index)).unwrap(),
+            ordinal: u64::from(scope.record_index),
+            name: String::new(),
+            suppressed: scope.record_index == 21,
+            sketch: None,
+        })
+        .collect::<Vec<_>>();
+    let motions = [
+        stated(11, true),
+        stated(21, false),
+        motion(31, &[2], None),
+        stated(41, true),
+    ];
+    motion_suppression(&mut stored, &motions);
+    assert_eq!(
+        stored
+            .iter()
+            .map(|feature| feature.suppressed)
+            .collect::<Vec<_>>(),
+        [true, false, false, false]
+    );
 }
