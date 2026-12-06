@@ -70,6 +70,9 @@ impl OffsetSupport {
             return Ok(None);
         };
         let partials = partials.into_raw();
+        if self.distance == 0.0 {
+            return Ok(Some(partials.point));
+        }
         let normal = partials.du.cross(partials.dv);
         let length = normal.dot(normal).sqrt();
         if !(length.is_finite() && length > 0.0) {
@@ -538,6 +541,7 @@ pub(super) fn crosses_one_knot_line(
 #[cfg(test)]
 mod tests {
     mod wide_references;
+    mod zero_offset;
 
     use super::{crosses_one_knot_line, point_at};
     use crate::test_support::surfaces::ridged;
