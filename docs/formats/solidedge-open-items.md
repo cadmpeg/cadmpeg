@@ -31,3 +31,79 @@
 **Known.** A swept surface stores a `section` curve, a unit `sweep` direction, and `scale`. With a null `scale` the sweep parameter is the distance along the direction.
 
 **Need.** A part whose swept face stores a non-null `scale`, with its edge or pcurve parameters along the sweep.
+
+### DR-1015. Feature suppression, rollback and folders
+
+**Question.** Which fields store a feature's suppressed state, the feature-tree rollback position, and the features a folder holds?
+
+**Known.** The feature navigator object lists the features in order (§4.1). A folder is a `CLSID_JMFeatureGroup` entry of the navigator list. In documents without suppressed features and without a rollback, the navigator flag word is `0x08000003` or `0x08800013`.
+
+**Need.** A document saved with one feature suppressed, one saved with the rollback position moved, and a no-edit resave of each.
+
+### DR-1097. Body role values and the position of body records
+
+**Question.** Which role numbers other than 86 and 96 occur, which role number does a design sheet body or a design wire body carry, which field locates the first body record in a `CLSID_JMPartOwner` object, and what do the other bits of the flag word of a body entry state?
+
+**Known.** The role numbers 86 and 96 are stated in §12.1. Body records and body entries are stated in §12.2 and §12.3. The position of the first body record differs between objects of different content.
+
+**Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
+
+**Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
+
+### DR-1021. Thin wall faces after the first
+
+**Question.** Where does a thin wall with several open faces store the faces after the first?
+
+**Known.** A thin wall stores a proxy of 881 bytes 152 bytes after the end of its function name, whatever number of faces the thin wall opens.
+
+**Need.** A thin wall whose volume shows two open faces, saved from the Solid Edge user interface.
+
+**Note.** The automation interface opens only the first face of a face array, so it cannot build the document.
+
+### DR-1022. Tapped hole thread data
+
+**Question.** At which offset does a tapped hole's `CLSID_JMHolePropData` object store its thread diameters and designation?
+
+**Known.** A tapped hole's property data holds two `f64` diameters in millimetres, then a `u32` character count and the UTF-16LE thread designation. The block's offset varies with the object length. A tapped M6 hole with a 12.7 mm by 12.7 mm counterbore stores a tap drill diameter of 5 mm, and its solid removes about 200 mm³ more than a 5 mm bore with that counterbore.
+
+**Need.** Tapped holes of two thread sizes, with and without a counterbore.
+
+### DR-1025. Round set kinds
+
+**Question.** What do the blend shape and the setback of a round set store?
+
+**Known.** Set kind `1` is a constant radius and set kind `2` is a variable radius (§7.3). A corner round with unequal radii holds one set of kind `1` for each edge.
+
+**Need.** A round with a conic or G2 blend shape and a round with a setback, each with a copy that differs in one value, saved from the Solid Edge user interface.
+
+### DR-1023. Swept, lofted and thin-wall operands
+
+**Question.** Where do swept, lofted and thin-wall features store their paths, sections, thicknesses and open faces?
+
+**Known.** Swept and lofted features store their first profile at the §5.3 position. Extruded, revolved, hole, round, chamfer, pattern and mirror features store their parameters as §6 to §8 state.
+
+**Need.** Documents of each of these feature kinds that differ in one parameter.
+
+### DR-1024. Circular pattern sense and mirrors of several seeds
+
+**Question.** Which sense does a circular pattern turn about its axis, and where does a mirror of more than one seed store its plane?
+
+**Known.** Every read circular pattern fills a full turn. Every read mirror has one seed and stores its plane at object offset 329 (§8.2).
+
+**Need.** A circular pattern of three instances 30 degrees apart, and a mirror of two features.
+
+### DR-1100. Associative assembly mirror seed and reversal
+
+**Question.** Which objects store the seed selection and local reversal of an associative assembly mirror, and does an assembly mirror use the assembly copy definition?
+
+**Known.** A mirrored occurrence stores a proper rotation and translation. Its group stores the copy identifier at offset 17 (§9.6). An assembly mirror copy definition is a `CLSID_JAssemblyCopyFeature`. After its counted UTF-16LE name, the word at relative offset 4 links to `CLSID_JAssemblyCopyReference`; the word at relative offset 8 links to its `JAsmRefPlane` (§9.7). The plane link changes with the selected plane.
+
+**Need.** Retain an assembly mirror feature through save and reopen. Change only its seed selection, then only its reversal control. Compare the definition and reference objects. Compare an assembly mirror feature with an assembly mirror copy of the same source. Read both `AssemblyCopies.CountEx` and `AssemblyMirrors.Count` on reopen.
+
+### DR-1101. Declaration link word
+
+**Question.** What does the `u16` at offset 22 of a type table declaration state?
+
+**Known.** The declaration word at offset 22 is `0x000E` for `ReferencePlaneObject` and `JAsmRefPlane` in an assembly with user reference planes, including an assembly without a layout or mirror. It stays constant when plane count or distance changes. Both declarations carry `0xFFFF` with only base planes. The GUIDs and both text fields stay constant. The class rule (§3.3) does not use the declaration word.
+
+**Need.** Save an assembly with a user reference plane, delete that plane, and save again; compare both declaration words and compact records with a fresh base-plane assembly. Add a plane by a second construction method and compare the same fields. Determine whether the word identifies a compact record or another table.
