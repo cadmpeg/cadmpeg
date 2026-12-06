@@ -171,12 +171,38 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
     assert!(exact_base_feature_construction(&frame(0), &other_metadata)
         .unwrap()
         .is_none());
-    let mut moved_kind = scope.clone();
+    use crate::layout::base_feature_legacy_zero_body as zero_body;
+
+    let mut short_tail = scope.clone();
+    short_tail
+        .try_edit(|draft| {
+            draft.frame_length = 257;
+            draft.paired_byte_offset = 257;
+            draft.kind_offset = 157;
+            draft.feature_ordinal_offset = 181;
+            draft.previous_history_state_id_offset = Some(211);
+            draft.reference_count_offset = 134;
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![401],
+                vec![139],
+                "reference_members",
+            )
+            .unwrap();
+        })
+        .unwrap();
+    let mut zero_body_bytes = vec![0; 257];
+    zero_body_bytes[zero_body::ZERO_BODY_MARKER] = 1;
+    zero_body_bytes[zero_body::SHARED_METADATA_MARKER] = 1;
+    zero_body_bytes[zero_body::SHARED_METADATA_RECORD..zero_body::SHARED_METADATA_RECORD + 8]
+        .copy_from_slice(&401u64.to_le_bytes());
+    assert!(
+        exact_base_feature_construction(&zero_body_bytes, &short_tail)
+            .unwrap()
+            .is_some()
+    );
+    let mut moved_kind = short_tail.clone();
     moved_kind
         .try_edit(|draft| {
-            // Validation fixes the kind relative to the typed reference table, so
-            // a kind-only edit cannot form a valid scope. Move the table too.
-            // Keep the typed tail and its previous-history offset unchanged.
             draft.reference_count_offset += 1;
             draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
                 vec![401],
@@ -187,7 +213,9 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
             draft.kind_offset += 1;
         })
         .unwrap();
-    assert!(exact_base_feature_construction(&frame(0), &moved_kind)
-        .unwrap()
-        .is_none());
+    assert!(
+        exact_base_feature_construction(&zero_body_bytes, &moved_kind)
+            .unwrap()
+            .is_none()
+    );
 }
