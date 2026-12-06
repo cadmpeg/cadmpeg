@@ -64,6 +64,8 @@ pub(crate) enum CatiaLossCode {
     SourceAnnotationCollision,
     /// The `7C02` catalog scan skipped candidates at its walk allowance.
     SourceCatalogScanBounded,
+    /// Consolidated allocation journal stepped backward on signed header tokens.
+    SourceAllocationBackwardDeltaInferred,
     /// Verbatim vertex points and analytic surface carriers were decoded.
     GeometryCarrierSummary,
     /// A sheet fit extends a rolling section past its stored transverse interval.
@@ -84,6 +86,10 @@ pub(crate) enum CatiaLossCode {
     GeometryPlanePcurveProjected,
     /// A witnessed conic branch exceeds the incident face bounds.
     GeometryConicBranchBoundsInferred,
+    /// An antipodal semicircle pair fell back to loop ordering without an adjacent-face witness.
+    GeometryAntipodalSemicircleInferred,
+    /// A zero-thickness axis-aligned standard plane normal sign was inferred from part bounds.
+    GeometryPlaneNormalInferred,
     /// A sheet face uses a fitted surface carrier.
     GeometrySheetSurfaceFitted,
     /// A transferred rolling-ball fit uses adjusted rail points.
@@ -242,10 +248,15 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
+            Self::SourceAllocationBackwardDeltaInferred => {
+                "source.allocation-backward-delta-inferred"
+            }
             Self::GeometryCarrierSummary => "geometry.carrier-summary",
             Self::GeometryRollingSheetExtended => "geometry.rolling-sheet-extended",
             Self::TopologyAffineVertexReconciled => "topology.affine-vertex-reconciled",
             Self::GeometryConicBranchBoundsInferred => "geometry.conic-branch-bounds-inferred",
+            Self::GeometryAntipodalSemicircleInferred => "geometry.antipodal-semicircle-inferred",
+            Self::GeometryPlaneNormalInferred => "geometry.plane-normal-inferred",
             Self::GeometryParameterMapAccuracyInferred => {
                 "geometry.parameter-map-accuracy-inferred"
             }
@@ -376,6 +387,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceAllocationBackwardDeltaInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::GeometryCarrierSummary => LossTaxonomy::CarrierSummary,
@@ -384,6 +396,8 @@ impl CatiaLossCode {
             | Self::GeometrySurfaceWeightsInferred
             | Self::GeometryPlanePcurveProjected
             | Self::GeometryConicBranchBoundsInferred
+            | Self::GeometryAntipodalSemicircleInferred
+            | Self::GeometryPlaneNormalInferred
             | Self::GeometrySheetSurfaceFitted
             | Self::GeometryRollingBallRailsAdjusted => LossTaxonomy::GeometryAgreementSampled,
             Self::GeometrySurfaceParametersNotTransferred
@@ -500,6 +514,7 @@ mod tests {
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
+                "source.allocation-backward-delta-inferred",
                 "geometry.carrier-summary",
                 "geometry.rolling-sheet-extended",
                 "topology.affine-vertex-reconciled",
@@ -510,6 +525,8 @@ mod tests {
                 "geometry.surface-weights-inferred",
                 "geometry.plane-pcurve-projected",
                 "geometry.conic-branch-bounds-inferred",
+                "geometry.antipodal-semicircle-inferred",
+                "geometry.plane-normal-inferred",
                 "geometry.sheet-surface-fitted",
                 "geometry.rolling-ball-rails-adjusted",
                 "geometry.unresolved-carriers",

@@ -930,6 +930,27 @@ fn b2_counted_owners(data: &[u8]) -> Vec<B2CountedOwner> {
     b2_counted_owners_from_records(data, &records)
 }
 
+pub(in crate::families) fn b2_counted_owner_payload(
+    payload: &[u8],
+) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+    let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
+    if count == 0 {
+        return None;
+    }
+    let mut at = 1;
+    let mut refs = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        let reference = allocation_reference(payload, &mut at)?;
+        refs.push((reference.value, reference.encoding));
+    }
+    let tail = payload.get(at..)?;
+    if tail.is_empty() {
+        return None;
+    }
+    super::counted_owner_tail::CountedOwnerTail::new(tail.to_vec())?;
+    Some(refs)
+}
+
 pub(crate) fn b2_counted_owners_from_records(
     data: &[u8],
     records: &[ConsolidatedRecord],
