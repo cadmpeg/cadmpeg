@@ -5,6 +5,8 @@ use crate::records::{FeatureInputComponentPathEntry, FeatureInputLane};
 use cadmpeg_ir::design::ids::FeatureId;
 use std::collections::BTreeMap;
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 fn parameter_scalar_binding_fixture() -> (
     Vec<crate::design_read::parameters::Parameter>,
     Vec<crate::design_read::nodes::Node>,
@@ -149,7 +151,7 @@ fn archive_length_class_types_a_raw_scalar_value_as_a_length() {
         match millimetres {
             Some(mm) => assert!(
                 matches!(parameters[0].value, Some(ParameterValue::Length(value))
-                    if (value.get() - mm).abs() < 1e-9),
+                    if (value.get() - mm).abs() < EPS_VALUE),
                 "{:?}",
                 parameters[0].value
             ),

@@ -20,4 +20,5 @@ mod surface_sets;
 mod targets;
 mod unwritable;
 
+mod offsets;
 mod ownership;

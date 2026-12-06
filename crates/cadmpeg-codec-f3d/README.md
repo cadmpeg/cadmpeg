@@ -61,6 +61,7 @@ Domain details:
 - **Assembly joints and rigid groups:** joint connectors hold solved frames in target coordinates. Rigid groups record locator ordinals in source order via `f3d:locator.<ordinal>` (path plus row-major 4x3 affine coefficients in millimetres) and `f3d:unresolved_member.<ordinal>` for unmatched locators.
 - **Pipe features:** project as `Sweep` with generated circular, square, or triangular sections in millimetres (other shapes use native `f3d:pipe-section` with `f3d:section_size`). Hollow pipes carry an inner thin wall; path fractions use `PathExtent` and report `feature.pipe-path-parameterization-assumed`.
 - **Saved display poses:** root-design scene override rows land in `native.f3d.display_poses` with `stream`, `byte_offset`, alternating component/carrier `path`, row-major 4x4 `transform` (millimetres), and `binding` (`bound`, `ambiguous`, or `unbound`). Neutral occurrence transforms retain stored-pose projection so consumers can choose either pose source.
+- **Source body counts:** report coverage keys `f3d/source.mesh-bodies` and `f3d/source.brep-bodies` count current source bodies. A missing key means the count is unknown; zero means a decoded collection or selected body-map set is empty. Mesh counts use collection members and exclude retained operation inputs; B-rep counts use selected body-map pairs. They need no geometry payloads or projected history.
 
 ## Encode
 
