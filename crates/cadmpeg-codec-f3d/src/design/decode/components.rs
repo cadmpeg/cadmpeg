@@ -44,6 +44,9 @@ const MATRIX_BYTES: usize = 16 * 8;
 const GUID_UNITS: u32 = 36;
 /// Width of a marked u64 reference: marker byte and value.
 const MARKED_U64: usize = 9;
+/// Longest role string of a typed local occurrence, in UTF-16 code units. The
+/// frame states the count, and the frame extent bounds it.
+const TYPED_ROLE_UNIT_LIMIT: usize = 256;
 
 pub(crate) struct DecodedComponentOccurrences {
     pub(crate) occurrences: Vec<DesignComponentOccurrence>,
@@ -353,16 +356,28 @@ fn component_paths(
                 elements: carrier
                     .elements
                     .into_iter()
-                    .map(|(record_index, discriminator)| DesignComponentPathElement {
-                        record_index,
-                        kind: if occurrence_records.contains(&record_index) {
-                            Kind::Occurrence
-                        } else if component_records.contains(&record_index) {
-                            Kind::Component
-                        } else {
-                            Kind::Other
-                        },
-                        discriminator,
+                    .zip(carrier.inline_types)
+                    .map(|((record_index, discriminator), inline_kind)| {
+                        DesignComponentPathElement {
+                            record_index,
+                            kind: {
+                                let kind = if occurrence_records.contains(&record_index) {
+                                    Kind::Occurrence
+                                } else if component_records.contains(&record_index) {
+                                    Kind::Component
+                                } else {
+                                    Kind::Other
+                                };
+                                // An inline type that names the other kind
+                                // leaves the element unclassified.
+                                if inline_kind.is_some_and(|inline| inline != kind) {
+                                    Kind::Other
+                                } else {
+                                    kind
+                                }
+                            },
+                            discriminator,
+                        }
                     })
                     .collect(),
                 transform,
@@ -1330,30 +1345,30 @@ fn typed_component_occurrence(
     use crate::records::feature::assembly_features::{
         DesignComponentOccurrenceDraft, DesignComponentOccurrencePlacement,
     };
-    let (repeat_at, flag_at) = match frame.len() {
-        length
-            if length == typed_prefix::LEN + typed_identity_tail::LEN
-                || length == typed_prefix::LEN + typed_matrix_tail::LEN =>
-        {
-            if frame.get(typed_prefix::SEPARATOR) != Some(&typed_prefix::SEPARATOR_VALUE) {
-                return None;
-            }
-            (
-                typed_prefix::COMPONENT_REFERENCE_REPEAT,
-                typed_prefix::IDENTITY_FLAG,
-            )
-        }
-        length
-            if length == compact_prefix::LEN + typed_identity_tail::LEN
-                || length == compact_prefix::LEN + typed_matrix_tail::LEN =>
-        {
-            (
-                compact_prefix::COMPONENT_REFERENCE_REPEAT,
-                compact_prefix::IDENTITY_FLAG,
-            )
-        }
+    // A zero byte at the separator offset selects the separated frame. The
+    // compact frame stores the presence byte of the repeated reference there.
+    let (separated, repeat_at, flag_at) = match *frame.get(typed_prefix::SEPARATOR)? {
+        typed_prefix::SEPARATOR_VALUE => (
+            true,
+            typed_prefix::COMPONENT_REFERENCE_REPEAT,
+            typed_prefix::IDENTITY_FLAG,
+        ),
+        1 => (
+            false,
+            compact_prefix::COMPONENT_REFERENCE_REPEAT,
+            compact_prefix::IDENTITY_FLAG,
+        ),
         _ => return None,
     };
+    // A role only lengthens the tail, so the empty-role tail is the minimum.
+    let prefix_len = if separated {
+        typed_prefix::LEN
+    } else {
+        compact_prefix::LEN
+    };
+    if frame.len() < prefix_len + typed_identity_tail::LEN {
+        return None;
+    }
     let (class_tag, after_tag) = lp_ascii_filtered_view(frame, 0, 3..=3, u8::is_ascii_digit)?;
     let record_index = View::u32_le_at(frame, after_tag)?;
     if frame.get(typed_prefix::EMPTY_INSTANCE_NAME..typed_prefix::PATH_MARKER)? != [0; 8]
@@ -1389,17 +1404,26 @@ fn typed_component_occurrence(
     let placement = match frame.get(flag_at)? {
         1 if ordinal.get() == 1 => DesignComponentOccurrencePlacement::Base,
         0 if class_tag != "256" || ordinal.get() > 1 => {
+            if frame.len() < prefix_len + typed_matrix_tail::LEN {
+                return None;
+            }
             let transform = super::scopes::shared_frames::rigid_transform_at(frame, at)?;
             at += MATRIX_BYTES;
             DesignComponentOccurrencePlacement::Explicit { ordinal, transform }
         }
         _ => return None,
     };
-    let owner_at = at.checked_add(typed_identity_tail::OWNER_REFERENCE)?;
-    if frame.get(at..owner_at)? != [0; 9] {
+    // u32 zero, the LP-UTF16 role, one zero byte, then the owner reference.
+    if View::u32_le_at(frame, at)? != 0 {
         return None;
     }
-    at = owner_at;
+    at += 4;
+    let (role, after_role) = lp_utf16_bounded(frame, at, 0..=TYPED_ROLE_UNIT_LIMIT)?;
+    at = after_role;
+    if frame.get(at) != Some(&0) {
+        return None;
+    }
+    at += 1;
     let crate::bytes::Reference::Local {
         target: owner_entity,
         inline_type_guid: Some(owner_type),
@@ -1425,7 +1449,8 @@ fn typed_component_occurrence(
             placement,
             owner_entity,
         },
-        flag_at == typed_prefix::IDENTITY_FLAG,
+        separated,
+        (!role.is_empty()).then_some(role),
     )
     .ok()?;
     occurrence.path_discriminator =
@@ -2371,6 +2396,10 @@ mod tests {
     }
 
     fn typed_fixed(separated: bool, matrix: bool) -> Vec<u8> {
+        typed_fixed_with_role(separated, matrix, "")
+    }
+
+    fn typed_fixed_with_role(separated: bool, matrix: bool, role: &str) -> Vec<u8> {
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, *b"311", 20);
         bytes.extend_from_slice(&[0; 8]);
@@ -2394,10 +2423,55 @@ mod tests {
                 bytes.extend_from_slice(&value.to_le_bytes());
             }
         }
-        bytes.extend_from_slice(&[0; 9]);
+        bytes.extend_from_slice(&[0; 4]);
+        push_utf16(&mut bytes, role);
+        bytes.push(0);
         typed_reference(&mut bytes, 277, super::OWNER_TYPE_GUID);
         indexed_header(&mut bytes, *b"333", 21);
         bytes
+    }
+
+    #[test]
+    fn typed_component_occurrence_reads_a_nonempty_role_and_shifts_its_owner_offset() {
+        let role = "00000000-aaaa-bbbb-cccc-dddddddddddd_urn:example:role?version=1";
+        let units = u64::try_from(role.encode_utf16().count()).unwrap();
+        for (separated, matrix, owner_offset) in [
+            (true, false, 299),
+            (true, true, 427),
+            (false, false, 298),
+            (false, true, 426),
+        ] {
+            let frame = typed_fixed_with_role(separated, matrix, role);
+            let mut bytes = vec![0; 17];
+            bytes.extend_from_slice(&frame);
+            let occurrence = exact_component_occurrence(&bytes, 17, "f3d:Design/BulkStream.dat")
+                .expect("typed occurrence with a role");
+            assert_eq!(occurrence.typed_role(), Some(role));
+            assert_eq!(occurrence.owner_entity, 277);
+            assert_eq!(occurrence.component_record_index, 10);
+            let wire = json::to_value(&occurrence).unwrap();
+            assert_eq!(wire["role"], role);
+            assert_eq!(wire["owner_entity_offset"], 17 + owner_offset + 2 * units);
+            let restored: crate::records::feature::assembly_features::DesignComponentOccurrence =
+                json::from_value(wire.clone()).unwrap();
+            assert_eq!(restored, occurrence);
+            let mut shifted = wire;
+            shifted["owner_entity_offset"] = (17 + owner_offset).into();
+            assert!(json::from_value::<
+                crate::records::feature::assembly_features::DesignComponentOccurrence,
+            >(shifted)
+            .is_err());
+            let mut truncated = frame.clone();
+            truncated.remove(truncated.len() - 12);
+            assert!(
+                exact_component_occurrence(&truncated, 0, "f3d:Design/BulkStream.dat").is_none()
+            );
+        }
+        let empty =
+            exact_component_occurrence(&typed_fixed(false, false), 0, "f3d:Design/BulkStream.dat")
+                .unwrap();
+        assert_eq!(empty.typed_role(), None);
+        assert!(json::to_value(&empty).unwrap().get("role").is_none());
     }
 
     #[test]
