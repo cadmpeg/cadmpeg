@@ -39,9 +39,33 @@ pub(super) fn whole(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Confidenc
         )) => return Err(error),
         Err(_) => return prefix(ctx, root),
     };
-    Ok(if manifest["schema"] == crate::archive::SCHEMA {
+    Ok(if crate::archive::is_schema_1(&manifest["schema"]) {
         Confidence::High
     } else {
         Confidence::Low
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole;
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+
+    #[test]
+    fn schema_version_1_spellings_have_high_confidence() {
+        for schema in crate::archive::SCHEMAS {
+            let bytes = crate::test_support::assembly::edited(
+                crate::test_support::assembly::definition(),
+                |members| members["manifest.json"]["schema"] = schema.into(),
+            );
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy::default();
+            let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
+            assert_eq!(
+                whole(&ctx, root).unwrap(),
+                cadmpeg_ir::codec::Confidence::High
+            );
+            ctx.finish_session().unwrap();
+        }
+    }
 }

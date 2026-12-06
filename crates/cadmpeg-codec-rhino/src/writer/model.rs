@@ -822,6 +822,10 @@ impl<'a> WritableModel<'a> {
             ));
         }
         let mut used_pcurves = BTreeSet::new();
+        let edge_samples = edges
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
         let coedges = ordered_coedges
             .into_iter()
             .map(|coedge| {
@@ -955,7 +959,7 @@ impl<'a> WritableModel<'a> {
                             (edges[edge].start, edges[edge].end)
                         };
                         if let Some(finding) = validate_nurbs_trim(
-                            ctx, surface, face_tolerance, &edges[edge],
+                            ctx, surface, face_tolerance, &edges[edge], &edge_samples[edge],
                             [vertices[from].point, vertices[to].point], &pcurve,
                         )? {
                             findings.push(record_invalid(EntityKind::Pcurve, finding));

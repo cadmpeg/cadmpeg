@@ -19,8 +19,8 @@ use cadmpeg_ir::scalar::NonZeroReal;
 use cadmpeg_ir::units::OrthonormalFrame3;
 use cadmpeg_ir::units::{FinitePoint2, FinitePoint3};
 
-use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side};
-use super::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend};
+use super::blend_fit::{self, BlendFit, FitFailure, KeyAliases, Side, SolvedSpines};
+use super::blend_surface::{self, BlendCache, BlendInputs, SolvedBlend, StretchFit};
 use super::chart_refine::{self, RefinedChart, Support};
 use super::graph::{
     self, IntersectionPcurve, IntersectionPcurveInputs, IntersectionPcurveSinks,
@@ -56,12 +56,20 @@ pub(crate) struct ReplaySolves {
     /// own budget, so the edges that a state solves before its blend faces
     /// cannot take the entries of the fits.
     fits: Budget,
+    /// The caches fitted over one stretch of spine. A state whose blend face
+    /// changed its boundary misses its section fit and can still span the
+    /// stretch an earlier state fitted. These entries hold the surfaces of
+    /// the section fits again, so they have their own budget.
+    stretches: RefCell<Memo<Option<BlendCache>>>,
+    stretch_fits: Budget,
     covers: RefCell<Memo<Option<bool>>>,
     vertex_misses: RefCell<Memo<Option<f64>>>,
     chart_ranges: RefCell<Memo<Option<ChartEdgeRange>>>,
     edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
     intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
     surface_curves: RefCell<Memo<Option<NurbsCurve>>>,
+    curve_parameters: RefCell<Memo<super::graph::InverseResolution<f64>>>,
+    surface_residuals: RefCell<Memo<Option<f64>>>,
     edges: Budget,
 }
 
@@ -133,7 +141,7 @@ impl ReplaySolves {
     /// Start the next state. The entries the earlier states used stay until
     /// a full budget evicts them, least recent state first.
     pub(crate) fn next_state(&self) {
-        for budget in [&self.fits, &self.edges] {
+        for budget in [&self.fits, &self.stretch_fits, &self.edges] {
             if let Some(state) = budget.state.get().checked_add(1) {
                 budget.state.set(state);
             }
@@ -160,7 +168,9 @@ impl ReplaySolves {
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
     ) -> Result<T, CodecError> {
-        let group: [&dyn Generations; 6] = [
+        let group: [&dyn Generations; 8] = [
+            &self.curve_parameters,
+            &self.surface_residuals,
             &self.covers,
             &self.vertex_misses,
             &self.chart_ranges,
@@ -171,18 +181,90 @@ impl ReplaySolves {
         self.edges.solve(ctx, &group, memo, key, run, heap_bytes)
     }
 
+    pub(super) fn curve_parameter(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        curve: &NurbsCurve,
+        point: Point3,
+    ) -> Result<super::graph::InverseResolution<f64>, CodecError> {
+        let run = || super::graph::nurbs_parameter_at_point(ctx, curve, point);
+        let Some(solves) = solves else {
+            return run();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.nurbs_curve(curve)?;
+            key.points(&[point])?;
+            Some(key)
+        })();
+        solves.edge(ctx, &solves.curve_parameters, key, run, |_| Some(0))
+    }
+
+    pub(crate) fn surface_residual(
+        &self,
+        ctx: &DecodeContext<'_>,
+        surface: &SolvedSurfaceGeometry,
+        point: Point3,
+        tolerance: f64,
+        run: impl FnOnce() -> Result<Option<f64>, CodecError>,
+    ) -> Result<Option<f64>, CodecError> {
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.surface(surface)?;
+            key.points(&[point])?;
+            key.numbers(&[tolerance])?;
+            Some(key)
+        })();
+        self.edge(ctx, &self.surface_residuals, key, run, |_| Some(0))
+    }
+
     pub(super) fn fit_sections(
         solves: Option<&Self>,
         ctx: &DecodeContext<'_>,
         inputs: &BlendInputs<'_>,
     ) -> Result<Option<SolvedBlend>, CodecError> {
-        let run = || blend_surface::solve(ctx, inputs);
+        let run = || {
+            blend_surface::solve(ctx, inputs, |stretch, fit| {
+                Self::fit_stretch(solves, ctx, inputs, stretch, fit)
+            })
+        };
         let Some(solves) = solves else {
             return run();
         };
         solves.fit(ctx, &solves.sections, InputKey::new(inputs), run, |fit| {
             surface_bytes(fit.as_ref().map(|fit| &fit.cache.surface))
         })
+    }
+
+    fn fit_stretch(
+        solves: Option<&Self>,
+        ctx: &DecodeContext<'_>,
+        inputs: &BlendInputs<'_>,
+        stretch: blend_surface::SpineExtent,
+        fit: &dyn Fn() -> StretchFit,
+    ) -> StretchFit {
+        let Some(solves) = solves else {
+            return fit();
+        };
+        let key = (|| {
+            let mut key = InputKey::default();
+            key.curve(inputs.spine)?;
+            for support in inputs.supports {
+                key.surface(support)?;
+            }
+            key.numbers(&[inputs.radius, inputs.tolerance])?;
+            key.numbers(&stretch.range)?;
+            key.numbers(&[f64::from(u8::from(stretch.full_period))])?;
+            Some(key)
+        })();
+        solves.stretch_fits.solve(
+            ctx,
+            &[&solves.stretches],
+            &solves.stretches,
+            key,
+            fit,
+            |cache| surface_bytes(cache.as_ref().map(|cache| &cache.surface)),
+        )
     }
 
     pub(super) fn fit_rolling(
@@ -192,9 +274,10 @@ impl ReplaySolves {
         sides: [Side<'_, '_>; 2],
         signed_radius: f64,
         vertices: &[Point3],
+        solved_spines: &SolvedSpines,
     ) -> Result<Result<BlendFit, FitFailure>, CodecError> {
         let Some(solves) = solves else {
-            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices);
+            return blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines);
         };
         let key = (|| {
             let mut key = InputKey::default();
@@ -211,7 +294,7 @@ impl ReplaySolves {
             ctx,
             &solves.rolling,
             key,
-            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices),
+            || blend_fit::fit(ctx, spine, sides, signed_radius, vertices, solved_spines),
             |fit| surface_bytes(fit.as_ref().ok().map(|fit| &fit.surface)),
         )
     }
@@ -694,7 +777,7 @@ impl InputKey {
         Some(key)
     }
 
-    fn bytes(&self) -> u64 {
+    pub(super) fn bytes(&self) -> u64 {
         u64_from_index(self.0.capacity()) * u64_from_index(std::mem::size_of::<u64>())
     }
 

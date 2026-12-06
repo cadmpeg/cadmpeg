@@ -97,6 +97,8 @@ fn rigid_group_frame_requires_its_further_members() {
     }
 }
 
+/// The locator type selects a rigid group's member locator, so each
+/// locator class tag passes the same checks.
 #[test]
 fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
     use crate::records::entity_header::{BaseTypeGuid, SegmentType, SegmentTypeData};
@@ -122,10 +124,11 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
         (225, 5, 197, 208, 68, true),
         (97, 5, 69, 80, 67, true),
     ];
-    for (segment, (length, version, backlink, wrapper, transform, construction)) in
+    for ((segment, locator_tag), (length, version, backlink, wrapper, transform, construction)) in
         ["f3d:Design", "f3d:member/occurrence-0@Design"]
             .into_iter()
-            .flat_map(|segment| cases.into_iter().map(move |case| (segment, case)))
+            .flat_map(|segment| ["283", "363", "378"].map(|tag| (segment, tag)))
+            .flat_map(|key| cases.into_iter().map(move |case| (key, case)))
     {
         let mut scope = DesignParameterScope::empty(
             &format!("{segment}/BulkStream.dat:design-parameter-scope#3"),
@@ -140,7 +143,7 @@ fn rigid_group_locator_version_mismatch_reports_a_scope_finding() {
                 DesignAssemblyOperandPathLink {
                     locator_reference_offset: if index == 64 { 42 } else { 53 },
                     locator_record_index: index,
-                    locator_class_tag: "283".to_owned().try_into().unwrap(),
+                    locator_class_tag: locator_tag.to_owned().try_into().unwrap(),
                     locator_byte_offset: locator,
                     locator_scope_reference_offset: locator + backlink + 1,
                     wrapper_record_index: index + 2,
