@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP B-rep, shell, face, and wire tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -26,8 +25,7 @@ pub(crate) fn decode_and_write_singular_vertex_loops() {
         .loops
         .iter()
         .all(|loop_| loop_.singular_vertex().is_some()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let mut encoded = Vec::new();
     write_step(
@@ -124,8 +122,7 @@ pub(crate) fn decode_builds_a_valid_connected_sheet_brep() {
             .as_slice(),
         [cadmpeg_ir::PresentationItem::Face { .. }]
     ));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let mut output = Vec::new();
@@ -222,8 +219,7 @@ pub(crate) fn decode_builds_a_valid_ap203_sheet_brep() {
             } if support.as_str() == "step:data:surface#28"
                 && boundaries.as_slice() == [cadmpeg_ir::ids::CurveId::mint("step:data:curve#34").expect("identity grammar")]
         )));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let mut encoded = Vec::new();
@@ -275,8 +271,7 @@ fn decode_builds_a_face_based_surface_model() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("does not resolve to a complete")));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -299,8 +294,7 @@ fn a_face_based_surface_model_accepts_an_open_shell_face_set() {
         "{:#?}",
         result.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -348,8 +342,7 @@ fn decode_builds_faceted_brep_polygon_loops() {
             Some(cadmpeg_ir::geometry::SolvedCurveGeometry::Line(_))
         ));
     }
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -375,18 +368,22 @@ fn sheet_root_salvages_independent_shells() {
         "{:#?}",
         decoded.report().losses
     );
-    assert!(decoded
+    // The shell is given up alone, with the carrier that did not resolve.
+    let shells = decoded
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("omitted 1 unresolved shell")));
-    assert!(decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.message.contains("shell carrier #34")));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+        .filter(|loss| loss.message.contains("does not resolve: shell carrier #34"))
+        .collect::<Vec<_>>();
+    let [shell] = shells.as_slice() else {
+        panic!("one give-up names the shell: {shells:#?}");
+    };
+    assert_eq!(
+        shell.code,
+        cadmpeg_ir::unknown::part::record_undecoded_kind()
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -417,8 +414,7 @@ fn decode_builds_a_sheet_from_a_geometric_surface_set() {
         result.ir().geometry.faces[0].surface.as_str(),
         "step:data:surface#11"
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -464,8 +460,7 @@ fn curve_bounded_surface_boundaries_take_the_winding_of_their_role() {
         };
         assert_eq!(coedge.sense, expected, "{}", coedge.id);
     }
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -649,8 +644,7 @@ fn complex_geometric_set_representation_uses_its_named_items() {
             "GEOMETRICALLY_BOUNDED_SURFACE_SHAPE_REPRESENTATION #13 omitted unsupported or unresolved member(s): #15",
         )
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -676,7 +670,6 @@ pub(crate) fn reader_recovers_a_valid_solid_from_writer_output() {
     assert_eq!(result.ir().geometry.faces.len(), 6);
     assert_eq!(result.ir().geometry.edges.len(), 12);
     assert_eq!(result.ir().geometry.vertices.len(), 8);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }

@@ -150,19 +150,9 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
             };
             let support = definition_payload.support();
             let distance = definition_payload.distance();
-            let u_sense = definition_payload.u_sense();
-            let v_sense = definition_payload.v_sense();
-            let extension = definition_payload.extension();
             assert_eq!(distance.get(), 2.5);
-            assert_eq!(*u_sense, None);
-            assert_eq!(*v_sense, None);
-            assert_eq!(
-                *extension,
-                cadmpeg_ir::geometry::OffsetExtension::Legacy {
-                    flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-                    cache: None,
-                }
-            );
+            // The Parasolid offset states a distance. It does not state an ASM record.
+            assert_eq!(definition_payload.asm(), None);
             let owner = result
                 .ir()
                 .geometry
@@ -202,11 +192,9 @@ fn decode_preserves_offset_status_without_assigning_parameter_sense() {
                 &carrier.geometry,
                 SurfaceGeometry::Procedural { construction, .. } if construction == &procedural.id
             ));
-            assert!(
-                cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-                    .expect("validate the neutral model")
-                    .is_ok()
-            );
+            assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+                .expect("validate the neutral model")
+                .is_ok());
         }
     }
 }
@@ -236,11 +224,9 @@ fn decode_resolves_surface_curve_to_its_basis_curve() {
         result.ir().geometry.edges[0].curve(),
         Some(&result.ir().geometry.curves[0].id)
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -304,11 +290,9 @@ fn decode_emits_rolling_ball_blend_surface() {
             .map(|association| association.object_id.as_str()),
         Some(records[0].id.as_str())
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -360,11 +344,9 @@ fn decode_preserves_intersection_curve_as_connected_carrier() {
         loss.code.category() == LossCategory::Geometry
             && loss.message.starts_with("1 surface-intersection record(s)")
     }));
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -390,11 +372,9 @@ fn decode_does_not_materialize_unanchored_delta_intersection_payload() {
         .arena_as::<super::super::ParasolidIntersectionRecord>("parasolid_intersection_records")
         .unwrap();
     assert!(records.is_empty());
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .unwrap()
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .unwrap()
+        .is_ok());
 }
 
 #[test]
@@ -514,8 +494,8 @@ fn decode_emits_charted_surface_intersection_construction() {
         loss.code.category() == LossCategory::Geometry
             && loss.message.contains("surface-intersection record(s)")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -582,11 +562,9 @@ fn decode_resolves_trimmed_edge_to_its_basis_curve_and_range() {
     assert_eq!(records[0].state.basis(), 9);
     assert_eq!(records[0].state.points(), [[0.0; 3]; 2]);
     assert_eq!(records[0].state.parameters(), [0.000_25, 0.000_75]);
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

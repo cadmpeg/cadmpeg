@@ -11,10 +11,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::sketches::{SketchEntity, SketchEntityId, SketchGeometryDefinition, SketchId};
+use crate::design_read::nodes::{Profile, Role};
+use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
+use crate::design_read::DesignRead;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 use crate::records::{
     FeatureHistory, FeatureInputEdgeSelection, FeatureInputGeneratedSurfaceIdentity,
@@ -65,6 +66,7 @@ impl SurfaceClasses {
     /// no end-face class, states none.
     pub(crate) fn of(lane: &FeatureInputLane) -> Option<Self> {
         let mut inline = Vec::new();
+        let mut declared = Vec::new();
         for class in &lane.classes {
             if !class.name.ends_with("SurfIdRep_c") {
                 continue;
@@ -75,6 +77,7 @@ impl SurfaceClasses {
                 .checked_add(DECLARATION_PREFIX)?
                 .checked_add(length)?
                 .checked_add(INLINE_IDENTITY_GAP)?;
+            declared.push((class.offset, first, class.name.as_str()));
             if lane
                 .generated_surface_identities
                 .iter()
@@ -84,6 +87,7 @@ impl SurfaceClasses {
             }
         }
         inline.sort_unstable();
+        declared.sort_unstable();
         let mut cells = BTreeSet::new();
         let mut first_use = HashMap::new();
         for identity in &lane.generated_surface_identities {
@@ -95,8 +99,15 @@ impl SurfaceClasses {
                     .or_insert(identity.offset);
             }
         }
+        // Where the inline identities do not pair with the cells but the
+        // declared classes do, every declared class takes a cell: a class
+        // whose first identity the lane does not hold inline still takes the
+        // next cell in its turn.
         if inline.len() != cells.len() {
-            return None;
+            if declared.len() != cells.len() {
+                return None;
+            }
+            inline = declared;
         }
         let mut side = None;
         let mut end = None;
@@ -180,8 +191,18 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
     let mut faces = vec![None; records.len()];
     let mut named = BTreeSet::new();
     for (index, record) in others.iter().enumerate() {
-        let Some(face) = record.sides.next_side.filter(|_| record.sides.state == 0) else {
+        if record.sides.state != 0 {
             continue;
+        }
+        let face = match record.sides.next_side {
+            Some(face) => face,
+            // The word `1` beside an identity reads as the direct-form
+            // selector of §2. It is the identifier of side face 1 where the
+            // extrusion has that side face and no other record names it.
+            None if sides.contains(&DIRECT_FORM_FACE) && !names_direct_form_face(others) => {
+                DIRECT_FORM_FACE
+            }
+            None => continue,
         };
         if !sides.contains(&face) || !named.insert(face) {
             return none;
@@ -194,6 +215,17 @@ fn join(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> {
         faces[0] = Some(face);
     }
     faces
+}
+
+/// The side identifier that a `+84` word of `1` beside an identity states.
+const DIRECT_FORM_FACE: u32 = 1;
+
+/// Whether a record of `records` names side face 1 by a word that is not the
+/// direct-form selector.
+fn names_direct_form_face(records: &[Record]) -> bool {
+    records
+        .iter()
+        .any(|record| record.sides.state == 0 && record.sides.next_side == Some(DIRECT_FORM_FACE))
 }
 
 /// Whether the read lines of consecutive records share a corner, the last
@@ -224,6 +256,37 @@ fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> 
     }
 }
 
+/// The sketch whose profile each record of `read` names.
+fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
+    let nodes = read
+        .nodes
+        .iter()
+        .map(|node| (&node.id, node))
+        .collect::<HashMap<_, _>>();
+    let profiles = read
+        .sketches
+        .iter()
+        .map(|sketch| (&sketch.id, sketch.profiles.len()))
+        .collect::<HashMap<_, _>>();
+    let sketch_of = |id: &FeatureId| nodes.get(id)?.sketch();
+    let mut found = HashMap::new();
+    for node in &read.nodes {
+        let sketch = match &node.role {
+            Role::Dissected(owner) => {
+                sketch_of(owner).filter(|sketch| profiles.get(sketch) == Some(&1))
+            }
+            _ => node
+                .sketch()
+                .or_else(|| sketch_of(node.repeats.as_ref()?))
+                .filter(|sketch| profiles.get(sketch).is_some_and(|count| *count > 0)),
+        };
+        if let Some(sketch) = sketch {
+            found.insert(node.native_ref.as_str(), sketch);
+        }
+    }
+    found
+}
+
 /// The sketch entity that generates each side face the join settles, by the
 /// source identifier of the extruding feature and the face's local
 /// identifier.
@@ -233,9 +296,9 @@ pub(crate) struct SideGenerators {
 }
 
 impl SideGenerators {
-    /// The generators of the extrusions of `model`.
+    /// The generators of the extrusions of the nodes of `read`.
     pub(crate) fn derive(
-        model: &Model,
+        read: &DesignRead,
         histories: &[FeatureHistory],
         lanes: &[FeatureInputLane],
     ) -> Self {
@@ -247,29 +310,25 @@ impl SideGenerators {
             }
         }
         let mut entities = HashMap::<&SketchId, Vec<&SketchEntity>>::new();
-        for entity in &model.sketch_entities {
+        for entity in &read.sketch_entities {
             entities.entry(&entity.sketch).or_default().push(entity);
         }
         let mut out = Self::default();
-        for feature in &model.features {
-            let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                feature.evaluation.definition()
-            else {
+        let profiles = profile_sketches(read);
+        for node in &read.nodes {
+            let Role::Extrude(profile) = &node.role else {
                 continue;
             };
-            let ProfileRef::Planar(
-                PlanarProfileRef::Sketch(sketch)
-                | PlanarProfileRef::SketchProfiles { sketch, .. }
-                | PlanarProfileRef::SketchRegions { sketch, .. }
-                | PlanarProfileRef::SketchEntities { sketch, .. },
-            ) = profile
-            else {
+            let sketch = match profile {
+                Profile::Unread => None,
+                Profile::Sketch(sketch) => Some(sketch),
+                Profile::Record(record) => profiles.get(record.as_str()).copied(),
+            };
+            let Some(sketch) = sketch else {
                 continue;
             };
-            let Some(source) = feature
-                .native_ref
-                .as_deref()
-                .and_then(|record| history.get(record))
+            let Some(source) = history
+                .get(node.native_ref.as_str())
                 .and_then(crate::records::Feature::source_value)
             else {
                 continue;

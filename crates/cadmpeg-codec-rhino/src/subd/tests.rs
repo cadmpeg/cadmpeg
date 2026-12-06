@@ -939,11 +939,9 @@ fn subd_decode_commits_association_link_exactness_status_and_report() {
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 1/1 Rhino object records")));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1026,11 +1024,9 @@ fn malformed_subd_is_atomic_and_later_object_recovers() {
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 1/2 Rhino object records")));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1049,6 +1045,32 @@ fn an_offset_free_framing_refusal_names_no_byte() {
         assert_eq!(error.to_string(), expected);
         assert!(!error.to_string().contains("at byte"));
     }
+}
+
+/// A framing refusal that names a form without a reading, or a decoder
+/// bound, stays undecoded inside a `SubD` payload; a scaled overflow is one.
+#[test]
+fn an_undecoded_framing_refusal_stays_undecoded() {
+    use crate::wire::DecoderBound;
+    for framing in [
+        FramingError::unsupported(7, "payload version is unsupported"),
+        FramingError::structural(7, "scaled SubD vertex is invalid").decoder_bound(),
+    ] {
+        let expected = framing.to_string();
+        let error = SubdError::from(framing);
+        assert!(
+            matches!(error, SubdError::Undecoded { ref message } if *message == expected),
+            "{error}"
+        );
+    }
+    assert!(matches!(
+        SubdError::Malformed {
+            offset: 7,
+            message: "scaled SubD vertex is invalid".to_owned(),
+        }
+        .decoder_bound(),
+        SubdError::Undecoded { ref message } if message == "scaled SubD vertex is invalid at byte 7"
+    ));
 }
 
 #[test]

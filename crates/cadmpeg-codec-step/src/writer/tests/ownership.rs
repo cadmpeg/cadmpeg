@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry ownership and active domains at STEP export admission.
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use super::reports::edgeless_doc;
@@ -99,14 +98,12 @@ fn independent_curve_preserves_its_active_parameter_interval() {
         id: CurveId::mint("test:model:curve#active").unwrap(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                    .unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
         parameter_range: cadmpeg_ir::topology::IncreasingParameterInterval::new([2.0, 3.0]),
         source_object: None,
-        native_ref: None,
     });
     let mut bytes = Vec::new();
     write_step(
@@ -164,18 +161,15 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
         id: id.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(nurbs)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry
         .add_procedural_surface(
             &id,
             ProceduralSurface::new(
                 "test:model:procedural_surface#active".try_into().unwrap(),
-                ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_legacy_intervals(
+                ProceduralSurfaceDefinition::Exact(ExactSurfacePayload::from_intervals(
                     cadmpeg_ir::topology::IncreasingParameterInterval::new([0.0, 3.0]).unwrap(),
                     cadmpeg_ir::topology::IncreasingParameterInterval::new([1.0, 4.0]).unwrap(),
-                    0,
-                    None,
                 )),
                 None,
             ),
@@ -215,7 +209,7 @@ fn independent_exact_surface_preserves_its_active_uv_rectangle() {
 }
 
 #[test]
-fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
+fn procedural_support_is_not_an_export_root_with_optional_subset_senses() {
     use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
     use cadmpeg_ir::geometry::surface_payloads::SubsetSurfaceConstruction;
     use cadmpeg_ir::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
@@ -253,7 +247,6 @@ fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_surfaces.push(construction);
             let mut bytes = Vec::new();
@@ -284,27 +277,19 @@ fn procedural_support_is_not_an_export_root_even_when_construction_fails() {
                 })
                 .collect();
             assert_eq!(members.contains(&"PLANE"), independent);
-            assert_eq!(
-                members.contains(&"RECTANGULAR_TRIMMED_SURFACE"),
-                senses.is_some()
-            );
-            assert_eq!(
-                report
-                    .losses
-                    .iter()
-                    .any(|loss| loss.code == StepLossCode::ProceduralDefinitionNotWritten.kind()),
-                senses.is_none()
-            );
+            assert!(members.contains(&"RECTANGULAR_TRIMMED_SURFACE"));
+            assert!(!report
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::ProceduralDefinitionNotWritten.kind()));
             assert!(!report
                 .losses
                 .iter()
                 .any(|loss| loss.code == StepLossCode::ProceduralReducedToCarrier.kind()));
-            if senses.is_some() {
-                assert!(!report
-                    .losses
-                    .iter()
-                    .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
-            }
+            assert!(!report
+                .losses
+                .iter()
+                .any(|loss| loss.code == StepLossCode::GeometryCarrierNotWritten.kind()));
         }
     }
 }
@@ -328,12 +313,10 @@ fn standalone_subset_curve_does_not_export_its_untrimmed_basis_as_a_root() {
         source_object: None,
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
             cadmpeg_ir::geometry::analytic::LineCurve::new(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                    .unwrap(),
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                 cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0)).unwrap(),
             ),
         )),
-        native_ref: None,
     });
     ir.geometry.curves.push(Curve {
         id: "test:model:curve#subset".try_into().unwrap(),
@@ -343,7 +326,6 @@ fn standalone_subset_curve_does_not_export_its_untrimmed_basis_as_a_root() {
             construction: construction.id.clone(),
             cache: None,
         },
-        native_ref: None,
     });
     ir.geometry.procedural_curves.push(construction);
     let mut bytes = Vec::new();
@@ -390,13 +372,11 @@ fn failed_composite_curve_does_not_export_its_children_as_roots() {
             source_object: None,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                        .unwrap(),
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
                     cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(1.0, 0.0, 0.0))
                         .unwrap(),
                 ),
             )),
-            native_ref: None,
         });
         let mut segments = vec![CompositeCurveSegment {
             curve: child,
@@ -418,7 +398,6 @@ fn failed_composite_curve_does_not_export_its_children_as_roots() {
                 segments: CompositeCurveSegments::try_from(segments).unwrap(),
                 self_intersect: Some(false),
             }),
-            native_ref: None,
         });
         let mut bytes = Vec::new();
         let report = write_step(

@@ -14,12 +14,14 @@ use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::DecodeParts;
 
-use crate::container::{AlibreContainer, SAB_STREAM, STEP_STREAM};
+use crate::autograph::Autograph;
+use crate::container::{AlibreContainer, AUTOGRAPH_STREAM, SAB_STREAM, STEP_STREAM};
+use crate::dialect::registry_ids::FORMAT;
 use crate::dialect::{classify, kernel_stream, Classification, KernelStream};
 use crate::history::History;
 use crate::loss::AlibreLossCode;
-use crate::FORMAT;
 
 /// Millimetres per ASM model-space length unit: the shared binary reader
 /// reads every length in centimetres, and an Alibre header states that unit
@@ -45,9 +47,11 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         let ir = new_ir(classification, kernel.as_ref())?;
         return Ok(Decoded {
             ir,
-            body: DecodeBody {
-                losses,
-                ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {})
+            body: {
+                let mut body =
+                    DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+                body.losses = losses;
+                body
             },
             source_fidelity: cadmpeg_ir::SourceFidelity::new(digest),
         });
@@ -60,7 +64,15 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             message: message.into(),
         });
     };
-    let (brep, removed) = decode_kernel_stream(ctx, bytes, &kernel)?;
+    let (mut brep, removed) = decode_kernel_stream(ctx, bytes, &kernel)?;
+    let stream = cadmpeg_ir::stream_name!("alibre:").with_suffix(SAB_STREAM);
+    let withheld = std::mem::take(&mut brep.withheld)
+        .iter()
+        .map(|record| {
+            let part = record.part(FORMAT).in_stream(stream.clone());
+            ctx.give_up_part(part, record.cause, record.error())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
     losses.extend(extensions_loss(removed));
     losses.extend(container.undecoded_streams_loss());
     let step = container.stream(ctx, STEP_STREAM)?;
@@ -81,15 +93,24 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             }
             Err(error) => return Err(error),
         };
-    from_kernel(
+    let autograph = container
+        .stream(ctx, AUTOGRAPH_STREAM)
+        .ok()
+        .and_then(|stream| Autograph::parse(stream));
+    let mut decoded = from_kernel(
         ctx,
         classification,
         &kernel,
         brep,
         losses,
         digest,
-        history.as_ref(),
-    )
+        history.as_ref().map(|history| (history, autograph)),
+    )?;
+    for part in withheld {
+        let note = part.commit(ctx, &mut decoded.ir, &mut decoded.source_fidelity)?;
+        decoded.body.losses.push(note);
+    }
+    Ok(decoded)
 }
 
 fn read_history(ctx: &DecodeContext<'_>, bytes: &[u8]) -> Result<Option<History>, CodecError> {
@@ -179,7 +200,7 @@ fn from_kernel(
     brep: AsmBrep,
     mut losses: Vec<LossNote>,
     digest: Sha256Digest,
-    history: Option<&History>,
+    history: Option<(&History, Option<Autograph>)>,
 ) -> Result<Decoded, CodecError> {
     let header = &kernel.header.metadata;
     losses.extend(classification.kernel_loss());
@@ -216,6 +237,7 @@ fn from_kernel(
             stats,
             annotation_records,
             unbounded_faces,
+            withheld: _,
         },
     ) = transfer_into_ir(ctx, &mut ir, cadmpeg_ir::codec_id!(FORMAT), brep)?;
     for face in &unbounded_faces {
@@ -271,12 +293,14 @@ fn from_kernel(
         crate::coverage::UNKNOWN_SURFACE_FACES,
         stats.unknown_surface_faces(),
     );
-    let mut body = DecodeBody {
-        coverage,
-        losses,
-        ..DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::full(
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
             geometry_transferred,
-        ))
+        ));
+        body.coverage = coverage;
+        body.losses = losses;
+        body
     };
     let mut annotations = AnnotationBuilder::new();
     for record in annotation_records {
@@ -317,8 +341,8 @@ fn from_kernel(
         root.clone(),
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
-    if let Some(history) = history {
-        match crate::design::project(ctx, &mut ir, history, &root, &mut body.losses) {
+    if let Some((history, autograph)) = history {
+        match crate::design::project(ctx, &mut ir, history, autograph, &root, &mut body.losses) {
             Ok(()) => {}
             Err(CodecError::Malformed(reason)) => {
                 let message =

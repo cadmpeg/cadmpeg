@@ -1,21 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads CATIA V5 `.CATPart` files into [`cadmpeg_ir::CadIr`].
+//! Read-only decoder for CATIA V5 `.CATPart` files into [`cadmpeg_ir::CadIr`].
 //!
-//! [`CatiaCodec`] is the normal public decode API. A hidden `fuzz` module
-//! exposes `()`-returning parser wrappers. It implements the shared
-//! [`cadmpeg_ir::codec::Codec`]
-//! interface: it detects the `V5_CFV2` file signature, inspects the catalogued
-//! logical streams, identifies the storage variant, and decodes the record
-//! families supported for that variant.
+//! [`CatiaCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the
+//! `V5_CFV2` container signature, lists catalogued logical streams, classifies
+//! the storage variant, and decodes supported geometry, topology, design
+//! records, and presentation data.
 //!
 //! <!-- generated: capability catia -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#catia-v5-catpart)).
 //! <!-- /generated: capability catia -->
 //!
-//! Recognized storage families transfer typed geometry, topology, design
-//! records, and presentation data when their source relations are complete.
-//!
-//! # Decode a part
+//! # Decode
 //!
 //! ```
 //! use std::fs::File;
@@ -31,11 +26,11 @@
 //! # }
 //! ```
 //!
-//! Read `decoded.report().losses` before consuming model relationships. A partial
-//! decode preserves the native payload in an unknown record and reports the
-//! model layers that remain unresolved.
+//! Inspect `decoded.report().losses` before consuming model data. Unresolved
+//! native payloads remain attached as unknown records alongside machine-readable
+//! losses.
 //!
-//! Byte-level format semantics are documented in
+//! Format semantics live in
 //! [`docs/formats/catia.md`](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/catia.md).
 
 mod analytic;
@@ -64,6 +59,7 @@ mod math;
 mod native;
 mod nurbs;
 mod object_graph;
+mod operation;
 mod pmi;
 mod resource;
 mod sketch;
@@ -79,10 +75,12 @@ pub mod fuzz;
 
 /// Maximum number of exact rational-quadratic spans materialized for one
 /// angular curve or surface direction from untrusted native parameters.
+// resource-cap: MAX_EXACT_ARC_SPANS = 2
 const MAX_EXACT_ARC_SPANS: f64 = 4_096.0;
 
 /// Maximum number of control points materialized for one NURBS surface from
 /// untrusted native cardinalities.
+// resource-cap: MAX_NURBS_SURFACE_CONTROL_POINTS = 2
 const MAX_NURBS_SURFACE_CONTROL_POINTS: usize = 1_000_000;
 
 /// Multiplies two NURBS surface dimensions within the materialization limit.
@@ -102,7 +100,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct CatiaCodec;
 
 impl CodecBackend for CatiaCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
     fn detect_impl(
         &self,
         _ctx: &cadmpeg_core::decode::DecodeContext<'_>,

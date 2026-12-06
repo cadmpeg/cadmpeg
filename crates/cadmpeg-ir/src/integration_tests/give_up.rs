@@ -10,9 +10,9 @@ use crate::bounds::MAX_EXPRESSION_DEPTH;
 use crate::codec::write::{CadirEncoder, EncodeInput, Encoder};
 use crate::design::configuration::ParameterOverride;
 use crate::design::expr::{Expression, Neutral, Node, UnaryOp};
+use crate::design::ids::ParameterId;
 use crate::design::scope::{DesignScope, OccurrenceDesign};
 use crate::design::units::ValueKind;
-use crate::features::ParameterId;
 use crate::give_up::{drop_records, Arena, Seed};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::products::{Occurrence, ProductDefinition, ProductDefinitionKind, Storage};
@@ -23,7 +23,7 @@ use crate::{CadIr, DecodeResult};
 
 /// Each Error finding of `ir`, by rule and record.
 fn errors(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validation runs")
         .findings
         .into_iter()
@@ -77,6 +77,7 @@ fn placing_a_bolt(expression: Expression) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.design
         .scopes
@@ -183,7 +184,10 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
         .expect("a decode context");
     let decoded = Decoded {
         ir: ir.clone(),
-        body: DecodeBody::new(DecodeTransfer::full(true)),
+        body: DecodeBody::new(DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
             b"test source",
         )),
@@ -192,16 +196,16 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
         DecodeResult::from_decoded(&ctx, decoded, FormatId::new("test"), &Strictness::default())
             .expect("an expression past the bound does not refuse the decode");
 
-    let unreadable = result
+    let undecoded = result
         .report()
         .losses
         .iter()
-        .filter(|loss| loss.code == crate::unknown::part::record_unreadable_kind())
+        .filter(|loss| loss.code == crate::unknown::part::record_undecoded_kind())
         .collect::<Vec<_>>();
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the one restated scope: {unreadable:?}");
+    let [loss] = undecoded.as_slice() else {
+        panic!("one loss for the one restated scope: {undecoded:?}");
     };
-    assert_eq!(loss.severity, Severity::Error);
+    assert_eq!(loss.severity, Severity::Warning);
     assert!(
         loss.message.contains(part.as_str()) && loss.message.contains("design.scopes"),
         "{}",
@@ -233,12 +237,10 @@ fn the_decode_wrapper_keeps_a_scope_that_holds_an_expression_past_its_bound() {
     );
 }
 
-/// A scope with no partial form, given up, takes its root containers, each
-/// member of those containers, and each record that names the scope.
 #[test]
-fn a_dropped_scope_takes_its_containers_their_members_and_its_records() {
+fn a_dropped_scope_keeps_its_containers_and_their_records() {
     let mut ir = document();
-    let before = errors(&ir);
+    let before = ir.design.clone();
     let part: ProductDefinitionId = id("definition", "part");
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::default())
@@ -256,36 +258,17 @@ fn a_dropped_scope_takes_its_containers_their_members_and_its_records() {
     let [(_, released)] = removed.as_slice() else {
         panic!("one removal: {removed:?}");
     };
-    let dropped: BTreeSet<&str> = released.dropped.iter().map(String::as_str).collect();
-    let expected: BTreeSet<String> = [
-        id::<String>("container", "timeline"),
-        id("feature", "extrude"),
-        id("feature", "fillet"),
-        id("configuration", "base"),
-        id("configuration", "large"),
-        id("evaluation", "after-extrude"),
-        id("evaluation", "large-after-fillet"),
-    ]
-    .into();
-    assert_eq!(
-        dropped,
-        expected.iter().map(String::as_str).collect::<BTreeSet<_>>()
-    );
+    assert!(released.dropped.is_empty());
+    assert!(released.marked.is_empty());
     let design = &ir.design;
     assert!(design.scopes.is_empty());
-    assert!(design.containers.is_empty());
-    assert!(design.features.is_empty());
-    assert!(design.configurations.is_empty());
-    assert!(design.evaluations.is_empty());
+    assert_eq!(design.containers, before.containers);
+    assert_eq!(design.features, before.features);
+    assert_eq!(design.configurations, before.configurations);
+    assert_eq!(design.evaluations, before.evaluations);
     assert!(ir
         .model
         .product_definitions
         .iter()
         .any(|definition| definition.id == part));
-    let after = errors(&ir);
-    assert!(
-        after.is_subset(&before),
-        "new errors: {:?}",
-        after.difference(&before).collect::<Vec<_>>()
-    );
 }

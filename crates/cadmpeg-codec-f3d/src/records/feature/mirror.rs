@@ -3,8 +3,8 @@
 
 use super::patterns::DesignPlane;
 use crate::records::identity::Located;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 
 cadmpeg_core::named_optional_field!(
@@ -231,15 +231,6 @@ pub(crate) struct DesignMirrorUnusablePlaneFace {
 pub(crate) enum DesignMirrorPlaneFaceDefect {
     AbsentFromPrecedingState,
     NotPlanar,
-}
-
-impl DesignMirrorPlaneFaceDefect {
-    pub(crate) fn describe(self) -> &'static str {
-        match self {
-            Self::AbsentFromPrecedingState => "absent from the preceding state",
-            Self::NotPlanar => "not planar",
-        }
-    }
 }
 
 impl TryFrom<DesignMirrorConstructionWire> for DesignMirrorConstruction {

@@ -12,7 +12,6 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{
@@ -23,7 +22,8 @@ use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationMesh, TessellationTriangleGroup};
 use cadmpeg_ir::topology::Color;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::unknown::part::GivenUpRecord;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::unknown::part::{Cause, GivenUpRecord};
 use cadmpeg_ir::CadIr;
 
 use crate::brep::frames::MILLIMETRES_PER_METRE;
@@ -52,6 +52,7 @@ pub(crate) fn definitions(
     let mut dropped = Vec::new();
     for (index, definition) in structure.definitions.iter().enumerate() {
         let mut bom_properties = BTreeMap::new();
+        let mut title = None;
         for property in &definition.properties {
             let key = if property.stream.is_empty() {
                 property.name.to_string()
@@ -64,6 +65,29 @@ pub(crate) fn definitions(
                 dropped.push(note);
                 continue;
             };
+            if key.as_str() == "Title" {
+                match &title {
+                    None => {
+                        ctx.retain_bytes(
+                            u64_from_index(key.as_str().len() + property.value.len()),
+                            RETAIN_DEFINITION_TEXT,
+                        )?;
+                        title = Some(property.value.to_string());
+                    }
+                    Some(kept) if kept.as_str() == property.value.as_ref() => {}
+                    Some(kept) => {
+                        let note = format!(
+                            "{:?} = {:?} on definition {index}, which keeps {:?}",
+                            key.as_str(),
+                            property.value,
+                            kept
+                        );
+                        ctx.retain_bytes(u64_from_index(note.len()), RETAIN_DEFINITION_TEXT)?;
+                        dropped.push(note);
+                    }
+                }
+                continue;
+            }
             match bom_properties.entry(key) {
                 Entry::Vacant(slot) => {
                     ctx.retain_bytes(
@@ -90,8 +114,6 @@ pub(crate) fn definitions(
             RETAIN_DEFINITION_TEXT,
         )?;
         ir.model.product_definitions.push(ProductDefinition {
-            sketches: Vec::default(),
-
             id: crate::ids::definition(index),
             kind: Some(match definition.role {
                 DefinitionRole::Component => ProductDefinitionKind::Part,
@@ -101,17 +123,20 @@ pub(crate) fn definitions(
             label: None,
             description: None,
             part_number: None,
+            title,
             bom_properties,
             bodies: Vec::new(),
-            native_ref: Some(format!("definition {index}")),
-            generated_from: None,
+            native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
             general_tolerance: None,
+            unstated: None,
             active: None,
+            generated_from: None,
         });
         ctx.admit_entities(
             u64_from_index(ir.entity_count()),
@@ -142,9 +167,10 @@ enum Reached {
 /// Adds the occurrences each definition places, walking the definition graph
 /// from its roots (§3.11). A definition reached from a root lists its child
 /// occurrences once, in stored order; a child occurrence of a definition on
-/// the path to it closes a cycle and is left out. The walk adds no
-/// occurrence after `max_occurrences` occurrences; it walks on only to name
-/// the child occurrences it drops.
+/// the path to it closes a cycle and is left out. The expansion adds no
+/// occurrence after `max_occurrences` occurrences; it walks on only to count
+/// the occurrences it would add, which it gives up by the occurrence ids they
+/// would hold.
 pub(crate) fn occurrences(
     ctx: &DecodeContext<'_>,
     structure: &Structure,
@@ -165,9 +191,7 @@ pub(crate) fn occurrences(
     let mut admitted = u64_from_index(ir.entity_count());
     let mut emitted = 0_usize;
     let mut cycles = Vec::new();
-    let mut stopped = false;
-    let mut stopped_at = None;
-    let mut cut = Vec::new();
+    let mut unplaced = 0_usize;
     let mut past_depth = Vec::new();
     let mut not_similar = 0_usize;
     let mut invalid = 0_usize;
@@ -185,17 +209,15 @@ pub(crate) fn occurrences(
                 ProductDefinition::root(crate::ids::document(), ExternalDocument::default());
             for root in roots.iter().copied() {
                 if emitted >= max_occurrences {
-                    stopped = true;
-                    break;
+                    unplaced += 1;
+                    continue;
                 }
                 let id = crate::ids::occurrence(emitted);
-                let mut occurrence = Occurrence::new(
+                ir.model.occurrences.push(Occurrence::new(
                     id.clone(),
                     crate::ids::definition(root),
                     Some(Transform::identity()),
-                );
-                occurrence.native_ref = Some(format!("definition {root}"));
-                ir.model.occurrences.push(occurrence);
+                ));
                 document.occurrences.push(id);
                 emitted += 1;
                 ctx.admit_entities(
@@ -214,9 +236,6 @@ pub(crate) fn occurrences(
     }
     let mut reached = vec![Reached::No; definitions.len()];
     for root in roots.iter().copied() {
-        if stopped && stopped_at.is_none() {
-            break;
-        }
         // Each frame is a definition, its depth, and its next child.
         let mut stack = vec![(root, 1_usize, 0_usize)];
         reached[root] = Reached::OnPath;
@@ -239,17 +258,12 @@ pub(crate) fn occurrences(
                 continue;
             };
             frame.2 += 1;
-            let counting = stopped_at.is_some();
-            if !counting && emitted >= max_occurrences {
-                stopped = true;
-                stopped_at = Some((parent_definition, next));
-            } else if reached.get(child.definition) == Some(&Reached::OnPath) {
+            if reached.get(child.definition) == Some(&Reached::OnPath) {
                 cycles.push((parent_definition, next));
                 continue;
-            } else if counting {
-                cut.push((parent_definition, next));
             }
-            if stopped_at.is_some() {
+            if emitted >= max_occurrences {
+                unplaced += 1;
                 if reached.get(child.definition) == Some(&Reached::No) {
                     reached[child.definition] = Reached::OnPath;
                     stack.push((child.definition, depth + 1, 0));
@@ -280,8 +294,6 @@ pub(crate) fn occurrences(
                 Some(transform),
             );
             occurrence.name = (!child.feature_id.is_empty()).then(|| child.feature_id.to_string());
-            occurrence.native_ref =
-                Some(format!("definition {parent_definition} occurrence {next}"));
             ir.model.occurrences.push(occurrence);
             owned[parent_definition].push(id);
             emitted += 1;
@@ -306,49 +318,24 @@ pub(crate) fn occurrences(
             definition.occurrences = occurrences;
         }
     }
-    if !cycles.is_empty() {
-        losses.push(PvzLossCode::StructureOccurrenceCycle.note(format!(
-            "{} child occurrences close a definition cycle and were left out",
-            cycles.len()
-        )));
-        let code = PvzLossCode::StructureOccurrenceCycle.kind();
-        losses.extend(cycles.iter().map(|&(definition, occurrence)| {
-            GivenUpRecord::new(
-                child_occurrence(definition, occurrence),
-                format_args!("{code}: the child occurrence closes a definition cycle"),
-            )
-            .loss()
-        }));
-    }
-    let mut truncation = Vec::new();
-    if stopped {
-        truncation.push(format!(
-            "decoding stopped at the limit of {max_occurrences} occurrences"
-        ));
-    }
-    if !past_depth.is_empty() {
-        truncation.push(format!(
-            "{} child occurrences lie past the recursion depth limit of \
-             {max_depth} definitions and were left out",
-            past_depth.len()
-        ));
-    }
-    if !truncation.is_empty() {
-        losses.push(PvzLossCode::StructureOccurrenceTruncated.note(truncation.join("; ")));
-    }
-    let code = PvzLossCode::StructureOccurrenceTruncated.kind();
-    if let Some((definition, occurrence)) = stopped_at {
-        let loss = GivenUpRecord::new(
+    losses.extend(cycles.iter().map(|&(definition, occurrence)| {
+        GivenUpRecord::new(
             child_occurrence(definition, occurrence),
+            Cause::Unreadable,
+            "the child occurrence closes a definition cycle",
+        )
+        .loss()
+    }));
+    if unplaced > 0 {
+        let loss = GivenUpRecord::new(
+            crate::ids::occurrence(emitted),
+            Cause::Undecoded,
             format_args!(
-                "{code}: decoding stopped at this child occurrence, at the limit of \
+                "decoding stopped at this occurrence, at the limit of \
                  {max_occurrences} occurrences"
             ),
         )
-        .dropping(
-            cut.iter()
-                .map(|&(definition, occurrence)| child_occurrence(definition, occurrence)),
-        )
+        .dropping((emitted + 1..emitted + unplaced).map(crate::ids::occurrence))
         .loss();
         ctx.retain_bytes(
             u64_from_index(loss.message.len()),
@@ -359,8 +346,9 @@ pub(crate) fn occurrences(
     losses.extend(past_depth.iter().map(|&(definition, occurrence)| {
         GivenUpRecord::new(
             child_occurrence(definition, occurrence),
+            Cause::Undecoded,
             format_args!(
-                "{code}: the child occurrence lies past the recursion depth limit of \
+                "the child occurrence lies past the recursion depth limit of \
                  {max_depth} definitions"
             ),
         )
@@ -537,7 +525,6 @@ pub(crate) fn display_geometry(
                         appearance: crate::ids::appearance(member, base),
                         precedence: None,
                         source_entity_id: None,
-                        object_type: None,
                         visible: None,
                         channels: BTreeMap::new(),
                         native_ref: None,
@@ -568,22 +555,14 @@ pub(crate) fn display_geometry(
              them"
         )));
     }
-    if !rejected.is_empty() {
-        losses.push(PvzLossCode::TessellationMeshRejected.note(format!(
-            "geometry member {member:?}: {}",
-            rejected
-                .iter()
-                .map(|(_, reason)| reason.as_str())
-                .collect::<Vec<_>>()
-                .join("; ")
-        )));
-        let code = PvzLossCode::TessellationMeshRejected.kind();
-        losses.extend(
-            rejected.iter().map(|(id, reason)| {
-                GivenUpRecord::new(id, format_args!("{code}: {reason}")).loss()
-            }),
-        );
-    }
+    losses.extend(rejected.iter().map(|(id, reason)| {
+        GivenUpRecord::new(
+            id,
+            Cause::Unreadable,
+            format_args!("geometry member {member:?}: {reason}"),
+        )
+        .loss()
+    }));
     if colors_rejected > 0 {
         losses.push(PvzLossCode::AttributeAppearanceColorRejected.note(format!(
             "geometry member {member:?}: {colors_rejected} appearance values lie outside their \
@@ -689,7 +668,6 @@ fn appearance(member: &str, base: u32, defined: &crate::ol::Appearance) -> (Appe
         base_color,
         properties,
         textures: Vec::new(),
-        native_ref: None,
     };
     (appearance, rejected)
 }

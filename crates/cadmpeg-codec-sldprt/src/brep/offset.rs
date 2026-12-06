@@ -30,7 +30,7 @@ pub(super) struct OffsetCarrier {
 
 fn transferable(status: u8, distance: f64, positive_support: bool) -> bool {
     match status {
-        b'V' => distance != 0.0,
+        b'V' => true,
         b'U' => positive_support && distance.abs() > super::graph::LINEAR_RESOLUTION_MM,
         _ => false,
     }
@@ -176,6 +176,8 @@ pub(super) fn from_nodes_of<N: NodeFields>(
 mod tests {
     use super::TAG;
 
+    const EPS_RADIUS: f64 = 1.0e-12;
+
     fn partition(discriminator: u8, flag: u8, support: u16, distance: f64) -> Vec<u8> {
         let mut bytes = TAG.to_vec();
         bytes.extend_from_slice(&12u16.to_be_bytes());
@@ -216,12 +218,12 @@ mod tests {
         let partition = super::scan(&partition(b'V', 1, 6, -0.0025));
         let carrier = partition.get(&12).expect("partition offset surface");
         assert_eq!(carrier.support, 6);
-        assert!((carrier.distance.get() + 2.5).abs() < 1.0e-12);
+        assert!((carrier.distance.get() + 2.5).abs() < EPS_RADIUS);
 
         let deltas = super::scan(&deltas(0.0045));
         let carrier = deltas.get(&12).expect("deltas offset surface");
         assert_eq!(carrier.support, 6);
-        assert!((carrier.distance.get() - 4.5).abs() < 1.0e-12);
+        assert!((carrier.distance.get() - 4.5).abs() < EPS_RADIUS);
     }
 
     #[test]
@@ -266,13 +268,13 @@ mod tests {
     }
 
     #[test]
-    fn invalid_unchecked_and_zero_offsets_keep_claims_without_typed_transfer() {
+    fn valid_zero_offsets_transfer_while_invalid_and_unchecked_claims_stay_native() {
         for status in *b"VIU" {
             for distance in [-0.0025, 0.0, -0.0] {
                 let bytes = partition(status, 0, 6, distance);
                 let records = super::scan(&bytes);
                 let carrier = records.get(&12).expect("complete native offset claim");
-                assert_eq!(carrier.transferable, status == b'V' && distance != 0.0);
+                assert_eq!(carrier.transferable, status == b'V');
             }
         }
     }
@@ -338,7 +340,7 @@ mod tests {
         let offsets = super::from_nodes(&records, body_offset).unwrap();
         assert_eq!(offsets.len(), 2);
         assert_eq!(offsets[&3].support, 20);
-        assert!((offsets[&3].distance.get() - 2.0).abs() < 1.0e-12);
+        assert!((offsets[&3].distance.get() - 2.0).abs() < EPS_RADIUS);
         assert!(offsets[&3].transferable);
         assert!(!offsets[&4].transferable);
         let first = records.nodes().next().unwrap();

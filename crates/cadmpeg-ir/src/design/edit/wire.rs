@@ -285,7 +285,7 @@ impl Target {
 
 /// The entity ids a wire value holds: its strings of the id grammar
 /// `<format>:<scope>:<kind>#<key>` (§2.2), not its tags and field names.
-fn entity_ids(value: &Json) -> Vec<String> {
+pub(super) fn entity_ids(value: &Json) -> Vec<String> {
     strings(value)
         .into_iter()
         .filter(|text| {

@@ -425,6 +425,39 @@
                     "alibre:topology-signature:#0"
                   ],
                   "picks": {
+                    "kind": "named",
+                    "value": [
+                      {
+                        "native": {
+                          "codec": "alibre",
+                          "value": {
+                            "kind": "text",
+                            "value": "#5"
+                          }
+                        },
+                        "target": {
+                          "kind": "entity",
+                          "value": {
+                            "kind": "generated",
+                            "value": {
+                              "feature": "alibre:step:feature#216",
+                              "kind": "face",
+                              "role": {
+                                "kind": "end"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                },
+                "targets": {
+                  "at": {
+                    "kind": "input"
+                  },
+                  "kind": "selected",
+                  "picks": {
                     "kind": "unread"
                   }
                 }
@@ -435,7 +468,189 @@
           "name": "H1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#12"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#216",
+                "index": 3,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#20"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#216",
+                "index": 4,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#30"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#216",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#47"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#216",
+                "kind": "face",
+                "role": {
+                  "kind": "end"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#5"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#5"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#218",
+                "index": 65537,
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:LF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#6"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#7"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#216",
+                "index": 2,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#3"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#70"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#216",
+                "kind": "face",
+                "role": {
+                  "kind": "start"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#4"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -1019,7 +1234,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#182",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#215",
           "plane": {
@@ -1087,7 +1301,6 @@
         },
         {
           "id": "alibre:step:sketch#183",
-          "name": "HS",
           "native_options": {},
           "owner": "alibre:step:feature#217",
           "plane": {
@@ -1104,7 +1317,31 @@
                       "alibre:topology-signature:#0"
                     ],
                     "picks": {
-                      "kind": "unread"
+                      "kind": "named",
+                      "value": [
+                        {
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "#5"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#216",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "end"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
                     }
                   }
                 },
@@ -4456,7 +4693,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -4467,7 +4703,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -4475,10 +4710,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -4790,7 +5023,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -4890,7 +5123,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -4921,18 +5154,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.face-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "sketch HS lies on the face that topology signature #0 names, which names no face of the body",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.direction-flag-assumed",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -4957,7 +5178,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -5888,7 +6109,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "46448b422472ddc85cefec81831325cafc91e20f0d94263659e3fdb63bca1d2c",
+    "content_digest": "fba4ca4ef00aa39a87d0b8b70df82352dbab285aa7684b677b072bcf5aeede6b",
     "decode_digest": "a7fddcdb0d293a96783dae2f0a1ae0a2ac11c4fec864c4a4acdd675117ab45c2",
     "file_digests": {},
     "retained_records": {},

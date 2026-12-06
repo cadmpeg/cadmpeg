@@ -7,6 +7,8 @@ use crate::tessellation::{
 };
 use cadmpeg_ir::math::Point2;
 
+const EPS_CONTAINS: f64 = 1.0e-9;
+
 fn xorshift(state: &mut u64) -> u64 {
     *state ^= *state << 13;
     *state ^= *state >> 7;
@@ -303,8 +305,8 @@ fn long_edges_take_fewer_bands_and_unbandable_polygons_are_scanned_whole() {
         let trim = TrimPolygon::new(polygon.clone());
         for point in points {
             assert_eq!(
-                trim.contains(point, 1.0e-9),
-                polygon_contains(&polygon, point, 1.0e-9)
+                trim.contains(point, EPS_CONTAINS),
+                polygon_contains(&polygon, point, EPS_CONTAINS)
             );
         }
     }

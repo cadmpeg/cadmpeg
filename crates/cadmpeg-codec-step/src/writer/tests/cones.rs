@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer cone chart and apex tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -229,7 +228,6 @@ fn point_edge_ring_is_written_as_vertex_loop() {
                 .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let edge = &mut ir.geometry.edges[0];
     edge.carrier = cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(point_curve));

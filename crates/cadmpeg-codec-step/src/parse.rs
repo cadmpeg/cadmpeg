@@ -15,6 +15,7 @@ use std::sync::Arc;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::unknown::part::Cause;
 
 use self::implementation_level::{DeclaredImplementationLevel, ImplementationLevel};
 
@@ -27,11 +28,13 @@ use crate::parse::schema_identifier::{
 
 mod metadata;
 mod parameters;
+mod records;
 mod recovery;
 pub(crate) mod schema_identifier;
 mod short_names;
 
 use self::parameters::{ParameterValues, RecordParameters};
+pub(crate) use self::records::Records;
 
 /// One parsed Part 21 parameter value.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,8 +51,9 @@ pub(crate) enum Value {
     Integer(i64),
     /// Real value.
     Real(FiniteReal),
-    /// A metadata literal whose exact bytes remain in its source record.
-    UninterpretedLiteral,
+    /// A metadata literal whose exact bytes remain in its source record,
+    /// with the cause of its defect.
+    UninterpretedLiteral(Cause),
     /// Enumeration or logical name without delimiter dots.
     Enumeration(String),
     /// Raw string-token bytes before Part 21 escape decoding.
@@ -77,7 +81,7 @@ fn try_clone_value(value: &Value, budget: &DecodeContext<'_>) -> Result<Value, C
         Value::ExpressValueConstant(text) => Value::ExpressValueConstant(text.to_owned()),
         Value::Integer(value) => Value::Integer(*value),
         Value::Real(value) => Value::Real(*value),
-        Value::UninterpretedLiteral => Value::UninterpretedLiteral,
+        Value::UninterpretedLiteral(cause) => Value::UninterpretedLiteral(*cause),
         Value::Enumeration(text) => Value::Enumeration(text.to_owned()),
         Value::String(bytes) => Value::String(bytes.clone()),
         Value::Binary(binary) => Value::Binary(binary.clone()),
@@ -112,7 +116,7 @@ fn node_payload(value: &Value) -> u64 {
         | Value::ExternalReference(_)
         | Value::Integer(_)
         | Value::Real(_)
-        | Value::UninterpretedLiteral
+        | Value::UninterpretedLiteral(_)
         | Value::Omitted
         | Value::Derived
         | Value::List(_) => 0,
@@ -122,6 +126,7 @@ fn node_payload(value: &Value) -> u64 {
 
 /// Payload octets that one anchor or REFERENCE expansion pass may copy out
 /// of anchors for each input byte, on top of [`EXPANDED_PAYLOAD_BASE`].
+// resource-cap: MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE = 4
 const MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE: u64 = 16;
 /// Payload octets that one expansion pass may copy out of anchors at any
 /// input size.
@@ -172,11 +177,77 @@ impl PayloadAllowance {
     }
 }
 
+/// An entity name, shared by every partial that states it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct EntityName(Arc<str>);
+
+impl EntityName {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for EntityName {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::borrow::Borrow<str> for EntityName {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl From<&str> for EntityName {
+    fn from(name: &str) -> Self {
+        Self(Arc::from(name))
+    }
+}
+
+impl PartialEq<str> for EntityName {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for EntityName {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<String> for EntityName {
+    fn eq(&self, other: &String) -> bool {
+        *self.0 == **other
+    }
+}
+
+impl PartialEq<EntityName> for &str {
+    fn eq(&self, other: &EntityName) -> bool {
+        **self == *other.0
+    }
+}
+
+impl fmt::Debug for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&*self.0, formatter)
+    }
+}
+
+impl fmt::Display for EntityName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&*self.0, formatter)
+    }
+}
+
 /// One simple entity leaf within an entity instance.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PartialRecord {
     /// Uppercase standard or `!`-prefixed user-defined entity name.
-    pub(crate) name: String,
+    pub(crate) name: EntityName,
     /// Explicit external-mapping parameters.
     pub(crate) parameters: RecordParameters,
 }
@@ -264,11 +335,12 @@ pub(crate) mod partials {
     mod tests {
         use super::{PartialRecord, RecordPartials};
         use crate::parse::parameters::RecordParameters;
+        use crate::parse::EntityName;
 
         #[test]
         fn one_partial_is_inline_and_a_second_leaf_is_appended() {
             let partial = || PartialRecord {
-                name: String::from("ITEM"),
+                name: EntityName::from("ITEM"),
                 parameters: RecordParameters::default(),
             };
             let parts = RecordPartials::single(partial());
@@ -390,7 +462,7 @@ pub(crate) struct Exchange {
     /// Complete SIGNATURE section byte ranges in source order.
     signatures: Vec<Range<usize>>,
     /// DATA instances indexed across every DATA section.
-    records: BTreeMap<u64, RawRecord>,
+    records: Records,
     /// Bounded exchange statements excluded from the interpreted graph.
     omitted_spans: Vec<Range<usize>>,
     /// Statements given up as parts, in source order.
@@ -406,7 +478,7 @@ pub(crate) struct Exchange {
 }
 
 #[derive(Debug, Clone, Default)]
-struct EntityIndex(Arc<HashMap<String, Vec<u64>>>);
+struct EntityIndex(Arc<HashMap<EntityName, Vec<u64>>>);
 
 impl PartialEq for EntityIndex {
     fn eq(&self, _other: &Self) -> bool {
@@ -415,8 +487,8 @@ impl PartialEq for EntityIndex {
 }
 
 impl EntityIndex {
-    fn build(records: &BTreeMap<u64, RawRecord>) -> EntityIndex {
-        let mut index = HashMap::<String, Vec<u64>>::new();
+    fn build(records: &Records) -> EntityIndex {
+        let mut index = HashMap::<EntityName, Vec<u64>>::new();
         for (&id, record) in records {
             for partial in &record.partials {
                 if let Some(ids) = index.get_mut(partial.name.as_str()) {
@@ -459,7 +531,7 @@ impl Exchange {
     }
 
     /// Shared record graph; mutation would invalidate the cached entity index.
-    pub(crate) fn records(&self) -> &BTreeMap<u64, RawRecord> {
+    pub(crate) fn records(&self) -> &Records {
         &self.records
     }
 
@@ -536,7 +608,7 @@ impl Exchange {
     }
 
     // The record graph is immutable while its name index exists.
-    fn entity_ids(&self) -> &HashMap<String, Vec<u64>> {
+    fn entity_ids(&self) -> &HashMap<EntityName, Vec<u64>> {
         &self.entity_ids.0
     }
 
@@ -569,7 +641,7 @@ impl Exchange {
             .get(name)
             .into_iter()
             .flatten()
-            .map(|id| (*id, &self.records[id]))
+            .filter_map(|id| self.records.get(*id).map(|record| (*id, record)))
     }
 
     /// The records with a partial named in `names`, in ascending id order.
@@ -578,7 +650,7 @@ impl Exchange {
         names: &[&str],
     ) -> impl Iterator<Item = (u64, &'a RawRecord)> + 'a {
         self.matching_entity_ids(|name| names.contains(&name))
-            .map(|id| (id, &self.records[&id]))
+            .filter_map(|id| self.records.get(id).map(|record| (id, record)))
     }
 }
 
@@ -599,12 +671,22 @@ pub(crate) enum ParseError {
         /// Violated grammar invariant.
         message: String,
     },
+    /// A token that the grammar admits holds a value the reader has no
+    /// form for.
+    #[error("{message} at byte {offset}")]
+    Unrepresentable {
+        /// Byte offset of the token.
+        offset: usize,
+        /// The value's form.
+        message: String,
+    },
 }
 
 /// A recoverable deviation from canonical Part 21 source syntax.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParseDiagnosticKind {
-    /// A bounded instance or a dependent instance remains source-only.
+    /// A repeated instance name states the same record as the statement
+    /// that stands; the copy remains source-only.
     RecordOmitted,
     /// A bounded noncanonical prefix remains source-only.
     PreambleOmitted,
@@ -614,8 +696,12 @@ pub(crate) enum ParseDiagnosticKind {
     EnvelopeIncomplete,
     /// Descriptive header metadata is nonconforming but readable.
     HeaderMetadataNoncanonical,
-    /// A bounded presentation value remains source-only.
+    /// A bounded presentation value that breaks the Part 21 grammar remains
+    /// source-only.
     PresentationMetadataUnusable,
+    /// A bounded presentation value that is a valid token outside the
+    /// reader's numeric range remains source-only.
+    PresentationLiteralUnrepresentable,
     /// Complex-entity partials are not in their canonical alphabetical order.
     ComplexPartialsNotAlphabetical,
     /// A simple named carrier omits its inherited `name` value.
@@ -628,9 +714,16 @@ pub(crate) enum ParseDiagnosticKind {
     /// `FILE_DESCRIPTION` declares an implementation level whose grammar is
     /// not implemented; parsing continued with the edition-3 class-3 grammar.
     ImplementationLevelUnverified,
-    /// An anchor or REFERENCE expansion passed its value-node limit; the
-    /// binding or instance remains source-only.
-    ExpansionBounded,
+}
+
+impl ParseDiagnosticKind {
+    /// Whether the diagnostic keeps its presentation record as exact source.
+    pub(crate) fn retains_presentation_record(self) -> bool {
+        matches!(
+            self,
+            Self::PresentationMetadataUnusable | Self::PresentationLiteralUnrepresentable
+        )
+    }
 }
 
 /// One attributable parser diagnostic that does not prevent recovery.
@@ -676,16 +769,30 @@ pub(crate) struct DroppedStatement {
 pub(crate) enum GiveUpCause {
     /// The statement violates the exchange grammar.
     Syntax(String),
+    /// The statement holds a token value the reader has no form for.
+    Unrepresentable(String),
     /// The statement exceeded a bound that applies to one part.
     Resource(ResourceLimit),
-    /// The statement reads, but its content cannot stand in the exchange.
-    Content(String),
+    /// The statement reads, but its content cannot stand in the exchange
+    /// for the cause.
+    Content(Cause, String),
 }
 
 impl GiveUpCause {
+    /// The cause of the statement's give-up.
+    pub(crate) const fn cause(&self) -> Cause {
+        match self {
+            Self::Syntax(_) => Cause::Unreadable,
+            Self::Unrepresentable(_) | Self::Resource(_) => Cause::Undecoded,
+            Self::Content(cause, _) => *cause,
+        }
+    }
+
     pub(crate) fn into_error(self) -> CodecError {
         match self {
-            Self::Syntax(message) | Self::Content(message) => CodecError::Malformed(message),
+            Self::Syntax(message) | Self::Unrepresentable(message) | Self::Content(_, message) => {
+                CodecError::Malformed(message)
+            }
             Self::Resource(limit) => limit.into(),
         }
     }
@@ -719,7 +826,7 @@ fn parse_header_inner(input: &[u8], budget: &DecodeContext<'_>) -> Result<Exchan
         references: Vec::new(),
         data: Vec::new(),
         signatures: Vec::new(),
-        records: BTreeMap::new(),
+        records: Records::default(),
         omitted_spans: Vec::new(),
         given_up: Vec::new(),
         lost_records: BTreeMap::new(),
@@ -751,6 +858,8 @@ impl<'input, 'ctx, 'arena> Parser<'input, 'ctx, 'arena> {
             given_up_anchors: BTreeMap::new(),
             omitted_entity_names: None,
             defer_lexical_errors: false,
+            entity_names: std::collections::HashSet::new(),
+            list_values: Vec::new(),
             budget,
         }
     }
@@ -761,7 +870,9 @@ impl ParseError {
         match self {
             Self::Resource(error) => error,
             Self::Lex(error) => error.into_codec_error(),
-            error @ Self::Syntax { .. } => CodecError::Malformed(error.to_string()),
+            error @ (Self::Syntax { .. } | Self::Unrepresentable { .. }) => {
+                CodecError::Malformed(error.to_string())
+            }
         }
     }
 }
@@ -780,6 +891,10 @@ struct Parser<'input, 'ctx, 'arena> {
     given_up_anchors: BTreeMap<String, usize>,
     omitted_entity_names: Option<(usize, NonZeroUsize)>,
     defer_lexical_errors: bool,
+    entity_names: std::collections::HashSet<EntityName>,
+    /// Values of the parameter lists still open, outermost first; each list
+    /// moves its values out at its exact length when it closes.
+    list_values: Vec<Value>,
     budget: &'ctx DecodeContext<'arena>,
 }
 
@@ -1464,6 +1579,7 @@ impl Parser<'_, '_, '_> {
         reference_entries.shrink_to_fit();
         data.shrink_to_fit();
         signatures.shrink_to_fit();
+        let records = Records::new(records, self.budget)?;
         let entity_ids = EntityIndex::build(&records);
         Ok((
             Exchange {
@@ -1537,7 +1653,7 @@ impl Parser<'_, '_, '_> {
             partials::RecordPartials::single(first)
         };
         for diagnostic in &mut self.diagnostics[diagnostic_start..] {
-            if diagnostic.kind == ParseDiagnosticKind::PresentationMetadataUnusable {
+            if diagnostic.kind.retains_presentation_record() {
                 diagnostic.offset = start;
             }
         }
@@ -1566,18 +1682,40 @@ impl Parser<'_, '_, '_> {
             parser.parameters_with_name::<RecordParameters>(first_is_name && !presentation)
         })?;
         if first_is_name
-            && matches!(parameters.first(), Some(Value::UninterpretedLiteral))
+            && matches!(parameters.first(), Some(Value::UninterpretedLiteral(_)))
             && !named_carrier_arities(&name).contains(&parameters.len())
         {
             return self.err("unreadable literal in a required DATA attribute");
         }
         self.lexer.set_literal_admission(LiteralAdmission::Required);
-        if presentation && metadata::unreadable_literal(&parameters, self.budget)? {
-            self.diagnostics.push(ParseDiagnostic {
-                offset, kind: ParseDiagnosticKind::PresentationMetadataUnusable,
-                message: format!("{name} contains an unusable bounded presentation literal; exact record retained"),
-            });
+        if presentation {
+            let literal = match metadata::unreadable_literal(&parameters, self.budget)? {
+                Some(Cause::Unreadable) => Some((
+                    ParseDiagnosticKind::PresentationMetadataUnusable,
+                    "an unusable bounded presentation literal",
+                )),
+                Some(_) => Some((
+                    ParseDiagnosticKind::PresentationLiteralUnrepresentable,
+                    "a bounded presentation literal outside the reader's numeric range",
+                )),
+                None => None,
+            };
+            if let Some((kind, what)) = literal {
+                self.diagnostics.push(ParseDiagnostic {
+                    offset,
+                    kind,
+                    message: format!("{name} contains {what}; exact record retained"),
+                });
+            }
         }
+        let name = match self.entity_names.get(name.as_str()) {
+            Some(shared) => shared.clone(),
+            None => {
+                let shared = EntityName::from(name.as_str());
+                self.entity_names.insert(shared.clone());
+                shared
+            }
+        };
         Ok(PartialRecord { name, parameters })
     }
 
@@ -1598,21 +1736,36 @@ impl Parser<'_, '_, '_> {
         &mut self,
         first_is_name: bool,
     ) -> Result<T, ParseError> {
+        let start = self.list_values.len();
+        match self.list_values_with_name(first_is_name, start) {
+            Ok(()) => Ok(T::from_values(self.list_values.drain(start..))),
+            Err(error) => {
+                self.list_values.truncate(start);
+                Err(error)
+            }
+        }
+    }
+
+    /// Parse one parenthesized list onto `list_values` after `start`.
+    fn list_values_with_name(
+        &mut self,
+        first_is_name: bool,
+        start: usize,
+    ) -> Result<(), ParseError> {
         if first_is_name {
             self.lexer.set_literal_admission(LiteralAdmission::Metadata);
         }
         self.punct(&TokenKind::LParen)?;
-        let mut values = T::default();
         if self.peek(&TokenKind::RParen) {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
             self.next_kind()?;
-            return Ok(values);
+            return Ok(());
         }
         loop {
             if first_is_name
-                && values.is_empty()
+                && self.list_values.len() == start
                 && matches!(
                     self.current.as_ref().map(|token| &token.kind),
                     Some(TokenKind::LParen | TokenKind::Name(_) | TokenKind::UserName(_))
@@ -1626,15 +1779,14 @@ impl Parser<'_, '_, '_> {
             if first_is_name {
                 self.lexer.set_literal_admission(LiteralAdmission::Required);
             }
-            values.push_value(value);
+            self.list_values.push(value);
             if self.peek(&TokenKind::Comma) {
                 self.next_kind()?;
             } else {
                 break;
             }
         }
-        self.punct(&TokenKind::RParen)?;
-        Ok(values)
+        self.punct(&TokenKind::RParen)
     }
 
     fn value(&mut self) -> Result<Value, ParseError> {
@@ -1648,7 +1800,7 @@ impl Parser<'_, '_, '_> {
                 TokenKind::ConstantValue(name) => Value::ExpressValueConstant(name),
                 TokenKind::Integer(v) => Value::Integer(v),
                 TokenKind::Real(v) => Value::Real(v),
-                TokenKind::UninterpretedLiteral => Value::UninterpretedLiteral,
+                TokenKind::UninterpretedLiteral(cause) => Value::UninterpretedLiteral(cause),
                 TokenKind::Enumeration(value) => Value::Enumeration(value),
                 TokenKind::String(value) => Value::String(value),
                 TokenKind::Binary(value) => Value::Binary(value),
@@ -1670,7 +1822,7 @@ impl Parser<'_, '_, '_> {
             if parser.peek(&TokenKind::RParen) {
                 if metadata {
                     parser.punct(&TokenKind::RParen)?;
-                    return Ok(Value::UninterpretedLiteral);
+                    return Ok(Value::UninterpretedLiteral(Cause::Unreadable));
                 }
                 return parser.err("typed parameter requires one value");
             }
@@ -1685,7 +1837,7 @@ impl Parser<'_, '_, '_> {
                     let _ = parser.value()?;
                 }
                 parser.punct(&TokenKind::RParen)?;
-                return Ok(Value::UninterpretedLiteral);
+                return Ok(Value::UninterpretedLiteral(Cause::Unreadable));
             }
             parser.punct(&TokenKind::RParen)?;
 
@@ -1732,10 +1884,11 @@ impl Parser<'_, '_, '_> {
         let Some(token) = self.current.take() else {
             return self.err("unexpected end of input");
         };
-        if let TokenKind::InvalidSource(message) = token.kind {
-            return Err(ParseError::Syntax {
-                offset: token.span.start,
-                message,
+        if let TokenKind::InvalidSource(cause, message) = token.kind {
+            let offset = token.span.start;
+            return Err(match cause {
+                Cause::Unreadable => ParseError::Syntax { offset, message },
+                Cause::Undecoded => ParseError::Unrepresentable { offset, message },
             });
         }
         self.last_end = token.span.end;
@@ -1747,12 +1900,13 @@ impl Parser<'_, '_, '_> {
             Ok(token) => token,
             Err(error) if self.defer_lexical_errors => {
                 let offset = error.offset();
+                let cause = error.cause();
                 let message = error.message.clone();
                 if let Some(resource) = error.into_resource_error() {
                     return Err(ParseError::Resource(resource));
                 }
                 Some(Token {
-                    kind: TokenKind::InvalidSource(message),
+                    kind: TokenKind::InvalidSource(cause, message),
                     span: offset..offset,
                 })
             }
@@ -2562,7 +2716,7 @@ fn is_anchor_item(value: &Value) -> bool {
         | Value::Resource(_)
         | Value::Omitted => true,
         Value::List(values) => values.iter().all(is_anchor_item),
-        Value::Derived | Value::Typed(_, _) | Value::UninterpretedLiteral => false,
+        Value::Derived | Value::Typed(_, _) | Value::UninterpretedLiteral(_) => false,
     }
 }
 
@@ -2680,9 +2834,11 @@ struct AnchorResolver<'a, 'ctx, 'arena> {
 
 impl<'a, 'ctx, 'arena> AnchorResolver<'a, 'ctx, 'arena> {
     /// Value nodes that anchor expansion may copy across the whole exchange.
+    // resource-cap: MAX_EXPANDED_NODES = 4
     const MAX_EXPANDED_NODES: usize = 1_000_000;
     /// Value nodes that items omitted at the node limit may copy across the
     /// whole exchange before their expansion stopped.
+    // resource-cap: MAX_DISCARDED_EXPANDED_NODES = 4
     const MAX_DISCARDED_EXPANDED_NODES: usize = 16 * Self::MAX_EXPANDED_NODES;
 
     fn new(
@@ -2974,9 +3130,11 @@ struct ReferenceResolver<'a, 'ctx, 'arena> {
 impl<'a, 'ctx, 'arena> ReferenceResolver<'a, 'ctx, 'arena> {
     /// Value nodes that REFERENCE expansion may copy across the whole
     /// exchange.
+    // resource-cap: MAX_MATERIALIZED_NODES = 4
     const MAX_MATERIALIZED_NODES: usize = 1_000_000;
     /// Value nodes that items omitted at the node limit may copy across the
     /// whole exchange before their expansion stopped.
+    // resource-cap: MAX_DISCARDED_MATERIALIZED_NODES = 4
     const MAX_DISCARDED_MATERIALIZED_NODES: usize = 16 * Self::MAX_MATERIALIZED_NODES;
 
     fn new(

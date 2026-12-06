@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Features that keep their native kind.
+
+use super::*;
+
+/// The loss names each record that keeps a kind with values, children or text
+/// of its own.
+#[test]
+fn a_native_kind_with_values_of_its_own_is_named() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part">
+            <Feature Name="Odd" Type="CustomOperation" id="11" Mode="custom"/>
+            <Feature Name="Bare" Type="Localized" id="12"/>
+            <Cell Name="Text" id="13">TOLERANCES</Cell>
+        </Keywords>"#,
+        &[],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let id = |name| feature_named(result.ir(), name).id.as_str();
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNativeKindRetained,
+    );
+    let message = &note.unwrap().message;
+    assert!(message.contains(id("Odd")), "{message}");
+    assert!(!message.contains(id("Bare")), "{message}");
+    assert!(message.contains(id("Text")), "{message}");
+}
+
+#[test]
+fn a_base_body_is_named() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Imported1" id="11"/></Keywords>"#,
+        &[("moBaseBody_c", "Imported1", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let base = feature_named(result.ir(), "Imported1");
+    assert!(matches!(
+        base.definition.operation,
+        FeatureOperation::Native { .. }
+    ));
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::FeatureNativeKindRetained,
+    );
+    let message = &note.unwrap().message;
+    assert!(message.contains(base.id.as_str()), "{message}");
+}
+
+#[test]
+fn a_block_instance_loss_names_its_missing_operands() {
+    let source = with_history(
+        sldprt_with_body(&triangle_body()),
+        br#"<Keywords Name="Part"><Feature Name="Instance1" id="11"/></Keywords>"#,
+        &[("moSketchBlockInst_c", "Instance1", 11)],
+    );
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(native_envelope_fixture(&source)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let instance = feature_named(result.ir(), "Instance1");
+    let note = noted(
+        &result.report().losses,
+        SldprtLossCode::DesignNativeValueOmitted,
+    )
+    .unwrap();
+    assert!(note.message.contains(instance.id.as_str()));
+    assert!(note.message.contains("block definition reference"));
+    assert!(note.message.contains("instance placement"));
+}

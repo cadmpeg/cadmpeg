@@ -119,8 +119,7 @@ fn edge_direction_parameter_curve_of_a_sense_2_item_is_used_backward() {
         assert!(result.report().losses.is_empty());
         let ir = result.ir();
         assert_eq!(ir.geometry.faces.len(), 1);
-        let validation =
-            cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+        let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
         assert!(validation.is_ok());
         let [pcurve_use] = loop_coedges(ir)[2].pcurves.as_slice() else {
             panic!("the reversed coedge has one parameter curve use");

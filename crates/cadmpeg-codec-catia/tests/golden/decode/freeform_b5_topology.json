@@ -54,7 +54,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -63,7 +62,6 @@
           "id": "catia:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -71,10 +69,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "catia": {
@@ -112,6 +108,7 @@
         "e5_nurbs_limit_programs": [],
         "entity_records": [],
         "external_references": [],
+        "feature_containers": [],
         "finjpl_segments": [],
         "inline_fields": [],
         "legacy_entity_runs": [],
@@ -156,7 +153,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -452,12 +449,10 @@
       "retained_unscoped_object_record_count": 0,
       "transferred_appearance_asset_count": 0,
       "transferred_appearance_binding_count": 0,
-      "transferred_configuration_count": 0,
       "transferred_consolidated_line_profile_count": 0,
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -467,7 +462,6 @@
       "transferred_relation_program_input_parameter_count": 0,
       "transferred_sketch_constraint_count": 0,
       "transferred_sketch_count": 0,
-      "transferred_sketch_entity_count": 0,
       "unclassified_constraint_range_source_entity_count": 0,
       "unclassified_design_parallel_reference_cell_count": 0,
       "unclassified_design_parallel_reference_column_count": 0,
@@ -560,7 +554,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -578,7 +572,7 @@
       "provenance": {
         "catia:payload:unknown#brep-stream": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:float-packed-inner-no-fbb"
         }
       }
@@ -594,7 +588,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": [
           "model"
         ]

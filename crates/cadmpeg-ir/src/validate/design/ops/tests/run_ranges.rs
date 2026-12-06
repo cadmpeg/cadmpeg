@@ -79,8 +79,8 @@ fn a_sketch_pattern_instance_lies_in_its_runs() {
                     directions: vec![SketchPatternAxis {
                         direction: None,
                         spacing: Spacing::Pitch {
-                            count: Dimension::Literal(2),
-                            pitch: Dimension::Literal(length(1.0)),
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Literal(length(1.0))),
                         },
                         sides: Some(RunSides::One),
                     }],

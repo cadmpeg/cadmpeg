@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::drawings::{DrawingCurveGeometry, DrawingSheet, TemplateGeometry, TemplateText};
+use cadmpeg_ir::drawings::{DrawingCurveGeometry, SheetSize, TemplateGeometry, TemplateText};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::FiniteVector;
@@ -17,7 +17,7 @@ const EDITABLE_NAMESPACE: &str = "http://www.freecadweb.org/wiki/index.php?title
 
 pub(super) fn parse(
     xml: &Document<'_>,
-    size: &DrawingSheet,
+    size: &SheetSize,
     editable: &BTreeMap<&str, &str>,
     owner: &str,
     losses: &mut Vec<LossNote>,
@@ -32,8 +32,8 @@ pub(super) fn parse(
         ));
     }
     let root = xml.root_element();
-    let width = size.width_mm.get();
-    let height = size.height_mm.get();
+    let width = size.width.get();
+    let height = size.height.get();
     let view_box = numbers(root.attribute("viewBox").unwrap_or(""));
     if root.tag_name().name() != "svg"
         || root.tag_name().namespace() != Some(SVG_NAMESPACE)

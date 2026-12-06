@@ -33,12 +33,12 @@ use cadmpeg_ir::design::expr::{
     self as expr, Expression, ExpressionDialect, ExpressionToken, Neutral, Node,
 };
 use cadmpeg_ir::design::feature::Feature;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::{
     DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::SourceMeta;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
@@ -395,10 +395,10 @@ pub(super) fn results(
             }
             let tree = translate::tree(
                 &line.expression,
+                &names,
                 &translate::Typing {
                     parameters,
-                    names: &names,
-                    target: &length,
+                    target: Some(&length),
                     length_unit: linking.length_unit,
                 },
             )?;
@@ -409,7 +409,7 @@ pub(super) fn results(
             else {
                 return None;
             };
-            let gives = millimetres / MM_PER_M;
+            let gives = millimetres.get() / MM_PER_M;
             ((gives - metres).abs() <= STORED_RELATIVE * gives.abs().max(metres.abs()))
                 .then(|| target.id.clone())
         })
@@ -617,10 +617,10 @@ fn bare_tree(
 ) -> Result<Node<ParameterRef>, Kept> {
     let tree = translate::tree(
         text,
+        names,
         &translate::Typing {
             parameters,
-            names,
-            target: &parameters[target].kind,
+            target: parameters[target].kind.as_ref(),
             length_unit,
         },
     )
@@ -649,6 +649,25 @@ fn bare_tree(
         Test::Unconfirmed => Err(Kept::Unconfirmed),
         Test::Disagrees => Err(Kept::Disagrees),
     }
+}
+
+/// The neutral interpretation of an expression with resolved `SolidWorks` tokens.
+pub(super) fn source_tree(
+    tokens: &[ExpressionToken<ParameterRef>],
+    parameters: &[DesignParameter],
+    kind: Option<&ValueKind>,
+    length_unit: Option<UnitSymbol>,
+    by_id: &HashMap<&ParameterId, usize>,
+) -> Option<Node<ParameterRef>> {
+    translate::source_tree(
+        tokens,
+        &translate::Typing {
+            parameters,
+            target: kind,
+            length_unit,
+        },
+        by_id,
+    )
 }
 
 /// The loss note of the active configuration's lines, for a part that states
@@ -723,6 +742,7 @@ fn mint(
                     Expression::Source {
                         dialect: ExpressionDialect::SolidWorks,
                         tokens: vec![ExpressionToken::Text(line.expression.clone())],
+                        unplaced: Vec::new(),
                     },
                     None,
                 )
@@ -732,8 +752,9 @@ fn mint(
             id,
             scope: scope.clone(),
             owner: None,
+            position: None,
             name: Some(name),
-            kind,
+            kind: Some(kind),
             unit: None,
             definition: ParameterDefinition::Expression(expression),
             value,
@@ -858,10 +879,10 @@ fn expression(
     let reads = resolved.iter().flatten().copied().collect::<Vec<_>>();
     let tree = translate::tree(
         &line.expression,
+        names,
         &translate::Typing {
             parameters,
-            names,
-            target: &parameters[target].kind,
+            target: parameters[target].kind.as_ref(),
             length_unit: linking.length_unit,
         },
     );
@@ -923,6 +944,7 @@ fn source(parameters: &[DesignParameter], line: &Line, names: &Names) -> Express
     Expression::Source {
         dialect: ExpressionDialect::SolidWorks,
         tokens,
+        unplaced: Vec::new(),
     }
 }
 
@@ -1017,6 +1039,7 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
     else {
         return false;
     };
+    let cache = cache.get();
     let cache = match quantity {
         Quantity::LENGTH => cache / MM_PER_M,
         Quantity::ANGLE | Quantity::REAL => cache,
@@ -1027,13 +1050,13 @@ fn stores(parameter: &DesignParameter, value: f64) -> bool {
 
 /// A parameter's cache as an expression value of its kind.
 fn cached(parameter: &DesignParameter) -> Option<Value> {
-    match (&parameter.kind, parameter.value.as_ref()?) {
+    match (parameter.kind.as_ref()?, parameter.value.as_ref()?) {
         (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
-            value: value.get(),
+            value: *value,
             quantity: *quantity,
         }),
         (ValueKind::Integer, ParameterValue::Integer(value)) => Some(Value::Number {
-            value: cadmpeg_core::convert::f64_from_i64(*value)?,
+            value: FiniteReal::new(cadmpeg_core::convert::f64_from_i64(*value)?)?,
             quantity: Quantity::REAL,
         }),
         _ => None,
@@ -1059,6 +1082,7 @@ fn agree(left: &Value, right: &Value, tolerances: &Tolerances) -> bool {
     if q != r {
         return false;
     }
+    let (a, b) = (a.get(), b.get());
     let allowed = match *q {
         Quantity::LENGTH => tolerances.linear.get(),
         Quantity::ANGLE => tolerances.angular.get(),

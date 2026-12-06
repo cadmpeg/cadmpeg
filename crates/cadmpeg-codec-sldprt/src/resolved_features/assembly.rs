@@ -125,6 +125,7 @@ pub(crate) fn lanes(
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
         }
+        super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
     }
     Ok((
@@ -177,10 +178,14 @@ fn type_scalars_from_archive(
     else {
         return Ok((Vec::new(), configuration, Vec::new()));
     };
-    let Some(mut walk) = crate::carchive::walk_configuration(ctx, &map, resolved, Some(version))?
+    let Some(mut walk) =
+        crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
     else {
         return Ok((Vec::new(), configuration, Vec::new()));
     };
+    exact
+        .inputs
+        .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     if walk.status == crate::carchive::Status::End {
@@ -375,34 +380,3 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
 
 #[cfg(test)]
 mod assembly_tests;
-
-/// The profile bodies a decode of the source image `image` under `limits`
-/// binds, for each lane of `lanes` whose bytes the image holds unchanged.
-///
-/// # Errors
-///
-/// Propagates a decode refusal of the image.
-pub(crate) fn source_image_profiles(
-    image: &[u8],
-    lanes: &[FeatureInputLane],
-    limits: cadmpeg_core::decode::ResourceLimits,
-) -> Result<super::profiles::ExactProfiles, cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, root) = DecodeContext::from_root_bytes(
-        image,
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy { limits },
-    )?;
-    let scan = crate::container::scan(&ctx, root)?;
-    let (source_lanes, mut exact, _, _, _, _) =
-        self::lanes(&ctx, &scan, &mut Annotations::default(), &mut Vec::new())?;
-    exact.retain(|id| {
-        let payload = |of: &[FeatureInputLane]| {
-            of.iter()
-                .find(|lane| lane.id == id)
-                .map(|lane| lane.native_payload.clone())
-        };
-        payload(&source_lanes).is_some_and(|source| Some(source) == payload(lanes))
-    });
-    Ok(exact)
-}

@@ -15,7 +15,7 @@ use crate::solve::missing_edge::{
 use crate::solve::union_find::UnionFind;
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::members::NonEmptyMembers;
 use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::units::FiniteVector;
 use std::collections::{HashMap, HashSet};
@@ -638,6 +638,7 @@ pub(super) fn reconstruct_incidence_with_edge_classes_and_mesh(
 
 /// Bounds the face assignments the duplicate-face completion tries across both
 /// of its passes.
+// resource-cap: MAX_DUPLICATE_FACE_OPERATIONS = 4
 const MAX_DUPLICATE_FACE_OPERATIONS: usize = 65_536;
 
 /// Complete the second face slot of every edge whose two slots name one face.

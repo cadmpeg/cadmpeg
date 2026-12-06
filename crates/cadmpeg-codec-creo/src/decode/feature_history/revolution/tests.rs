@@ -29,6 +29,29 @@ fn revolved_saved_spline_loss_records_message() {
 }
 
 #[test]
+fn unresolved_section_placement_reports_revolution_geometry_loss() {
+    let mut scan = saved_spline_revolution_scan();
+    scan.features.section_transforms.clear();
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    let transferred = crate::decode::with_service_context(|ctx| {
+        transfer_resolved_revolution_surfaces(
+            ctx,
+            &scan,
+            &mut ir,
+            &mut AnnotationBuilder::new(),
+            &mut losses,
+            &mut crate::decode::source_carriers::SourceUnitCarriers::default(),
+        )
+    })
+    .expect("valid source object identity");
+    assert_eq!(transferred, 0);
+    assert!(losses.iter().any(|note| note.message.contains("Feature 40")
+        && note.message.contains("section placement")
+        && note.message.contains("model-space profile is unresolved")));
+}
+
+#[test]
 fn revolution_generating_ids_insert_segment_id() {
     let mut ids = std::collections::BTreeSet::new();
     super::insert_generating_segment_id(&mut ids, 9);
@@ -46,6 +69,7 @@ fn saved_spline_definition() -> crate::feature::definitions::FeatureDefinition {
         outlines: Vec::new(),
         variables: Some(crate::feature::definitions::test_support::with_points(
             crate::feature::definitions::FeatureVariableTable {
+                rows_end: 0,
                 declared_count: 0,
                 entity_ref: None,
                 rows: Vec::new(),
@@ -150,7 +174,6 @@ fn saved_spline_curve() -> Curve {
             .expect("valid saved-spline curve"),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 

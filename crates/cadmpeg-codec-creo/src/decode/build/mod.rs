@@ -3,13 +3,13 @@
 
 mod arenas;
 mod coverage;
-mod design_v11;
+pub(super) mod design_v11;
 pub(super) mod ir;
 pub(super) mod ir_features;
 mod ir_geometry;
 mod meta;
 mod passthrough;
 pub(super) mod report;
-mod report_coverage;
+pub(super) mod report_coverage;
 mod report_losses;
 pub(super) mod units;

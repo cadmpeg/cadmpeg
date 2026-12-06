@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Standard-family dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -57,7 +57,6 @@ fn standard_population_scope_preserves_a_body_name_that_spells_its_identity() {
         name: Some(source_id.into()),
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
     let scoped = crate::test_support::with_service_context(|ctx| {
@@ -374,8 +373,8 @@ fn decode_standard_transfers_vertices_and_cylinder() {
     );
 
     // The produced IR validates (free carriers, no dangling references).
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
@@ -923,9 +922,6 @@ fn decode_standard_transfers_exact_offset_construction() {
     };
     let support = definition_payload.support();
     let distance = definition_payload.distance();
-    let u_sense = definition_payload.u_sense();
-    let v_sense = definition_payload.v_sense();
-    let extension = definition_payload.extension();
     assert!(decoded
         .ir()
         .geometry
@@ -933,14 +929,8 @@ fn decode_standard_transfers_exact_offset_construction() {
         .iter()
         .any(|surface| surface.id == *support));
     assert_eq!(distance.get(), 2.5);
-    assert_eq!([*u_sense, *v_sense], [None, None]);
-    assert_eq!(
-        *extension,
-        cadmpeg_ir::geometry::OffsetExtension::Legacy {
-            flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
-            cache: None,
-        }
-    );
+    // The standard offset states a distance. It does not state an ASM record.
+    assert_eq!(definition_payload.asm(), None);
     let Some(bounds) = procedural.record_bounds() else {
         panic!("offset parameter bounds");
     };
@@ -1092,7 +1082,6 @@ fn population_scope_prefixes_rewritten_body_ids() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     };
     let admitted = crate::test_support::with_service_context(|ctx| {
@@ -1141,10 +1130,8 @@ fn copying_a_revolution_procedure_preserves_it() {
     let procedure = super::super::StandardSurfaceProcedure::Revolution(Box::new(
         crate::families::b5::transfer::ResolvedRevolutionSurface {
             directrix,
-            axis_origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                0.0, 0.0, 0.0,
-            ))
-            .expect("finite origin"),
+            axis_origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                .expect("finite origin"),
             axis_direction: cadmpeg_ir::units::UnitVector3::new(Vector3::new(0.0, 0.0, 1.0))
                 .expect("unit axis"),
             angular_interval: [0.0, 1.0],

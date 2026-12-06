@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Configuration site selection and partition-synthesis decode tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -52,7 +51,7 @@ fn decode_preserves_unresolved_active_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default"/><Configuration Name="Manufacturing"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -71,15 +70,15 @@ fn decode_preserves_unresolved_active_configuration() {
 
     assert!(decoded
         .ir()
-        .model
-        .configurations
+        .design
+        .scopes
         .iter()
-        .all(|configuration| !configuration.active));
+        .all(|scope| scope.active_configuration.is_none()));
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.message
             == "active configuration identity is unresolved; 0 of 3 configuration records are active."
     }));
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -93,8 +92,7 @@ fn decode_reports_partition_inferred_configuration() {
         )
         .unwrap();
 
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    assert!(decoded.ir().model.configurations[0].native_ref.is_none());
+    assert!(decoded.ir().design.configurations.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
         loss.message
             == "1 configuration state(s) are inferred from geometry partitions without native configuration definitions."
@@ -106,7 +104,7 @@ fn decode_assigns_selected_partition_bodies_to_configuration() {
     let mut source = sldprt_with_body(&triangle_body());
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" SourceIndex="0"/></Keywords>"#,
     ));
     let decoded = EditableDecodeResult::from(
@@ -114,20 +112,22 @@ fn decode_assigns_selected_partition_bodies_to_configuration() {
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap(),
     );
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    assert!(decoded.ir().model.configurations[0].active);
+    let [configuration] = decoded.ir().design.configurations.as_slice() else {
+        panic!("one stated configuration")
+    };
+    let [scope] = decoded.ir().design.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(scope.active_configuration.as_ref(), Some(&configuration.id));
     assert_eq!(
-        decoded.ir().model.configurations[0].bodies.as_deref(),
-        Some(
-            decoded
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
+        scope.unproduced,
+        decoded
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
     );
     let mut written = Vec::new();
     crate::test_support::plan_inherited_write(
@@ -139,18 +139,22 @@ fn decode_assigns_selected_partition_bodies_to_configuration() {
     let round_trip = SldprtCodec
         .decode(&mut Cursor::new(written), &DecodeOptions::default())
         .unwrap();
+    let [configuration] = round_trip.ir().design.configurations.as_slice() else {
+        panic!("one stated configuration")
+    };
+    let [scope] = round_trip.ir().design.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(scope.active_configuration.as_ref(), Some(&configuration.id));
     assert_eq!(
-        round_trip.ir().model.configurations[0].bodies.as_deref(),
-        Some(
-            round_trip
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
+        scope.unproduced,
+        round_trip
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .map(|body| body.id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
     );
 }
 
@@ -171,30 +175,17 @@ fn decode_synthesizes_sparse_partition_configuration() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    let configuration = &decoded.ir().model.configurations[0];
-    assert_eq!(configuration.ordinal, 0);
-    assert_eq!(configuration.source_index, Some(3));
-    assert!(configuration.active);
-    assert_eq!(configuration.name.as_deref(), Some("Config-3"));
+    assert!(decoded.ir().design.configurations.is_empty());
     assert_eq!(
-        configuration.bodies.as_deref(),
-        Some(
-            decoded
-                .ir()
-                .geometry
-                .bodies
-                .iter()
-                .map(|body| body.id.clone())
-                .collect::<Vec<_>>()
-                .as_slice()
-        )
+        decoded.ir().source.as_ref().unwrap().attributes["active_parasolid_block"],
+        "Contents/Config-3-Partition"
     );
+    assert!(!decoded.ir().geometry.bodies.is_empty());
 
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -248,8 +239,8 @@ fn decode_merges_colliding_configuration_sites_with_disjoint_identities() {
         .points
         .iter()
         .all(|point| point.id.as_str().contains("@block@")));
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }
 
@@ -299,7 +290,7 @@ fn decode_uses_the_active_configuration_source_site() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First" SourceIndex="0"/><Configuration Name="Second" SourceIndex="1"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -327,11 +318,38 @@ fn decode_uses_the_active_configuration_source_site() {
         result.ir().source.as_ref().unwrap().attributes["active_parasolid_block"],
         "Contents/Config-1-Partition"
     );
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
+    let unplaced = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| {
+            loss.code == crate::loss::SldprtLossCode::DesignConfigurationStateUnplaced.kind()
+        })
+        .expect("a note names the unplaced bodies");
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one scope: {:#?}", result.ir().design.scopes);
+    };
+    assert_eq!(
+        scope.unproduced.len(),
+        result.ir().geometry.bodies.len(),
+        "{scope:#?}"
     );
+    for body in &result.ir().geometry.bodies {
+        assert!(scope.unproduced.contains(&body.id));
+    }
+    assert!(
+        result
+            .ir()
+            .geometry
+            .bodies
+            .iter()
+            .any(|body| unplaced.message.contains(body.id.as_str())),
+        "{}",
+        unplaced.message
+    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -339,7 +357,7 @@ fn decode_uses_the_namespaced_manifest_site_without_source_indices() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(
@@ -353,25 +371,21 @@ fn decode_uses_the_namespaced_manifest_site_without_source_indices() {
         .unwrap();
     let second = result
         .ir()
-        .model
+        .design
         .configurations
         .iter()
-        .find(|configuration| configuration.name.as_deref() == Some("Second"))
+        .find(|configuration| {
+            configuration
+                .name
+                .as_ref()
+                .is_some_and(|name| name.as_str() == "Second")
+        })
         .expect("manifest configuration is projected");
-
-    assert!(second.active);
-    assert_eq!(second.source_index, Some(1));
-    assert!(second
-        .bodies
-        .as_deref()
-        .is_some_and(|bodies| !bodies.is_empty()));
-    assert!(result
-        .ir()
-        .model
-        .configurations
-        .iter()
-        .filter(|configuration| configuration.name.as_deref() == Some("First"))
-        .all(|configuration| !configuration.active));
+    let [scope] = result.ir().design.scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(scope.active_configuration.as_ref(), Some(&second.id));
+    assert!(!result.ir().geometry.bodies.is_empty());
     assert_eq!(
         result.ir().source.as_ref().unwrap().attributes["sw_configuration_name"],
         "Second"
@@ -390,7 +404,7 @@ fn multiple_model_names_without_manifest_rows_do_not_mark_the_first_active() {
     let mut source = sldprt_with_colliding_sites();
     source.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="First"/><Configuration Name="Second"/></Keywords>"#,
     ));
     source.extend(make_block(0x43, "Contents/Features", br#"<swSolidWorks><swModel swConfigurationName="First"/><swModel swConfigurationName="Second"/></swSolidWorks>"#));
@@ -404,7 +418,12 @@ fn multiple_model_names_without_manifest_rows_do_not_mark_the_first_active() {
         .unwrap()
         .attributes
         .contains_key("sw_configuration_name"));
-    assert!(decoded.ir().model.configurations.iter().all(|c| !c.active));
+    assert!(decoded
+        .ir()
+        .design
+        .scopes
+        .iter()
+        .all(|scope| scope.active_configuration.is_none()));
 }
 
 #[test]
@@ -418,27 +437,8 @@ fn decode_preserves_saved_manifest_name_and_body_without_keywords_or_fresh_desig
         let decoded = SldprtCodec
             .decode(&mut Cursor::new(source), &DecodeOptions::default())
             .unwrap();
-        let configurations = &decoded.ir().model.configurations;
-        assert_eq!(configurations.len(), 1);
-        let configuration = &configurations[0];
-        assert_eq!(configuration.name.as_deref(), Some("Saved"));
-        assert_eq!(configuration.source_index, Some(0));
-        assert!(configuration.active);
-        assert!(configuration.native_ref.is_none());
-        assert!(configuration.feature_states.is_empty());
-        assert_eq!(
-            configuration.bodies.as_deref(),
-            Some(
-                decoded
-                    .ir()
-                    .geometry
-                    .bodies
-                    .iter()
-                    .map(|body| body.id.clone())
-                    .collect::<Vec<_>>()
-                    .as_slice()
-            )
-        );
+        assert!(decoded.ir().design.configurations.is_empty());
+        assert!(!decoded.ir().geometry.bodies.is_empty());
         assert_eq!(
             decoded.ir().source.as_ref().unwrap().attributes["active_parasolid_block"],
             "Contents/Config-0-Partition"
@@ -457,14 +457,8 @@ fn a_single_saved_inactive_manifest_does_not_become_active_from_body_count() {
     let decoded = SldprtCodec
         .decode(&mut Cursor::new(source), &DecodeOptions::default())
         .unwrap();
-    assert_eq!(decoded.ir().model.configurations.len(), 1);
-    let configuration = &decoded.ir().model.configurations[0];
-    assert_eq!(configuration.name.as_deref(), Some("Saved"));
-    assert_eq!(configuration.source_index, Some(0));
-    assert!(!configuration.active);
-    assert!(configuration.bodies.is_some());
-    assert!(configuration.native_ref.is_none());
-    assert!(configuration.feature_states.is_empty());
+    assert!(decoded.ir().design.configurations.is_empty());
+    assert!(!decoded.ir().geometry.bodies.is_empty());
     let attributes = &decoded.ir().source.as_ref().unwrap().attributes;
     assert_eq!(
         attributes
@@ -527,7 +521,7 @@ fn an_empty_partition_takes_the_bodies_of_its_imported_features() {
         .map(|body| body.id.as_str())
         .collect();
     assert_eq!(ids.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validate the neutral model")
         .is_ok());
 }
@@ -584,9 +578,7 @@ fn a_partition_face_with_a_stored_tolerance_decodes() {
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
     assert_eq!(decoded.ir().geometry.loops.len(), 1);
     assert_eq!(decoded.ir().geometry.coedges.len(), 3);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
 }
 
 #[test]
@@ -699,6 +691,7 @@ fn a_given_up_container_part_names_the_partition_of_its_configuration() {
                 [cadmpeg_core::decode::ArenaClass::Model],
             )
             .named(name),
+            cadmpeg_ir::unknown::part::Cause::Unreadable,
             cadmpeg_core::CodecError::malformed("damaged"),
         )
         .unwrap()
@@ -785,20 +778,6 @@ fn untaken_imported_bodies_of_the_active_configuration_are_an_error() {
 }
 
 #[test]
-fn imported_body_streams_that_do_not_decode_are_reported() {
-    assert!(super::super::imported_bodies_loss(0, 2).is_none());
-    let loss = super::super::imported_bodies_loss(1, 2).unwrap();
-    assert_eq!(
-        loss.code,
-        crate::loss::SldprtLossCode::GeometryImportedBodiesNotTransferred.kind()
-    );
-    assert_eq!(
-        loss.message,
-        "1 of 2 imported body stream(s) do not decode."
-    );
-}
-
-#[test]
 fn imported_body_topology_preserves_wide_node_references() {
     for base in [0x7ff0, 0xffe0, 0x17ee0, 0x17f00, 0x17fe0, 0x12b00, 0x12d00] {
         let body = crate::test_support::parasolid::wide::triangle(base);
@@ -819,8 +798,6 @@ fn imported_body_topology_preserves_wide_node_references() {
             .points
             .iter()
             .any(|point| point.position().get().y == 1.0));
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
     }
 }

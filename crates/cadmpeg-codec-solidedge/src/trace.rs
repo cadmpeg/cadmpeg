@@ -18,15 +18,18 @@ use crate::geometry::{self, Nodes};
 
 /// Alternating projections applied to one point before the point counts as
 /// off the intersection.
+// resource-cap: MAX_SNAP_ITERATIONS = 4
 const MAX_SNAP_ITERATIONS: usize = 64;
 
 /// Points one refined chart may hold, counting the points of the segments not
 /// yet refined. A chart that reaches the limit keeps the segments it has, and
 /// the stated departure covers the rest. A chart that holds the limit before
 /// refinement is not subdivided.
+// resource-cap: MAX_TRACE_POINTS = 4
 const MAX_TRACE_POINTS: usize = 16_384;
 
 /// Midpoint bisections applied to one chart segment.
+// resource-cap: MAX_TRACE_DEPTH = 4
 const MAX_TRACE_DEPTH: u32 = 16;
 
 /// Largest distance, millimetres, from a point on one support to the other
@@ -77,7 +80,7 @@ fn project(
                 cadmpeg_ir::eval::finite_or_refusal(
                     cadmpeg_ir::eval::decode::nurbs_surface_point(ctx, nurbs, uv.u, uv.v),
                 )?
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                .map(cadmpeg_ir::units::FinitePoint3::get),
             )
         }
         SolvedSurfaceGeometry::Cylinder(_)
@@ -92,7 +95,7 @@ fn project(
             Ok(cadmpeg_ir::eval::finite_or_refusal(
                 cadmpeg_ir::eval::decode::surface_point_solved(ctx, surface, uv.u, uv.v),
             )?
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+            .map(cadmpeg_ir::units::FinitePoint3::get))
         }
         _ => Ok(None),
     }
@@ -137,7 +140,7 @@ fn points_and_parameters(curve: &NurbsCurve) -> Option<(Vec<Point3>, Vec<f64>)> 
     let points: Vec<Point3> = curve
         .control_points()
         .into_iter()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+        .map(cadmpeg_ir::units::FinitePoint3::get)
         .collect();
     let knots = curve.knots().as_slice();
     let parameters = knots.get(1..=points.len())?.to_vec();

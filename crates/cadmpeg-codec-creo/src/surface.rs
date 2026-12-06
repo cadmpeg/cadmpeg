@@ -15,9 +15,9 @@ pub(crate) mod row_prefix;
 use cadmpeg_core::bytes::{find_from as find, find_in};
 use cadmpeg_core::decode::{bounded_len, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveAngle, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::layout::type24_first_coordinate_bounded_round as type24_round;
@@ -3042,7 +3042,9 @@ fn envelope_bounds_match_frame(record: &PlaneEnvelopeRecord, frame: &PlaneFrame)
     else {
         return false;
     };
-    let v = crate::vecmath::cross(normal, u);
+    let v = <[f64; 3]>::from(
+        cadmpeg_ir::math::Vector3::from(normal).cross(cadmpeg_ir::math::Vector3::from(u)),
+    );
     let [[Some(u0), Some(v0)], [Some(u1), Some(v1)]] = *bounds_2d else {
         return false;
     };
@@ -4779,6 +4781,7 @@ fn finish_inline_layout(
 
 const EPS_INLINE_WITNESS: f64 = 1.0e-9;
 const EPS_INLINE_FRAME: f64 = 1.0e-8;
+// resource-cap: MAX_INLINE_FRAME_CANDIDATES = 1
 const MAX_INLINE_FRAME_CANDIDATES: usize = 24;
 
 fn observe_inline_type26_radius(
@@ -6718,6 +6721,7 @@ fn decode_support_apex_cone_layout(
     half_angle: ApexConeHalfAngle,
     cache: &scalar::ScalarCache,
 ) -> Option<(PositionalConeFrame, usize, usize, usize)> {
+    // resource-cap: MAX_SUPPORT_FRAME_BYTES = 1
     const MAX_SUPPORT_FRAME_BYTES: usize = 12 * 9;
 
     let mut reference_candidates = (0..body.len()).filter_map(|start| {
@@ -7241,6 +7245,7 @@ fn named_vector_scalar_body_len(
 /// [`counted_parameter_scalar_slots`] admits states one slot, and every step of
 /// that walk consumes at least one byte, so three slots per byte is the densest
 /// parse it can answer.
+// resource-cap: MAX_COUNTED_PARAMETER_SLOTS_PER_BYTE = 2
 const MAX_COUNTED_PARAMETER_SLOTS_PER_BYTE: u64 = 3;
 
 /// The value bytes of a counted `params` body whose declared slot count those
@@ -8654,7 +8659,7 @@ pub(crate) fn plane_envelopes_with_losses(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_for_rows(ctx, payload, &rows(payload), losses)
+    plane_envelopes_for_rows(ctx, payload, &rows(payload), losses, |_| true)
 }
 
 #[cfg(test)]
@@ -8672,7 +8677,7 @@ pub(crate) fn cross_section_plane_envelopes(
     payload: &[u8],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
-    plane_envelopes_for_rows(ctx, payload, &cross_section_rows(payload), losses)
+    plane_envelopes_for_rows(ctx, payload, &cross_section_rows(payload), losses, |_| true)
 }
 
 fn copied_plane_envelope_tokens(slots: &ScalarTokenTable<'_>) -> Vec<Vec<u8>> {
@@ -8688,13 +8693,14 @@ pub(crate) fn plane_envelopes_for_rows(
     payload: &[u8],
     all_rows: &[SurfaceRow],
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+    include: impl Fn(&SurfaceRow) -> bool,
 ) -> Result<Vec<PlaneEnvelopeRecord>, CodecError> {
     const NAMED_OUTLINE: &[u8] = b"outline\0\xf9\x02\x03";
     let cache = scalar::ScalarCache::from_section_checked(payload);
     let headers = all_rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.kind == SurfaceKind::Plane)
+        .filter(|(_, row)| row.kind == SurfaceKind::Plane && include(row))
         .filter_map(|(index, row)| {
             positional_body_start(payload, row).map(|body_start| {
                 let row_end = all_rows
@@ -8803,7 +8809,7 @@ pub(crate) fn plane_envelopes_for_rows(
     for (index, row) in all_rows
         .iter()
         .enumerate()
-        .filter(|(_, row)| row.kind == SurfaceKind::Plane)
+        .filter(|(_, row)| row.kind == SurfaceKind::Plane && include(row))
     {
         let row_end = all_rows
             .get(index + 1)

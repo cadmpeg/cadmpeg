@@ -3,9 +3,9 @@
 //! resolved through its chain of bases, and a delta composed with its base's
 //! (§5.4, §5.5).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use serde_json::Value as Json;
+use cadmpeg_core::serde_erase::ErasedSerialize;
 
 use super::{malformed, EditError};
 use crate::design::evaluation::{CurrentState, Evaluation, StateBase, StateContent, StateDelta};
@@ -15,9 +15,12 @@ use crate::design::refs::{EntityRef, Position, RecordRef};
 use crate::design::selection::OccurrencePath;
 use crate::document::Topology;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::index::identities::FastBuildHasher;
 use crate::schema::ArenaRecord;
 use crate::transform::Transform;
 use crate::CadIr;
+
+mod strings;
 
 /// Calls `$apply!` with every arena of `Topology` and its `RecordRef` arm.
 macro_rules! topology_arenas {
@@ -67,17 +70,99 @@ pub(crate) fn ids(topology: &Topology) -> BTreeSet<String> {
 
 /// The records of a topology whose ids `keep` holds.
 pub(crate) fn select(topology: &Topology, keep: &BTreeSet<String>) -> Topology {
+    select_where(topology, |id| keep.contains(id))
+}
+
+/// The records of a topology whose ids `keep` accepts.
+fn select_where(topology: &Topology, keep: impl Fn(&str) -> bool) -> Topology {
     let mut selected = Topology::default();
     macro_rules! copy {
         ($($field:ident $arm:ident),*) => {
             $(selected.$field = topology.$field.iter()
-                .filter(|record| keep.contains(record.record_identity()))
+                .filter(|record| keep(record.record_identity()))
                 .cloned()
                 .collect();)*
         };
     }
     topology_arenas!(copy);
     selected
+}
+
+/// The records of `state` that `base` does not hold with equal content, and a
+/// reference to each record of `base` whose id `state` does not hold, each in
+/// arena order. A changed procedural construction also needs its carrier
+/// (§3.3). A changed carrier that writes a solved cache also needs its
+/// construction.
+pub(crate) fn difference(state: &Topology, base: &Topology) -> (Topology, Vec<RecordRef>) {
+    let mut records = Topology::default();
+    let mut removed = Vec::new();
+    macro_rules! differ {
+        ($($field:ident $arm:ident),*) => {
+            $(
+                let held: BTreeMap<&str, _> = base.$field.iter()
+                    .map(|record| (record.record_identity(), record))
+                    .collect();
+                let kept: BTreeSet<&str> = state.$field.iter()
+                    .map(|record| record.record_identity())
+                    .collect();
+                records.$field = state.$field.iter()
+                    .filter(|record| held.get(record.record_identity()) != Some(record))
+                    .cloned()
+                    .collect();
+                removed.extend(base.$field.iter()
+                    .filter(|record| !kept.contains(record.record_identity()))
+                    .map(|record| RecordRef::$arm(record.id.clone())));
+            )*
+        };
+    }
+    topology_arenas!(differ);
+
+    macro_rules! carry_procedural_pairs {
+        ($carriers:ident, $constructions:ident) => {
+            if !state.$constructions.is_empty()
+                && (!records.$carriers.is_empty() || !records.$constructions.is_empty())
+            {
+                let carriers: BTreeSet<_> = records.$carriers.iter().map(|row| &row.id).collect();
+                let constructions: BTreeSet<_> =
+                    records.$constructions.iter().map(|row| &row.id).collect();
+                let mut missing_carriers = Vec::new();
+                let mut needed_constructions = BTreeSet::new();
+                for carrier in &state.$carriers {
+                    let Some(construction) = carrier.geometry.procedural_construction() else {
+                        continue;
+                    };
+                    if carriers.contains(&carrier.id) {
+                        if carrier.geometry.solved_cache().is_some()
+                            && !constructions.contains(construction)
+                        {
+                            needed_constructions.insert(construction);
+                        }
+                    } else if constructions.contains(construction) {
+                        missing_carriers.push(carrier.clone());
+                    }
+                }
+                if !missing_carriers.is_empty() {
+                    records.$carriers.extend(missing_carriers);
+                    records.$carriers.sort_unstable_by(|a, b| a.id.cmp(&b.id));
+                }
+                if !needed_constructions.is_empty() {
+                    records.$constructions.extend(
+                        state
+                            .$constructions
+                            .iter()
+                            .filter(|row| needed_constructions.contains(&row.id))
+                            .cloned(),
+                    );
+                    records
+                        .$constructions
+                        .sort_unstable_by(|a, b| a.id.cmp(&b.id));
+                }
+            }
+        };
+    }
+    carry_procedural_pairs!(curves, procedural_curves);
+    carry_procedural_pairs!(surfaces, procedural_surfaces);
+    (records, removed)
 }
 
 /// Removes the records whose ids `drop` holds.
@@ -121,85 +206,68 @@ pub(crate) fn reached(
     topology: &Topology,
     bodies: &[BodyId],
 ) -> Result<BTreeSet<String>, EditError> {
-    let known = ids(topology);
-    let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for region in &topology.regions {
-        children
-            .entry(region.body.as_str())
-            .or_default()
-            .push(region.id.as_str());
-    }
-    for shell in &topology.shells {
-        children
-            .entry(shell.region.as_str())
-            .or_default()
-            .push(shell.id.as_str());
-    }
-    for face in &topology.faces {
-        children
-            .entry(face.shell.as_str())
-            .or_default()
-            .push(face.id.as_str());
-    }
-    for item in &topology.loops {
-        children
-            .entry(item.face.as_str())
-            .or_default()
-            .push(item.id.as_str());
-    }
-    for coedge in &topology.coedges {
-        children
-            .entry(coedge.owner_loop.as_str())
-            .or_default()
-            .push(coedge.id.as_str());
-    }
-    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    macro_rules! mentions {
+    Ok(reach(topology, bodies)?
+        .into_iter()
+        .map(str::to_owned)
+        .collect())
+}
+
+/// [`reached`], borrowing the ids from `topology`. A record names each
+/// record id that is a string value of it other than its own id; of several
+/// records of one id, the last in arena order names for it.
+fn reach<'t>(
+    topology: &'t Topology,
+    bodies: &[BodyId],
+) -> Result<HashSet<&'t str, FastBuildHasher>, EditError> {
+    let mut records: HashMap<&str, &dyn ErasedSerialize, FastBuildHasher> = HashMap::default();
+    macro_rules! index {
         ($($field:ident $arm:ident),*) => {
-            $(
-                for record in &topology.$field {
-                    let json = crate::hash::finite_json::to_json_value(record).map_err(malformed)?;
-                    let own = record.record_identity();
-                    let mut found = Vec::new();
-                    let mut stack = vec![&json];
-                    while let Some(node) = stack.pop() {
-                        match node {
-                            Json::String(text) if text != own && known.contains(text) => {
-                                found.push(text.clone());
-                            }
-                            Json::Array(items) => stack.extend(items),
-                            Json::Object(object) => stack.extend(object.values()),
-                            _ => {}
-                        }
-                    }
-                    names.insert(own.to_owned(), found);
-                }
-            )*
+            $(for record in &topology.$field {
+                records.insert(record.record_identity(), record);
+            })*
         };
     }
-    topology_arenas!(mentions);
-    let parents: BTreeSet<(&str, &str)> = children
+    topology_arenas!(index);
+    let mut children: HashMap<&str, Vec<&str>, FastBuildHasher> = HashMap::default();
+    let mut parents: HashSet<(&str, &str), FastBuildHasher> = HashSet::default();
+    macro_rules! adopt {
+        ($arena:ident, $parent:ident) => {
+            for record in &topology.$arena {
+                children
+                    .entry(record.$parent.as_str())
+                    .or_default()
+                    .push(record.id.as_str());
+                parents.insert((record.id.as_str(), record.$parent.as_str()));
+            }
+        };
+    }
+    adopt!(regions, body);
+    adopt!(shells, region);
+    adopt!(faces, shell);
+    adopt!(loops, face);
+    adopt!(coedges, owner_loop);
+    let mut held = HashSet::default();
+    let mut stack: Vec<&str> = bodies
         .iter()
-        .flat_map(|(parent, items)| items.iter().map(move |child| (*child, *parent)))
-        .collect();
-    let mut held: BTreeSet<String> = BTreeSet::new();
-    let mut stack: Vec<String> = bodies
-        .iter()
-        .map(|body| body.as_str().to_owned())
-        .filter(|body| known.contains(body))
+        .filter_map(|body| records.get_key_value(body.as_str()).map(|(id, _)| *id))
         .collect();
     while let Some(id) = stack.pop() {
-        if !held.insert(id.clone()) {
+        if !held.insert(id) {
             continue;
         }
-        if let Some(items) = children.get(id.as_str()) {
-            stack.extend(items.iter().map(|child| (*child).to_owned()));
+        if let Some(items) = children.get(id) {
+            stack.extend(items);
         }
-        for named in names.get(&id).into_iter().flatten() {
-            if !parents.contains(&(id.as_str(), named.as_str())) {
-                stack.push(named.clone());
+        strings::string_values(records[id], &mut |text| {
+            if text != id {
+                if let Some((&named, _)) = records.get_key_value(text) {
+                    if !parents.contains(&(id, named)) {
+                        stack.push(named);
+                    }
+                }
             }
-        }
+        })
+        .map_err(malformed)?;
     }
     Ok(held)
 }
@@ -307,6 +375,65 @@ pub(super) fn compose(
 }
 
 impl CadIr {
+    /// The ids that the records of `state` reference and that keep `state`
+    /// from closing as the state of an evaluation of this document (§5.4):
+    /// each id that `state` does not hold and that is a `Topology` record of
+    /// the document, no record of it, or one of `own`, the records the state
+    /// holds outside its topology, which the caller compares with the
+    /// document's records of those ids.
+    ///
+    /// # Errors
+    ///
+    /// Returns a codec error where `ctx` refuses the work.
+    pub fn open_references(
+        &self,
+        ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+        state: &Topology,
+        own: &BTreeSet<&str>,
+    ) -> Result<BTreeSet<String>, cadmpeg_core::CodecError> {
+        use crate::schema::rewrite::typed::RewriteIdentities;
+
+        let mut held = BTreeSet::new();
+        let mut topology = BTreeSet::new();
+        let deltas = self
+            .design
+            .evaluations
+            .iter()
+            .filter_map(|evaluation| evaluation.content.as_ref())
+            .map(|content| &content.delta.records);
+        macro_rules! ids {
+            ($($field:ident $arm:ident),*) => {$(
+                held.extend(state.$field.iter().map(ArenaRecord::record_identity));
+                topology.extend(self.geometry.$field.iter().map(ArenaRecord::record_identity));
+                for records in deltas.clone() {
+                    topology.extend(records.$field.iter().map(ArenaRecord::record_identity));
+                }
+            )*};
+        }
+        topology_arenas!(ids);
+        let index = crate::index::ModelIndex::build(self);
+        let mut open = BTreeSet::new();
+        macro_rules! scan {
+            ($($field:ident $arm:ident),*) => {$(
+                for record in &state.$field {
+                    record.visit_identity_references(ctx, &mut |target| {
+                        let inside = held.contains(target);
+                        if (!inside && own.contains(target))
+                            || crate::validate::design::resolved::leaves_state(
+                                inside, target, &topology, &index,
+                            )
+                        {
+                            open.insert(target.to_owned());
+                        }
+                        Ok(())
+                    })?;
+                }
+            )*};
+        }
+        topology_arenas!(scan);
+        Ok(open)
+    }
+
     /// The definition that lists a body among its bodies.
     pub(super) fn body_owner(&self, body: &BodyId) -> Option<&ProductDefinitionId> {
         self.model
@@ -324,8 +451,8 @@ impl CadIr {
         scope: &ProductDefinitionId,
         current: &CurrentState,
     ) -> Result<State, EditError> {
-        let reached = reached(&self.geometry, &current.bodies)?;
-        let records = select(&self.geometry, &reached);
+        let reached = reach(&self.geometry, &current.bodies)?;
+        let records = select_where(&self.geometry, |id| reached.contains(id));
         let names = self
             .design
             .names
@@ -507,3 +634,6 @@ impl CadIr {
         Ok(root)
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
-use super::{byte_accounting, claim_trivia, decode_exchange_mode, ByteClass, Packaging, ValueExt};
+use super::{
+    byte_accounting, claim_trivia, decode_exchange_mode, ByteClass, ByteClasses, Packaging,
+    ValueExt,
+};
 use crate::loss::StepLossCode;
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -44,9 +46,7 @@ fn malformed_face_names_preserve_geometry_and_report_source_only_metadata() {
             cadmpeg_test_support::wire::coverage_count(result.report(), "bytes_unclassified"),
             0
         );
-        assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
     }
 }
 
@@ -129,7 +129,7 @@ fn an_anchor_whose_name_holds_a_space_drops_with_its_bounded_part() {
     let dropped = format!("; dropped=[step:file:omitted#{anchor}]");
     assert!(
         decoded.report().losses.iter().any(|loss| {
-            loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
                 && loss.message.ends_with(&dropped)
         }),
         "{:?}",
@@ -295,7 +295,7 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
     let input = b"ISO-10303-21;HEADER;FILE_DESCRIPTION(('test'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=COLOUR_RGB('',1.E999,\"5F\",0.);\n#2=UNKNOWN_ITEM(2);\nENDSEC;END-ISO-10303-21;\n";
     let (exchange, _) = crate::test_support::with_service_context(input, crate::parse::parse_inner)
         .expect("parse the exchange");
-    assert!(exchange.records().contains_key(&1));
+    assert!(exchange.records().contains_key(1));
     let arena = cadmpeg_core::decode::DecodeArena::new();
     let policy = cadmpeg_core::decode::DecodePolicy::service();
     let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
@@ -329,14 +329,17 @@ fn byte_accounting_reads_past_a_record_with_metadata_only_literals() {
 #[test]
 fn byte_accounting_claims_controls_inside_print_directives() {
     let input = b"1\\\x01N\x02\\2";
-    let mut classes = vec![ByteClass::Unclassified; input.len()];
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(input, &arena, &policy)
+        .expect("root fits the test policy");
+    let mut classes =
+        ByteClasses::new(input.len(), &ctx, "test byte classes").expect("small byte table");
 
     claim_trivia(input, 1..input.len(), &mut classes, false)
         .expect("print directive fits the trivia range");
 
-    assert!(classes[1..6]
-        .iter()
-        .all(|class| *class == ByteClass::Structural));
+    assert!((1..6).all(|at| classes.get(at) == Some(ByteClass::Structural)));
 }
 
 use std::io::Cursor;
@@ -503,8 +506,7 @@ fn decode_user_defined_entities_as_named_opaque_records() {
         loss.message
             .contains("!VENDOR_ENTITY instance(s) as named opaque STEP records")
     }));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.findings.is_empty(), "{:#?}", validation.findings);
 }
 
@@ -559,8 +561,7 @@ fn opaque_links_retain_fallback_carrier_targets() {
         .iter()
         .any(|link| link.as_str() == "step:data:curve#1"));
 
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(!validation.findings.iter().any(|finding| {
         finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
             && finding.entity.as_deref() == Some("step:data:curve#1")
@@ -1113,8 +1114,8 @@ fn omitted_geometry_names_preserve_intersection_curve_topology() {
             .contains("INTERSECTION_CURVE #57 has no decoded 3D curve")
     }));
 
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1194,4 +1195,51 @@ fn an_opaque_entity_type_reports_its_type_offset_and_count() {
     let provenance = note.provenance.as_ref().expect("provenance");
     assert_eq!(provenance.tag.as_deref(), Some("UNKNOWN_ITEM"));
     assert_eq!(provenance.offset, u64::try_from(first).expect("offset"));
+}
+
+/// A record that drops with an instance that no give-up names, and that the
+/// decode holds as no record, gives up as its own with `record.undecoded`:
+/// the decode cannot tell why the instance holds no record.
+#[test]
+fn a_record_whose_need_holds_no_record_is_undecoded() {
+    use crate::ids::kind;
+    let input = b"ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;#1=CARTESIAN_POINT('',(0.,0.,0.));ENDSEC;END-ISO-10303-21;";
+    crate::test_support::with_service_context(input, |input, ctx| {
+        let (exchange, _) = crate::parse::parse_inner(input, ctx).expect("parse the exchange");
+        exchange
+            .lost()
+            .drop_record_with(1, crate::ids::data(kind!("point"), 1_u64), 99);
+        let (parts, losses) =
+            super::give_up_instances(input, &exchange, &HashSet::<u64>::new(), &[], ctx)
+                .expect("settle the lost instances");
+        assert!(parts.is_empty());
+        let [loss] = losses.as_slice() else {
+            panic!("one loss names the dropped record: {losses:?}");
+        };
+        assert_eq!(
+            loss.code,
+            cadmpeg_ir::unknown::part::record_undecoded_kind()
+        );
+        assert!(loss.message.contains("#99"), "{}", loss.message);
+    });
+}
+
+/// A header string whose escapes encode a control character is valid Part 21.
+/// The reader leaves the control out of the attribute and reports it with a
+/// code that has no strict floor.
+#[test]
+fn a_pinned_decode_admits_header_controls_that_escapes_encode() {
+    let source = "ISO-10303-21;HEADER;FILE_DESCRIPTION(('a\\X2\\000A\\X0\\b'),'2;1');FILE_NAME('','',(''),(''),'','','');FILE_SCHEMA(('AUTOMOTIVE_DESIGN'));ENDSEC;DATA;#1=ITEM();ENDSEC;END-ISO-10303-21;";
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    let result = StepCodec::default()
+        .decode(&mut Cursor::new(source), &options)
+        .expect("an omitted header control pins no strict floor");
+    let losses = &result.report().losses;
+    assert!(losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::HeaderControlsOmitted.kind()));
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == StepLossCode::HeaderMetadataNoncanonical.kind()));
 }

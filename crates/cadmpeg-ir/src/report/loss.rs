@@ -11,6 +11,67 @@ use serde::{Deserialize, Serialize};
 
 use crate::report::Severity;
 
+/// Define a codec loss enum and its complete test inventory.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! loss_codes {
+    ($(#[$enum_meta:meta])* $vis:vis enum $name:ident {
+        $($(#[$variant_meta:meta])* $variant:ident),* $(,)?
+    }) => {
+        $(#[$enum_meta])*
+        $vis enum $name {
+            $($(#[$variant_meta])* $variant),*
+        }
+
+        impl $name {
+            #[cfg(test)]
+            pub(crate) const ALL: &'static [Self] = &[$(Self::$variant),*];
+        }
+
+        #[cfg(test)]
+        const _: &[$name] = $name::ALL;
+    };
+    ($(#[$enum_meta:meta])* $vis:vis enum $name:ident {
+        $($(#[$variant_meta:meta])* $variant:ident => $code:literal),* $(,)?
+    }) => {
+        $crate::loss_codes! {
+            $(#[$enum_meta])*
+            $vis enum $name { $($(#[$variant_meta])* $variant),* }
+        }
+
+        impl $name {
+            #[must_use]
+            pub(crate) const fn code(self) -> &'static str {
+                match self { $(Self::$variant => $code),* }
+            }
+        }
+    };
+    ($(#[$enum_meta:meta])* $vis:vis enum $name:ident {
+        $($(#[$variant_meta:meta])* $variant:ident => ($code:literal, $severity:ident, $taxonomy:ident)),* $(,)?
+    }) => {
+        $crate::loss_codes! {
+            $(#[$enum_meta])*
+            $vis enum $name { $($(#[$variant_meta])* $variant),* }
+        }
+
+        impl $name {
+            #[must_use]
+            pub(crate) const fn code(self) -> &'static str {
+                match self { $(Self::$variant => $code),* }
+            }
+
+            #[must_use]
+            const fn severity(self) -> $crate::report::Severity {
+                match self { $(Self::$variant => $crate::report::Severity::$severity),* }
+            }
+
+            const fn shared_taxonomy(self) -> $crate::report::loss::LossTaxonomy {
+                match self { $(Self::$variant => $crate::report::loss::LossTaxonomy::$taxonomy),* }
+            }
+        }
+    };
+}
+
 /// What subsystem a loss pertains to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -300,8 +361,9 @@ impl LossTaxonomy {
 
 /// The shared codes §3.2 spells without a namespace, whichever codec charges
 /// them, each with the strict floor §3.2 states for it.
-pub const BARE_SHARED_CODES: [(&str, Option<Severity>); 6] = [
+pub(crate) const BARE_SHARED_CODES: [(&str, Option<Severity>); 7] = [
     ("record.unreadable", Some(Severity::Error)),
+    ("record.undecoded", None),
     ("sidecar.stale", None),
     ("geometry.vertex-tolerance-widened", None),
     ("topology.face-boundary-unstated", None),
@@ -312,7 +374,7 @@ pub const BARE_SHARED_CODES: [(&str, Option<Severity>); 6] = [
 /// The strict floor §3.2 states for a bare shared code. Any other code has
 /// the floor its owner pins with [`NamespacedLossKind::with_strict_floor`].
 #[must_use]
-pub fn code_strict_floor(code: &str) -> Option<Severity> {
+pub(crate) fn code_strict_floor(code: &str) -> Option<Severity> {
     BARE_SHARED_CODES
         .iter()
         .find(|(shared, _)| *shared == code)
@@ -326,7 +388,7 @@ impl fmt::Display for LossTaxonomy {
 }
 
 /// Namespace for shared (non-codec-local) loss codes.
-pub const SHARED_LOSS_NAMESPACE: &str = "shared";
+pub(crate) const SHARED_LOSS_NAMESPACE: &str = "shared";
 
 /// Machine-readable loss code on the decode/export wire.
 ///
@@ -451,7 +513,7 @@ impl LossKind {
         Self::Shared { kind: taxonomy }
     }
 
-    /// Constructs a codec-local loss with its [`code_strict_floor`].
+    /// Constructs a codec-local loss with its strictness floor.
     pub fn namespaced(
         namespace: LossNamespace<'_>,
         code: impl Into<String>,
@@ -505,7 +567,7 @@ impl LossKind {
 }
 
 impl NamespacedLossKind {
-    /// Constructs a codec-local loss with its [`code_strict_floor`].
+    /// Constructs a codec-local loss with its strictness floor.
     pub fn new(
         namespace: LossNamespace<'_>,
         code: impl Into<String>,

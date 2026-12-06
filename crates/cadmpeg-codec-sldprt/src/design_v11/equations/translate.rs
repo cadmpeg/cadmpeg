@@ -15,33 +15,67 @@
 //! unless it is one reference to an integer parameter.
 
 use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
-use cadmpeg_ir::design::expr::{AddOp, Function, MulOp, Node, UnaryOp};
+use cadmpeg_ir::design::expr::{AddOp, ExpressionToken, Function, MulOp, Node, UnaryOp};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::parameter::DesignParameter;
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol, ValueKind};
+use std::collections::HashMap;
 
 use super::Names;
 use crate::design_v11::parameters::{canonical, number_node, LITERAL_UNITS};
 
 /// The deepest nesting of parentheses and unary minus the parser reads.
+// resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
 /// The most tokens an expression with a tree holds, which bounds the tree's
 /// depth.
+// resource-cap: MAX_TOKENS = 2
 const MAX_TOKENS: usize = 256;
 
 /// What a tree is typed against.
 pub(super) struct Typing<'a> {
     pub(super) parameters: &'a [DesignParameter],
-    pub(super) names: &'a Names,
     /// The kind of the parameter the expression defines.
-    pub(super) target: &'a ValueKind,
+    pub(super) target: Option<&'a ValueKind>,
     pub(super) length_unit: Option<UnitSymbol>,
 }
 
 /// The neutral tree of `expression`, where every construct translates and the
 /// tree's quantity is the target's: dimensionless, rounded at the root, for
 /// an integer target.
-pub(super) fn tree(expression: &str, typing: &Typing<'_>) -> Option<Node<ParameterRef>> {
-    let tokens = tokens(expression, typing.names)?;
+pub(super) fn tree(
+    expression: &str,
+    names: &Names,
+    typing: &Typing<'_>,
+) -> Option<Node<ParameterRef>> {
+    let mut tokens = Vec::new();
+    tokenize(expression, &mut tokens, |name| names.resolve(name))?;
+    from_tokens(tokens, typing)
+}
+
+pub(super) fn source_tree(
+    source: &[ExpressionToken<ParameterRef>],
+    typing: &Typing<'_>,
+    by_id: &HashMap<&ParameterId, usize>,
+) -> Option<Node<ParameterRef>> {
+    let mut tokens = Vec::new();
+    for token in source {
+        match token {
+            ExpressionToken::Text(text) => tokenize(text, &mut tokens, |_| None)?,
+            ExpressionToken::Reference(ParameterRef {
+                target: RefTarget::Parameter(id),
+                through: None,
+            }) => tokens.push(Token::Name(*by_id.get(id)?)),
+            ExpressionToken::Reference(_) => return None,
+        }
+        if tokens.len() > MAX_TOKENS {
+            return None;
+        }
+    }
+    from_tokens(tokens, typing)
+}
+
+fn from_tokens(tokens: Vec<Token>, typing: &Typing<'_>) -> Option<Node<ParameterRef>> {
     if tokens.len() > MAX_TOKENS {
         return None;
     }
@@ -50,17 +84,17 @@ pub(super) fn tree(expression: &str, typing: &Typing<'_>) -> Option<Node<Paramet
     if parser.at != parser.tokens.len() {
         return None;
     }
-    let quantity = kind_quantity(typing.target)?;
+    let quantity = kind_quantity(typing.target?)?;
     let (node, found) = typing.node(&ast, Some(quantity), true)?;
     if found != quantity {
         return None;
     }
     let integer_reference = matches!(
         ast,
-        Ast::Name(index) if typing.parameters[index].kind == ValueKind::Integer
+        Ast::Name(index) if typing.parameters[index].kind == Some(ValueKind::Integer)
     );
     Some(match typing.target {
-        ValueKind::Integer if !integer_reference => Node::Call {
+        Some(ValueKind::Integer) if !integer_reference => Node::Call {
             function: Function::Round,
             args: vec![node],
         },
@@ -103,8 +137,11 @@ enum Token {
     Close,
 }
 
-fn tokens(expression: &str, names: &Names) -> Option<Vec<Token>> {
-    let mut tokens = Vec::new();
+fn tokenize(
+    expression: &str,
+    tokens: &mut Vec<Token>,
+    resolve: impl Fn(&str) -> Option<usize>,
+) -> Option<()> {
     let mut rest = expression;
     while let Some(character) = rest.chars().next() {
         match character {
@@ -126,7 +163,7 @@ fn tokens(expression: &str, names: &Names) -> Option<Vec<Token>> {
                 if rest[end + 1..].starts_with('"') {
                     return None;
                 }
-                tokens.push(Token::Name(names.resolve(&rest[1..end])?));
+                tokens.push(Token::Name(resolve(&rest[1..end])?));
                 rest = &rest[end + 1..];
             }
             '0'..='9' | '.' => {
@@ -136,8 +173,11 @@ fn tokens(expression: &str, names: &Names) -> Option<Vec<Token>> {
             }
             _ => return None,
         }
+        if tokens.len() > MAX_TOKENS {
+            return None;
+        }
     }
-    Some(tokens)
+    Some(())
 }
 
 /// The number that opens `text`, with the unit its suffix names, and the
@@ -254,7 +294,7 @@ impl Parser {
 impl Typing<'_> {
     fn is_global(&self, index: usize) -> bool {
         let parameter = &self.parameters[index];
-        parameter.owner.is_none() && parameter.kind == ValueKind::Quantity(Quantity::REAL)
+        parameter.owner.is_none() && parameter.kind == Some(ValueKind::Quantity(Quantity::REAL))
     }
 
     /// Whether `ast` is unit-blind: a bare number, a global variable, or a
@@ -314,7 +354,7 @@ impl Typing<'_> {
                         Blind::Dimensionless => (reference, Quantity::REAL),
                     });
                 }
-                Some((reference, kind_quantity(&parameter.kind)?))
+                Some((reference, kind_quantity(parameter.kind.as_ref()?)?))
             }
             Ast::Negate(operand) => {
                 let (node, quantity) = self.node(operand, want, blind)?;

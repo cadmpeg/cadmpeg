@@ -1,10 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Schema-driven decoding of Protein `InstanceProperties` records.
+//! Read-only, schema-driven decoder for Autodesk Protein appearance and
+//! material packages (`Schemas/*Schema.xml` plus paged `InstanceProperties`
+//! streams).
+//!
+//! Use [`decode_detailed`] to decode asset records while collecting per-record
+//! rejections, [`has_schemas`] to probe a ZIP archive cheaply, [`framing`] for
+//! paged logical-record assembly, [`property`] for typed property carriers,
+//! and [`appearance`] for neutral material and texture projection.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
 
-use cadmpeg_container::ArchiveSnapshot;
+use cadmpeg_container::{ArchiveSnapshot, EntryRecord};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ExpandSpec, View};
 use cadmpeg_core::CodecError;
 use serde::{Deserialize, Serialize};
@@ -34,10 +41,13 @@ pub const RECORD_MARKER: &[u8] = &record_start_page::MARKER_VALUE;
 pub const CONTINUATION_MARKER: &[u8] = &continuation_page::MARKER_VALUE;
 /// Terminal marker at page bytes 0..4.
 pub const TERMINAL_MARKER: &[u8] = &terminal_page::MARKER_VALUE;
+// resource-cap: MAX_SCHEMA_BYTES = 2
 const MAX_SCHEMA_BYTES: u64 = 128 * 1024 * 1024;
+// resource-cap: MAX_RECOVERY_VALUES = 2
 const MAX_RECOVERY_VALUES: u64 = 1_024;
 /// Inherited property entries one catalog materializes across all resolved
 /// schema closures.
+// resource-cap: MAX_INHERITED_PROPERTIES = 4
 const MAX_INHERITED_PROPERTIES: usize = 1 << 18;
 
 fn take_lp_utf8_capped(bytes: &[u8], at: &mut usize, max: usize) -> Option<String> {
@@ -125,6 +135,7 @@ struct Schema {
 }
 
 /// Parsed Protein schemas with inherited properties resolved once per schema.
+#[derive(Default)]
 pub struct SchemaCatalog {
     schemas: HashMap<String, Schema>,
     properties: HashMap<String, BTreeMap<String, Property>>,
@@ -147,21 +158,60 @@ impl SchemaCatalog {
         protein: View<'a>,
     ) -> Result<Option<Self>, CodecError> {
         let archive = ArchiveSnapshot::new(ctx, protein)?;
-        let mut schemas = HashMap::new();
-        for entry in archive.entries() {
-            if !is_schema_entry(&entry.name) {
-                continue;
-            }
-            if entry.uncompressed_size > MAX_SCHEMA_BYTES {
-                return Err(schema_too_large(entry.uncompressed_size));
-            }
-            let xml = archive.open(ctx, &entry.name)?;
-            parse_schema_document(ctx, &entry.name, xml.window(), &mut schemas)?;
+        Self::load_indexed(ctx, &archive, |name| {
+            archive.open(ctx, name).map(View::window)
+        })
+    }
+
+    /// Parse schemas using the admitted member names and a loader for their
+    /// validated views.
+    pub fn load_indexed<'a, Payload: AsRef<[u8]>>(
+        ctx: &DecodeContext<'a>,
+        archive: &ArchiveSnapshot<'a>,
+        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+    ) -> Result<Option<Self>, CodecError> {
+        let mut catalog = Self::default();
+        for entry in archive
+            .entries()
+            .iter()
+            .filter(|entry| is_schema_entry(&entry.name))
+        {
+            ctx.run_part(|| catalog.admit_member(ctx, archive, entry, &mut open))??;
         }
-        if schemas.is_empty() {
-            return Ok(None);
+        Ok((!catalog.is_empty()).then_some(catalog))
+    }
+
+    /// Whether the catalog contains any admitted schema.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.schemas.is_empty()
+    }
+
+    /// Opens one selected schema member and admits its XML declaration.
+    pub fn read_member<'a>(
+        &mut self,
+        ctx: &DecodeContext<'a>,
+        archive: &ArchiveSnapshot<'a>,
+        entry: &EntryRecord,
+    ) -> Result<(), CodecError> {
+        self.admit_member(ctx, archive, entry, |name| {
+            archive.open(ctx, name).map(View::window)
+        })
+    }
+
+    fn admit_member<Payload: AsRef<[u8]>>(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        archive: &ArchiveSnapshot<'_>,
+        entry: &EntryRecord,
+        mut open: impl FnMut(&str) -> Result<Payload, CodecError>,
+    ) -> Result<(), CodecError> {
+        archive.validate_member(&entry.name)?;
+        if entry.uncompressed_size > MAX_SCHEMA_BYTES {
+            return Err(schema_too_large(entry.uncompressed_size));
         }
-        Ok(Some(Self::new(schemas)))
+        let xml = open(&entry.name)?;
+        parse_schema_document(ctx, &entry.name, xml.as_ref(), &mut self.schemas)
     }
 
     /// Parse schemas for source-retaining export edits.
@@ -361,7 +411,9 @@ pub fn has_schemas(protein: &[u8]) -> bool {
     })
 }
 
-fn is_schema_entry(name: &str) -> bool {
+/// Whether a member name selects a Protein schema document.
+#[must_use]
+pub fn is_schema_entry(name: &str) -> bool {
     (name.starts_with("Schemas/") || name.contains("/Schemas/")) && name.ends_with("Schema.xml")
 }
 
@@ -831,7 +883,6 @@ fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)] // A failed synthetic decode is the test failure.
 
     use std::io::{Cursor, Write};
 

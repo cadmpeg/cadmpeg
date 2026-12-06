@@ -7,8 +7,7 @@ use crate::geometry::surface_payloads::{
     AxisRevolutionSurfaceConstruction, LinearSweepSurfaceConstruction, OffsetSurfaceConstruction,
 };
 use crate::geometry::{
-    Curve, CurveGeometry, LegacyExtensionFlags, ProceduralSurface, SolvedCurveGeometry, Surface,
-    SurfaceGeometry,
+    Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, Surface, SurfaceGeometry,
 };
 use crate::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use crate::index::ModelIndex;
@@ -59,7 +58,6 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(
             NurbsCurve::from_lanes(1, vec![0.0, 0.0, 1.0, 1.0], poles, None, false).unwrap(),
         )),
-        native_ref: None,
     });
     ir.geometry.surfaces = vec![
         Surface {
@@ -69,7 +67,6 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
                 construction: construction.clone(),
                 cache: None,
             },
-            native_ref: None,
         },
         Surface {
             id: offset.clone(),
@@ -78,21 +75,15 @@ fn fixture(revolution: bool, parallel: bool, distance: f64) -> (CadIr, SurfaceId
                 construction: offset_construction.clone(),
                 cache: None,
             },
-            native_ref: None,
         },
     ];
     ir.geometry.procedural_surfaces = vec![
         ProceduralSurface::new(construction, definition, None),
         ProceduralSurface::new(
             offset_construction,
-            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::legacy(
+            ProceduralSurfaceDefinition::Offset(OffsetSurfaceConstruction::neutral(
                 support.clone(),
                 FiniteReal::new(distance).unwrap(),
-                None,
-                None,
-                false,
-                LegacyExtensionFlags::Absent {},
-                None,
             )),
             None,
         ),
@@ -205,4 +196,52 @@ fn a_parallel_sweep_retains_its_point_and_withholds_its_offset_normal() {
         model_surface_point_by_id(EvaluationAdmission::Standard, &index, &offset, 0.25, 3.0),
         Err(EvaluationFailure::NoValue)
     );
+}
+
+#[test]
+fn zero_offsets_keep_points_with_degenerate_support_normals() {
+    for distance in [0.0, -0.0] {
+        let (ir, support, offset) = fixture(false, true, distance);
+        let index = ModelIndex::build(&ir);
+        assert_eq!(
+            model_surface_point_by_id(EvaluationAdmission::Standard, &index, &offset, 0.25, 3.0),
+            model_surface_point_by_id(EvaluationAdmission::Standard, &index, &support, 0.25, 3.0)
+        );
+    }
+}
+
+#[test]
+fn zero_offsets_keep_cone_apex_points() {
+    use crate::geometry::{analytic::ConeSurface, SolvedSurfaceGeometry};
+    for distance in [0.0, -0.0, 2.0] {
+        let (mut ir, support, offset) = fixture(false, false, distance);
+        ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(
+            ConeSurface::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                0.0,
+                1.0,
+                0.5,
+            )
+            .unwrap(),
+        ));
+        let index = ModelIndex::build(&ir);
+        let point =
+            model_surface_point_by_id(EvaluationAdmission::Standard, &index, &offset, 0.0, 0.0);
+        if distance == 0.0 {
+            assert_eq!(
+                point,
+                model_surface_point_by_id(
+                    EvaluationAdmission::Standard,
+                    &index,
+                    &support,
+                    0.0,
+                    0.0
+                )
+            );
+        } else {
+            assert_eq!(point, Err(EvaluationFailure::NoValue));
+        }
+    }
 }

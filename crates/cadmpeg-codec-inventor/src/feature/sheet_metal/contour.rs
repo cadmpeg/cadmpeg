@@ -6,18 +6,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::{unique_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::{FeatureEvaluation, FeatureResultTopology};
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::sheet_metal::{
-    SheetMetalContourFlangeConstruction, SheetMetalContourThicknessSide,
-};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
-use cadmpeg_ir::scalar::{Length, NonNegativeLength, NonZeroLength, PositiveLength};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::scalar::{Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
 use super::flange::{Flange, FlangeKind};
@@ -26,6 +16,7 @@ use super::projection::{self, Members};
 use super::refusal::{require, PlateRefusal, Refuse};
 use super::style::Style;
 use super::SheetMetalProperty;
+use crate::feature::result::FeatureResult;
 use crate::feature::{
     length_reference, resolve_property, FeatureInventory, PmDcFeature, PmDcFeatureEnumFamily,
     PmDcFeatureLabel, PmDcFeatureProperty, PmDcFeaturePropertyKind, PmDcFeatureReferenceFamily,
@@ -317,45 +308,15 @@ pub(crate) struct ContourOperands {
     pub(crate) thickness: PositiveLength,
     /// Inside bend radius, the attachment radius.
     pub(crate) inside_radius: NonNegativeLength,
-    side: SheetMetalContourThicknessSide,
-}
-
-impl ContourOperands {
-    /// The construction these operands state for `profile`.
-    pub(crate) fn construction(
-        self,
-        profile: PlanarProfileRef,
-    ) -> Option<SheetMetalContourFlangeConstruction> {
-        Some(SheetMetalContourFlangeConstruction {
-            profile: Some(profile),
-            direction: Some(FeatureDirection3::from(self.direction)),
-            extent: Some(ExtrudeExtent::OneSided {
-                side: ExtrudeSide {
-                    termination: LinearTermination::Blind {
-                        length: NonZeroLength::new(self.distance.get())?,
-                    },
-                    draft: None,
-                },
-            }),
-            thickness: Some(self.thickness),
-            inside_radius: Some(self.inside_radius),
-            side: Some(self.side),
-            neutral_factor: None,
-        })
-    }
 }
 
 /// The travel length that a plate slot-3 parameter value states: a length,
 /// or a dimensionless value in internal centimetres.
-pub(crate) fn travel_length(
-    value: &cadmpeg_ir::features::parameters::ParameterValue,
-) -> Option<Length> {
+pub(crate) fn travel_length(value: &crate::design::ParameterValue) -> Option<Length> {
     match value {
-        cadmpeg_ir::features::parameters::ParameterValue::Length(length) => Some(*length),
-        cadmpeg_ir::features::parameters::ParameterValue::Real(value) => {
-            Length::new(value.get() * INTERNAL_CM_TO_MM)
-        }
-        _ => None,
+        crate::design::ParameterValue::Length(length) => Some(*length),
+        crate::design::ParameterValue::Real(value) => Length::new(value.get() * INTERNAL_CM_TO_MM),
+        crate::design::ParameterValue::Angle(_) => None,
     }
 }
 
@@ -363,7 +324,7 @@ pub(crate) fn travel_length(
 /// through [`travel_length`], every other reference through `length`.
 pub(crate) fn plate_lengths<'a>(
     plate: &PmDcFeature,
-    value: impl Fn(PmDcReference) -> Option<&'a cadmpeg_ir::features::parameters::ParameterValue>,
+    value: impl Fn(PmDcReference) -> Option<&'a crate::design::ParameterValue>,
     length: impl Fn(PmDcReference) -> Option<Length>,
 ) -> impl Fn(PmDcReference) -> Option<Length> {
     let travel = plate.properties.references().get(3).copied();
@@ -521,7 +482,9 @@ pub(crate) fn operands<'a>(
         same(directions[0], slots[1]) && stored(directions[1]),
         ContourRefusal::AttachmentDirection,
     )?;
-    let side = thickness_side(property(slots[2])).refuse(ContourRefusal::Side)?;
+    if !is_right_side(property(slots[2])) {
+        return Err(ContourRefusal::Side);
+    }
     let travel = direction(slots[1]).refuse(ContourRefusal::Direction)?;
     require(
         travel.as_raw().dot(*normal.as_raw()).abs() >= 1.0 - EPS_TRAVEL_NORMAL,
@@ -559,13 +522,10 @@ pub(crate) fn operands<'a>(
         distance,
         thickness: sheet_thickness,
         inside_radius,
-        side,
     })
 }
 
-fn thickness_side(
-    property: Option<&PmDcFeatureProperty>,
-) -> Option<SheetMetalContourThicknessSide> {
+fn is_right_side(property: Option<&PmDcFeatureProperty>) -> bool {
     matches!(
         property.map(|p| &p.kind),
         Some(PmDcFeaturePropertyKind::Enumeration {
@@ -574,7 +534,6 @@ fn thickness_side(
             value: 0,
         })
     )
-    .then_some(SheetMetalContourThicknessSide::Right)
 }
 
 fn feature_dimensions(property: Option<&PmDcFeatureProperty>) -> bool {
@@ -660,8 +619,9 @@ pub(crate) fn children<'a>(
 
 /// One projected contour flange.
 pub(in crate::feature) struct Projected<'a> {
-    pub(in crate::feature) feature: Feature,
-    pub(in crate::feature) result: FeatureResultTopology,
+    pub(in crate::feature) result: FeatureResult,
+    /// The flange and children that this feature's native construction names.
+    pub(in crate::feature) options: cadmpeg_ir::design::options::NativeOptions,
     /// The parent label: its name and participants describe the operation.
     pub(in crate::feature) label: &'a PmDcFeatureLabel,
     pub(in crate::feature) members: Members,
@@ -753,10 +713,13 @@ impl<'a> Outcomes<'a> {
                 let projected = outcome.as_ref().ok()?;
                 let members = projected.members;
                 Some([
-                    ((token.clone(), members.bend), projected.feature.id.clone()),
+                    (
+                        (token.clone(), members.bend),
+                        projected.result.output_of.clone(),
+                    ),
                     (
                         (token.clone(), members.corner),
-                        projected.feature.id.clone(),
+                        projected.result.output_of.clone(),
                     ),
                 ])
             })
@@ -785,10 +748,8 @@ fn project<'a>(
         .and_then(|sketch| index.sketch_ids.get(sketch.id().as_str()))
         .and_then(|id| index.sketches_by_id.get(id.as_str()))
         .refuse(ContourRefusal::ProfileSketch)?;
-    let (_, normal, _) = sketch
-        .resolved_placement()
+    let normal = UnitVector3::normalized(*sketch.axes.normal.as_raw())
         .refuse(ContourRefusal::ProfileSketch)?;
-    let normal = UnitVector3::normalized(*normal.as_raw()).refuse(ContourRefusal::ProfileSketch)?;
     let direction = |reference: PmDcReference| {
         index
             .directions
@@ -807,12 +768,7 @@ fn project<'a>(
                     .parameters
                     .get(&(token, reference.record_ordinal()?))?
                     .as_ref()?;
-                index
-                    .parameter_values
-                    .get(parameter.id().as_str())?
-                    .as_ref()?
-                    .value
-                    .as_ref()
+                index.parameter_values.get(parameter.id().as_str())
             },
             |reference| length_reference(token, reference.index(), index),
         ),
@@ -847,51 +803,57 @@ fn project<'a>(
             sketch,
         )
         .refuse(ContourRefusal::Profile)?;
-    let profile = PlanarProfileRef::sketch_entities(sketch.id.clone(), curves)
-        .ok()
-        .refuse(ContourRefusal::Profile)?;
-    let construction = values
-        .construction(profile)
-        .refuse(ContourRefusal::Distance)?;
-    let (id, result) = crate::feature::plate_result(ctx, children.plate, index)
+    let profile = crate::feature::maps::ProfileRead::Entities {
+        sketch: sketch.id.clone(),
+        entities: curves,
+    };
+    let operation = crate::feature::operation::Operation::Contour {
+        profile,
+        direction: values.direction,
+        distance: values.distance,
+        thickness: values.thickness,
+        inside_radius: values.inside_radius,
+        neutral: None,
+    };
+    let result = crate::feature::plate_result(ctx, children.plate, index)
         .refuse(ContourRefusal::Result)??;
     ctx.charge_entities(1, "project Inventor contour flange")?;
-    let mut source_properties = BTreeMap::new();
-    for (name, value) in [
-        ("owning_flange", flange.id()),
-        ("bend", children.bend.id()),
-        ("corner", children.corner.id()),
-    ] {
-        source_properties.insert(
-            cadmpeg_core::text::NonBlankString::new(name.to_owned())
-                .ok_or_else(|| CodecError::malformed("Inventor contour property key is blank"))?,
-            value,
-        );
-    }
-    let name = label
-        .name()
-        .or_else(|| label_of(token, members.plate).and_then(|plate| plate.name()));
+    index.note_operation(&children.plate.id(), operation);
     Ok(Projected {
-        feature: Feature {
-            product_definition: None,
-            id,
-            ordinal: u64::from(label.index),
-            name: name.map(str::to_owned),
-            suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties,
-            source_tag: Some("sheet_metal_contour_flange".into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::SheetMetalContourFlange { construction },
-            )),
-            native_ref: Some(children.plate.id()),
-        },
         result,
+        options: source_options(flange, children)?,
         label,
         members,
     })
+}
+
+/// The native records represented by a contour-flange feature.
+fn source_options(
+    flange: &Flange,
+    children: Children<'_>,
+) -> Result<cadmpeg_ir::design::options::NativeOptions, CodecError> {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+    let mut options = NativeOptions::new();
+    for (key, id) in [
+        (
+            cadmpeg_ir::codec_name!("inventor:contour_owning_flange"),
+            flange.id(),
+        ),
+        (
+            cadmpeg_ir::codec_name!("inventor:contour_bend"),
+            children.bend.id(),
+        ),
+        (
+            cadmpeg_ir::codec_name!("inventor:contour_corner"),
+            children.corner.id(),
+        ),
+    ] {
+        let id = cadmpeg_core::text::NonBlankString::new(id)
+            .ok_or_else(|| CodecError::malformed("Inventor contour source id is blank"))?;
+        options.insert(key, NativeOption::Text(Dimension::Literal(id)));
+    }
+    Ok(options)
 }
 
 /// The first refused check of each contour flange that stays native.
@@ -913,18 +875,12 @@ impl Refusals {
     /// features.
     pub(in crate::feature) fn losses(
         &self,
-        features: &[Feature],
+        nodes: crate::feature::node::Nodes<'_>,
     ) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-        features
-            .iter()
-            .filter(|feature| {
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { .. })
-                )
-            })
-            .filter_map(|feature| {
-                let refusal = self.0.get(feature.native_ref.as_deref()?)?;
+        nodes
+            .native()
+            .filter_map(|(node, _)| {
+                let refusal = self.0.get(node.record.as_str())?;
                 let attachment = match refusal {
                     ContourRefusal::EdgeAttached(count) => format!("; decoded attachment selects {count} input edge(s)"),
                     _ => String::new(),
@@ -933,7 +889,7 @@ impl Refusals {
                     crate::loss::InventorLossCode::FeatureSheetMetalContourFlangeRefused.note(
                         format!(
                             "The legacy feature record of {} and its bend and corner stay native: the first refused contour-flange check is {}{}.",
-                            feature.id,
+                            node.id,
                             refusal.detail(),
                             attachment
                         ),

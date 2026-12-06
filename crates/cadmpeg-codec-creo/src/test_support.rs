@@ -3,7 +3,9 @@
 //!
 //! Helpers hand-build `.prt` byte images. They construct raw bytes only;
 //! decode and owner tests own the assertions.
-#![allow(clippy::unwrap_used)]
+
+pub(crate) mod general_tolerance;
+pub(crate) mod test_design;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::Exactness;
@@ -276,10 +278,13 @@ pub(crate) fn assert_annotation(
 ) {
     let provenance = &annotations.provenance[id];
     assert_eq!(provenance.stream(), stream);
-    assert_eq!(provenance.offset, offset);
+    assert_eq!(provenance.offset, Some(offset));
     assert_eq!(provenance.tag.as_deref(), Some(tag));
     if exactness == Exactness::ByteExact {
-        assert!(!annotations.exactness().contains_key(id));
+        assert!(annotations
+            .exactness()
+            .get(id)
+            .is_none_or(|note| note.entity() == Exactness::ByteExact));
     } else {
         assert_eq!(annotations.exactness()[id].entity(), exactness);
         assert!(annotations.exactness()[id].fields().is_empty());
@@ -424,13 +429,14 @@ pub(crate) fn build_asm() -> Vec<u8> {
 
 /// [`build_asm`] with `table` as its component table.
 pub(crate) fn build_asm_with(table: Vec<u8>) -> Vec<u8> {
-    let part = build_prt_raw(
-        "test",
-        &[
-            ("BasBasData", b"\xe0\x0amodel_name\0TOP_ASSY\0".to_vec()),
-            ("NeuAsmSld", neu_asm_payload(table)),
-        ],
-    );
+    build_asm_sections(&[("NeuAsmSld", neu_asm_payload(table))])
+}
+
+/// An `ASSEMBLY` file with model name `TOP_ASSY` and `sections` after it.
+pub(crate) fn build_asm_sections(sections: &[(&str, Vec<u8>)]) -> Vec<u8> {
+    let mut all = vec![("BasBasData", b"\xe0\x0amodel_name\0TOP_ASSY\0".to_vec())];
+    all.extend(sections.iter().cloned());
+    let part = build_prt_raw("test", &all);
     let header_end = part
         .iter()
         .position(|&byte| byte == b'\n')

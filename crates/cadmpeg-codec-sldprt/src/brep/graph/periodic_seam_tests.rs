@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+
+const EPS_PARAMETER_E12: f64 = 1.0e-12;
+const EPS_PARAMETER_E9: f64 = 1.0e-9;
+const EPS_FIT: f64 = 1.0e-9;
+const EPS_SAME_POINT: f64 = 1.0e-12;
+const EPS_COORD: f64 = 1.0e-12;
+
 #[test]
 fn degree_one_nurbs_cache_pcurve_continues_across_a_periodic_seam() {
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -43,11 +50,11 @@ fn degree_one_nurbs_cache_pcurve_continues_across_a_periodic_seam() {
             .unwrap_or_else(|_| panic!("the seam curve projects"))
             .expect("the seam curve has lanes");
 
-    assert!((lanes[0].v - 0.5).abs() < 1.0e-9);
-    assert!((lanes[1].v + 0.5).abs() < 1.0e-9);
-    assert!((lanes[0].u - 0.5).abs() < 1.0e-9);
-    assert!((lanes[1].u - 0.5).abs() < 1.0e-9);
-    assert!(fit_tolerance < 1.0e-9);
+    assert!((lanes[0].v - 0.5).abs() < EPS_PARAMETER_E9);
+    assert!((lanes[1].v + 0.5).abs() < EPS_PARAMETER_E9);
+    assert!((lanes[0].u - 0.5).abs() < EPS_PARAMETER_E9);
+    assert!((lanes[1].u - 0.5).abs() < EPS_PARAMETER_E9);
+    assert!(fit_tolerance < EPS_FIT);
 }
 
 /// A cylinder of radius 5 about +z, reference direction +x, bounded by closed
@@ -72,7 +79,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 .expect("cylinder frame"),
             )),
             source_object: None,
-            native_ref: None,
         }],
         ..Default::default()
     };
@@ -90,7 +96,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
             id: vertex_id.clone(),
             point: point_id,
             tolerance: None,
-            native_ref: None,
         });
         vertex_id
     };
@@ -114,7 +119,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 .expect("circle frame"),
             )),
             source_object: None,
-            native_ref: None,
         });
         brep.edges.push(Edge {
             id: edge_id.clone(),
@@ -124,7 +128,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 vertex_id.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         brep.coedges.push(Coedge {
             id: coedge_id.clone(),
@@ -134,7 +137,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
         brep.loops.push(Loop {
             id: loop_id.clone(),
@@ -143,7 +145,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                 cadmpeg_ir::topology::LoopRing::new(vec![coedge_id], Vec::new())
                     .expect("valid loop ring"),
             ),
-            native_ref: None,
         });
         loops.push(loop_id);
         if shared {
@@ -161,14 +162,12 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
                         .expect("line direction"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             brep.edges.push(Edge {
                 id: EdgeId::mint(id("line-edge", index)).expect("identity grammar"),
                 carrier: cadmpeg_ir::topology::EdgeCarrier::unbounded(Some(line_id)),
                 ends: Some(cadmpeg_ir::topology::EdgeEnds::new(vertex_id, far)),
                 tolerance: None,
-                native_ref: None,
             });
         }
     }
@@ -181,7 +180,6 @@ fn two_circle_cylinder(vertices: [Point3; 2], shared: [bool; 2]) -> Brep {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     brep
 }
@@ -207,10 +205,7 @@ fn synthesize_seams(brep: &mut Brep, derived: [bool; 2]) {
             );
         }
     }
-    let source_stream =
-        cadmpeg_ir::annotations::StreamHandle::new(cadmpeg_ir::stream_name!("test"));
-    synthesize_cylinder_seams(&ctx, brep, &mut annotations, &source_stream)
-        .expect("seam synthesis");
+    synthesize_cylinder_seams(&ctx, brep, &mut annotations).expect("seam synthesis");
 }
 
 fn circle_vertex_position(brep: &Brep, index: usize) -> Point3 {
@@ -243,13 +238,15 @@ fn seam_runs_through_a_circle_vertex_another_edge_ends_at() {
     synthesize_seams(&mut brep, [false, true]);
 
     assert_eq!(circle_vertex_position(&brep, 0), tangent);
-    assert!(circle_vertex_position(&brep, 1).distance(Point3::new(5.0, 0.0, 10.0)) <= 1.0e-12);
+    assert!(
+        circle_vertex_position(&brep, 1).distance(Point3::new(5.0, 0.0, 10.0)) <= EPS_SAME_POINT
+    );
     let seam = seam_edge(&brep).expect("a seam edge");
     let [start, end] = seam
         .param_range()
         .map(cadmpeg_ir::units::FiniteVector::get)
         .expect("a seam range");
-    assert!(start.abs() <= 1.0e-12 && (end - 10.0).abs() <= 1.0e-12);
+    assert!(start.abs() <= EPS_PARAMETER_E12 && (end - 10.0).abs() <= EPS_PARAMETER_E12);
     let curve = brep
         .curves
         .iter()
@@ -258,9 +255,9 @@ fn seam_runs_through_a_circle_vertex_another_edge_ends_at() {
     let Some(SolvedCurveGeometry::Line(line)) = curve.geometry.solved() else {
         panic!("the seam is a line");
     };
-    assert!(line.origin().get().distance(tangent) <= 1.0e-12);
+    assert!(line.origin().get().distance(tangent) <= EPS_SAME_POINT);
     let direction = *line.direction().as_raw();
-    assert!((direction.z - 1.0).abs() <= 1.0e-12);
+    assert!((direction.z - 1.0).abs() <= EPS_COORD);
     assert_eq!(brep.faces[0].loops.stated().count(), 1);
 }
 
@@ -306,7 +303,9 @@ fn seam_runs_through_a_stored_circle_vertex_no_other_edge_ends_at() {
     synthesize_seams(&mut brep, [false, true]);
 
     assert_eq!(circle_vertex_position(&brep, 0), stored);
-    assert!(circle_vertex_position(&brep, 1).distance(Point3::new(5.0, 0.0, 10.0)) <= 1.0e-12);
+    assert!(
+        circle_vertex_position(&brep, 1).distance(Point3::new(5.0, 0.0, 10.0)) <= EPS_SAME_POINT
+    );
     let seam = seam_edge(&brep).expect("a seam edge");
     let curve = brep
         .curves
@@ -316,8 +315,8 @@ fn seam_runs_through_a_stored_circle_vertex_no_other_edge_ends_at() {
     let Some(SolvedCurveGeometry::Line(line)) = curve.geometry.solved() else {
         panic!("the seam is a line");
     };
-    assert!(line.origin().get().distance(stored) <= 1.0e-12);
-    assert!((line.direction().as_raw().z - 1.0).abs() <= 1.0e-12);
+    assert!(line.origin().get().distance(stored) <= EPS_SAME_POINT);
+    assert!((line.direction().as_raw().z - 1.0).abs() <= EPS_COORD);
     assert_eq!(brep.faces[0].loops.stated().count(), 1);
 }
 

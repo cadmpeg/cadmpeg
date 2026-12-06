@@ -1,19 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A `TOLERANCE_VALUE` that stores its upper deviation as `lower_bound`
-//! states its deviations in order and keeps the stored order.
+//! states its deviations in order, and is written in order.
 
-use std::io::Cursor;
-
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::design::dimension::Dimension;
-use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::Tolerance;
-use cadmpeg_ir::pmi::{PmiAnnotation, PmiDefinition};
+use cadmpeg_ir::pmi::PmiDefinition;
 use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
+use crate::parse::Value;
 use crate::test_support::exchange::decode_inline;
-use crate::{StepCodec, StepSchema, StepWriteOptions};
+use crate::{StepSchema, StepWriteOptions};
 
 const EPS_DEVIATION: f64 = 1.0e-12;
 
@@ -31,14 +27,14 @@ fn plus_minus(lower_bound: &str, upper_bound: &str) -> String {
     )
 }
 
-fn dimension(ir: &CadIr) -> (&PmiAnnotation, [f64; 2]) {
+fn deviations(ir: &CadIr) -> [f64; 2] {
     ir.model
         .pmi
         .iter()
         .find_map(|annotation| match &annotation.definition {
             PmiDefinition::Dimension(dimension) => match &dimension.tolerance {
                 Some(Tolerance::Deviations(deviations)) => {
-                    Some((annotation, [deviations.lower.get(), deviations.upper.get()]))
+                    Some([deviations.lower.get(), deviations.upper.get()])
                 }
                 other => panic!("deviations: {other:?}"),
             },
@@ -47,27 +43,14 @@ fn dimension(ir: &CadIr) -> (&PmiAnnotation, [f64; 2]) {
         .expect("dimension annotation")
 }
 
-fn upper_first(annotation: &PmiAnnotation) -> bool {
-    match annotation.source_settings.get("step:tol_order") {
-        Some(NativeOption::Text(Dimension::Literal(order))) => {
-            assert_eq!(order.as_str(), "upper_lower");
-            true
-        }
-        None => false,
-        other => panic!("step:tol_order: {other:?}"),
-    }
-}
-
+/// ISO 10303-47 `tolerance_value` WR1: `upper_bound` exceeds `lower_bound`.
 #[test]
-fn deviations_stored_upper_first_are_stated_in_order_and_written_back_upper_first() {
-    for (lower_bound, upper_bound, stored_upper_first) in
-        [("0.1", "-0.1", true), ("-0.1", "0.1", false)]
-    {
+fn deviations_stored_upper_first_are_stated_and_written_in_order() {
+    for (lower_bound, upper_bound) in [("0.1", "-0.1"), ("-0.1", "0.1")] {
         let result = decode_inline(&plus_minus(lower_bound, upper_bound));
-        let (annotation, [lower, upper]) = dimension(result.ir());
+        let [lower, upper] = deviations(result.ir());
         assert!((lower + 0.1).abs() < EPS_DEVIATION, "{lower}");
         assert!((upper - 0.1).abs() < EPS_DEVIATION, "{upper}");
-        assert_eq!(upper_first(annotation), stored_upper_first);
 
         let mut output = Vec::new();
         write_step(
@@ -77,12 +60,27 @@ fn deviations_stored_upper_first_are_stated_in_order_and_written_back_upper_firs
             &StepWriteOptions::default(),
         )
         .expect("write the tolerance");
-        let roundtrip = StepCodec::default()
-            .decode(&mut Cursor::new(output), &DecodeOptions::default())
-            .expect("decode the written tolerance");
-        let (annotation, [lower, upper]) = dimension(roundtrip.ir());
-        assert!((lower + 0.1).abs() < EPS_DEVIATION, "{lower}");
-        assert!((upper - 0.1).abs() < EPS_DEVIATION, "{upper}");
-        assert_eq!(upper_first(annotation), stored_upper_first);
+        let text = String::from_utf8(output).expect("STEP text");
+        let (exchange, _) =
+            crate::test_support::with_service_context(text.as_bytes(), crate::parse::parse_inner)
+                .expect("parse");
+        let written = exchange.entities("TOLERANCE_VALUE").map(|(_, value)| {
+            let bounds = value.partials.first().parameters.iter();
+            let bounds = bounds.map(|bound| {
+                let Value::Reference(bound) = bound else {
+                    panic!("{bound:?}")
+                };
+                let measure = &exchange.records()[bound].partials.first().parameters[0];
+                match measure {
+                    Value::Typed(_, value) => match **value {
+                        Value::Real(value) => value.get(),
+                        ref value => panic!("{value:?}"),
+                    },
+                    value => panic!("{value:?}"),
+                }
+            });
+            bounds.collect::<Vec<_>>()
+        });
+        assert_eq!(written.collect::<Vec<_>>(), [[-0.1, 0.1]]);
     }
 }

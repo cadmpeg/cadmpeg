@@ -150,8 +150,7 @@ fn decoded(bytes: Vec<u8>) -> CadIr {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok());
     result.ir().clone()
 }
@@ -401,7 +400,7 @@ fn an_invalid_face_charges_no_unresolved_winding_for_its_valid_boundaries() {
     assert!(result.ir().geometry.faces.is_empty());
     assert!(
         losses.iter().any(|loss| {
-            loss.code == IgesLossCode::GeometryNotProjected.kind()
+            crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
                 && loss.message.contains("do not form a closed ring")
         }),
         "{losses:#?}"

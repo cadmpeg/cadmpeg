@@ -38,12 +38,11 @@
     "product_definitions": [],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
     "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],
     "attributes": [],
     "pmi": [],
-    "presentation_layers"
+    "presentation_layers": [],
+    "physical_materials": [],
+    "mass_pr

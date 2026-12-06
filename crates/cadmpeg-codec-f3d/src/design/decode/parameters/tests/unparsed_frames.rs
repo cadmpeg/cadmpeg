@@ -8,11 +8,11 @@ use super::super::decode_parameters;
 use super::compact_null_owner::compact_null_owner_parameter_record;
 use super::typed_parameter_record;
 use crate::design::test_support::parameter_record;
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::zip_test::with_scan;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::zip_fixture::with_scan;
 
 #[test]
-fn compact_owned_parameter_keeps_offset_with_opaque_trailer_flag() {
+fn compact_owned_parameter_reads_the_opaque_trailer_flag_of_each_source_kind() {
     let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
     let fixture = |owner, kind, flag| {
         let expression = "2 mm";
@@ -40,22 +40,58 @@ fn compact_owned_parameter_keeps_offset_with_opaque_trailer_flag() {
     let archive = zip.finish().unwrap().into_inner();
     let decoded = with_scan(&archive, decode_parameters).unwrap();
 
-    let [offset] = decoded.parameters.as_slice() else {
-        panic!("one well-formed offset");
+    let [offset, weight] = decoded.parameters.as_slice() else {
+        panic!("two parameters with the opaque flag");
     };
     assert_eq!(offset.owner_record_index(), Some(31));
     assert_eq!(offset.source_kind(), "Side1Offset");
     assert_eq!(offset.expression(), "2 mm");
     assert!(!offset.flags().driven);
+    assert_eq!(weight.owner_record_index(), Some(37));
+    assert_eq!(weight.source_kind(), "TangencyWeight");
+    assert_eq!(weight.expression(), "2 mm");
+    assert_eq!(weight.name(), "d2");
+    assert_eq!(weight.evaluated_value().get(), 0.2);
+    assert!(!weight.flags().driven);
     let [unparsed] = decoded.unparsed.as_slice() else {
         panic!("expected one stream with unparsed compact parameter frames");
     };
     assert_eq!(unparsed.stream, stream);
-    assert_eq!(unparsed.frames.len(), 2);
+    assert_eq!(unparsed.frames.len(), 1);
     let [flagged] = decoded.trailer_flags.as_slice() else {
         panic!("one compact trailer flag report");
     };
-    assert_eq!(flagged.count, 1);
+    assert_eq!(flagged.count, 2);
+}
+
+#[test]
+fn decode_keeps_the_first_frame_of_a_record_index_when_it_sets_the_opaque_flag() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let mut bulk =
+        super::compact_owned_parameter_record(37, 2, "1", "TangencyWeight", None, "d2", 1.0);
+    bulk[41 + 4 + 2] = 1;
+    bulk.extend_from_slice(&super::compact_owned_parameter_record(
+        37,
+        2,
+        "2",
+        "TangencyWeight",
+        None,
+        "d2",
+        2.0,
+    ));
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&bulk).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded = with_scan(&archive, decode_parameters).unwrap();
+    let [weight] = decoded.parameters.as_slice() else {
+        panic!("one parameter for the record index");
+    };
+    assert_eq!(weight.expression(), "1");
+    assert_eq!(weight.evaluated_value().get(), 1.0);
+    assert!(decoded.unparsed.is_empty());
 }
 
 #[test]
@@ -80,6 +116,52 @@ fn decode_reports_typed_parameter_frames_that_match_no_grammar() {
         panic!("expected one stream with unparsed typed parameter frames");
     };
     assert_eq!(unparsed.stream, stream);
+    assert_eq!(unparsed.frames.len(), 1);
+}
+
+#[test]
+fn decode_reports_the_third_and_fourth_compact_owned_trailer_flags() {
+    let stream = "FusionAssetName[Active]/Design1/BulkStream.dat";
+    let expression = "2 mm";
+    let fixture = |owner, trailer: [u8; 5]| {
+        let mut bytes = super::compact_owned_parameter_record(
+            owner,
+            2,
+            expression,
+            "Linear Dimension-2",
+            Some("mm"),
+            "d2",
+            0.2,
+        );
+        let at = 41 + 4 + 2 * expression.encode_utf16().count();
+        bytes[at..at + 5].copy_from_slice(&trailer);
+        bytes
+    };
+    let mut bulk = fixture(31, [0, 0, 1, 0, 0]);
+    bulk.extend_from_slice(&fixture(34, [0, 0, 0, 1, 0]));
+    bulk.extend_from_slice(&fixture(37, [0; 5]));
+    bulk.extend_from_slice(&fixture(40, [0, 0, 0, 0, 1]));
+    let stored = crate::zip_write::file_options(CompressionMethod::Stored);
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    write_synthetic_manifests(&mut zip, stored);
+    zip.start_file(stream, stored).unwrap();
+    zip.write_all(&bulk).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let decoded = with_scan(&archive, decode_parameters).unwrap();
+    let owners: Vec<_> = decoded
+        .parameters
+        .iter()
+        .map(crate::records::parameters::DesignParameter::owner_record_index)
+        .collect();
+    assert_eq!(owners, [Some(31), Some(34), Some(37)]);
+    let [flagged] = decoded.trailer_flags.as_slice() else {
+        panic!("one compact trailer flag report");
+    };
+    assert_eq!(flagged.stream, stream);
+    assert_eq!(flagged.count, 2);
+    let [unparsed] = decoded.unparsed.as_slice() else {
+        panic!("one stream with an unparsed compact parameter frame");
+    };
     assert_eq!(unparsed.frames.len(), 1);
 }
 
@@ -110,7 +192,7 @@ fn decode_reports_untyped_parameter_frames_that_match_no_grammar() {
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream, stored).unwrap();
     zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             "B0556F58-EE09-46A7-B18F-E296F48E5B13",
             "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
@@ -145,7 +227,7 @@ fn decode_reads_compact_null_owner_frames_and_reports_those_that_do_not_close() 
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream, stored).unwrap();
     zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[(
             "B0556F58-EE09-46A7-B18F-E296F48E5B13",
             "A7AEA631-985B-4DD1-8CE2-DE2C-14B54081",
@@ -188,7 +270,7 @@ fn decode_reports_a_compact_null_owner_frame_whose_tail_names_another_type() {
     write_synthetic_manifests(&mut zip, stored);
     zip.start_file(stream, stored).unwrap();
     zip.write_all(&bulk).unwrap();
-    let metadata = crate::test_support::streams_test::design_metastream_with_records(
+    let metadata = crate::test_support::streams_fixture::design_metastream_with_records(
         &[
             (
                 "B0556F58-EE09-46A7-B18F-E296F48E5B13",

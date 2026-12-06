@@ -8,12 +8,12 @@ use super::fixtures::{
     text,
 };
 use crate::design::evaluation::{EvaluationStatus, StateBase, StateDelta};
+use crate::design::ids::FeatureId;
 use crate::design::ids::{ProcessStateId, ToolpathId};
 use crate::design::parameter::ParameterValue;
 use crate::design::refs::{Member, Position};
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::Process;
-use crate::features::FeatureId;
 use crate::process::groups::{ProcessDefinition, ProcessOwner, ProcessParameter};
 use crate::process::state::{ProcessBase, ProcessContent, ProcessState, ProcessStateOf};
 use crate::process::toolpath::{Toolpath, ToolpathContent};
@@ -28,7 +28,6 @@ pub(super) fn process_parameters() -> Vec<ProcessParameter> {
             kind: Some(ValueKind::Quantity(Quantity::LENGTH)),
             definition: ProcessDefinition::Expression(process_expressions().remove(0)),
             value: Some(ParameterValue::Number(real(2.5))),
-            native_ref: Some("f3d:parameter#stepdown".to_owned()),
         },
         ProcessParameter {
             id: parameter(2),
@@ -37,7 +36,6 @@ pub(super) fn process_parameters() -> Vec<ProcessParameter> {
             kind: None,
             definition: ProcessDefinition::Computed,
             value: Some(ParameterValue::Number(real(12.0))),
-            native_ref: None,
         },
         ProcessParameter {
             id: parameter(3),
@@ -46,7 +44,6 @@ pub(super) fn process_parameters() -> Vec<ProcessParameter> {
             kind: Some(ValueKind::Text),
             definition: ProcessDefinition::Computed,
             value: None,
-            native_ref: None,
         },
     ]
 }
@@ -74,7 +71,7 @@ pub(super) fn toolpaths() -> Vec<Toolpath> {
             feature: None,
             configuration: None,
             status: EvaluationStatus::Stale,
-            content: ToolpathContent::Native("toolpath-2".to_owned()),
+            content: ToolpathContent::Native(text("toolpath-2")),
         },
     ]
 }

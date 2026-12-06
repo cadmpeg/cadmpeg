@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, Piece, PlaneFrame};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -189,35 +193,34 @@ pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistorical
     topology
 }
 
-#[test]
-fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carriers() {
+/// `added_candidate` over the unit square sketch on z = 0 against `topology`
+/// as the state after a transition from an empty state.
+fn added_run(
+    topology: AsmHistoricalTopology,
+    start: TravelStart,
+    reversed: bool,
+    length: f64,
+    operation: DesignExtrudeOperation,
+) -> Option<PlanarProfileRef> {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use crate::history_records::AsmDeltaState;
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::scalar::NonZeroLength;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
     let id = SketchId::mint("synthetic:test:sketch#added-prism").unwrap();
     let sketch = Sketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let corners = [
         Point2::new(0.0, 0.0),
@@ -230,88 +233,139 @@ fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carrie
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{i}")).unwrap(),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: corners[i],
-                    end: corners[(i + 1) % 4],
-                })
-                .unwrap(),
+                SketchGeometry::line(corners[i], corners[(i + 1) % 4]).unwrap(),
             )
         })
         .collect::<Vec<_>>();
-    let run = |topology, length, operation: BooleanOp| {
-        let states = [(2, topology), (1, AsmHistoricalTopology::default())]
-            .into_iter()
-            .map(|(state_id, topology)| {
-                (
-                    AsmDeltaState {
-                        id: format!("synthetic:test:state#{state_id}"),
-                        parent: "synthetic:test:history#prism".into(),
-                        byte_offset: 0,
-                        state_id,
-                        version_flag: 1,
-                        state_flag: 0,
-                        previous_ref: None,
-                        next_ref: None,
-                        node_index: state_id,
-                        partner_ref: None,
-                        owner_ref: 0,
-                        bulletin_boards: Vec::new(),
-                        records: Vec::new(),
-                        transition: None,
-                    },
-                    Some(topology),
-                    Vec::new(),
-                )
-            })
-            .collect();
-        let history = crate::test_support::history::history(
-            "synthetic:test:history#prism".into(),
-            0,
-            None,
-            false,
-            states,
-        );
-        crate::test_support::with_decode_context(|ctx| {
-            let work = ProfileGeometryWork::new();
-            let resolution = ScopedExtrudeProfileResolution {
-                entities: &entities,
-                spatial_entities: &[],
-                histories: std::slice::from_ref(&history),
-                linear_tolerance: TOLERANCE,
-                angular_tolerance: TOLERANCE,
-                profile_work: &work,
-                ctx,
-            };
-            super::added_candidate(
-                &sketch,
-                resolution,
-                (2, 1),
-                super::Sweep {
-                    operation: &operation,
-                    start: &ExtrudeStart::ProfilePlane {},
-                    direction: &ExtrudeDirection::ProfileNormal {},
-                    extent: &ExtrudeExtent::OneSided {
-                        side: ExtrudeSide {
-                            termination: LinearTermination::Blind {
-                                length: NonZeroLength::new(length).unwrap(),
-                            },
-                            draft: None,
-                        },
-                    },
+    let states = [(2, topology), (1, AsmHistoricalTopology::default())]
+        .into_iter()
+        .map(|(state_id, topology)| {
+            (
+                AsmDeltaState {
+                    id: format!("synthetic:test:state#{state_id}"),
+                    parent: "synthetic:test:history#prism".into(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
                 },
+                Some(topology),
+                Vec::new(),
             )
         })
-        .unwrap()
+        .collect();
+    let history = crate::test_support::history::history(
+        "synthetic:test:history#prism".into(),
+        0,
+        None,
+        false,
+        states,
+    );
+    crate::test_support::with_decode_context(|ctx| {
+        let work = ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: std::slice::from_ref(&history),
+            linear_tolerance: TOLERANCE,
+            angular_tolerance: TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        super::added_candidate(
+            &sketch,
+            resolution,
+            (2, 1),
+            &ExtrudeTravel {
+                operation,
+                reversed: Some(reversed),
+                start,
+                sides: TravelSides::One(distance(length)),
+            },
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carriers() {
+    let run = |topology, length, operation| {
+        added_run(
+            topology,
+            TravelStart::ProfilePlane,
+            false,
+            length,
+            operation,
+        )
     };
-    assert!(run(prism_topology(), 2.0, BooleanOp::Join).is_some());
-    assert!(run(prism_topology(), 2.0, BooleanOp::NewBody).is_some());
-    assert!(run(prism_topology(), 1.0, BooleanOp::Join).is_none());
+    assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Join).is_some());
+    assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::NewBody).is_some());
+    assert!(run(prism_topology(), 1.0, DesignExtrudeOperation::Join).is_none());
     // A Cut or Intersect far cap cannot show a profile over no material.
-    assert!(run(prism_topology(), 2.0, BooleanOp::Cut).is_none());
-    assert!(run(prism_topology(), 2.0, BooleanOp::Intersect).is_none());
+    assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Cut).is_none());
+    assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Intersect).is_none());
     let mut unsupported = prism_topology();
     unsupported.surface_planes[2].origin = Point3::new(0.0, 0.5, 0.0);
-    assert!(run(unsupported, 2.0, BooleanOp::Join).is_none());
+    assert!(run(unsupported, 2.0, DesignExtrudeOperation::Join).is_none());
+}
+
+#[test]
+fn an_offset_slab_proves_the_regions_of_the_profile_plane_extrude_moved_to_its_interval() {
+    // A slab of thickness 2 from z = -4 to z = -2, swept from the offset
+    // plane z = -2 against the profile normal.
+    let slab = || prism_moved(Vector3::new(0.0, 0.0, -4.0));
+    let join = DesignExtrudeOperation::Join;
+    let reversed = added_run(slab(), TravelStart::Offset(-2.0), true, 2.0, join);
+    assert!(reversed.is_some());
+    // The same slab from the offset plane z = -4 along the profile normal.
+    let forward = added_run(slab(), TravelStart::Offset(-4.0), false, 2.0, join);
+    assert_eq!(forward, reversed);
+    // The profile-plane extrude of the same prism sitting on z = 0.
+    let on_plane = added_run(
+        prism_topology(),
+        TravelStart::ProfilePlane,
+        false,
+        2.0,
+        join,
+    );
+    assert_eq!(on_plane, reversed);
+}
+
+#[test]
+fn an_offset_slab_whose_caps_do_not_match_is_not_proven() {
+    let slab = || prism_moved(Vector3::new(0.0, 0.0, -4.0));
+    let run = |start: TravelStart, reversed: bool, length: f64| {
+        added_run(
+            slab(),
+            start,
+            reversed,
+            length,
+            DesignExtrudeOperation::Join,
+        )
+    };
+    // The far cap is not at the end of the interval.
+    assert!(run(TravelStart::Offset(-2.0), true, 1.0).is_none());
+    assert!(run(TravelStart::Offset(-2.0), false, 2.0).is_none());
+    assert!(run(TravelStart::Offset(-3.0), true, 2.0).is_none());
+    // An offset start that is not the slab, read as the profile plane.
+    assert!(run(TravelStart::ProfilePlane, true, 2.0).is_none());
+    // A Cut leaves no far cap over empty material.
+    assert!(added_run(
+        slab(),
+        TravelStart::Offset(-2.0),
+        true,
+        2.0,
+        DesignExtrudeOperation::Cut
+    )
+    .is_none());
 }
 
 /// `prism_over(1.0)` moved by `offset`.
@@ -405,27 +459,24 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
 }
 
 fn concentric_circles() -> (
-    cadmpeg_ir::sketches::Sketch,
-    Vec<cadmpeg_ir::sketches::SketchEntity>,
+    crate::design::sketches::Sketch,
+    Vec<crate::design::sketches::SketchEntity>,
 ) {
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#floor").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let entities = [("outer", 3.0), ("inner", 1.75)]
         .into_iter()
@@ -433,11 +484,8 @@ fn concentric_circles() -> (
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
@@ -589,4 +637,679 @@ fn a_lateral_edge_cut_by_a_transverse_cylinder_is_bounded_on_its_branch() {
     // A lateral circle that reaches the silhouette of the second cylinder
     // leaves its branch.
     assert!(!bounded(&crossing_cylinders(2.5), -1.2, (-9.0, 9.0)));
+}
+
+type Line = (&'static str, (f64, f64), (f64, f64));
+
+/// The straight sketch curves of an axis-aligned rectangle from `x0` to `x1`.
+fn rectangle(name: &'static str, x0: f64, x1: f64) -> [Line; 4] {
+    let names: [&'static str; 4] = match name {
+        "island" => ["island-bottom", "island-right", "island-top", "island-left"],
+        _ => ["bottom", "right", "top", "left"],
+    };
+    let (y0, y1) = if name == "island" {
+        (0.25, 0.75)
+    } else {
+        (0.0, 1.0)
+    };
+    [
+        (names[0], (x0, y0), (x1, y0)),
+        (names[1], (x1, y0), (x1, y1)),
+        (names[2], (x1, y1), (x0, y1)),
+        (names[3], (x0, y1), (x0, y0)),
+    ]
+}
+
+/// A body face at `height` over the unit-high strip from `x0` to `x1`.
+fn strip(face: i64, height: f64, x0: f64, x1: f64) -> super::super::tests::PlaneFace {
+    (
+        face,
+        height,
+        vec![vec![(x0, 0.0), (x1, 0.0), (x1, 1.0), (x0, 1.0)]],
+    )
+}
+
+/// Run `intersect_candidate` on a sketch of `lines` and a transition from the
+/// body faces `before` to the body faces `after`. The result and the
+/// assumption flags the call left on the shared work.
+fn run_intersect(
+    lines: &[Line],
+    before: &[super::super::tests::PlaneFace],
+    after: &[super::super::tests::PlaneFace],
+    operation: DesignExtrudeOperation,
+    named: &[&str],
+    sweep: (TravelStart, bool, TravelSides),
+) -> (Option<PlanarProfileRef>, [bool; 11]) {
+    run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
+}
+
+/// `run_intersect` with the loops of the faces `gaps` removed, so that those
+/// faces have no proven cap.
+fn run_intersect_with_gaps(
+    lines: &[Line],
+    before: &[super::super::tests::PlaneFace],
+    after: &[super::super::tests::PlaneFace],
+    operation: DesignExtrudeOperation,
+    named: &[&str],
+    sweep: (TravelStart, bool, TravelSides),
+    gaps: &[i64],
+) -> (Option<PlanarProfileRef>, [bool; 11]) {
+    use super::super::tests::plane_faces;
+    use crate::design::geometry::ProfileGeometryWork;
+    use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+    use crate::history_records::{
+        AsmDeltaState, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
+    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use std::collections::{BTreeMap, HashSet};
+
+    let id = SketchId::mint("synthetic:test:sketch#intersect").unwrap();
+    let sketch = Sketch {
+        id: id.clone(),
+        name: None,
+        visible: None,
+        native_ref: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 0.0, 1.0),
+            Vector3::new(1.0, 0.0, 0.0),
+        )
+        .unwrap(),
+        profiles: Vec::new(),
+    };
+    let entities = lines
+        .iter()
+        .map(|(name, start, end)| {
+            SketchEntity::new(
+                SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
+                id.clone(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let mut topologies = [plane_faces(before), plane_faces(after)];
+    for topology in &mut topologies {
+        topology
+            .face_loops
+            .retain(|relation| !gaps.contains(&relation.owner_ref));
+    }
+    let empty = BTreeMap::new();
+    let snapshot = |index: usize| AsmStateSnapshot {
+        state_id: i64::try_from(index + 1).unwrap(),
+        topology: &topologies[index],
+        versions: &empty,
+    };
+    let states = (0..2usize)
+        .map(|index| {
+            let transition = AsmHistoricalTransition::between(
+                index.checked_sub(1).map(snapshot),
+                snapshot(index),
+            )
+            .unwrap();
+            AsmDeltaState {
+                id: format!("synthetic:test:state#{}", index + 1),
+                parent: "synthetic:test:history#intersect".into(),
+                byte_offset: 0,
+                state_id: i64::try_from(index + 1).unwrap(),
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: (index == 0).then_some(2),
+                next_ref: (index == 1).then_some(1),
+                node_index: i64::try_from(index + 1).unwrap(),
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: Some(transition),
+            }
+        })
+        .collect::<Vec<_>>();
+    let history = AsmHistory::new(
+        "synthetic:test:history#intersect".into(),
+        0,
+        None,
+        false,
+        states,
+    );
+    let named = named
+        .iter()
+        .map(|name| SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap())
+        .collect::<HashSet<_>>();
+    let (start, direction, extent) = sweep;
+    crate::test_support::with_decode_context(|ctx| {
+        let work = ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: std::slice::from_ref(&history),
+            linear_tolerance: TOLERANCE,
+            angular_tolerance: TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        let selected = super::intersect_candidate(
+            &sketch,
+            resolution,
+            (2, 1),
+            &ExtrudeTravel {
+                operation,
+                reversed: Some(direction),
+                start,
+                sides: extent,
+            },
+            &named,
+        )
+        .unwrap();
+        (selected, work.assumed_flags())
+    })
+}
+
+fn blind(length: f64) -> TravelEnd {
+    distance(length)
+}
+
+/// The sweep of two units below the sketch plane.
+fn two_down() -> (TravelStart, bool, TravelSides) {
+    (
+        TravelStart::ProfilePlane,
+        true,
+        TravelSides::One(blind(2.0)),
+    )
+}
+
+/// The curve identities of the boundary of the one selected region.
+fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selection else {
+        panic!("sketch regions");
+    };
+    assert_eq!(regions.len(), 1);
+    let SketchProfileRegion::Trimmed { outer_boundary, .. } = &regions[0] else {
+        panic!("trimmed region");
+    };
+    let mut curves: Vec<String> = outer_boundary
+        .iter()
+        .map(|use_| use_.entity.to_string())
+        .collect();
+    curves.sort();
+    curves.dedup();
+    curves
+}
+
+/// Two unit squares side by side whose shared edge is a middle curve. A
+/// body over both squares loses the second square at the Intersect.
+#[test]
+fn an_intersect_keeps_the_regions_its_transition_did_not_remove() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
+    let after = [strip(3, 0.0, 0.0, 1.0), strip(4, -2.0, 0.0, 1.0)];
+    let run = |operation: DesignExtrudeOperation, named: &[&str]| {
+        run_intersect(&lines, &before, &after, operation, named, two_down()).0
+    };
+    let selected = run(
+        DesignExtrudeOperation::Intersect,
+        &["left", "middle", "bottom", "top"],
+    );
+    let curves = selected_curves(selected);
+    assert!(curves.iter().any(|curve| curve.ends_with("#left")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#right")));
+    // Only an Intersect reads its profile from the regions it did not lose.
+    assert!(run(
+        DesignExtrudeOperation::Cut,
+        &["left", "middle", "bottom", "top"]
+    )
+    .is_none());
+    // A named curve that bounds no kept region leaves the selection native.
+    assert!(run(DesignExtrudeOperation::Intersect, &["right"]).is_none());
+    assert!(run(DesignExtrudeOperation::Intersect, &[]).is_none());
+}
+
+/// Three squares B, A and C side by side. The body lies over B and A only, and
+/// the Intersect names the boundary of A, including the edge it shares with
+/// the empty square C. C holds no material on either side of the transition,
+/// so it is not kept.
+#[test]
+fn an_intersect_does_not_keep_a_region_over_no_material() {
+    let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
+    lines.push(("first", (1.0, 0.0), (1.0, 1.0)));
+    lines.push(("second", (2.0, 0.0), (2.0, 1.0)));
+    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
+    let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
+    let (selected, flags) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["first", "second", "bottom", "top"],
+        two_down(),
+    );
+    // Straight curves and decided islands leave no assumption.
+    assert!(flags.iter().all(|flag| !flag));
+    let curves = selected_curves(selected);
+    assert!(curves.iter().any(|curve| curve.ends_with("#first")));
+    assert!(curves.iter().any(|curve| curve.ends_with("#second")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#right")));
+}
+
+/// A plane that the Intersect loses because it lies beyond the extent of the
+/// tool changes every region over it. It is no evidence about the profile.
+#[test]
+fn an_intersect_ignores_the_planes_its_extent_does_not_reach() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    // The body reaches two units below the sketch plane. The tool reaches one
+    // unit: its end face lies inside the body, and the deeper face is lost.
+    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
+    let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -1.0, 1.0, 2.0)];
+    let one_down = (
+        TravelStart::ProfilePlane,
+        true,
+        TravelSides::One(blind(1.0)),
+    );
+    let named = ["middle", "right", "bottom", "top"];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &named,
+        one_down,
+    );
+    let curves = selected_curves(selected);
+    assert!(curves.iter().any(|curve| curve.ends_with("#right")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
+    // A tool that starts above the body reaches no changed plane.
+    let above = (
+        TravelStart::Offset(5.0),
+        false,
+        TravelSides::One(blind(1.0)),
+    );
+    assert!(run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &named,
+        above
+    )
+    .0
+    .is_none());
+    // An extent that is not a blind distance has no height range.
+    let unbounded = (
+        TravelStart::ProfilePlane,
+        true,
+        TravelSides::One(TravelEnd::ThroughAll),
+    );
+    assert!(run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &named,
+        unbounded
+    )
+    .0
+    .is_none());
+}
+
+/// A kept region that encloses an island leaves the selection native, and the
+/// same layout without the island selects the region.
+#[test]
+fn an_intersect_refuses_a_kept_region_that_encloses_an_island() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    lines.extend(rectangle("island", 1.25, 1.75));
+    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
+    let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["middle", "right", "bottom", "top"],
+        two_down(),
+    );
+    assert!(selected.is_none());
+    let (selected, _) = run_intersect(
+        &rectangle("outer", 0.0, 2.0)
+            .into_iter()
+            .chain([("middle", (1.0, 0.0), (1.0, 1.0))])
+            .collect::<Vec<_>>(),
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["middle", "right", "bottom", "top"],
+        two_down(),
+    );
+    assert_eq!(selected_curves(selected).len(), 4);
+}
+
+/// A face that the transition leaves unchanged holds material before and
+/// after it. The squares side by side have separate body faces, and only the
+/// faces over the first square are deleted.
+#[test]
+fn an_intersect_reads_the_material_of_the_faces_it_left_unchanged() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let before = [
+        strip(1, 0.0, 0.0, 1.0),
+        strip(2, 0.0, 1.0, 2.0),
+        strip(3, -2.0, 0.0, 1.0),
+        strip(4, -2.0, 1.0, 2.0),
+    ];
+    let after = [strip(2, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["middle", "right", "bottom", "top"],
+        two_down(),
+    );
+    let curves = selected_curves(selected);
+    assert!(curves.iter().any(|curve| curve.ends_with("#right")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
+}
+
+/// A plane that no face of the transition changed shows material that the
+/// transition retained, when it lies within the extent of the Intersect.
+#[test]
+fn an_intersect_reads_the_retained_material_of_an_unchanged_plane() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let named = ["middle", "right", "bottom", "top"];
+    let before = [strip(1, 0.0, 0.0, 1.0), strip(2, -1.0, 1.0, 2.0)];
+    let after = [strip(2, -1.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &named,
+        two_down(),
+    );
+    let curves = selected_curves(selected);
+    assert!(curves.iter().any(|curve| curve.ends_with("#right")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#left")));
+}
+
+/// The face over the first square is deleted at `height`. Within the extent
+/// of a one-unit tool it removes the square, and beyond it the deletion is no
+/// evidence about the profile.
+#[test]
+fn a_deletion_beyond_the_extent_removes_no_region() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let named = ["middle", "right", "bottom", "top"];
+    let one_down = || {
+        (
+            TravelStart::ProfilePlane,
+            true,
+            TravelSides::One(blind(1.0)),
+        )
+    };
+    let run = |height: f64| {
+        let before = [strip(1, height, 0.0, 1.0), strip(2, -0.5, 1.0, 2.0)];
+        let after = [strip(2, -0.5, 1.0, 2.0)];
+        run_intersect(
+            &lines,
+            &before,
+            &after,
+            DesignExtrudeOperation::Intersect,
+            &named,
+            one_down(),
+        )
+        .0
+    };
+    let curves = selected_curves(run(-1.0));
+    assert!(curves.iter().any(|curve| curve.ends_with("#right")));
+    assert!(run(-5.0).is_none());
+}
+
+fn three_squares() -> Vec<Line> {
+    let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
+    lines.push(("first", (1.0, 0.0), (1.0, 1.0)));
+    lines.push(("second", (2.0, 0.0), (2.0, 1.0)));
+    lines
+}
+
+/// A region that a plane holds on both sides is retained material. A profile
+/// that does not enclose it leaves the selection native.
+#[test]
+fn an_intersect_refuses_a_held_region_outside_its_profile() {
+    let lines = three_squares();
+    let before = [
+        strip(1, 0.0, 0.0, 1.0),
+        strip(2, 0.0, 1.0, 2.0),
+        strip(3, 0.0, 2.0, 3.0),
+    ];
+    let after = [strip(2, 0.0, 1.0, 2.0), strip(3, 0.0, 2.0, 3.0)];
+    let named = ["first", "second", "bottom", "top"];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &named,
+        two_down(),
+    );
+    assert!(selected.is_none());
+    // The control without the retained third square selects the second.
+    let after = [strip(2, 0.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &named,
+        two_down(),
+    );
+    assert!(selected.is_some());
+}
+
+/// A region that one plane loses and another holds has conflicting evidence.
+#[test]
+fn an_intersect_refuses_a_region_both_lost_and_held() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let before = [
+        strip(1, 0.0, 0.0, 1.0),
+        strip(2, -1.0, 0.0, 1.0),
+        strip(3, -1.0, 1.0, 2.0),
+    ];
+    let after = [strip(2, -1.0, 0.0, 1.0), strip(3, -1.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["middle", "right", "bottom", "top"],
+        two_down(),
+    );
+    assert!(selected.is_none());
+}
+
+/// A changed face with no proven cap on a plane within the extent leaves the
+/// selection native, and one beyond the extent does not. An unchanged face
+/// with no proven cap on a plane within the extent does the same.
+#[test]
+fn a_face_without_a_proven_cap_blocks_only_the_planes_in_range() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let named = ["middle", "right", "bottom", "top"];
+    let run = |before: &[super::super::tests::PlaneFace],
+               after: &[super::super::tests::PlaneFace],
+               gaps: &[i64]| {
+        run_intersect_with_gaps(
+            &lines,
+            before,
+            after,
+            DesignExtrudeOperation::Intersect,
+            &named,
+            two_down(),
+            gaps,
+        )
+        .0
+    };
+    let kept = [strip(2, 0.0, 1.0, 2.0)];
+    // Deleted beyond the extent: ignored.
+    let before = [
+        strip(1, 0.0, 0.0, 1.0),
+        strip(2, 0.0, 1.0, 2.0),
+        strip(3, -5.0, 0.0, 2.0),
+    ];
+    assert!(run(&before, &kept, &[3]).is_some());
+    // Deleted within the extent: native.
+    let before = [
+        strip(1, 0.0, 0.0, 1.0),
+        strip(2, 0.0, 1.0, 2.0),
+        strip(3, -1.0, 1.0, 2.0),
+    ];
+    assert!(run(&before, &kept, &[3]).is_none());
+    // Unchanged within the extent: native.
+    let after = [strip(2, 0.0, 1.0, 2.0), strip(3, -1.0, 1.0, 2.0)];
+    assert!(run(&before, &after, &[3]).is_none());
+    // The same layout with a proven cap selects the region.
+    assert!(run(&before, &after, &[]).is_some());
+}
+
+/// Four squares B, A, C and D side by side with the body over B and A only.
+/// The profile names the boundary of A. D drops out because its right side is
+/// an unnamed boundary piece, and C then drops out because its piece shared
+/// with D is no longer inside.
+#[test]
+fn the_faces_of_an_intersect_profile_shrink_until_their_unnamed_pieces_are_inside() {
+    let mut lines = rectangle("outer", 0.0, 4.0).to_vec();
+    lines.push(("first", (1.0, 0.0), (1.0, 1.0)));
+    lines.push(("second", (2.0, 0.0), (2.0, 1.0)));
+    lines.push(("third", (3.0, 0.0), (3.0, 1.0)));
+    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
+    let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["first", "second", "bottom", "top"],
+        two_down(),
+    );
+    let curves = selected_curves(selected);
+    assert!(curves.iter().any(|curve| curve.ends_with("#first")));
+    assert!(curves.iter().any(|curve| curve.ends_with("#second")));
+    assert!(!curves.iter().any(|curve| curve.ends_with("#third")));
+}
+
+#[test]
+fn the_extent_interval_follows_the_start_direction_and_sides() {
+    let interval = |start: TravelStart, direction: bool, extent: TravelSides| {
+        super::extent_interval(&ExtrudeTravel {
+            operation: DesignExtrudeOperation::Intersect,
+            reversed: Some(direction),
+            start,
+            sides: extent,
+        })
+    };
+    let two_sided = || TravelSides::Two(blind(3.0), blind(1.0));
+    let from_plane = || TravelStart::ProfilePlane;
+    let forward = || false;
+    let reversed = || true;
+    let offset = |value: f64| TravelStart::Offset(value);
+    assert_eq!(
+        interval(from_plane(), forward(), two_sided()),
+        Some((-1.0, 3.0))
+    );
+    assert_eq!(
+        interval(from_plane(), reversed(), two_sided()),
+        Some((-3.0, 1.0))
+    );
+    assert_eq!(
+        interval(from_plane(), forward(), TravelSides::Symmetric(blind(4.0))),
+        Some((-2.0, 2.0))
+    );
+    // A symmetric extent mirrors across the profile plane, whatever the start.
+    assert_eq!(
+        interval(offset(2.0), forward(), TravelSides::Symmetric(blind(4.0))),
+        Some((-2.0, 2.0))
+    );
+    assert_eq!(
+        interval(offset(2.0), reversed(), TravelSides::One(blind(1.0))),
+        Some((1.0, 2.0))
+    );
+    assert_eq!(
+        interval(
+            offset(-2.0),
+            forward(),
+            TravelSides::Two(blind(1.0), blind(2.0))
+        ),
+        Some((-4.0, -1.0))
+    );
+    assert_eq!(
+        interval(
+            TravelStart::Unread,
+            forward(),
+            TravelSides::Symmetric(blind(4.0))
+        ),
+        None
+    );
+}
+
+/// The profile names the boundary of the square A and the empty square C
+/// together. The material of the body decides only what the Intersect removes:
+/// the faces left over are what the named curves enclose.
+#[test]
+fn an_intersect_keeps_a_region_over_no_material_when_its_profile_names_it() {
+    let mut lines = rectangle("outer", 0.0, 3.0).to_vec();
+    lines.push(("first", (1.0, 0.0), (1.0, 1.0)));
+    lines.push(("second", (2.0, 0.0), (2.0, 1.0)));
+    let before = [strip(1, 0.0, 0.0, 2.0), strip(2, -2.0, 0.0, 2.0)];
+    let after = [strip(3, 0.0, 1.0, 2.0), strip(4, -2.0, 1.0, 2.0)];
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["first", "right", "bottom", "top"],
+        two_down(),
+    );
+    let Some(PlanarProfileRef::SketchRegions { regions, .. }) = selected else {
+        panic!("sketch regions");
+    };
+    assert_eq!(regions.len(), 2);
+    // The curve between A and C is inside the profile, so naming it too
+    // leaves the profile without a consistent boundary.
+    let (selected, _) = run_intersect(
+        &lines,
+        &before,
+        &after,
+        DesignExtrudeOperation::Intersect,
+        &["first", "second", "right", "bottom", "top"],
+        two_down(),
+    );
+    assert!(selected.is_none());
+}
+
+/// Material that a plane gains over a removed face after the transition
+/// contradicts the removal.
+#[test]
+fn an_intersect_refuses_material_gained_over_a_removed_region() {
+    let mut lines = rectangle("outer", 0.0, 2.0).to_vec();
+    lines.push(("middle", (1.0, 0.0), (1.0, 1.0)));
+    let named = ["middle", "right", "bottom", "top"];
+    let before = [strip(1, 0.0, 0.0, 1.0)];
+    let run = |after: &[super::super::tests::PlaneFace]| {
+        run_intersect(
+            &lines,
+            &before,
+            after,
+            DesignExtrudeOperation::Intersect,
+            &named,
+            two_down(),
+        )
+        .0
+    };
+    assert!(run(&[]).is_some());
+    assert!(run(&[strip(2, -1.0, 0.0, 1.0)]).is_none());
 }

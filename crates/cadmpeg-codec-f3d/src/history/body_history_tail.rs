@@ -1,36 +1,38 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Retain body changes after the last feature with a bound result.
+//! The body changes after the last feature that states a result.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_core::decode::{work_units, WorkBudget};
-use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
+use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
 
-use crate::history_records::AsmHistory;
+use super::history_states::PlacedState;
+use crate::history_records::{AsmDeltaState, AsmHistory};
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
 
+// resource-cap: MAX_HISTORY_TAIL_WORK = 4
 const MAX_HISTORY_TAIL_WORK: usize = 1 << 21;
 
 #[derive(Debug)]
 pub(crate) struct BodyHistoryTail {
     body: BodyId,
     previous: FeatureId,
-    native: String,
     state: Option<i64>,
-    previous_state: Option<i64>,
+    start: TailStart,
     bounded: bool,
 }
 
-/// Bodies whose changes after the last feature are retained or not checked.
+#[derive(Debug)]
+enum TailStart {
+    Unread,
+    Known(i64),
+    Repeated(i64),
+}
+
+/// Bodies that change after their last feature, or of which that is not known.
 #[derive(Debug, Default)]
 pub(crate) struct BodyHistoryTails {
     pub(crate) tails: Vec<BodyHistoryTail>,
@@ -38,23 +40,28 @@ pub(crate) struct BodyHistoryTails {
     pub(crate) unread: Vec<(BodyId, FeatureId)>,
 }
 
+/// An unsuppressed feature of a timeline, with the bodies that it makes or
+/// changes.
+pub(crate) struct Change<'a> {
+    pub(crate) feature: &'a FeatureId,
+    pub(crate) ordinal: u64,
+    pub(crate) bodies: &'a [BodyId],
+    pub(crate) placement: Option<PlacedState>,
+}
+
 pub(crate) fn collect(
-    features: &[Feature],
-    scopes: &[DesignParameterScope],
+    changes: &[Change<'_>],
     histories: &[AsmHistory],
     primary_brep: Option<&str>,
 ) -> BodyHistoryTails {
-    let mut latest = BTreeMap::<&BodyId, &Feature>::new();
-    for feature in features
-        .iter()
-        .filter(|feature| feature.suppressed != Some(true))
-    {
-        for body in feature.evaluation.outputs() {
+    let mut latest = BTreeMap::<&BodyId, &Change<'_>>::new();
+    for change in changes {
+        for body in change.bodies {
             if latest
                 .get(body)
-                .is_none_or(|previous| previous.ordinal < feature.ordinal)
+                .is_none_or(|previous| previous.ordinal < change.ordinal)
             {
-                latest.insert(body, feature);
+                latest.insert(body, change);
             }
         }
     }
@@ -62,59 +69,68 @@ pub(crate) fn collect(
     let mut unread = Vec::new();
     let mut state_maps = HashMap::new();
     let mut touch_cache = HashMap::new();
-    for (body, feature) in latest {
-        let Some(history) = super::history_bodies::output_history(
+    for (body, change) in latest {
+        let Some(history_id) = super::history_bodies::output_history(
             std::iter::once(body.as_str()),
             histories,
             primary_brep,
-        )
-        .and_then(|id| histories.iter().find(|history| history.id == id)) else {
-            unread.push((body.clone(), feature.id.clone()));
+        ) else {
+            unread.push((body.clone(), change.feature.clone()));
             continue;
         };
-        let unproved = |native: String, previous_state, state, bounded| BodyHistoryTail {
+        let Some((history_index, history)) = histories
+            .iter()
+            .enumerate()
+            .find(|(_, history)| history.id == history_id)
+        else {
+            unread.push((body.clone(), change.feature.clone()));
+            continue;
+        };
+        let unproved = |start, state, bounded| BodyHistoryTail {
             body: body.clone(),
-            previous: feature.id.clone(),
-            native,
+            previous: change.feature.clone(),
             state,
-            previous_state,
+            start,
             bounded,
         };
         let Some(head) = history
             .states_oldest_first()
             .and_then(|order| order.last().copied())
         else {
-            tails.push(unproved(history.id.clone(), None, None, false));
+            tails.push(unproved(TailStart::Unread, None, false));
             continue;
         };
         let head = &history.states()[head];
-        let Some((current, _)) =
-            super::feature_outputs::feature_history_states(feature, scopes, histories)
+        let Some(placement) = change
+            .placement
+            .filter(|placement| placement.history == history_index)
         else {
-            tails.push(unproved(head.id.clone(), None, Some(head.state_id), false));
+            tails.push(unproved(TailStart::Unread, Some(head.state_id), false));
             continue;
         };
+        let current = placement.state_id;
+        let states = state_maps
+            .entry(history_index)
+            .or_insert_with(|| super::history_states::history_state_index(history));
+        if matches!(states.get(&current), Some(None)) {
+            tails.push(unproved(
+                TailStart::Repeated(current),
+                Some(head.state_id),
+                false,
+            ));
+            continue;
+        }
         if current == head.state_id {
             continue;
         }
         let Some(slot) = super::body_closures::stable_ref(body.as_str()) else {
             tails.push(unproved(
-                head.id.clone(),
-                Some(current),
+                TailStart::Known(current),
                 Some(head.state_id),
                 false,
             ));
             continue;
         };
-        let states = state_maps
-            .entry(std::ptr::from_ref(history))
-            .or_insert_with(|| {
-                history
-                    .states()
-                    .iter()
-                    .map(|state| (state.state_id, state))
-                    .collect::<HashMap<_, _>>()
-            });
         let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
         if changed_after_with_cache(
             history,
@@ -126,8 +142,7 @@ pub(crate) fn collect(
             &mut touch_cache,
         ) {
             tails.push(unproved(
-                head.id.clone(),
-                Some(current),
+                TailStart::Known(current),
                 Some(head.state_id),
                 work.exhausted(),
             ));
@@ -154,11 +169,7 @@ fn changed_after(
     body: i64,
     work: &WorkBudget,
 ) -> bool {
-    let states = history
-        .states()
-        .iter()
-        .map(|state| (state.state_id, state))
-        .collect::<HashMap<_, _>>();
+    let states = super::history_states::history_state_index(history);
     let mut touch_cache = HashMap::new();
     changed_after_with_cache(
         history,
@@ -174,14 +185,11 @@ fn changed_after(
 fn changed_after_with_cache(
     history: &AsmHistory,
     histories: &[AsmHistory],
-    states: &HashMap<i64, &crate::history_records::AsmDeltaState>,
+    states: &HashMap<i64, Option<&AsmDeltaState>>,
     (previous, current): (i64, i64),
     body: i64,
     work: &WorkBudget,
-    touch_cache: &mut HashMap<
-        (*const crate::history_records::AsmDeltaState, bool),
-        CachedStateTouch,
-    >,
+    touch_cache: &mut HashMap<(*const AsmDeltaState, bool), CachedStateTouch>,
 ) -> bool {
     if !work.charge_by(work_units(history.states().len())) {
         return true;
@@ -192,7 +200,7 @@ fn changed_after_with_cache(
         return true;
     };
     for id in chain.states {
-        let Some(&state) = states.get(&id) else {
+        let Some(state) = states.get(&id).copied().flatten() else {
             return true;
         };
         let Some(transition) = state.transition.as_ref() else {
@@ -201,9 +209,15 @@ fn changed_after_with_cache(
         if transition.geometry_unchanged {
             continue;
         }
-        let Some(&before) = transition.previous_state_id.and_then(|id| states.get(&id)) else {
+        let Some(before) = transition
+            .previous_state_id
+            .and_then(|id| states.get(&id).copied().flatten())
+        else {
             return true;
         };
+        if attribute_only(history, before, state, work) {
+            continue;
+        }
         for (target_state, deleted) in [(state, false), (before, true)] {
             let cached = touch_cache
                 .entry((std::ptr::from_ref(state), deleted))
@@ -259,46 +273,146 @@ fn changed_after_with_cache(
     false
 }
 
-fn state_text(state: Option<i64>, noun: &str) -> String {
-    state.map_or_else(
-        || "an unread state".into(),
-        |state| format!("{noun}{state}"),
-    )
+fn attribute_only(
+    history: &AsmHistory,
+    before: &crate::history_records::AsmDeltaState,
+    after: &crate::history_records::AsmDeltaState,
+    work: &WorkBudget,
+) -> bool {
+    let Some(transition) = &after.transition else {
+        return false;
+    };
+    let mut topology = transition.topology.clone();
+    topology.bodies.updated.clear();
+    if topology != crate::history_records::AsmHistoricalTopologyDelta::default() {
+        return false;
+    }
+    let Some(cached) = history.cached_record_archive() else {
+        return false;
+    };
+    if !work.charge_by(work_units(
+        transition.records.updated.len()
+            + transition.records.inserted.len()
+            + transition.records.deleted.len(),
+    )) {
+        return false;
+    }
+    let Some(order) = history.states_oldest_first() else {
+        return false;
+    };
+    let mut versions = HashMap::new();
+    let mut old = None;
+    let mut new = None;
+    for index in order {
+        let state = &history.states()[index];
+        let Some(delta) = &state.transition else {
+            return false;
+        };
+        if !work.charge_by(work_units(
+            delta.records.deleted.len() + delta.record_revisions.len(),
+        )) {
+            return false;
+        }
+        for slot in &delta.records.deleted {
+            versions.remove(slot);
+        }
+        for row in &delta.record_revisions {
+            versions.insert(row.entity_ref, row.record_ref);
+        }
+        if state.state_id == before.state_id {
+            if !work.charge_by(work_units(versions.len())) {
+                return false;
+            }
+            old = Some(versions.clone());
+        }
+        if state.state_id == after.state_id {
+            new = Some(versions);
+            break;
+        }
+    }
+    let (Some(old), Some(new)) = (old, new) else {
+        return false;
+    };
+    let record = |versions: &HashMap<i64, i64>, slot| {
+        versions
+            .get(&slot)
+            .and_then(|revision| cached.archive.get(revision))
+    };
+    for slot in &transition.records.updated {
+        let (Some(left), Some(right)) = (record(&old, *slot), record(&new, *slot)) else {
+            return false;
+        };
+        if transition.topology.bodies.updated.contains(slot) {
+            if !same_body_shape(left, right) {
+                return false;
+            }
+        } else if !left.name.ends_with("-attrib") || !right.name.ends_with("-attrib") {
+            return false;
+        }
+    }
+    transition
+        .records
+        .deleted
+        .iter()
+        .all(|slot| record(&old, *slot).is_some_and(|record| record.name.ends_with("-attrib")))
+        && transition
+            .records
+            .inserted
+            .iter()
+            .all(|slot| record(&new, *slot).is_some_and(|record| record.name.ends_with("-attrib")))
 }
 
-pub(crate) fn append(
-    model: &mut Model,
-    found: &BodyHistoryTails,
-    losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
+fn same_body_shape(left: &cadmpeg_asm::sab::Record, right: &cadmpeg_asm::sab::Record) -> bool {
+    use cadmpeg_asm::sab::Token;
+    let fields = |record: &cadmpeg_asm::sab::Record| {
+        if record.name != "body" || record.chunk_len() != 6 {
+            return None;
+        }
+        match (
+            record.chunk(0),
+            record.chunk(1),
+            record.chunk(2),
+            record.chunk(3),
+            record.chunk(4),
+            record.chunk(5),
+        ) {
+            (
+                Some(Token::Ref(_)),
+                Some(Token::Long(key)),
+                Some(Token::Ref(pattern)),
+                Some(Token::Ref(lump)),
+                Some(Token::Ref(wire)),
+                Some(Token::Ref(transform)),
+            ) => Some((*key, *pattern, *lump, *wire, *transform)),
+            _ => None,
+        }
+    };
+    fields(left).is_some_and(|left| Some(left) == fields(right))
+}
+
+pub(crate) fn losses(found: &BodyHistoryTails, definitions: &[ProductDefinition]) -> Vec<LossNote> {
+    let mut losses = Vec::new();
     for (body, feature) in &found.unread {
         losses.push(F3dLossCode::FeatureBodyHistoryUnread.note(format!(
             "No single decoded history holds body {body}; changes after feature {feature} are not checked."
         )));
     }
-    let tails = &found.tails;
-    let mut ordinal = model
-        .features
-        .iter()
-        .map(|feature| feature.ordinal)
-        .max()
-        .unwrap_or(0);
-    for tail in tails {
-        ordinal = ordinal
-            .checked_add(1)
-            .ok_or_else(|| CodecError::malformed("body history ordinal"))?;
-        let mut owners = model
-            .product_definitions
+    for tail in &found.tails {
+        let start = match tail.start {
+            TailStart::Unread => "an unread state".into(),
+            TailStart::Known(state) => format!("state {state}"),
+            TailStart::Repeated(state) => format!("an ambiguous occurrence of state {state}"),
+        };
+        let end = tail
+            .state
+            .map_or_else(|| "an unread state".into(), |state| state.to_string());
+        let mut owners = definitions
             .iter()
             .filter(|definition| definition.bodies.contains(&tail.body));
-        let (owner, ownership) = match (owners.next(), owners.next()) {
-            (Some(definition), None) => (
-                Some(definition.id.clone()),
-                format!(
-                    " Product definition {} holds the body and owns the native history interval.",
-                    definition.id
-                ),
-            ),
+        let ownership = match (owners.next(), owners.next()) {
+            (Some(definition), None) => {
+                format!(" Product definition {} holds the body.", definition.id)
+            }
             (first, _) => {
                 let gap = if first.is_some() {
                     "several owners"
@@ -306,50 +420,24 @@ pub(crate) fn append(
                     "no owner"
                 };
                 losses.push(F3dLossCode::FeatureBodyHistoryOwnerUnresolved.note(format!(
-                    "Body {} has {gap} in product definitions; the native history interval from {} to {} remains unowned and retains the imported final shape.",
+                    "Body {} has {gap} in product definitions; the history interval from {start} to {end} remains unowned and retains the imported final shape.",
                     tail.body,
-                    state_text(tail.previous_state, "state "),
-                    state_text(tail.state, ""),
                 )));
-                (None, String::new())
+                String::new()
             }
         };
-        let id = crate::ids::body_history_tail_feature_id(&tail.body);
-        model.features.push(Feature {
-            id,
-            ordinal,
-            product_definition: owner,
-            name: Some("Unprojected body history".into()),
-            suppressed: Some(false),
-            dependencies: DistinctMembers::try_from(vec![tail.previous.clone()])
-                .map_err(CodecError::from)?,
-            source_properties: BTreeMap::new(),
-            source_tag: Some("Body history change".into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::new(
-                FeatureDefinition::Operation(FeatureOperation::Native {
-                    kind: "Body history change".into(),
-                    parameters: BTreeMap::new(),
-                }),
-                DistinctMembers::try_from(vec![tail.body.clone()]).map_err(CodecError::from)?,
-            ),
-            native_ref: Some(tail.native.clone()),
-        });
         let bound = if tail.bounded {
             " MAX_HISTORY_TAIL_WORK bounds the interval proof."
         } else {
             ""
         };
         losses.push(F3dLossCode::FeatureBodyHistoryIncomplete.note(format!(
-            "Body {} retains the native history interval from {} to {} after feature {}.{ownership}{bound}",
+            "No feature states the history interval of body {} from {start} to {end} after feature {}.{ownership}{bound}",
             tail.body,
-            state_text(tail.previous_state, "state "),
-            state_text(tail.state, ""),
             tail.previous,
         )));
     }
-    Ok(())
+    losses
 }
 
 #[cfg(test)]

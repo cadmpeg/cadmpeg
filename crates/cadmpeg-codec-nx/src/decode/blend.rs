@@ -17,7 +17,6 @@ use cadmpeg_ir::eval::model_surface_partials_by_id;
 use cadmpeg_ir::eval::model_surface_point_by_id;
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::blends::{BlendCrossSection, BlendRadiusLaw};
 use cadmpeg_ir::geometry::nurbs::bezier::{
     homogeneous_spans, positive_controls, HomogeneousBezierSpan,
@@ -32,7 +31,9 @@ use cadmpeg_ir::geometry::{
 use cadmpeg_ir::ids::{CurveId, SurfaceId};
 use cadmpeg_ir::math::solve::least_squares_step;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use std::collections::VecDeque;
+use cadmpeg_ir::units::FiniteVector3;
+use std::collections::{HashMap, VecDeque};
+use std::hash::Hash;
 
 const EPS_BLEND_EXACT_GEOMETRY: f64 = 1.0e-12;
 
@@ -1318,21 +1319,63 @@ pub(super) fn blend_surface_point_inner_with_index_and_budget(
 
 type BlendSurfaceFrame = (Point3, Vector3, Vector3, Vector3, f64);
 
+// resource-cap: MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES = N
 const MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES: usize = 512;
+// resource-cap: MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES = N
 const MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES: usize = 2_048;
 
-struct BlendSurfaceFrameCacheEntry {
-    surface: String,
-    parameter_bits: u64,
-    allow_offset_contact: bool,
-    frame: BlendSurfaceFrame,
+/// Values keyed by surface and a per-surface key, holding at most `capacity`
+/// entries and evicting the oldest insertion first.
+struct BoundedSurfaceMap<K, V> {
+    capacity: usize,
+    values: HashMap<String, HashMap<K, V>>,
+    order: VecDeque<(String, K)>,
 }
 
-struct BlendBoundaryPointCacheEntry {
-    surface: String,
-    parameter_bits: u64,
-    boundary: usize,
-    point: Point3,
+impl<K: Copy + Eq + Hash, V: Copy> BoundedSurfaceMap<K, V> {
+    fn new(capacity: usize) -> Self {
+        Self {
+            capacity,
+            values: HashMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+
+    fn get(&self, surface: &SurfaceId, key: K) -> Option<V> {
+        self.values.get(surface.as_str())?.get(&key).copied()
+    }
+
+    fn insert(&mut self, surface: &SurfaceId, key: K, value: V) {
+        if let Some(existing) = self
+            .values
+            .get_mut(surface.as_str())
+            .and_then(|values| values.get_mut(&key))
+        {
+            *existing = value;
+            return;
+        }
+        if self.order.len() == self.capacity {
+            if let Some((oldest_surface, oldest_key)) = self.order.pop_front() {
+                if let Some(values) = self.values.get_mut(&oldest_surface) {
+                    values.remove(&oldest_key);
+                    if values.is_empty() {
+                        self.values.remove(&oldest_surface);
+                    }
+                }
+            }
+        }
+        let surface = surface.as_str().to_owned();
+        self.values
+            .entry(surface.clone())
+            .or_default()
+            .insert(key, value);
+        self.order.push_back((surface, key));
+    }
+
+    fn clear(&mut self) {
+        self.values.clear();
+        self.order.clear();
+    }
 }
 
 /// Bounded certificates for deterministic blend-geometry evaluations.
@@ -1341,15 +1384,15 @@ struct BlendBoundaryPointCacheEntry {
 /// model index is unchanged. Failed evaluations are not retained because a
 /// later contact seed or route may produce a valid witness.
 pub(super) struct BlendSurfaceFrameCache {
-    entries: VecDeque<BlendSurfaceFrameCacheEntry>,
-    boundary_points: VecDeque<BlendBoundaryPointCacheEntry>,
+    frames: BoundedSurfaceMap<(u64, bool), BlendSurfaceFrame>,
+    boundary_points: BoundedSurfaceMap<(u64, usize), Point3>,
 }
 
 impl Default for BlendSurfaceFrameCache {
     fn default() -> Self {
         Self {
-            entries: VecDeque::with_capacity(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES),
-            boundary_points: VecDeque::with_capacity(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
+            frames: BoundedSurfaceMap::new(MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES),
+            boundary_points: BoundedSurfaceMap::new(MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES),
         }
     }
 }
@@ -1361,14 +1404,8 @@ impl BlendSurfaceFrameCache {
         parameter: f64,
         allow_offset_contact: bool,
     ) -> Option<BlendSurfaceFrame> {
-        self.entries
-            .iter()
-            .find(|entry| {
-                entry.surface == surface.as_str()
-                    && entry.parameter_bits == parameter.to_bits()
-                    && entry.allow_offset_contact == allow_offset_contact
-            })
-            .map(|entry| entry.frame)
+        self.frames
+            .get(surface, (parameter.to_bits(), allow_offset_contact))
     }
 
     fn remember(
@@ -1378,25 +1415,8 @@ impl BlendSurfaceFrameCache {
         allow_offset_contact: bool,
         frame: BlendSurfaceFrame,
     ) {
-        if let Some(entry) = self.entries.iter_mut().find(|entry| {
-            entry.surface == surface.as_str()
-                && entry.parameter_bits == parameter.to_bits()
-                && entry.allow_offset_contact == allow_offset_contact
-        }) {
-            entry.frame = frame;
-            return;
-        }
-        let surface = surface.as_str().to_owned();
-
-        if self.entries.len() == MAX_BLEND_SURFACE_FRAME_CACHE_ENTRIES {
-            self.entries.pop_front();
-        }
-        self.entries.push_back(BlendSurfaceFrameCacheEntry {
-            surface,
-            parameter_bits: parameter.to_bits(),
-            allow_offset_contact,
-            frame,
-        });
+        self.frames
+            .insert(surface, (parameter.to_bits(), allow_offset_contact), frame);
     }
 
     fn get_boundary_point(
@@ -1406,13 +1426,7 @@ impl BlendSurfaceFrameCache {
         boundary: usize,
     ) -> Option<Point3> {
         self.boundary_points
-            .iter()
-            .find(|entry| {
-                entry.surface == surface.as_str()
-                    && entry.parameter_bits == parameter.to_bits()
-                    && entry.boundary == boundary
-            })
-            .map(|entry| entry.point)
+            .get(surface, (parameter.to_bits(), boundary))
     }
 
     fn remember_boundary_point(
@@ -1422,34 +1436,17 @@ impl BlendSurfaceFrameCache {
         boundary: usize,
         point: Point3,
     ) {
-        if let Some(entry) = self.boundary_points.iter_mut().find(|entry| {
-            entry.surface == surface.as_str()
-                && entry.parameter_bits == parameter.to_bits()
-                && entry.boundary == boundary
-        }) {
-            entry.point = point;
-            return;
-        }
-        let surface = surface.as_str().to_owned();
-
-        if self.boundary_points.len() == MAX_BLEND_BOUNDARY_POINT_CACHE_ENTRIES {
-            self.boundary_points.pop_front();
-        }
         self.boundary_points
-            .push_back(BlendBoundaryPointCacheEntry {
-                surface,
-                parameter_bits: parameter.to_bits(),
-                boundary,
-                point,
-            });
+            .insert(surface, (parameter.to_bits(), boundary), point);
     }
 
     pub(super) fn clear(&mut self) {
-        self.entries.clear();
+        self.frames.clear();
         self.boundary_points.clear();
     }
 }
 
+// resource-cap: MAX_BLEND_CONTACT_SEEDS = N
 const MAX_BLEND_CONTACT_SEEDS: usize = 8;
 
 struct BlendContactSeed {
@@ -4324,7 +4321,7 @@ fn model_curve_point_with_index_and_budget(
                 cadmpeg_ir::eval::decode::curve_point(admission, &carrier.geometry, parameter)
             }),
     )
-    .map(|point| point.map(cadmpeg_ir::features::geometry::FinitePoint3::get))
+    .map(|point| point.map(cadmpeg_ir::units::FinitePoint3::get))
 }
 
 fn model_curve_tangent_with_index_and_budget(
@@ -4342,7 +4339,7 @@ fn model_curve_tangent_with_index_and_budget(
                 cadmpeg_ir::eval::decode::curve_tangent(admission, &carrier.geometry, parameter)
             }),
     )
-    .map(|tangent| tangent.and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero))
+    .map(|tangent| tangent.and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero))
 }
 
 #[cfg(test)]

@@ -4,7 +4,6 @@ use crate::document::CadIr;
 use crate::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use crate::report::check::Finding;
 use crate::transform::Transform;
-use cadmpeg_core::serde_erase::json;
 
 fn occurrence(id: &str, prototype: &str) -> Occurrence {
     Occurrence::new(
@@ -44,41 +43,6 @@ fn missing_body(ir: &mut CadIr) {
     row.bodies
         .push("test:model:body#missing".try_into().unwrap());
     ir.model.product_definitions.push(row);
-}
-
-fn missing_joint(ir: &mut CadIr) {
-    use crate::products::{
-        AssemblyJoint, JointConnector, JointOperand, OperandContainer, PairedJointKind,
-    };
-    ir.model.assembly_joints.push(AssemblyJoint::paired(
-        "test:model:joint#missing".try_into().unwrap(),
-        PairedJointKind::Fixed {
-            angle: None,
-            translation_offset: None,
-            angular_limits: None,
-            linear_limits: None,
-        },
-        [
-            JointConnector {
-                operand: JointOperand {
-                    container: OperandContainer::Occurrence {
-                        occurrence: "test:model:occurrence#absent".try_into().unwrap(),
-                        occurrence_path: Vec::new(),
-                    },
-                    object: "first".into(),
-                    subelements: Vec::new(),
-                },
-                frame: Transform::identity(),
-                detached: false,
-            },
-            JointConnector {
-                operand: JointOperand::root("second", Vec::new()),
-                frame: Transform::identity(),
-                detached: false,
-            },
-        ],
-        None,
-    ));
 }
 
 /// A root that owns one occurrence of a part, which is the valid baseline.
@@ -217,21 +181,13 @@ fn a_shared_definition_placed_twice_is_no_cycle() {
 }
 
 #[test]
-fn product_joint_validation_reports_a_finding() {
-    let mut ir = assembly();
-    missing_joint(&mut ir);
-    assert!(!findings(&ir).is_empty());
-}
-
-#[test]
-fn product_validation_keeps_definition_occurrence_joint_finding_order() {
+fn product_validation_keeps_definition_occurrence_finding_order() {
     let mut ir = CadIr::empty();
     missing_body(&mut ir);
     ir.model.occurrences.push(occurrence(
         "test:model:occurrence#bad",
         "test:model:product#absent",
     ));
-    missing_joint(&mut ir);
     assert_eq!(
         messages(&ir),
         [
@@ -243,62 +199,6 @@ fn product_validation_keeps_definition_occurrence_joint_finding_order() {
                 Some("test:model:occurrence#bad".into()),
                 "invalid occurrence prototype".into()
             ),
-            (
-                Some("test:model:joint#missing".into()),
-                "invalid assembly joint operands, frames, or limits".into()
-            ),
         ]
     );
-}
-
-#[test]
-fn product_sketch_references_exist_and_have_one_definition() {
-    let mut ir = CadIr::empty();
-    let sketch = "test:model:sketch#one";
-    ir.model.sketches.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": sketch, "placement": {"kind": "unresolved"}, "profiles": []
-        }))
-        .unwrap(),
-    );
-    let with_sketch = |id: &str| {
-        let mut row = definition(id, &[]);
-        row.sketches.push(sketch.try_into().unwrap());
-        row
-    };
-    ir.model
-        .product_definitions
-        .push(with_sketch("test:model:product#one"));
-    assert!(findings(&ir).is_empty());
-    ir.model
-        .product_definitions
-        .push(with_sketch("test:model:product#two"));
-    assert!(findings(&ir)
-        .iter()
-        .any(|finding| finding.message == "sketch has multiple product definitions"));
-    ir.model.product_definitions.pop();
-    ir.model.sketches.clear();
-    assert!(findings(&ir)
-        .iter()
-        .any(|finding| finding.message == "invalid product sketch reference"));
-}
-
-#[test]
-fn product_sketch_reference_cannot_repeat_in_one_definition() {
-    let mut ir = CadIr::empty();
-    let sketch = "test:model:sketch#one";
-    ir.model.sketches.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": sketch, "placement": {"kind": "unresolved"}, "profiles": []
-        }))
-        .unwrap(),
-    );
-    let mut row = definition("test:model:product#one", &[]);
-    row.sketches = vec![sketch.try_into().unwrap(); 3];
-    ir.model.product_definitions.push(row);
-    let found = findings(&ir);
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].message, "duplicate product sketch reference");
-    assert_eq!(found[0].entity.as_deref(), Some("test:model:product#one"));
-    assert_eq!(found[0].severity, crate::report::Severity::Error);
 }

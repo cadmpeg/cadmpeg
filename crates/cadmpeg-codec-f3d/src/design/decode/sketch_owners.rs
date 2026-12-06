@@ -1,24 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind sketch collection members to component definitions.
+//! Read the components whose collections list the sketches.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::container::ContainerRole;
 use cadmpeg_core::decode::{DecodeContext, ParseError, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::products::ProductDefinition;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchId;
 
 use crate::bytes::take_reference;
 use crate::container::ContainerScan;
+use crate::design::sketches::Sketches;
 use crate::layout::sketch_ordinal_collection_prefix as prefix;
 use crate::layout::sketch_owner_collection_legacy_list_prefix as legacy;
 use crate::layout::sketch_owner_reference as owner_ref;
 use crate::layout::sketch_owner_typed_reference as typed_owner_ref;
 use crate::loss::F3dLossCode;
 use crate::native::F3dNative;
+
+use super::sketch::SKETCH_CONTAINER_TYPE_GUID;
 
 const COLLECTION_GUID: &str = "5275CBA4-3D7D-40DC-A651-1DFF3FC8AFBF";
 
@@ -110,13 +113,23 @@ fn parse_collection(
         .counted(u64::from(declared), owner_ref::LEN)
         .ok_or_else(|| invalid(view))?;
     let mut members = ctx.alloc_filled(count.get(), 0, "F3D sketch collection members")?;
+    let mut run_is_typed = None;
     for member in &mut members {
         let mut end = 0;
         let parsed = take_reference(view.unread(), &mut end).ok_or_else(|| invalid(view))?;
-        let Some((target, None)) = parsed.local() else {
+        let Some((target, inline_type)) = parsed.local() else {
             return Err(invalid(view));
         };
-        if target == 0 {
+        let typed = match inline_type {
+            None => false,
+            Some(guid) => {
+                if version != 3 || !guid.eq_ignore_ascii_case(SKETCH_CONTAINER_TYPE_GUID) {
+                    return Err(invalid(view));
+                }
+                true
+            }
+        };
+        if target == 0 || *run_is_typed.get_or_insert(typed) != typed {
             return Err(invalid(view));
         }
         view.req_take(end)?;
@@ -136,35 +149,27 @@ fn parse_collection(
     Ok(Collection { members, owner })
 }
 
-/// Attach projected planar sketches through their collections' component links.
-pub(crate) fn attach(
+/// The components of a document, and the definitions that stand for them.
+pub(crate) struct Components<'a> {
+    pub(crate) streams: &'a BTreeMap<String, super::components::StreamComponents>,
+    pub(crate) definitions: &'a [ProductDefinition],
+    /// The components that the definition of the document stands for.
+    pub(crate) implicit_roots: &'a BTreeSet<ProductDefinitionId>,
+}
+
+/// The definition of the component whose sketch collection lists each planar
+/// sketch of `sketches`.
+pub(crate) fn read(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan<'_>,
     native: &F3dNative,
-    model: &mut cadmpeg_ir::document::Model,
+    sketches: &Sketches,
+    components: &Components<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<(), CodecError> {
-    if model.sketches.is_empty() {
-        return Ok(());
+) -> Result<BTreeMap<SketchId, ProductDefinitionId>, CodecError> {
+    if sketches.planar.is_empty() {
+        return Ok(BTreeMap::new());
     }
-    let components =
-        super::components::decode_local_components(scan, &native.design_component_naming_spaces)?;
-    let implicit_roots = components
-        .values()
-        .filter_map(|stream| {
-            stream
-                .root_component
-                .and_then(|root| stream.roots.get(&root))
-                .or_else(|| {
-                    if stream.roots.len() == 1 {
-                        stream.roots.values().next()
-                    } else {
-                        None
-                    }
-                })
-        })
-        .map(|root| crate::ids::neutral_component_id(&root.context_uuid))
-        .collect();
     let mut owners = BTreeMap::new();
     for entry in scan
         .entries
@@ -219,6 +224,7 @@ pub(crate) fn attach(
                 continue;
             };
             let definition = components
+                .streams
                 .get(&stream)
                 .and_then(|stream| stream.roots.get(&owner))
                 .map(|owner| crate::ids::neutral_component_id(&owner.context_uuid));
@@ -251,18 +257,8 @@ pub(crate) fn attach(
             }
         }
     }
-    assign(
-        &owners,
-        &model
-            .sketches
-            .iter()
-            .map(|sketch| sketch.id.clone())
-            .collect(),
-        &mut model.product_definitions,
-        &implicit_roots,
-        losses,
-    );
-    Ok(())
+    let planar = sketches.planar.iter().map(|sketch| &sketch.id).collect();
+    Ok(listed(owners, &planar, components, losses))
 }
 
 fn placement_owner<'a>(
@@ -279,41 +275,36 @@ fn placement_owner<'a>(
     }
 }
 
-fn assign(
-    owners: &BTreeMap<SketchId, Option<ProductDefinitionId>>,
-    sketches: &std::collections::BTreeSet<SketchId>,
-    definitions: &mut [ProductDefinition],
-    implicit_roots: &std::collections::BTreeSet<ProductDefinitionId>,
+fn listed(
+    owners: BTreeMap<SketchId, Option<ProductDefinitionId>>,
+    sketches: &BTreeSet<&SketchId>,
+    components: &Components<'_>,
     losses: &mut Vec<LossNote>,
-) {
+) -> BTreeMap<SketchId, ProductDefinitionId> {
+    let mut listed = BTreeMap::new();
     for (sketch, owner) in owners {
-        if !sketches.contains(sketch) {
+        if !sketches.contains(&sketch) {
             continue;
         }
-        match owner {
-            Some(owner) => {
-                let definition = definitions
-                    .iter_mut()
-                    .find(|definition| definition.id == *owner);
-                if let Some(definition) = definition {
-                    definition.sketches.push(sketch.clone());
-                } else if !implicit_roots.contains(owner) {
-                    losses.push(F3dLossCode::SketchOwnerUnresolved.note(
-                        "A sketch collection names a component without a projected product definition; the sketch remains at the design root.",
-                    ));
-                }
-            }
-            None => {
-                losses.push(F3dLossCode::SketchOwnerUnresolved.note(
-                    "A sketch collection owner reference does not resolve to one component definition; the sketch remains at the design root.",
-                ));
-            }
+        let Some(owner) = owner else {
+            losses.push(F3dLossCode::SketchOwnerUnresolved.note(
+                "A sketch collection owner reference does not resolve to one component definition; the sketch remains at the design root.",
+            ));
+            continue;
+        };
+        if components
+            .definitions
+            .iter()
+            .any(|definition| definition.id == owner)
+        {
+            listed.insert(sketch, owner);
+        } else if !components.implicit_roots.contains(&owner) {
+            losses.push(F3dLossCode::SketchOwnerUnresolved.note(
+                "A sketch collection names a component without a projected product definition; the sketch remains at the design root.",
+            ));
         }
     }
-    for definition in definitions {
-        definition.sketches.sort();
-        definition.sketches.dedup();
-    }
+    listed
 }
 
 #[cfg(test)]

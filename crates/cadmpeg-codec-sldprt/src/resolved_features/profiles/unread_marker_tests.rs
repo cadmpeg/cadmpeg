@@ -2,15 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition,
 };
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::math::Point2;
 
 use super::{
     finalize_unread_marker_entities, project_marker_backed_sketches, ChordConflict,
-    HeldMarkerGeometry, ListedEntity, MarkerSketchEntities,
+    HeldListedEntity, HeldMarkerGeometry, ListedEntity, MarkerSketchEntities,
 };
 use crate::loss::SldprtLossCode;
 use crate::records::{
@@ -106,23 +108,15 @@ fn projection(
             content: Vec::new(),
         }],
     }];
-    let mut features = vec![Feature {
-        product_definition: None,
+    let mut nodes = vec![Node {
         id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
         name: Some("generated-profile".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
+        suppressed: false,
+        native_ref: "feature-native".into(),
+        role: Role::Sketch(None),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     }];
     let lanes = vec![FeatureInputLane {
         id: "lane".into(),
@@ -152,7 +146,7 @@ fn projection(
     .expect("marker profile fixture fits service policy");
     project_marker_backed_sketches(
         &ctx,
-        &mut features,
+        &mut nodes,
         &mut sketches,
         MarkerSketchEntities {
             projected: &mut entities,
@@ -364,20 +358,23 @@ fn a_placeholder_with_held_record_geometry_charges_the_losses_held_with_it() {
     let mut held = HeldMarkerGeometry::default();
     held.listed.insert(
         (entities[0].sketch.clone(), "marker-off-chord".to_owned()),
-        (
+        HeldListedEntity::new(
             ListedEntity {
                 geometry: arc.clone(),
                 endpoints: None,
-                construction: false,
+                center: Some(64),
+                construction: Some(false),
                 outside_profile: false,
                 index_basis_loss: None,
             },
+            |offset| (offset == 64).then(|| "stored-center".to_owned()),
             vec![SldprtLossCode::SketchArcRecordOffChord.note("off chord")],
         ),
     );
     let mut losses = Vec::new();
     finalize_unread_marker_entities(&mut entities, held, &mut losses);
     assert_eq!(entities[0].geometry, arc);
+    assert_eq!(entities[0].center_ref.as_deref(), Some("stored-center"));
     assert_eq!(
         losses
             .iter()
@@ -403,14 +400,16 @@ fn a_placeholder_with_held_record_geometry_takes_it_without_a_loss() {
     let mut held = HeldMarkerGeometry::default();
     held.listed.insert(
         (read.sketch.clone(), "marker-read".to_owned()),
-        (
+        HeldListedEntity::new(
             ListedEntity {
                 geometry: line.clone(),
                 endpoints: None,
-                construction: true,
+                center: None,
+                construction: Some(true),
                 outside_profile: false,
                 index_basis_loss: None,
             },
+            |_| None,
             Vec::new(),
         ),
     );
@@ -440,14 +439,16 @@ fn a_placeholder_with_held_state_zero_record_geometry_is_outside_the_profile() {
     let mut held = HeldMarkerGeometry::default();
     held.listed.insert(
         (read.sketch.clone(), "marker-read".to_owned()),
-        (
+        HeldListedEntity::new(
             ListedEntity {
                 geometry: line,
                 endpoints: None,
-                construction: false,
+                center: None,
+                construction: Some(false),
                 outside_profile: true,
                 index_basis_loss: None,
             },
+            |_| None,
             Vec::new(),
         ),
     );
@@ -768,6 +769,7 @@ fn a_line_of_state_zero_is_read_and_joins_no_profile() {
         SketchGeometryDefinition::Line { .. }
     ));
     assert!(!diagonal.construction);
+    assert!(diagonal.construction_read());
     let profiles = sketch.profiles.iter().collect::<Vec<_>>();
     let [profile] = profiles.as_slice() else {
         panic!("one profile: {profiles:?}");
@@ -920,4 +922,174 @@ fn a_roster_curve_precedes_marker_links_and_keeps_its_clockwise_sense() {
             < super::super::SKETCH_ANGLE_TOLERANCE
     );
     assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn state_zero_inner_loop_stays_ordinary_and_outside_the_solid_profile() {
+    use cadmpeg_ir::design::selection::{PickTarget, Picks};
+
+    let coordinates = [
+        SQUARE[0],
+        SQUARE[1],
+        SQUARE[2],
+        SQUARE[3],
+        [0.002, 0.002],
+        [0.008, 0.002],
+        [0.008, 0.008],
+        [0.002, 0.008],
+    ];
+    let (payload, points, lines) = framed_line_sketch_with_states(
+        &coordinates,
+        &[
+            (0, 1, 4, 1),
+            (1, 2, 4, 1),
+            (2, 3, 4, 1),
+            (3, 0, 4, 1),
+            (4, 5, 4, 0),
+            (5, 6, 4, 0),
+            (6, 7, 4, 0),
+            (7, 4, 4, 0),
+        ],
+    );
+    let markers = points
+        .iter()
+        .zip(coordinates)
+        .enumerate()
+        .map(|(index, (&offset, point))| {
+            marker_at(
+                &format!("corner{index}"),
+                u32::try_from(index).unwrap(),
+                offset,
+                SketchInputKind::Point,
+                Some(point),
+            )
+        })
+        .collect();
+    let (mut sketches, mut entities, held) = projection(markers, payload);
+    let finalized = finalize_unread_marker_entities(&mut entities, held, &mut Vec::new());
+    let inner = lines[4..]
+        .iter()
+        .map(|&offset| record_entity(&entities, offset).id().clone())
+        .collect::<Vec<_>>();
+    assert!(inner
+        .iter()
+        .all(|id| finalized.outside_profile.contains(id)));
+    let point = entities
+        .iter()
+        .find(|entity| entity.native_ref.as_deref() == Some("corner0"))
+        .expect("listed point");
+    assert!(matches!(
+        point.geometry.definition(),
+        SketchGeometryDefinition::Point { .. }
+    ));
+    assert!(!point.construction_read());
+    let point_id = point.id().clone();
+
+    let (mut ir, mut read) = crate::design_v11::tests::state_zero::read_fixture(10.0);
+    read.sketches[0].profiles = std::mem::take(&mut sketches[0].profiles);
+    let expected = read.sketches[0]
+        .profiles
+        .iter()
+        .next()
+        .unwrap()
+        .iter()
+        .map(|usage| usage.entity.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(read.sketches[0].profiles.len(), 1);
+    for entity in &mut entities {
+        entity.sketch = read.sketches[0].id.clone();
+    }
+    read.sketch_entities = entities;
+    read.sketch_constraints.clear();
+    let extrude = crate::design_v11::tests::state_zero::project_extrude(
+        &mut ir,
+        &read,
+        &finalized.outside_profile,
+    );
+    let Picks::Named(picks) = &extrude.profile.picks else {
+        panic!("a named solid profile")
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one closed region")
+    };
+    let PickTarget::SketchRegion { sketch, region } = &pick.target else {
+        panic!("the outer loop is selected")
+    };
+    assert_eq!(sketch, &read.sketches[0].id);
+    assert_eq!(
+        region
+            .outer
+            .iter()
+            .map(|usage| usage.entity.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(region.holes.is_empty());
+    for id in &inner {
+        let entity = ir
+            .design
+            .sketch_entities
+            .iter()
+            .find(|entity| &entity.id == id)
+            .unwrap();
+        assert_eq!(entity.construction, Some(false));
+    }
+    assert_eq!(
+        ir.design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == point_id)
+            .unwrap()
+            .construction,
+        None
+    );
+    crate::design_v11::tests::assert_no_design_findings(&ir);
+}
+
+/// A sketch feature that no sketch binds reads its eight open drawn lines
+/// and their points. The feature bound to a profile-stream sketch is
+/// `stream_reading_tests::an_open_drawn_line_is_retained_beside_a_bound_stream_profile`.
+#[test]
+fn an_unbound_sketch_feature_reads_eight_open_drawn_lines() {
+    let points = (0..9)
+        .map(|index| [f64::from(index), 0.0])
+        .collect::<Vec<_>>();
+    let lines = (0..8)
+        .map(|index| (index, index + 1, 4))
+        .collect::<Vec<_>>();
+    let (payload, point_offsets, line_offsets) = framed_line_sketch(&points, &lines);
+    let mut markers = Vec::new();
+    for (index, (&offset, &coordinates)) in point_offsets.iter().zip(&points).enumerate() {
+        markers.push(marker_at(
+            &format!("synthetic:test:id#point-{index}"),
+            u32::try_from(index).unwrap(),
+            offset,
+            SketchInputKind::Point,
+            Some(coordinates),
+        ));
+    }
+    for (index, &offset) in line_offsets.iter().enumerate() {
+        markers.push(marker_at(
+            &format!("synthetic:test:id#line-{index}"),
+            u32::try_from(index + points.len()).unwrap(),
+            offset,
+            SketchInputKind::LineOrCircle,
+            None,
+        ));
+    }
+    let (sketches, entities, _) = projection(markers, payload);
+    assert_eq!(sketches.len(), 1);
+    assert!(sketches[0].profiles.is_empty());
+    assert_eq!(entities.len(), 17);
+    assert_eq!(
+        entities
+            .iter()
+            .filter(|entity| matches!(
+                entity.geometry.definition(),
+                SketchGeometryDefinition::Line { .. }
+            ))
+            .count(),
+        8
+    );
+    assert!(entities.iter().all(|entity| entity.native_ref.is_some()));
 }

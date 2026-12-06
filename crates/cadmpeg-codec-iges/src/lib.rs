@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! IGES codec. Decode admits every declared version and applies
-//! version-specific envelope rules; semantic rules are verified for versions
-//! 5.1, 5.2, and 5.3.
+//! Read and write IGES files through [`cadmpeg_ir::CadIr`].
+//!
+//! Decode handles Fixed ASCII, Compressed ASCII, and Binary IGES streams across
+//! declared specification versions, with semantic verification on 5.1, 5.2, and
+//! 5.3. Encode replays unchanged source images byte for byte and emits verified
+//! Fixed ASCII for versions 4.0 through 5.3.
 //!
 //! <!-- generated: capability iges -->
 //! Support: L9 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#iges)).
 //! <!-- /generated: capability iges -->
-//!
-//! Compressed ASCII and Binary read normalization is provided. Bounded
-//! semantic writing and independent-producer acceptance are part of the
-//! verified profile.
 
 mod binary;
 mod card;
@@ -125,7 +124,7 @@ impl IgesVersion {
 pub struct IgesCodec;
 
 impl CodecBackend for IgesCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,
@@ -187,8 +186,8 @@ impl CodecBackend for IgesCodec {
                 let (normalized, repeated) = compressed::expand(root.window())?;
                 let mut decoded = reader::decode(&normalized, root.window(), representation, ctx)?;
                 for record in &repeated {
-                    let losses = record.give_up(ctx, root, &mut decoded)?;
-                    decoded.body.losses.extend(losses);
+                    let loss = record.give_up(ctx, root, &mut decoded)?;
+                    decoded.body.losses.push(loss);
                 }
                 Ok(decoded)
             }

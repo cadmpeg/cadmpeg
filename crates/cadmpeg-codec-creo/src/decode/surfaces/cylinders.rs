@@ -35,7 +35,7 @@ use crate::decode::analytic::planes::{is_axis_aligned, placed_planes, reconciled
 use crate::decode::sketch_transfer::recipe::{
     feature_recipe, feature_section_sweep_semantics_conflict, FeatureSchemaClasses,
 };
-use crate::vecmath::{cross, dot};
+use crate::vecmath::dot;
 
 /// Positional residual tolerance for reconstructed cylinders.
 const EPS_CYLINDER_POSITION: f64 = 1.0e-8;
@@ -157,7 +157,6 @@ pub(in super::super) fn transfer_active_datum_cylinders(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         surface_ids.admit(
@@ -282,7 +281,6 @@ pub(in super::super) fn transfer_constrained_slot_fillet_cylinders(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -392,7 +390,6 @@ pub(in super::super) fn transfer_hole_cylinders(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -527,7 +524,6 @@ pub(in super::super) fn transfer_split_outline_cylinders(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -583,8 +579,14 @@ fn round_edge_cylinder_frame(
                 normal: second_normal,
             };
             let cross_norm_squared = dot(
-                cross(first_normal, second_normal),
-                cross(first_normal, second_normal),
+                <[f64; 3]>::from(
+                    cadmpeg_ir::math::Vector3::from(first_normal)
+                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
+                ),
+                <[f64; 3]>::from(
+                    cadmpeg_ir::math::Vector3::from(first_normal)
+                        .cross(cadmpeg_ir::math::Vector3::from(second_normal)),
+                ),
             );
             if cross_norm_squared <= EPS_CYLINDER_GEOMETRY {
                 continue;
@@ -1300,7 +1302,6 @@ pub(in super::super) fn transfer_positional_cylinders(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         summary.transferred += 1;
@@ -1552,7 +1553,6 @@ pub(in super::super) fn transfer_positional_cones(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1628,7 +1628,6 @@ pub(in super::super) fn transfer_circular_sweep_cylinders(
                         })?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
             transferred += 1;
@@ -1698,7 +1697,6 @@ pub(in super::super) fn transfer_cross_section_planes(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -1745,7 +1743,6 @@ pub(in super::super) fn transfer_cross_section_planes(
                     })?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;

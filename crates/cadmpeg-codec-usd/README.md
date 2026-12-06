@@ -1,6 +1,8 @@
 # cadmpeg-codec-usd
 
-`cadmpeg-codec-usd` decodes and encodes OpenUSD layers for [`cadmpeg-ir`][ir].
+Reads and writes OpenUSD layers (`.usda`, `.usdc`) and packages (`.usdz`) through [`cadmpeg-ir`][ir].
+
+Detects USDA text, USDC binary (versions 0.0.1 through 0.15.0), and USDZ packages from their leading bytes, composes the root layer stack (sublayers, selected variants, references, payloads, inherits, specializes, and instancing), and writes USDA, USDC 0.8.0, or USDZ output.
 
 <!-- generated: capability usd -->
 
@@ -8,49 +10,75 @@ Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-s
 
 <!-- /generated: capability usd -->
 
-A layer is a USDA text file or a USDC binary file; the first bytes select the
-encoding. The codec classifies the layer from its header version. A USDC layer
-is identified and refused. A USDA layer is parsed and composed within itself:
-selected variants, internal references and payloads, inherits, specializes,
-`over`, `class`, `active`, and instancing. Arcs to other layers stay external
-prototypes, and sublayers are not composed.
+## Install
+
+```sh
+cargo add cadmpeg-codec-usd cadmpeg-ir
+```
 
 ## Decode
 
-| USD | `cadmpeg-ir` |
-| --- | --- |
-| scene prim (`Xform`, `Scope`, untyped, gprims) | product definition and occurrence |
-| transform-op stack | occurrence placement, translation in millimetres |
-| instance prims of one prototype | shared definitions |
-| reference or payload to another layer | occurrence of an external prototype |
-| `Mesh` | general body and tessellation, fan-triangulated |
-| face `GeomSubset` | tessellation triangle group |
-| `BasisCurves`, `NurbsCurves` | wire body: NURBS curve carriers, edges, vertices |
-| `NurbsPatch` | sheet body: faces on a NURBS surface, bounded by the trim loops or by the sides of the parameter range |
-| constant `primvars:displayColor` | body color |
-| `UsdPreviewSurface` material | appearance bound to the tessellation |
-| `metersPerUnit`, `upAxis`, `defaultPrim` | source attributes; lengths in millimetres |
+```rust,no_run
+use std::fs::File;
 
-Every construct with no neutral form is named by a `usd/*` loss.
+use cadmpeg_codec_usd::UsdCodec;
+use cadmpeg_ir::{Codec, DecodeOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = File::open("scene.usda")?;
+    let decoded = UsdCodec.decode(&mut input, &DecodeOptions::default())?;
+
+    println!(
+        "{} bodies, {} losses",
+        decoded.ir().geometry.bodies.len(),
+        decoded.report().losses.len(),
+    );
+    Ok(())
+}
+```
+
+### USD to CADIR mapping
+
+| USD construct | `cadmpeg-ir` representation |
+| --- | --- |
+| Scene prim (`Xform`, `Scope`, untyped, gprim) | Product definition and occurrence |
+| Transform-op stack | Occurrence placement (translations in millimetres) |
+| Instance prims sharing a prototype | Shared product definitions |
+| Reference or payload to another layer | Occurrence of an external prototype |
+| `Mesh` | General body and fan-triangulated tessellation |
+| Face `GeomSubset` | Tessellation triangle group |
+| `BasisCurves`, `NurbsCurves` | Wire body (NURBS curves, edges, vertices) |
+| `NurbsPatch` | Sheet body (NURBS faces with trim loops or domain bounds) |
+| Constant `primvars:displayColor` | Body color |
+| `UsdPreviewSurface` material | Appearance bound to tessellation |
+| `metersPerUnit`, `defaultPrim` | Source attributes (lengths scaled to millimetres) |
+| `upAxis` | `CadIr.up_axis` (`Y` when absent) |
+
+Constructs without a neutral equivalent report `usd/*` losses.
 
 ## Encode
 
-The writer emits a USDA layer in metres, or in the units and with the up axis
-that the scene options of the write (`EncodeInput::scene`) select, with one
-root prim per root occurrence. Each occurrence becomes an `Xform` prim with a `matrix4d` placement, and a
-definition placed more than once is written once under the abstract
-`Prototypes` prim, as is a definition that no occurrence places, other than
-the root. Tessellations become `Mesh` prims, faces on NURBS surfaces
-of untessellated bodies become `NurbsPatch` prims (a body with no `BrepArray`
-prim writes its trimmed faces with their classified loops as trim curves), wire edges and free curves
-become `NurbsCurves` prims, and appearances become `UsdPreviewSurface`
-materials. What the layer cannot carry is reported as a `usd/export.*` loss.
+`UsdCodec` writes USDA, USDC 0.8.0, or USDZ in metres (or in the units and up axis configured through `EncodeInput::scene`). Each root occurrence becomes a root prim; occurrences emit `Xform` prims with `matrix4d` transforms, and shared or unplaced non-root definitions emit once under an abstract `Prototypes` prim.
 
-## Specification
+Tessellations emit `Mesh` prims, untessellated NURBS faces emit `NurbsPatch` prims with trim curves, wire edges and free curves emit `NurbsCurves` prims, and appearances emit `UsdPreviewSurface` materials. Unsupported content reports `usd/export.*` losses.
 
-[`docs/formats/usd.md`](../../docs/formats/usd.md) specifies the encodings and
-the schemas. The USDA grammar follows the published OpenUSD text-format
-grammar; OpenUSD is open-source software from Pixar under the Tomorrow Open
-Source Technology License.
+## Documentation
 
+- [API documentation][docs]
+- [Format support profile][support]
+- [Format specification][spec]
+- [Open items][open-items]
+- [Clean-room and legal policy][legal]
+- [Repository][repo]
+
+Requires Rust 1.88 or later. Licensed under Apache-2.0.
+
+The USDA grammar follows the published OpenUSD text-format grammar (OpenUSD is open-source software from Pixar under the Tomorrow Open Source Technology License). OpenUSD and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
+
+[docs]: https://docs.rs/cadmpeg-codec-usd
 [ir]: https://docs.rs/cadmpeg-ir
+[legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/usd-open-items.md
+[repo]: https://github.com/cadmpeg/cadmpeg
+[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/usd.md
+[support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#openusd-layers

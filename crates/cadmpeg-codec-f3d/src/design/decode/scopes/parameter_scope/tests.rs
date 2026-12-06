@@ -492,6 +492,12 @@ fn push_marked(out: &mut Vec<u8>, record_index: u32) {
 /// A reciprocal Hole tail of scope 12 listing `members`, with or without the
 /// further reference after the first companion.
 fn reciprocal_hole_tail(members: &[u32], further: bool, suppressed: bool) -> Vec<u8> {
+    let flag = u8::from(suppressed);
+    reciprocal_hole_tail_with_flags(members, further, [flag, flag])
+}
+
+/// A reciprocal Hole tail of scope 12 with its two suppression flag bytes.
+fn reciprocal_hole_tail_with_flags(members: &[u32], further: bool, flags: [u8; 2]) -> Vec<u8> {
     let first = members.get(1).map_or(99, |thread| thread - 1);
     let mut tail = Vec::new();
     tail.extend_from_slice(&1u32.to_le_bytes());
@@ -500,7 +506,7 @@ fn reciprocal_hole_tail(members: &[u32], further: bool, suppressed: bool) -> Vec
     for member in members {
         push_marked(&mut tail, *member);
     }
-    tail.extend_from_slice(&[0, u8::from(suppressed), 0]);
+    tail.extend_from_slice(&[0, flags[0], 0]);
     push_marked(&mut tail, first);
     if further {
         push_marked(&mut tail, 5);
@@ -512,7 +518,7 @@ fn reciprocal_hole_tail(members: &[u32], further: bool, suppressed: bool) -> Vec
     tail.extend_from_slice(&0.25f64.to_le_bytes());
     tail.extend_from_slice(&4u32.to_le_bytes());
     push_marked(&mut tail, first - 1);
-    tail.extend_from_slice(&[u8::from(suppressed), 0]);
+    tail.extend_from_slice(&[flags[1], 0]);
     push_marked(&mut tail, first - 2);
     push_marked(&mut tail, 12);
     tail.push(0);
@@ -528,6 +534,20 @@ fn parse_hole_scope_in_state(
     history_state: u32,
 ) -> Option<crate::records::feature::scope::DesignParameterScope> {
     use crate::design::test_support::indexed_record_offsets_for_test;
+    let bytes = hole_scope_frame(tail, history_state);
+    super::parse_parameter_scope(
+        &bytes,
+        &indexed_record_offsets_for_test(&bytes),
+        12,
+        &"300".to_owned().try_into().unwrap(),
+        0,
+    )
+    .unwrap()
+}
+
+/// Hole scope 12 in `history_state` with `tail`, followed by its paired
+/// record header.
+fn hole_scope_frame(tail: &[u8], history_state: u32) -> Vec<u8> {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"300");
@@ -542,14 +562,7 @@ fn parse_hole_scope_in_state(
     bytes.extend_from_slice(&3u32.to_le_bytes());
     bytes.extend_from_slice(b"260");
     bytes.extend_from_slice(&12u32.to_le_bytes());
-    super::parse_parameter_scope(
-        &bytes,
-        &indexed_record_offsets_for_test(&bytes),
-        12,
-        &"300".to_owned().try_into().unwrap(),
-        0,
-    )
-    .unwrap()
+    bytes
 }
 
 #[test]
@@ -566,6 +579,8 @@ fn reciprocal_hole_tail_length_follows_its_members_and_further_reference() {
             let scope = parse_hole_scope(&tail).expect("reciprocal Hole tail");
             assert_eq!(scope.history_state_id(), Some(9));
             assert_eq!(scope.previous_history_state_id(), Some(8), "{length}");
+            assert_eq!(scope.tail_flags, None);
+            assert_eq!(scope.stored_suppression(), Some(suppressed));
             let wire = json::to_string(&scope).unwrap();
             let decoded: crate::records::feature::scope::DesignParameterScope =
                 serde_json::from_str(&wire).unwrap();
@@ -632,8 +647,7 @@ fn parse_thread_scope(
 
 /// The suppression flag of a Thread companion tail decodes as the Thread's
 /// suppression, with its location, and the tail stores no item tail state:
-/// the flag byte sits where an item tail stores its `01` marker. The
-/// reciprocal Hole tails leave the tail state unread.
+/// the flag byte sits where an item tail stores its `01` marker.
 #[test]
 fn a_thread_companion_tail_decodes_its_suppression_flag() {
     use crate::layout::thread_hole_companion_tail as companion;
@@ -669,17 +683,6 @@ fn a_thread_companion_tail_decodes_its_suppression_flag() {
                     .is_err(),
                 "offset {offset}"
             );
-        }
-        for (members, further) in [
-            (&[12][..], false),
-            (&[12][..], true),
-            (&[12, 100][..], false),
-            (&[12, 100][..], true),
-        ] {
-            let scope = parse_hole_scope(&reciprocal_hole_tail(members, further, suppressed))
-                .expect("reciprocal Hole tail");
-            assert_eq!(scope.tail_flags, None, "{members:?} {further}");
-            assert_eq!(scope.companion_suppressed, None, "{members:?} {further}");
         }
     }
 }
@@ -751,8 +754,8 @@ fn thread_envelopes_that_differ_only_in_the_companion_flag_keep_the_later() {
 }
 
 #[test]
-fn named_reciprocal_hole_retains_its_label_and_preceding_state() {
-    let mut reciprocal = reciprocal_hole_tail(&[12, 100], false, false);
+fn named_reciprocal_hole_retains_its_label_preceding_state_and_suppression() {
+    let mut reciprocal = reciprocal_hole_tail(&[12, 100], false, true);
     let closing_references_width = 2 * 11 + 1;
     reciprocal.insert(reciprocal.len() - closing_references_width, 0);
     let mut tail = reciprocal[..8].to_vec();
@@ -766,6 +769,18 @@ fn named_reciprocal_hole_retains_its_label_and_preceding_state() {
     );
     assert_eq!(scope.previous_history_state_id(), Some(8));
     assert_eq!(scope.tail_flags, None);
+    assert_eq!(scope.stored_suppression(), Some(true));
+    let wire = json::to_value(&scope).unwrap();
+    assert_eq!(
+        json::from_value::<crate::records::feature::scope::DesignParameterScope>(wire.clone())
+            .unwrap(),
+        scope
+    );
+    let mut moved = wire;
+    moved["companion_suppressed"]["offset"] = scope.feature_ordinal_offset().into();
+    assert!(
+        json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved).is_err()
+    );
     tail[count_at] = 1;
     assert!(parse_hole_scope(&tail).is_none());
 }
@@ -815,8 +830,8 @@ fn scope_class_type_selects_hole_and_preserves_the_display_name() {
 
     use crate::records::entity_header::SegmentType;
     use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    use crate::test_support::manifest_test::write_synthetic_manifests;
-    use crate::test_support::zip_test::with_scan;
+    use crate::test_support::manifest_fixture::write_synthetic_manifests;
+    use crate::test_support::zip_fixture::with_scan;
 
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&3u32.to_le_bytes());
@@ -948,6 +963,28 @@ fn listed_type_guid_family_wins_over_stored_name() {
     assert_eq!(
         super::family::from_type_guid("1c037a07-4a15-43f6-abfc-bbf61b9038d4"),
         Some(DesignFeatureKind::Hole)
+    );
+}
+
+#[test]
+fn the_mirror_class_guid_selects_the_mirror_family_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let mirror = super::family::from_type_guid("d1728651-3640-4ccf-8083-af7703013978");
+    assert_eq!(mirror, Some(DesignFeatureKind::Mirror));
+    for stored in ["Mirror", "Symétrie", "Mirror\u{1d510}", "Thread"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, mirror.as_ref()),
+            Some(DesignFeatureKind::Mirror)
+        );
+    }
+    assert!(matches!(
+        super::scope_feature_kind("Symétrie", None),
+        Some(DesignFeatureKind::Native(_))
+    ));
+    assert_eq!(
+        crate::design::design_feature_family(&DesignFeatureKind::Mirror),
+        Some(crate::design::DesignFeatureFamily::Mirror)
     );
 }
 
@@ -1134,4 +1171,117 @@ fn integer_offsets_are_locations_and_float_offsets_stay_compared() {
     assert_eq!(stripped(standard(120)), stripped(standard(480)));
     let alignment = |x: f64| cadmpeg_core::json!({"alignment": {"offset": [x, 0.0, 0.0]}});
     assert_ne!(stripped(alignment(1.0)), stripped(alignment(2.0)));
+}
+
+#[test]
+fn reciprocal_hole_envelopes_compare_their_suppression_flags() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
+        .expect("test decode context");
+    for members in [&[12][..], &[12, 100][..]] {
+        for further in [false, true] {
+            let active = parse_hole_scope(&reciprocal_hole_tail(members, further, false)).unwrap();
+            let suppressed =
+                parse_hole_scope(&reciprocal_hole_tail(members, further, true)).unwrap();
+            assert_eq!(active.history_state_id(), Some(9));
+            assert_eq!(suppressed.previous_history_state_id(), Some(8));
+            assert_eq!(
+                super::compare_scope_variant_payloads(&ctx, &active, &suppressed).unwrap(),
+                super::EnvelopeComparison::StateBytes
+            );
+        }
+    }
+}
+
+/// Two envelopes of one reciprocal Hole that differ only in their suppression
+/// flags keep the later envelope with its own flag and its location, whichever
+/// envelope is primary-indexed and also where both bind to one ASM transition,
+/// and one note names both flags.
+#[test]
+fn reciprocal_hole_envelopes_that_differ_only_in_their_flags_keep_the_later() {
+    use super::{admit_history_bound_scope_variants, SupersededScopeEnvelopes};
+    use crate::design::test_support::indexed_record_offsets_for_test;
+    use crate::test_support::history::{history, linked_state};
+
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::default();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[0], &arena, &policy)
+        .expect("test decode context");
+    let bound = [history(
+        "history".into(),
+        0,
+        None,
+        false,
+        vec![linked_state(9, Some(8)), linked_state(8, None)],
+    )];
+    let closing_header = 11;
+    for flags in [[[0, 0], [1, 1]], [[1, 1], [0, 0]], [[0, 0], [0, 1]]] {
+        let tails = flags.map(|pair| reciprocal_hole_tail_with_flags(&[12], false, pair));
+        let frames = [&tails[0], &tails[1]].map(|tail| hole_scope_frame(tail, 9));
+        let bytes = frames.concat();
+        let records = indexed_record_offsets_for_test(&bytes);
+        let scopes = [0, frames[0].len()].map(|start| {
+            let mut scope = super::parse_parameter_scope(
+                &bytes,
+                &records,
+                12,
+                &"300".to_owned().try_into().unwrap(),
+                cadmpeg_core::decode::u64_from_index(start),
+            )
+            .unwrap()
+            .expect("reciprocal Hole envelope");
+            scope.id = format!("f3d:stream:design-parameter-scope#{start}");
+            scope
+        });
+        let later_at = scopes[1].byte_offset();
+        let later_tail_at = bytes.len() - closing_header - tails[1].len();
+        let flag_at = if flags[1] == [0, 1] { 73 } else { 28 };
+        let suppressed = |pair: [u8; 2]| u8::from(pair.contains(&1));
+        assert_eq!(
+            scopes[1].companion_suppressed,
+            Some(crate::records::identity::Located {
+                value: flags[1].contains(&1),
+                offset: cadmpeg_core::decode::u64_from_index(later_tail_at + flag_at),
+            }),
+            "flags {flags:?}"
+        );
+        let note = format!(
+            "Feature scope f3d:stream:design-parameter-scope#{later_at} (record 12): the decoder kept companion suppression flag={} from its later envelope at byte {later_at} (open item DR-1005). 1 other envelope(s) store different flags, which were not decoded: at byte 0, companion suppression flag={}.",
+            suppressed(flags[1]),
+            suppressed(flags[0]),
+        );
+        let primaries = [None, Some(0), Some(later_at)].map(|primary_at| (primary_at, &[][..]));
+        for (primary_at, histories) in primaries.into_iter().chain([(None, &bound[..])]) {
+            let mut variants = scopes.to_vec();
+            let primary = primary_at
+                .map(|at| ("f3d:stream".to_owned(), at))
+                .into_iter()
+                .collect::<std::collections::HashSet<_>>();
+            let superseded =
+                admit_history_bound_scope_variants(&ctx, &mut variants, histories, &primary)
+                    .expect("the document decodes");
+            let [kept] = variants.as_slice() else {
+                panic!("one retained envelope")
+            };
+            let case = format!(
+                "flags {flags:?}, primary {primary_at:?}, histories {}",
+                histories.len()
+            );
+            assert_eq!(kept.byte_offset(), later_at, "{case}");
+            assert_eq!(
+                kept.companion_suppressed, scopes[1].companion_suppressed,
+                "{case}"
+            );
+            assert_eq!(kept.tail_flags, None, "{case}");
+            assert_eq!(
+                superseded,
+                SupersededScopeEnvelopes {
+                    primary_indexed: 0,
+                    tail_flags: vec![note.clone()],
+                },
+                "{case}"
+            );
+        }
+    }
 }

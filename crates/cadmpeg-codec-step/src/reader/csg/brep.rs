@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_ir::draft::ModelDraft;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, LineCurve, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -26,6 +25,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop,
     LoopBoundary, LoopRing, Point, Region, Sense, Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::frame::{rotate_about, turn, unit, Frame};
 use super::profile::{Profile, Segment, PROFILE_RELATIVE_RESOLUTION};
@@ -115,7 +115,6 @@ impl SolidBuilder {
             id: vertex,
             point,
             tolerance: None,
-            native_ref: None,
         });
         self.positions.push(position);
         Ok(self.positions.len() - 1)
@@ -133,7 +132,6 @@ impl SolidBuilder {
             id: curve.clone(),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         curve
     }
@@ -148,7 +146,6 @@ impl SolidBuilder {
                 self.vertices[end].id.clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         self.edges.len() - 1
     }
@@ -239,7 +236,6 @@ impl SolidBuilder {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         let mut loop_ids = Vec::new();
         for (ring, poles) in rings {
@@ -257,7 +253,6 @@ impl SolidBuilder {
                     sense: coedge_sense,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 coedges.push(coedge);
             }
@@ -274,7 +269,6 @@ impl SolidBuilder {
                 id: loop_id.clone(),
                 face: face.clone(),
                 boundary: LoopBoundary::Ring(ring),
-                native_ref: None,
             });
             loop_ids.push(loop_id);
         }
@@ -293,7 +287,6 @@ impl SolidBuilder {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         Ok(())
     }
@@ -375,7 +368,6 @@ impl SolidBuilder {
                 name,
                 color: None,
                 visible: None,
-                native_ref: Some(format!("#{}", self.item)),
                 unstated: None,
             })
             .map_err(failed)?;

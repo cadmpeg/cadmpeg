@@ -4,7 +4,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::collections::HashSet;
 use std::io::Cursor;
 
-use crate::test_support::assembly_test::{f3d_without_brep, XREF_ROLE};
+use crate::test_support::assembly_fixture::{
+    f3d_with_empty_properties_slot, f3d_without_brep, XREF_ROLE,
+};
 
 use crate::F3dCodec;
 
@@ -30,8 +32,10 @@ fn single_type_metadata(
         ordinal
     ];
     types.push((type_guid, "", version, module, entities.as_slice()));
-    let bytes =
-        crate::test_support::streams_test::design_metastream_with_records(&types, &[(entity, 0)]);
+    let bytes = crate::test_support::streams_fixture::design_metastream_with_records(
+        &types,
+        &[(entity, 0)],
+    );
     crate::metastream::parse(&bytes, "Design/MetaStream.dat").unwrap()
 }
 
@@ -88,10 +92,13 @@ fn three_property_control_one_identity_requires_the_complete_registered_form() {
         .decode(&mut Cursor::new(document), &DecodeOptions::default())
         .unwrap();
     let mut reference =
-        crate::test_support::native_test::f3d_native(result.ir()).xref_references[0].clone();
+        crate::test_support::native_fixture::f3d_native(result.ir()).xref_references[0].clone();
     assert_eq!(reference.id, "f3d:xref:reference#0");
     assert_eq!(
-        result.ir().model.occurrences[0].native_ref.as_deref(),
+        result.ir().model.occurrences[0]
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(reference.id.as_str())
     );
     assert!(super::super::placement_source_matches(&reference).unwrap());
@@ -186,7 +193,7 @@ fn placement_metadata_boundaries_ignore_header_bytes_in_a_rigid_transform() {
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    let bytes = super::legacy_occurrence_record(role, 10, Some(matrix));
+    let bytes = crate::test_support::legacy_occurrence_record(role, 10, Some(matrix));
     let meta = single_type_metadata(
         super::super::OCCURRENCE_PLACEMENT_TYPE_GUID,
         2,
@@ -205,7 +212,7 @@ fn placement_metadata_boundaries_ignore_header_bytes_in_a_rigid_transform() {
 #[test]
 fn nested_headers_do_not_create_additional_placement_records() {
     let role = "cccccccc-dddd-eeee-ffff-000000000000";
-    let mut bytes = super::legacy_occurrence_record(role, 10, None);
+    let mut bytes = crate::test_support::legacy_occurrence_record(role, 10, None);
     let boundary = bytes.len();
     bytes.extend_from_within(..);
     let mut meta = single_type_metadata(
@@ -234,8 +241,8 @@ fn nested_headers_do_not_create_additional_placement_records() {
 #[test]
 fn inconsistent_legacy_target_fields_retain_the_role_as_a_placement_failure() {
     let role = "cccccccc-dddd-eeee-ffff-000000000000";
-    let original = super::legacy_occurrence_record(role, 10, None);
-    let target = super::legacy_occurrence_reference(3, 0x0102_0304_0506_0708);
+    let original = crate::test_support::legacy_occurrence_record(role, 10, None);
+    let target = crate::test_support::legacy_occurrence_reference(3, 0x0102_0304_0506_0708);
     let positions: Vec<_> = original
         .windows(target.len())
         .enumerate()
@@ -254,7 +261,7 @@ fn inconsistent_legacy_target_fields_retain_the_role_as_a_placement_failure() {
         bytes[positions[1] + field] += 1;
         let records = super::super::typed_occurrence_placement_records(&bytes, &meta).unwrap();
         let (placements, failures) =
-            super::super::occurrence_placements_with_failures(&bytes, &records, None, None)
+            super::super::occurrence_placements_with_failures(&bytes, &records, None, None, None)
                 .unwrap();
         assert!(placements.is_empty());
         assert_eq!(failures.len(), 1);
@@ -295,7 +302,7 @@ fn missing_metadata_does_not_infer_an_external_transform_from_record_shape() {
             &DecodeOptions::default(),
         )
         .unwrap();
-    let native = crate::test_support::native_test::f3d_native(decoded.ir());
+    let native = crate::test_support::native_fixture::f3d_native(decoded.ir());
     assert_eq!(native.xref_references.len(), 1);
     assert_eq!(native.xref_references[0].transform, None);
     assert!(decoded.report().losses.iter().any(|loss| {
@@ -384,10 +391,51 @@ fn part_without_brep_keeps_blocking_losses() {
         .any(|loss| loss.severity == cadmpeg_ir::report::Severity::Blocking));
 }
 
+/// A document with outgoing references, no BREP stream and no document-type
+/// declaration is an assembly: its model is the placement of its targets.
+#[test]
+fn brepless_document_with_outgoing_references_and_no_docstruct_is_an_assembly() {
+    let archive = f3d_with_empty_properties_slot("root.f3d", &[("comp.f3d", XREF_ROLE)]);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.severity < cadmpeg_ir::report::Severity::Error));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::AssemblyComponentsExternal.kind()));
+    assert!(!decoded
+        .ir()
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .contains_key("docstruct_type"));
+}
+
+/// A declared part document is not reclassified by its references.
+#[test]
+fn brepless_part_document_with_outgoing_references_keeps_blocking_losses() {
+    let archive = f3d_without_brep("part-design", "part.f3d", &[("comp.f3d", XREF_ROLE)]);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.severity == cadmpeg_ir::report::Severity::Blocking));
+}
+
 #[test]
 fn empty_model_maps_with_outgoing_references_are_an_assembly_without_docstruct() {
-    let snapshot = crate::test_support::smbh_geometry_test::synthetic_wire_body_smbh();
-    let archive = crate::test_support::body_map_test::f3d_with_empty_model_maps(
+    let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
+    let archive = crate::test_support::body_map_fixture::f3d_with_empty_model_maps(
         &snapshot,
         &[("part.f3d", XREF_ROLE)],
     );

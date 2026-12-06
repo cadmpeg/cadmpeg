@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Decode/encode equivariance and fixpoint tests.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -19,6 +18,9 @@ use crate::test_support::ir::source_less_cube;
 use crate::test_support::ir::translate_model;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+
+const EPS_COORD_E9: f64 = 1.0e-9;
+const EPS_COORD_E6: f64 = 1.0e-6;
 
 #[test]
 fn decode_encode_is_equivariant_under_rigid_motion() {
@@ -105,9 +107,9 @@ fn decode_encode_is_equivariant_under_rigid_motion() {
             let expected = apply(*reference_point);
             assert!(
                 decoded.ir().geometry.points.iter().any(|point| {
-                    (point.position().get().x - expected.x).abs() < 1.0e-9
-                        && (point.position().get().y - expected.y).abs() < 1.0e-9
-                        && (point.position().get().z - expected.z).abs() < 1.0e-9
+                    (point.position().get().x - expected.x).abs() < EPS_COORD_E9
+                        && (point.position().get().y - expected.y).abs() < EPS_COORD_E9
+                        && (point.position().get().z - expected.z).abs() < EPS_COORD_E9
                 }),
                 "rigid motion not preserved for point {reference_point:?}"
             );
@@ -210,7 +212,7 @@ fn decode_is_equivariant_under_rigid_translation() {
     for (b, m) in base_positions.iter().zip(&moved_positions) {
         for axis in 0..3 {
             assert!(
-                (b[axis] + t[axis] - m[axis]).abs() < 1.0e-6,
+                (b[axis] + t[axis] - m[axis]).abs() < EPS_COORD_E6,
                 "axis {axis}: {b:?} + {t:?} != {m:?}"
             );
         }
@@ -274,30 +276,4 @@ fn source_less_cube_writes_a_synthesized_native_envelope() {
         .decode(&mut Cursor::new(written), &DecodeOptions::default())
         .unwrap();
     assert_eq!(decoded.ir().geometry.faces.len(), ir.geometry.faces.len());
-}
-
-#[test]
-fn sketch_baselines_cover_final_relation_binding_and_arena_order() {
-    for body in [triangle_body(), Vec::new()] {
-        let source = crate::test_support::history::sldprt_with_tagged_compact_relation_names(
-            &body,
-            "sgPntPntDist",
-            [[0xd6, 0x80]; 2],
-            &["Sketch1", "D2", "D1"],
-        );
-        let decoded = SldprtCodec
-            .decode(&mut Cursor::new(source), &DecodeOptions::default())
-            .unwrap();
-        assert!(!decoded.ir().model.sketch_constraints.is_empty());
-        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-        let baselines = &decoded.source_fidelity().codec_digests;
-        assert_eq!(
-            baselines["sldprt_neutral_sketch_local_sha256"].as_str(),
-            crate::resolved_features::hashes::sketch_hash(&ctx, decoded.ir()).unwrap()
-        );
-        assert_eq!(
-            baselines["sldprt_neutral_sketch_constraint_local_sha256"].as_str(),
-            crate::resolved_features::hashes::constraint_hash(&ctx, decoded.ir()).unwrap()
-        );
-    }
 }

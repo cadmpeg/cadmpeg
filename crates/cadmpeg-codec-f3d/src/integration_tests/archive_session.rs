@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::test_support::archive_session::{assert_equal, decode};
-use crate::test_support::assembly_test::{f3d_without_brep, f3z_archive, XREF_ROLE};
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, ResourceDimension};
 use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions, DecodeResult, FormatId};
@@ -185,7 +185,7 @@ fn archive_session_limits_match_direct_traversal_refusal_details() {
                 ResourceDimension::RecursionDepth => {
                     options.policy.limits.max_recursion_depth = ceiling;
                 }
-                ResourceDimension::InputBytes => unreachable!(),
+                _ => unreachable!(),
             }
             assert_equal(
                 &traversal_decode(&bytes, &options),
@@ -228,7 +228,7 @@ fn archive_session_repeated_member_refuses_at_the_original_entity_charge() {
 fn archive_session_depth_and_strict_policy_match_direct_traversal() {
     let bytes = archive();
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Geometry,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {

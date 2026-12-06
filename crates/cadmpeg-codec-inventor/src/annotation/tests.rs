@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{
     Deviations, FitDeviations, LimitSide, Tolerance as DimensionTolerance,
 };
@@ -20,7 +22,9 @@ use super::records::{
     FRAME_ROW, GEOMETRY, GEOMETRY_LINK, HOLE_NOTE_OWNER, HOLE_VALUE, INTENT, LINEAR_OWNER,
     NAMING_TABLE, PARAMETER, PLANE, SIZE_RELATION, STYLE, TOLERANCE_FEATURE, VALUE,
 };
-use super::{fit, losses, project_segment, tolerance, Label, Outcome, Selections};
+use super::{
+    fit, losses, project_segment, tolerance, Label, Malformed, NeedsParameter, Outcome, Selections,
+};
 use crate::loss::InventorLossCode;
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
@@ -401,6 +405,28 @@ fn run_with(
     (annotations, outcome)
 }
 
+/// The records `outcome` refuses, each with the annotation it drops.
+fn refused(outcome: &Outcome) -> Vec<(u32, Option<&str>)> {
+    outcome
+        .malformed
+        .iter()
+        .map(|record| {
+            assert_eq!(record.segment_token, "segment");
+            (
+                record.record_ordinal,
+                record
+                    .annotation
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::PmiId::as_str),
+            )
+        })
+        .collect()
+}
+
+fn pmi(owner: u32) -> String {
+    format!("inventor:annotation:pmi#segment-{owner}")
+}
+
 fn has_note(outcome: &Outcome, code: InventorLossCode) -> bool {
     losses(outcome)
         .iter()
@@ -438,10 +464,7 @@ fn diameter_transfers_symmetric_tolerance_basic_modifier_and_face() {
     assert!(close(lower.get(), -0.15) && close(upper.get(), 0.15));
     assert_eq!(
         dimension.modifiers,
-        [DimensionModifier::Other(cadmpeg_core::nonblank_literal!(
-            "theoretical"
-        ))]
-        .into()
+        [DimensionModifier::TheoreticallyExact].into()
     );
     assert_eq!(
         annotation.targets,
@@ -451,6 +474,29 @@ fn diameter_transfers_symmetric_tolerance_basic_modifier_and_face() {
         .into()]
     );
     assert!(losses(&outcome).is_empty());
+}
+
+#[test]
+fn display_one_is_basic_only_where_the_record_stores_no_tolerance() {
+    let none = Fixture::dimension(0, 1, 0.0, 0.0);
+    let (annotations, _) = run(&none, OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    assert_eq!(dimension.tolerance, Some(DimensionTolerance::Basic));
+    assert!(dimension.modifiers.is_empty());
+    assert!(annotations[0].native_options.is_empty());
+
+    let reversed_limits = Fixture::dimension(3, 1, -0.015, 0.015);
+    let (annotations, outcome) = run(&reversed_limits, OWNER_AT);
+    let dimension = dimension_of(&annotations[0]);
+    assert_eq!(dimension.tolerance, None);
+    assert!(dimension.modifiers.is_empty());
+    assert_eq!(
+        annotations[0]
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("inventor:display")),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
+    assert!(!losses(&outcome).is_empty());
 }
 
 #[test]
@@ -470,6 +516,40 @@ fn measure_of_another_owner_kind_stays_native() {
     let (annotations, outcome) = run(&fixture, OWNER_AT);
     assert!(annotations.is_empty());
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+    assert_eq!(
+        refused(&outcome),
+        [(VALUE_AT, Some(pmi(OWNER_AT).as_str()))]
+    );
+}
+
+#[test]
+fn a_dimension_without_a_decoded_nominal_leaves_with_its_parameter_record() {
+    let mut fixture = Fixture::dimension(6, 0, 0.015, -0.015);
+    fixture.parameters.remove(&NOMINAL_AT);
+    let (annotations, outcome) = run(&fixture, OWNER_AT);
+    assert!(annotations.is_empty());
+    assert!(refused(&outcome).is_empty());
+    assert_eq!(
+        outcome.needs_parameter,
+        [NeedsParameter {
+            segment_token: "segment".to_owned(),
+            parameter: NOMINAL_AT,
+            annotation: cadmpeg_ir::ids::PmiId::try_from(pmi(OWNER_AT)).expect("annotation id"),
+        }]
+    );
+}
+
+#[test]
+fn a_malformed_naming_table_is_charged_by_its_record() {
+    let mut fixture = Fixture::dimension(6, 0, 0.015, -0.015);
+    fixture.put(
+        TABLE_AT,
+        NAMING_TABLE,
+        naming_table_record(&[(KEY, NAME_AT), (KEY, SECOND_NAME_AT)]),
+    );
+    let (annotations, outcome) = run(&fixture, OWNER_AT);
+    assert!(annotations[0].targets.is_empty());
+    assert_eq!(refused(&outcome), [(TABLE_AT, None)]);
 }
 
 #[test]
@@ -526,6 +606,7 @@ fn malformed_second_selector_withholds_the_item_target() {
     assert!(annotations[0].targets.is_empty());
     assert!(has_note(&outcome, InventorLossCode::PmiTargetUnresolved));
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+    assert_eq!(refused(&outcome), [(SECOND_SELECTOR_AT, None)]);
 }
 
 #[test]
@@ -538,6 +619,7 @@ fn malformed_relation_is_charged_against_its_intent() {
     assert_eq!(annotations[0].targets.len(), 1);
     assert!(has_note(&outcome, InventorLossCode::PmiTargetUnresolved));
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+    assert_eq!(refused(&outcome), [(SECOND_RELATION_AT, None)]);
 }
 
 #[test]
@@ -552,6 +634,10 @@ fn every_intent_precedes_every_style() {
     let (annotations, outcome) = run(&fixture, OWNER_AT);
     assert!(annotations.is_empty());
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+    assert_eq!(
+        refused(&outcome),
+        [(OWNER_AT, Some(pmi(OWNER_AT).as_str()))]
+    );
     fixture.put(
         OWNER_AT,
         LINEAR_OWNER,
@@ -784,9 +870,9 @@ fn plain_frame_transfers_with_ordered_datum_system() {
     let labels: Vec<_> = annotations
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
-                Some((annotation.id.clone(), identification.as_str()))
-            }
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => Some((annotation.id.clone(), identification.as_str())),
             _ => None,
         })
         .collect();
@@ -817,13 +903,39 @@ fn plain_frame_transfers_with_ordered_datum_system() {
                 tolerance,
                 magnitude,
                 ..
-            } => Some((tolerance.clone(), magnitude.get().value.get())),
+            } => Some((tolerance.clone(), magnitude.as_ref()?.get().value.get())),
             _ => None,
         })
         .expect("geometric tolerance");
     assert_eq!(kind, GeometricToleranceKind::Position);
     assert!(close(magnitude, 0.75));
     assert_eq!(outcome.frames, 1);
+}
+
+#[test]
+fn a_frame_whose_magnitude_parameter_is_not_decoded_leaves_with_that_record() {
+    let mut fixture = frame_fixture(9, 0);
+    fixture.parameters.remove(&MAGNITUDE_AT);
+    let (annotations, outcome) = run(&fixture, FRAME_OWNER_AT);
+    assert!(!annotations.iter().any(|annotation| matches!(
+        annotation.definition,
+        PmiDefinition::GeometricTolerance { .. } | PmiDefinition::DatumSystem { .. }
+    )));
+    assert_eq!(outcome.frames_native, 0);
+    assert!(refused(&outcome).is_empty());
+    let dropped = outcome
+        .needs_parameter
+        .iter()
+        .map(|need| (need.parameter, need.annotation.as_str().to_owned()))
+        .collect::<Vec<_>>();
+    let frame = pmi(FRAME_OWNER_AT);
+    assert_eq!(
+        dropped,
+        [
+            (MAGNITUDE_AT, frame.clone()),
+            (MAGNITUDE_AT, format!("{frame}-datums")),
+        ]
+    );
 }
 
 #[test]
@@ -913,6 +1025,73 @@ fn annotation_header_v28(source: u32) -> Vec<u8> {
     push_u32(&mut bytes, source);
     push_i32(&mut bytes, -1);
     bytes
+}
+
+#[test]
+fn a_frame_row_outside_its_grammar_gives_up_the_row_with_its_tolerance() {
+    let mut fixture = frame_fixture(9, 0);
+    let mut long = frame_row_record(9, [0, 0, 0], 0);
+    long.extend([0; 20]);
+    fixture.put(ROW_AT, FRAME_ROW, long);
+    let (annotations, outcome) = run(&fixture, FRAME_OWNER_AT);
+    assert!(annotations
+        .iter()
+        .all(|annotation| annotation.id.as_str() != pmi(FRAME_OWNER_AT)));
+    assert_eq!(
+        refused(&outcome),
+        [(ROW_AT, Some(pmi(FRAME_OWNER_AT).as_str()))]
+    );
+}
+
+#[test]
+fn a_datum_feature_with_an_empty_label_keeps_the_datum_without_an_identifier() {
+    let mut fixture = frame_fixture(9, 0);
+    fixture.put(
+        DATUM_FEATURE_AT,
+        DATUM_FEATURE,
+        datum_feature_record(DATUM_OWNER_AT, ""),
+    );
+    let (annotations, outcome) = run(&fixture, FRAME_OWNER_AT);
+    assert!(annotations
+        .iter()
+        .any(|annotation| annotation.id.as_str() == pmi(DATUM_OWNER_AT)
+            && matches!(
+                annotation.definition,
+                PmiDefinition::Datum {
+                    identification: None
+                }
+            )));
+    assert!(refused(&outcome).is_empty());
+}
+
+#[test]
+fn an_empty_label_shares_the_datum_that_another_feature_names() {
+    let mut fixture = frame_fixture(9, 0);
+    fixture.put(
+        SECOND_DATUM_FEATURE_AT,
+        DATUM_FEATURE,
+        datum_feature_record(DATUM_OWNER_AT, ""),
+    );
+    let (annotations, outcome) = run(&fixture, FRAME_OWNER_AT);
+    assert!(annotations
+        .iter()
+        .any(|annotation| annotation.id.as_str() == pmi(DATUM_OWNER_AT)));
+    assert!(refused(&outcome).is_empty());
+}
+
+#[test]
+fn a_datum_feature_that_names_a_frame_owner_names_no_annotation() {
+    let mut fixture = frame_fixture(9, 0);
+    fixture.put(
+        SECOND_DATUM_FEATURE_AT,
+        DATUM_FEATURE,
+        datum_feature_record(FRAME_OWNER_AT, "B"),
+    );
+    let (annotations, outcome) = run(&fixture, FRAME_OWNER_AT);
+    assert!(annotations
+        .iter()
+        .any(|annotation| annotation.id.as_str() == pmi(FRAME_OWNER_AT)));
+    assert_eq!(refused(&outcome), [(SECOND_DATUM_FEATURE_AT, None)]);
 }
 
 #[test]
@@ -1038,7 +1217,12 @@ fn every_loss_variant_has_its_note() {
         ),
         (
             Outcome {
-                malformed: 1,
+                malformed: vec![Malformed {
+                    segment_token: "segment".to_owned(),
+                    record_ordinal: OWNER_AT,
+                    detail: "dimension owner is outside the established grammar",
+                    annotation: None,
+                }],
                 ..Outcome::default()
             },
             InventorLossCode::PmiRecordMalformed,
@@ -1268,7 +1452,7 @@ fn resolved_feature_outcome() -> Outcome {
 #[test]
 fn tolerance_feature_faces_target_an_owner_without_intent_targets() {
     let outcome = resolved_feature_outcome();
-    assert_eq!(outcome.malformed, 0);
+    assert!(outcome.malformed.is_empty());
 }
 
 #[test]
@@ -1281,7 +1465,7 @@ fn member_tolerance_feature_faces_target_the_owner() {
     );
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
     assert_eq!(targets, [face_target()]);
-    assert_eq!(outcome.malformed, 0);
+    assert!(outcome.malformed.is_empty());
 }
 
 #[test]
@@ -1294,7 +1478,7 @@ fn member_tolerance_feature_reached_from_its_own_label_targets_its_faces() {
     );
     let (targets, outcome) = run_features(&fixture, &[MEMBER_AT]);
     assert_eq!(targets, [face_target()]);
-    assert_eq!(outcome.malformed, 0);
+    assert!(outcome.malformed.is_empty());
 }
 
 #[test]
@@ -1303,6 +1487,7 @@ fn top_tolerance_feature_without_attachments_gives_no_target() {
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
     assert!(targets.is_empty());
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+    assert_eq!(refused(&outcome), [(FEATURE_AT, None)]);
 }
 
 #[test]
@@ -1314,7 +1499,7 @@ fn top_tolerance_feature_with_two_attachments_targets_its_faces() {
     fixture.put(SECOND_ATTACHMENT_AT, ATTACHMENT, Vec::new());
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
     assert_eq!(targets, [face_target()]);
-    assert_eq!(outcome.malformed, 0);
+    assert!(outcome.malformed.is_empty());
 }
 
 #[test]
@@ -1328,6 +1513,7 @@ fn member_tolerance_feature_with_an_attachment_gives_no_target() {
     let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
     assert!(targets.is_empty());
     assert!(has_note(&outcome, InventorLossCode::PmiRecordMalformed));
+    assert_eq!(refused(&outcome), [(MEMBER_AT, None)]);
 }
 
 #[test]
@@ -1342,6 +1528,28 @@ fn owner_listed_by_two_tolerance_features_gives_no_target() {
         resolved_feature_outcome().unresolved_targets + 1
     );
     assert!(has_note(&outcome, InventorLossCode::PmiTargetUnresolved));
+}
+
+#[test]
+fn a_tolerance_feature_face_selector_outside_both_grammars_is_charged_by_its_record() {
+    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT], Some(COLLECTION_AT)));
+    let mut selector = face_selector(FEATURE_SOURCE, 1, KEY);
+    let item_at = selector.len() - 4;
+    selector[item_at..].copy_from_slice(&qref(FACE_ITEM_AT).to_le_bytes());
+    selector[SELECTOR_ENABLED_AT] = 0;
+    fixture.put(FEATURE_SELECTOR_AT, FEATURE_FACE_SELECTOR, selector);
+    let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
+    assert!(targets.is_empty());
+    assert_eq!(refused(&outcome), [(FEATURE_SELECTOR_AT, None)]);
+}
+
+#[test]
+fn a_feature_operand_face_selector_with_another_body_source_is_charged_by_its_record() {
+    let mut fixture = feature_fixture(&FeatureRecord::new(&[ATTACHMENT_AT], Some(COLLECTION_AT)));
+    fixture.put(BODY_AT, BODY, state_header(78));
+    let (targets, outcome) = run_features(&fixture, &[FEATURE_AT]);
+    assert!(targets.is_empty());
+    assert_eq!(refused(&outcome), [(FEATURE_SELECTOR_AT, None)]);
 }
 
 #[test]

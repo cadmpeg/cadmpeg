@@ -28,46 +28,40 @@ use std::collections::{HashMap, HashSet};
 
 pub(crate) mod binding_histories;
 pub(crate) mod body_closures;
-pub(crate) mod body_selections;
 pub(crate) mod edge_operand_history;
 pub(crate) mod face_boundaries;
 pub(crate) mod face_operand_history;
-mod face_resolution;
+pub(crate) mod face_resolution;
 pub(crate) mod face_selections;
 pub(crate) mod feature_outputs;
-pub(crate) mod hem_gap_forms;
+mod hem_gap_forms;
 mod historical_index;
 pub(crate) mod history_states;
-pub(crate) mod input_topologies;
-pub(crate) mod path_selections;
+pub(crate) mod input_states;
 mod profile_face_groups;
 pub(crate) mod scope_histories;
+pub(crate) mod stored_states;
 pub(crate) mod topology_rows;
 mod treatment_candidates;
 pub(crate) mod vertex_recipes;
 
-mod arc_extremes;
 pub(crate) mod binding;
 mod blend_spine;
-mod chamfer_supports;
 
-mod body_candidates;
 pub(crate) mod body_history_tail;
 mod body_index;
+pub(crate) mod body_producers;
 pub(crate) mod body_recipe_operands;
-pub(crate) mod body_writers;
 mod cache;
 pub(crate) mod chamfer_blends;
-mod combine_binding;
-pub(crate) mod combine_history_tools;
-mod combine_selection;
 pub(crate) mod compact_lineage;
-mod delete_face;
-pub(crate) mod edge_flange;
+mod edge_continuity;
+mod edge_flange;
 pub(crate) mod edge_recipe_scope;
 mod edge_samples;
+pub(crate) mod extrude_faces;
+pub(crate) mod extrude_start_offset;
 pub(crate) mod extrude_target;
-pub(crate) mod face_admission;
 mod face_envelopes;
 mod face_recipe;
 mod face_samples;
@@ -75,38 +69,28 @@ mod face_support;
 mod fallback_face;
 pub(crate) mod fillet_blends;
 pub(crate) mod fragment_edge;
-mod generated_bodies;
 pub(crate) mod history_bodies;
-mod hole_support;
 pub(crate) mod linked_states;
-pub(crate) mod loft_solid;
 mod loop_index;
-mod move_face;
 mod output_blob;
 mod output_chain;
-mod output_measure;
-mod output_properties;
-mod pattern_bodies;
-pub(crate) mod pipe_section;
 mod recipe_index;
 mod reference_edge;
 mod reference_face;
+pub(crate) mod revolve_profile;
 pub(crate) mod selection;
-mod shell_walls;
+pub(crate) mod sheet_metal;
+pub(crate) mod shell_walls;
 pub(crate) mod stored_bodies;
 mod surface_rows;
-pub(crate) mod thread_face;
 mod topology_cache;
 mod treatment_index;
-
-pub(crate) use generated_bodies::bind_generated_body_selections;
 
 const EPS_HISTORY_HEM_GAP_LENGTH_FORM_E7: f64 = 1.0e-7;
 const EPS_HISTORY_PARALLEL_DIRECTIONS_E7: f64 = 1.0e-7;
 const EPS_HISTORY_RESOLVE_THREAD_FACE_BY_TRANSITION_E9: f64 = 1.0e-9;
 const EPS_HISTORY_CYCLIC_POINT_SUBSEQUENCE_E12: f64 = 1.0e-12;
 const EPS_HISTORY_SAME_AXIS_LINE_E9: f64 = 1.0e-9;
-const EPS_HISTORY_CIRCLE_EDGE_E7: f64 = 1.0e-7;
 const EPS_HISTORY_SAME_AXIS_LINE_E8: f64 = 1.0e-8;
 const EPS_HISTORY_BIND_MIRROR_SELECTION_PLANES_E9: f64 = 1.0e-9;
 const EPS_HISTORY_MIRROR_PLANES_COINCIDENT_E9: f64 = 1.0e-9;
@@ -195,15 +179,20 @@ pub(crate) fn graph_is_coherent(history: &AsmHistory) -> bool {
 /// per-entity insert/delete/update changes and the raw history-entity records
 /// framed between it and the next `delta_state`. `stream` is the source ZIP
 /// entry name, recorded in each decoded item's provenance. Returns `None` when
-/// `bytes` carries no `delta_state` record (the stream is a construction
-/// snapshot with no history tail) or a malformed history body. `width` is the
+/// `bytes` carries no `delta_state` record that states a state (the stream is
+/// a construction snapshot with no history tail). `width` is the
 /// stream's integer/ref width (4 for `BinaryFile4`, 8 for `BinaryFile8`).
 /// `remaining_retained_bytes` is the session's remaining retained-byte allowance,
 /// less the estimates reserved for earlier history streams. A history whose
 /// estimate does not fit keeps only its state headers. `binding_work` bounds
 /// the topology binding of the history; a history that exhausts it has no
 /// historical topology.
-#[cfg(test)]
+///
+/// # Errors
+///
+/// A [`HistoryFailure`] when a `delta_state` record does not read, so no
+/// state of the history is kept: it names where the history partition
+/// starts.
 pub(crate) fn decode(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
@@ -211,70 +200,52 @@ pub(crate) fn decode(
     width: RefWidth,
     remaining_retained_bytes: &mut u64,
     binding_work: &cadmpeg_core::decode::WorkBudget,
-) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
-    decode_with_senses(
+) -> Result<Option<AsmHistory>, HistoryFailure> {
+    decode_framed(
         ctx,
         bytes,
         stream,
         width,
         remaining_retained_bytes,
         binding_work,
-        None,
     )
+    .map_err(|error| HistoryFailure {
+        start: partition_start(bytes).unwrap_or(0),
+        error,
+    })
 }
 
-pub(crate) fn decode_with_senses(
+/// Where the ASM history partition of the BREP stream `bytes` starts: at
+/// the history preamble, or at the first `delta_state` record of a stream
+/// without one. `None` when the stream stores neither.
+pub(crate) fn partition_start(bytes: &[u8]) -> Option<usize> {
+    HistoryFraming::scan(bytes, "").partition_start()
+}
+
+/// An ASM history whose states do not read.
+#[derive(Debug)]
+pub(crate) struct HistoryFailure {
+    /// Where the history partition starts in its stream, as
+    /// [`partition_start`] finds it.
+    pub(crate) start: usize,
+    pub(crate) error: cadmpeg_core::CodecError,
+}
+
+fn decode_framed(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
     stream: &str,
     width: RefWidth,
     remaining_retained_bytes: &mut u64,
     binding_work: &cadmpeg_core::decode::WorkBudget,
-    chamfer_senses: Option<&mut chamfer_supports::ChamferSenses>,
 ) -> Result<Option<AsmHistory>, cadmpeg_core::CodecError> {
     let framing = HistoryFraming::scan(bytes, stream);
-    let mut states = Vec::new();
-    let mut preframed_records = Vec::new();
-    for (ordinal, &offset) in framing.delta_offsets.iter().enumerate() {
-        let header = match read_delta_state_header(bytes, offset, width) {
-            DeltaStateHeaderRead::Framed(header) => header,
-            DeltaStateHeaderRead::Unframed => continue,
-            DeltaStateHeaderRead::Invalid => return Ok(None),
-        };
-        let state_record_id = delta_state_record_id(&header, stream);
-        let Some((bulletin_boards, body_end)) = decode_bulletin_boards(
-            bytes,
-            header.body_start,
-            stream,
-            offset,
-            &state_record_id,
-            width,
-        ) else {
-            return Ok(None);
-        };
-        let records = decode_history_records(
-            ctx,
-            bytes,
-            body_end,
-            framing.delta_offsets.get(ordinal + 1).copied(),
-            (stream, &state_record_id),
-            width,
-            &mut preframed_records,
-        )?;
-        states.push(delta_state_from_header(
-            header,
-            state_record_id,
-            &framing.history_id,
-            bulletin_boards,
-            records,
-        ));
-    }
-    bind_snapshot_revision_ids(&mut states);
+    let Some((mut states, preframed_records)) = read_states(ctx, bytes, stream, width, &framing)?
+    else {
+        return Ok(None);
+    };
     let binding_budget_exceeded = admit_history_binding(ctx, &states, remaining_retained_bytes)?
         == HistoryBindingAdmission::Skipped;
-    let mut stream_senses = chamfer_senses
-        .as_ref()
-        .map(|_| chamfer_supports::StreamChamferSenses::default());
     let cached_archive = if binding_budget_exceeded {
         drop(preframed_records);
         for state in &mut states {
@@ -294,7 +265,6 @@ pub(crate) fn decode_with_senses(
             width,
             binding_work,
             Some(&mut preframed),
-            stream_senses.as_mut(),
         )?
     };
     if states.is_empty() {
@@ -304,10 +274,93 @@ pub(crate) fn decode_with_senses(
     if let Some(archive) = cached_archive {
         history.cache_record_archive(archive);
     }
-    if let (Some(out), Some(senses)) = (chamfer_senses, stream_senses) {
-        out.record_history(history.id.clone(), senses);
-    }
     Ok(Some(history))
+}
+
+/// The `delta_state` records of a history and the records framed before
+/// its partition.
+type ReadStates = (Vec<AsmDeltaState>, Vec<cadmpeg_asm::sab::Record>);
+
+/// The `delta_state` records of one ASM history with their bulletin boards
+/// and record tables, and the records framed while reading them; `None` for
+/// a malformed history body.
+fn read_states(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    stream: &str,
+    width: RefWidth,
+    framing: &HistoryFraming,
+) -> Result<Option<ReadStates>, cadmpeg_core::CodecError> {
+    let mut states = Vec::new();
+    let mut preframed_records = Vec::new();
+    for (ordinal, &offset) in framing.delta_offsets.iter().enumerate() {
+        let header = match state_header(bytes, offset, width) {
+            DeltaStateHeaderRead::Framed(header) => header,
+            DeltaStateHeaderRead::Unframed => continue,
+            DeltaStateHeaderRead::Invalid => {
+                return Err(cadmpeg_core::CodecError::malformed(format_args!(
+                    "the ASM delta_state record at byte {offset} of {stream} has a missing or mistagged header integer"
+                )));
+            }
+        };
+        let state_record_id = delta_state_record_id(&header, stream);
+        let Some((bulletin_boards, body_end)) = decode_bulletin_boards(
+            bytes,
+            header.body_start,
+            stream,
+            offset,
+            &state_record_id,
+            width,
+        ) else {
+            return Err(cadmpeg_core::CodecError::malformed(format_args!(
+                "the bulletin boards of the ASM delta_state record at byte {offset} of {stream} do not frame"
+            )));
+        };
+        let records = decode_history_records(
+            ctx,
+            bytes,
+            body_end,
+            framing.delta_offsets.get(ordinal + 1).copied(),
+            (stream, &state_record_id),
+            width,
+            &mut preframed_records,
+        )?;
+        states.push(delta_state_from_header(
+            header,
+            state_record_id,
+            &framing.history_id,
+            bulletin_boards,
+            records,
+        ));
+    }
+    bind_snapshot_revision_ids(&mut states);
+    Ok(Some((states, preframed_records)))
+}
+
+/// The states of one ASM history and its record archive, read without
+/// binding historical topology; `None` where the history body is malformed
+/// or its record archive is incomplete.
+pub(crate) fn decode_unbound(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    bytes: &[u8],
+    stream: &str,
+    width: RefWidth,
+) -> Result<Option<(Vec<AsmDeltaState>, HistoricalRecordArchive)>, cadmpeg_core::CodecError> {
+    let framing = HistoryFraming::scan(bytes, stream);
+    let Some((states, preframed_records)) = read_states(ctx, bytes, stream, width, &framing)?
+    else {
+        return Ok(None);
+    };
+    if states.is_empty() {
+        return Ok(None);
+    }
+    let mut preframed = HashMap::with_capacity(preframed_records.len());
+    for record in preframed_records {
+        preframed.insert(record.offset, record);
+    }
+    let archive =
+        decode_record_archive_with_preframed(ctx, &states, bytes, width, Some(&mut preframed))?;
+    Ok(archive.map(|archive| (states, archive)))
 }
 
 /// Decode the header-only index of one ASM history stream.
@@ -325,7 +378,7 @@ pub(crate) fn decode_header_index(
     let framing = HistoryFraming::scan(bytes, stream);
     let mut states = Vec::new();
     for &offset in &framing.delta_offsets {
-        let header = match read_delta_state_header(bytes, offset, width) {
+        let header = match state_header(bytes, offset, width) {
             DeltaStateHeaderRead::Framed(header) => header,
             DeltaStateHeaderRead::Unframed => continue,
             DeltaStateHeaderRead::Invalid => return None,
@@ -345,7 +398,26 @@ pub(crate) fn decode_header_index(
     Some(framing.into_history(bytes, width, false, states))
 }
 
-pub(crate) use chamfer_supports::ChamferSenses;
+/// Length of the `delta_state` marker, from the `0x11` that ends the record
+/// before it through the record name.
+const STATE_MARKER_LEN: usize = b"\x11\x0d\x0bdelta_state".len();
+
+/// The header of the `delta_state` record whose marker is at `offset`. A
+/// marker that ends the stream stores no header, so, like a header that
+/// frames no state body, it states no state.
+fn state_header(bytes: &[u8], offset: usize, width: RefWidth) -> DeltaStateHeaderRead {
+    match read_delta_state_header(bytes, offset, width) {
+        DeltaStateHeaderRead::Invalid
+            if bytes
+                .len()
+                .checked_sub(offset)
+                .is_none_or(|rest| rest <= STATE_MARKER_LEN) =>
+        {
+            DeltaStateHeaderRead::Unframed
+        }
+        read => read,
+    }
+}
 
 /// Stream-level layout of one ASM history: its preamble and `delta_state` offsets.
 struct HistoryFraming {
@@ -373,6 +445,11 @@ impl HistoryFraming {
             history_id,
             delta_offsets,
         }
+    }
+
+    fn partition_start(&self) -> Option<usize> {
+        self.preamble_offset
+            .or_else(|| self.delta_offsets.first().copied())
     }
 
     fn into_history(
@@ -604,18 +681,9 @@ fn bind_complete_record_tables(
     width: RefWidth,
     work: &cadmpeg_core::decode::WorkBudget,
     preframed: Option<&mut HashMap<usize, cadmpeg_asm::sab::Record>>,
-    chamfer_senses: Option<&mut chamfer_supports::StreamChamferSenses>,
 ) -> Result<Option<crate::history_records::CachedRecordArchive>, cadmpeg_core::CodecError> {
-    binding::bind_with_cache_and_preframed_senses(
-        ctx,
-        states,
-        bytes,
-        width,
-        work,
-        preframed,
-        chamfer_senses,
-    )
-    .map(|(_, cache)| cache)
+    binding::bind_with_cache_and_preframed(ctx, states, bytes, width, work, preframed)
+        .map(|(_, cache)| cache)
 }
 
 pub(crate) fn decode_record_archive(

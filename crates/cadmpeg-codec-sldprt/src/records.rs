@@ -348,55 +348,11 @@ impl Feature {
 
 /// The revolution axis, filled from the feature-input lane.
 pub(crate) const REVOLUTION_AXIS_PROPERTIES: [&str; 2] = ["AxisOrigin", "AxisDirection"];
-/// The reverse byte the decoder read with a revolution's axis, `Stored` or
-/// `Reversed`. Its presence states that `AxisDirection` gives the turn: the
-/// decoder writes `AxisDirection` already reversed for `Reversed`.
-pub(crate) const TURN_SENSE_PROPERTY: &str = "TurnSense";
-/// What the decoder fills from the feature-input lane while a revolution's
-/// record states none of its axis: the axis and its turn sense.
-pub(crate) const REVOLUTION_AXIS_DERIVED_PROPERTIES: [&str; 3] =
-    ["AxisOrigin", "AxisDirection", TURN_SENSE_PROPERTY];
-/// The frame of a coordinate system, filled from the feature-input lane.
-pub(crate) const COORDINATE_SYSTEM_PROPERTIES: [&str; 4] = ["Origin", "XAxis", "YAxis", "ZAxis"];
-/// The frame of a reference plane, filled from the feature-input lane.
-pub(crate) const REFERENCE_PLANE_FRAME_PROPERTIES: [&str; 3] = ["Origin", "Normal", "UAxis"];
-/// Where a reference plane's sketch U axis comes from, filled with its frame.
-pub(crate) const REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY: &str = "UAxisSource";
-/// The U-axis source of a reference plane whose record stores its normal and
-/// distance only, so that the decoder constructs its in-plane frame.
-pub(crate) const CONSTRUCTED_MID_PLANE_U_AXIS_SOURCE: &str = "constructed-mid-plane";
-/// What the decoder fills from the feature-input lane while a reference
-/// plane's record states none of its frame: the frame, its U-axis source, and
-/// the plane's reference.
-pub(crate) const REFERENCE_PLANE_DERIVED_PROPERTIES: [&str; 10] = [
-    "Origin",
-    "Normal",
-    "UAxis",
-    REFERENCE_PLANE_U_AXIS_SOURCE_PROPERTY,
-    "Reference",
-    "ReferenceFaceNative",
-    "ReferenceFaceFeature",
-    "ReferenceFaceOrigin",
-    "ReferenceFaceNormal",
-    "ReferenceFaceUAxis",
-];
-/// The frame of a reference axis, filled from its two construction planes.
-pub(crate) const REFERENCE_AXIS_FRAME_PROPERTIES: [&str; 2] = ["Origin", "Direction"];
 /// The translation of a move-face feature, filled from the feature-input lane.
 pub(crate) const MOVE_FACE_PROPERTIES: [&str; 2] = ["Mode", "Direction"];
 /// The end condition whose absence makes the decoder fill an extrusion's
 /// termination from the feature-input lane.
 pub(crate) const EXTRUSION_TERMINATION_GATE: [&str; 1] = ["EndCondition"];
-/// The end conditions of an extrusion that the decoder fills from the lane.
-pub(crate) const EXTRUSION_TERMINATION_PROPERTIES: [&str; 4] =
-    ["EndCondition", "EndCondition2", "Vertex", "Face"];
-/// The depths of an extrusion that the decoder fills from the lane, each
-/// under the first of its two names when the record states neither.
-pub(crate) const EXTRUSION_DEPTH_PARAMETERS: [&str; 4] = ["D1", "Depth", "D2", "Depth2"];
-/// The two directions of a linear pattern, which the decoder fills from the
-/// lane while the projected definition states neither.
-pub(crate) const LINEAR_PATTERN_DIRECTION_PROPERTIES: [&str; 2] = ["Direction", "Direction2"];
-
 /// The record fields of a circular pattern the decoder fills from its walked
 /// object: the axis, the seed's source id, and the names of the dimensions
 /// that hold the count and the angle.
@@ -416,64 +372,6 @@ pub(crate) const CIRCULAR_PATTERN_COUNT_DIMENSION: &str = "CountDimension";
 
 /// The name of the dimension that holds a walked circular pattern's angle.
 pub(crate) const CIRCULAR_PATTERN_ANGLE_DIMENSION: &str = "AngleDimension";
-
-/// Record fields the decoder fills from the feature-input lane together, and
-/// only while the record states none of the group's gate. A record that states
-/// a gate key is read for the whole group.
-pub(crate) struct LaneDerivedGroup {
-    /// The properties whose absence lets the decoder fill the group.
-    pub(crate) gate: &'static [&'static str],
-    /// The properties the decoder fills, the gate among them.
-    pub(crate) properties: &'static [&'static str],
-    /// The parameters the decoder fills with them.
-    pub(crate) parameters: &'static [&'static str],
-}
-
-/// Every lane-derived group. The decoder guards read the gate constants above;
-/// the linear-pattern guard reads the projected definition, whose two
-/// directions come from these two properties.
-pub(crate) const LANE_DERIVED_GROUPS: [LaneDerivedGroup; 8] = [
-    LaneDerivedGroup {
-        gate: &REVOLUTION_AXIS_PROPERTIES,
-        properties: &REVOLUTION_AXIS_DERIVED_PROPERTIES,
-        parameters: &[],
-    },
-    LaneDerivedGroup {
-        gate: &COORDINATE_SYSTEM_PROPERTIES,
-        properties: &COORDINATE_SYSTEM_PROPERTIES,
-        parameters: &[],
-    },
-    LaneDerivedGroup {
-        gate: &REFERENCE_PLANE_FRAME_PROPERTIES,
-        properties: &REFERENCE_PLANE_DERIVED_PROPERTIES,
-        parameters: &[],
-    },
-    LaneDerivedGroup {
-        gate: &REFERENCE_AXIS_FRAME_PROPERTIES,
-        properties: &REFERENCE_AXIS_FRAME_PROPERTIES,
-        parameters: &[],
-    },
-    LaneDerivedGroup {
-        gate: &MOVE_FACE_PROPERTIES,
-        properties: &MOVE_FACE_PROPERTIES,
-        parameters: &[],
-    },
-    LaneDerivedGroup {
-        gate: &EXTRUSION_TERMINATION_GATE,
-        properties: &EXTRUSION_TERMINATION_PROPERTIES,
-        parameters: &EXTRUSION_DEPTH_PARAMETERS,
-    },
-    LaneDerivedGroup {
-        gate: &LINEAR_PATTERN_DIRECTION_PROPERTIES,
-        properties: &LINEAR_PATTERN_DIRECTION_PROPERTIES,
-        parameters: &[],
-    },
-    LaneDerivedGroup {
-        gate: &CIRCULAR_PATTERN_WALKED_PROPERTIES,
-        properties: &CIRCULAR_PATTERN_WALKED_PROPERTIES,
-        parameters: &[],
-    },
-];
 
 /// One parametric construction-history feature (e.g. an extrude or fillet operation).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -828,7 +726,16 @@ pub(crate) struct FeatureInputBodySelection {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_mode"
     )]
-    pub(crate) mode: Option<cadmpeg_ir::features::operation_settings::BodyRetentionMode>,
+    pub(crate) mode: Option<BodyRetention>,
+}
+
+/// What a deletion of bodies does with the bodies it selects.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum BodyRetention {
+    Unresolved,
+    DeleteSelected,
+    KeepSelected,
 }
 
 /// One compact feature-local edge-selection vector.
@@ -1252,6 +1159,8 @@ cadmpeg_core::named_optional_field!(
     "archive_class"
 );
 cadmpeg_core::named_optional_field!(deserialize_archive_object_id, u32, "archive_object_id");
+cadmpeg_core::named_optional_field!(deserialize_scalar_object_id, u32, "object_id");
+cadmpeg_core::named_optional_field!(deserialize_scalar_value, FiniteReal, "value");
 
 /// One named scalar serialized in native SI units.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1269,14 +1178,25 @@ pub(crate) struct FeatureInputScalar {
     pub(crate) feature_ref: Option<String>,
     /// Position among named scalars in stream order.
     pub(crate) ordinal: u32,
-    /// Byte offset of the little-endian f64 value.
+    /// Byte offset of the value cell or its compact-header anchor.
     pub(crate) offset: u64,
-    /// Native object identifier carried by the scalar record.
-    pub(crate) object_id: u32,
+    /// Native object identifier carried by the scalar record, where its
+    /// trailer is unambiguous.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scalar_object_id"
+    )]
+    pub(crate) object_id: Option<u32>,
     /// Name record attached to this scalar.
     pub(crate) name: String,
-    /// Scalar value in native SI units.
-    pub(crate) value: FiniteReal,
+    /// Scalar value in native SI units, where the cell is an f64.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_scalar_value"
+    )]
+    pub(crate) value: Option<FiniteReal>,
     /// Function of this scalar in the dimension record.
     pub(crate) role: FeatureInputScalarRole,
     /// Typed native operand cells attached to this scalar.
@@ -2691,6 +2611,21 @@ mod tests {
     }
 
     #[test]
+    fn scalar_unread_object_id_and_value_are_absent_not_null() {
+        let base = cadmpeg_core::json!({
+            "id": "scalar", "parent": "lane", "ordinal": 0, "offset": 0,
+            "name": "name", "role": "native"
+        });
+        let scalar: super::FeatureInputScalar = json::from_value(base.clone()).unwrap();
+        assert!(scalar.object_id.is_none() && scalar.value.is_none());
+        for field in ["object_id", "value"] {
+            let mut wire = base.clone();
+            wire[field] = cadmpeg_core::json!(null);
+            assert!(json::from_value::<super::FeatureInputScalar>(wire).is_err());
+        }
+    }
+
+    #[test]
     fn feature_class_wire_refuses_a_null_role() {
         #[derive(serde::Serialize, serde::Deserialize)]
         struct Class {
@@ -3105,11 +3040,7 @@ cadmpeg_core::named_optional_field!(deserialize_input_class, String, "input_clas
 cadmpeg_core::named_optional_field!(deserialize_text, String, "text");
 cadmpeg_core::named_optional_field!(deserialize_part_name, String, "part_name");
 cadmpeg_core::named_optional_field!(deserialize_configuration, String, "configuration");
-cadmpeg_core::named_optional_field!(
-    deserialize_mode,
-    cadmpeg_ir::features::operation_settings::BodyRetentionMode,
-    "mode"
-);
+cadmpeg_core::named_optional_field!(deserialize_mode, BodyRetention, "mode");
 cadmpeg_core::named_optional_field!(
     deserialize_terminal_feature_ref,
     String,

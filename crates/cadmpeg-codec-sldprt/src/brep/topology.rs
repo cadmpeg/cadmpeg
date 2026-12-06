@@ -62,6 +62,7 @@ fn frames_on_tolerance(buf: &[u8], at: usize, stored: bool) -> bool {
         })
 }
 
+// resource-cap: MAX_SHORT_POINTER_INDEX = 1
 const MAX_SHORT_POINTER_INDEX: u32 = 0x7fff;
 
 /// The lowest count whose high u16 is non-zero, which is how the null pointer
@@ -1100,6 +1101,17 @@ fn topology_header_prefix_end(buf: &[u8], off: usize, tag: u8) -> Option<usize> 
 /// ends at `sense_end` (spec §4).
 fn face_front_refs_end(buf: &[u8], off: usize, sense_end: usize) -> Option<usize> {
     let p = body_start(buf, off, 0x0e)?;
+    face_front_tail(buf, p, sense_end).map(|(end, _)| end)
+}
+
+pub(super) fn face_front_refs(buf: &[u8], p: usize, sense_end: usize) -> Option<[u32; 3]> {
+    let (end, [_, _, next, previous, shell]) = face_front_tail(buf, p, sense_end)?;
+    buf.get(end)
+        .is_none_or(|next| *next == 0)
+        .then_some([next, previous, shell])
+}
+
+fn face_front_tail(buf: &[u8], p: usize, sense_end: usize) -> Option<(usize, [u32; 5])> {
     let (len, refs) = if sense_end == p + face_body::SURFACE_FRONT_REFS {
         (face_body::LEN, refs_be::<5>(buf, sense_end)?)
     } else if sense_end == p + face_delta::SURFACE_FRONT_REFS {
@@ -1109,11 +1121,12 @@ fn face_front_refs_end(buf: &[u8], off: usize, sense_end: usize) -> Option<usize
     };
     refs.iter()
         .all(|reference| *reference <= MAX_SHORT_POINTER_INDEX)
-        .then_some(p + len)
+        .then_some((p + len, refs))
 }
 
 /// Framing window for the stated text length of a string node in the scope
 /// pass.
+// resource-cap: MAX_STRING_NODE_BYTES = 1
 const MAX_STRING_NODE_BYTES: usize = 4096;
 
 fn string_node_end(buf: &[u8], p: usize, tag: u8) -> Option<usize> {
@@ -2133,129 +2146,6 @@ pub(super) fn scan_deltas_with_owner_attrs(
         Some(base),
         (!owner_attrs.is_empty()).then_some(owner_attrs),
     )
-}
-
-/// Exact-read spans of the admitted topology records of one stream body.
-///
-/// Loops, coedges, vertex uses, and points name their retained frame bytes:
-/// an admitted record implies an unambiguous frame, so the span is the record
-/// offset plus the frame length. Ambiguous frames carry no record and no span.
-/// Bridges and edge uses carry no frames; their spans re-derive the framing
-/// the admission predicates matched, in match order. `plain` reads a plain
-/// stream (spec §3.3).
-pub(super) fn topology_spans(body: &[u8], plain: bool) -> Vec<super::read_ledger::RawSpan> {
-    table_spans(body, &scan_stream(body, plain), plain)
-}
-
-/// Exact-read spans of the records of `tables`, which a scan of `body`
-/// admits, as [`topology_spans`] names them.
-pub(super) fn table_spans(
-    body: &[u8],
-    tables: &Tables,
-    plain: bool,
-) -> Vec<super::read_ledger::RawSpan> {
-    let mut spans = Vec::new();
-    for record in tables.bridges.values() {
-        if let Some(end) = bridge_end(body, record.offset, plain) {
-            push_span(&mut spans, record.offset, end, 0x0e, record.attr);
-        }
-    }
-    for record in tables.edge_uses.values() {
-        if let Some(end) = edge_use_end(body, record) {
-            push_span(&mut spans, record.offset, end, 0x10, record.attr);
-        }
-    }
-    framed_spans(&mut spans, &tables.loops, &tables.loop_frames, 0x0f);
-    framed_spans(&mut spans, &tables.coedges, &tables.coedge_frames, 0x11);
-    framed_spans(
-        &mut spans,
-        &tables.vertex_loop_fins,
-        &tables.coedge_frames,
-        0x11,
-    );
-    framed_spans(&mut spans, &tables.vertex_uses, &tables.vertex_frames, 0x12);
-    framed_spans(&mut spans, &tables.points, &tables.point_frames, 0x1d);
-    spans
-}
-
-fn push_span(
-    spans: &mut Vec<super::read_ledger::RawSpan>,
-    offset: usize,
-    end: usize,
-    tag: u8,
-    record: u32,
-) {
-    if let Some(length) = end.checked_sub(offset) {
-        if let Some(span) = super::read_ledger::RawSpan::at(offset, length, tag, record) {
-            spans.push(span);
-        }
-    }
-}
-
-fn framed_spans<T: Candidate>(
-    spans: &mut Vec<super::read_ledger::RawSpan>,
-    records: &HashMap<u32, T>,
-    frames: &HashMap<u32, RecordFrame>,
-    tag: u8,
-) {
-    for record in records.values() {
-        let length = frames
-            .get(&record.attr())
-            .and_then(|frame| frame.bytes.as_ref())
-            .map_or(0, Vec::len);
-        if let Some(span) =
-            super::read_ledger::RawSpan::at(record.offset(), length, tag, record.attr())
-        {
-            spans.push(span);
-        }
-    }
-}
-
-/// The body-relative end of the bridge framing [`parse_bridge`] admits at
-/// `off`, following its shapes in match order.
-fn bridge_end(buf: &[u8], off: usize, plain: bool) -> Option<usize> {
-    let record = parse_bridge(buf, off, plain)?;
-    for p in super::record_starts(buf, off, 0x0e) {
-        if let Some((candidate, end)) = native_bridge(buf, off, p) {
-            if candidate == record {
-                return Some(end);
-            }
-        }
-    }
-    bridge_end_short(buf, off, plain)
-}
-
-fn bridge_end_short(buf: &[u8], off: usize, plain: bool) -> Option<usize> {
-    let p = body_start(buf, off, 0x0e)?;
-    if buf.get(p + 8) == Some(&1) && buf.get(p + 9..p + 17) == Some(MAGIC.as_slice()) {
-        attr_at(buf, p)?;
-        refs_tripled::<5>(buf, p + 17)?;
-        parse_sense(*buf.get(p + 32)?)?;
-        return p.checked_add(33);
-    }
-    if p + 37 > buf.len() || !frames_on_tolerance(buf, p + 8, plain) {
-        return None;
-    }
-    attr_at(buf, p)?;
-    let tripled = (0..5).all(|index| buf.get(p + 18 + index * 3) == Some(&1));
-    if tripled {
-        refs_tripled::<5>(buf, p + 16)?;
-        parse_sense(*buf.get(p + 31)?)?;
-        p.checked_add(32)
-    } else {
-        refs_be::<5>(buf, p + 16)?;
-        parse_sense(*buf.get(p + 26)?)?;
-        p.checked_add(27)
-    }
-}
-
-/// The body-relative end of the edge-use framing the admitted `record`
-/// matched: the first candidate equal to it, in parse order.
-fn edge_use_end(buf: &[u8], record: &EdgeUse) -> Option<usize> {
-    parse_edge_use_candidates(buf, record.offset)
-        .into_iter()
-        .find(|(candidate, _)| candidate == record)
-        .map(|(_, end)| end)
 }
 
 #[cfg(test)]

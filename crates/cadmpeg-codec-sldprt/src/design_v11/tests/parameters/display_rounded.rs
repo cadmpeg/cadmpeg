@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bare length displays that no stored record values, near zero included.
-#![allow(clippy::unwrap_used)]
 
 use super::*;
+
+const EPS_VALUE: f64 = 1.0e-9;
 
 /// One bare length display per feature: a boss extrusion depth or a fillet
 /// radius, each at most a few rounding steps from zero at two decimal places.
@@ -43,16 +44,16 @@ fn assert_display_rounded(
     unit: cadmpeg_ir::design::units::UnitSymbol,
     expected: &[(&str, &str, f64)],
 ) {
+    use crate::design_read::parameters::ParameterValue as Stored;
     use cadmpeg_ir::design::parameter::{DimensionDisplay, ParameterOwner, ParameterValue};
     use cadmpeg_ir::design::units::{Quantity, ValueKind};
-    use cadmpeg_ir::features::parameters::ParameterValue as V10;
     use cadmpeg_ir::scalar::Length;
 
     let readings = DISPLAYS.map(|(feature, number)| {
         (
             feature,
             "D1",
-            V10::Length(Length::new(number).unwrap()),
+            Stored::Length(Length::new(number).unwrap()),
             None::<&str>,
         )
     });
@@ -75,7 +76,7 @@ fn assert_display_rounded(
             .unwrap_or_else(|| panic!("{feature}: {parameters:#?}"));
         assert_eq!(
             parameter.kind,
-            ValueKind::Quantity(Quantity::LENGTH),
+            Some(ValueKind::Quantity(Quantity::LENGTH)),
             "{feature}"
         );
         assert_eq!(
@@ -87,7 +88,7 @@ fn assert_display_rounded(
             panic!("{feature} has no value: {parameter:#?}");
         };
         assert!(
-            (value.get() - millimetres).abs() <= 1e-9 * millimetres.max(1.0),
+            (value.get() - millimetres).abs() <= EPS_VALUE * millimetres.max(1.0),
             "{feature}: {}",
             value.get()
         );

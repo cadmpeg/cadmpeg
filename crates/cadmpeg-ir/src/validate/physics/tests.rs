@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::examples::unit_cube;
 use crate::ids::{ColliderId, PhysicalMaterialId};
@@ -8,7 +7,7 @@ use crate::report::check::Check;
 use crate::validate::validate_neutral;
 
 fn referential_findings(ir: &crate::CadIr) -> Vec<String> {
-    validate_neutral(ir, Vec::new())
+    validate_neutral(ir)
         .expect("validate the neutral model")
         .findings
         .into_iter()
@@ -27,7 +26,6 @@ fn a_collider_names_an_existing_body_and_material() {
         shape: ColliderShape::ConvexHull,
         enabled: true,
         material: None,
-        native_ref: None,
     });
     assert!(referential_findings(&ir).is_empty());
     ir.model.colliders[0].material =
@@ -64,7 +62,6 @@ fn a_solver_setting_names_a_joint_feature() {
         }
         .into(),
         values: std::collections::BTreeMap::new(),
-        native_ref: None,
     };
     ir.model.solver_settings = vec![settings("hinge"), settings("missing"), settings("sketch")];
     let findings: Vec<String> = referential_findings(&ir)

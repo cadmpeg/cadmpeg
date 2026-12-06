@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::framing::node_kind::NodeKind;
@@ -28,6 +27,7 @@ use crate::topology::{
 use crate::NxCodec;
 use cadmpeg_core::decode::View;
 
+mod give_ups;
 mod primary_edges;
 
 #[test]
@@ -341,8 +341,8 @@ fn topology_retains_shell_body_identity_without_body_record() {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].id.as_str(), "nx:s0:body#2");
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -377,8 +377,8 @@ fn topology_accepts_complete_fixed_nodes_across_the_u32_identifier_domain() {
         .unwrap();
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -581,8 +581,8 @@ fn topology_accepts_cached_last_face_and_implicit_region_identity() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::TopologyFaceBoundaryUnstated.kind()));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1518,8 +1518,8 @@ fn vertex_loop_fin_emits_a_vertex_boundary_beside_the_ring_loop() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::TopologyVertexLoopUnresolved.kind()));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1574,8 +1574,8 @@ fn an_unresolved_vertex_loop_is_omitted_and_its_face_is_kept() {
             && loss.message.contains("LOOP 31 of FACE 30")
             && loss.message.contains("VERTEX 99")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1605,11 +1605,12 @@ fn a_face_keeps_its_ring_loop_when_its_vertex_loop_is_unresolved() {
         loss.code == NxLossCode::TopologyVertexLoopUnresolved.kind()
             && loss.message.contains("LOOP 21 of FACE 4")
     }));
-    assert!(!losses
+    assert!(model
+        .shells
         .iter()
-        .any(|loss| loss.code == NxLossCode::TopologyShellWithheld.kind()));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+        .any(|shell| shell.id.as_str() == "nx:s0:shell#3"));
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1643,17 +1644,17 @@ fn one_face_shell_whose_face_has_no_surface_withholds_its_shell_and_body() {
         .iter()
         .any(|region| region.id.as_str() == "nx:s0:region#12"));
     let losses = &result.report().losses;
-    assert!(losses.iter().any(|loss| {
-        loss.code == NxLossCode::TopologyShellWithheld.kind() && loss.message.contains("SHELL 3")
-    }));
-    assert!(losses.iter().any(|loss| {
-        loss.code == NxLossCode::TopologyShellWithheld.kind() && loss.message.contains("BODY 2")
-    }));
     // The shell is a part of its stream; the body, dropped only because its
     // one shell is given up, is named in that charge and has none of its own.
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == NxLossCode::TopologyShellWithheld.kind()),
+        "{losses:#?}"
+    );
     let charges = losses
         .iter()
-        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
         .collect::<Vec<_>>();
     let shell_charge = charges
         .iter()
@@ -1667,6 +1668,10 @@ fn one_face_shell_whose_face_has_no_surface_withholds_its_shell_and_body() {
                 ))
         })
         .unwrap_or_else(|| panic!("the shell is given up as a part: {losses:#?}"));
+    assert!(
+        shell_charge.message.contains("SHELL 3"),
+        "{shell_charge:#?}"
+    );
     assert!(
         shell_charge.message.contains("nx:s0:body#2"),
         "{shell_charge:#?}"
@@ -1701,7 +1706,8 @@ fn a_withheld_face_leaves_no_loss_that_states_it_partial() {
     assert!(result.ir().geometry.faces.is_empty());
     let losses = &result.report().losses;
     assert!(losses.iter().any(|loss| {
-        loss.code == NxLossCode::TopologyShellWithheld.kind() && loss.message.contains("SHELL 3")
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains("SHELL 3")
     }));
     assert!(
         losses

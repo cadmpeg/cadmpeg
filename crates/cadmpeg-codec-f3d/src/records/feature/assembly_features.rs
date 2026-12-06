@@ -7,6 +7,7 @@ use crate::records::identity::{Located, IDENTITY_MATRIX};
 use crate::records::mesh::{DesignGuidText, DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::references::DesignClassTag;
 use crate::records::sketch_placement::SketchPlacementMatrix;
+use cadmpeg_ir::ids::OccurrenceId;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -291,6 +292,29 @@ impl From<DesignComponentInsertConstruction> for DesignComponentInsertConstructi
     }
 }
 
+/// The projected occurrences that a scope places, in stored order, each once.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignPlacedOccurrences {
+    pub(crate) occurrences: Vec<OccurrenceId>,
+    /// Records of the placed sources that join no projected occurrence.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) unjoined: Vec<u64>,
+}
+
+impl DesignPlacedOccurrences {
+    pub(crate) fn joined(occurrence: OccurrenceId) -> Self {
+        Self {
+            occurrences: vec![occurrence],
+            unjoined: Vec::new(),
+        }
+    }
+
+    pub(crate) fn complete(&self) -> bool {
+        !self.occurrences.is_empty() && self.unjoined.is_empty()
+    }
+}
+
 /// Local component occurrence joined through a `DerivedInstance` scope.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct DesignDerivedInstanceConstruction {
@@ -539,6 +563,8 @@ pub(crate) struct DesignAttributedOccurrenceFrame {
     pub(crate) source_transform: Option<SketchPlacementMatrix>,
     /// The ordinal prefix, widened to u16 for a one-byte prefix.
     pub(crate) ordinal_prefix: u16,
+    /// Stored width of the ordinal prefix: 1 or 2 bytes.
+    pub(crate) ordinal_prefix_bytes: u8,
     pub(crate) path_discriminator: u32,
     /// Cross-segment identity target after the occurrence key; zero for null.
     pub(crate) key_record_index: u64,
@@ -768,6 +794,15 @@ impl DesignComponentOccurrence {
         if frame.property_names.is_empty() != frame.persistent_key.is_none() {
             return Err("an occurrence property prelude has names and a persistent key".into());
         }
+        match (frame.ordinal_prefix_bytes, frame.ordinal_prefix) {
+            (2, _) => {}
+            (1, 0) if frame.guid_marker.is_none() => {}
+            (1, 1) if frame.guid_marker.is_none() && frame.persistent_key.is_some() => {}
+            (1, _) => {
+                return Err("a one-byte ordinal prefix is zero, or one after an object prelude, and has no source flag".into());
+            }
+            _ => return Err("an ordinal prefix is one or two bytes".into()),
+        }
         let offsets = [
             Some(draft.byte_offset),
             Some(frame.component_guid_offset),
@@ -866,6 +901,12 @@ impl DesignComponentOccurrence {
             )))
     }
 
+    /// Whether the stored frame has the one-byte ordinal prefix value `1`
+    /// after its object prelude, read with the placement rules of value `0`.
+    pub(crate) fn has_keyed_ordinal_prefix_one(&self) -> bool {
+        matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if frame.ordinal_prefix_bytes == 1 && frame.ordinal_prefix == 1)
+    }
+
     /// Whether the stored body frame follows an object prelude and a source
     /// marker, a form placed from its closing matrix without a proof.
     pub(crate) fn has_marked_object_prelude(&self) -> bool {
@@ -887,6 +928,7 @@ impl DesignComponentOccurrence {
                     guid_marker: frame.guid_marker,
                     source_transform: frame.source_transform,
                     ordinal_prefix: frame.ordinal_prefix,
+                    ordinal_prefix_bytes: frame.ordinal_prefix_bytes,
                     path_discriminator: frame.path_discriminator,
                     key_record_index: frame.key_record_index,
                     key_segment_index: frame.key_segment_index,
@@ -1161,6 +1203,8 @@ struct DesignAttributedOccurrenceWire {
     source_transform: Option<SketchPlacementMatrix>,
     /// The ordinal prefix, widened to u16 for a one-byte prefix.
     ordinal_prefix: u16,
+    /// Stored width of the ordinal prefix: 1 or 2 bytes.
+    ordinal_prefix_bytes: u8,
     path_discriminator: u32,
     /// Cross-segment identity target after the occurrence key; zero for null.
     key_record_index: u64,
@@ -1356,6 +1400,7 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
                     guid_marker: attributed.guid_marker,
                     source_transform: attributed.source_transform,
                     ordinal_prefix: attributed.ordinal_prefix,
+                    ordinal_prefix_bytes: attributed.ordinal_prefix_bytes,
                     path_discriminator: attributed.path_discriminator,
                     key_record_index: attributed.key_record_index,
                     key_segment_index: attributed.key_segment_index,

@@ -8,8 +8,8 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     format_number, AddOp, Constant, ExpressionToken, MulOp, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
-use cadmpeg_ir::features::ParameterId;
 
 /// The unit symbols Fusion spells as `UnitSymbol::name` does.
 const FUSION_UNITS: [UnitSymbol; 7] = [
@@ -132,7 +132,7 @@ pub(super) fn evaluate(
 
 /// The Fusion text of source tokens in the Fusion dialect, with each
 /// reference written as `name` gives it.
-pub(super) fn print_tokens<'a>(
+pub(in crate::writer::generate) fn print_tokens<'a>(
     tokens: &[ExpressionToken<ParameterRef>],
     name: &impl Fn(&ParameterId) -> Option<&'a str>,
 ) -> Option<String> {

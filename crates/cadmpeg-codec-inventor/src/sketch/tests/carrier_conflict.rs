@@ -4,9 +4,8 @@
 use super::{closed_square_inventory, hinted_relation, real};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
-use crate::sketch::{
-    project, PmDcSketchEntityKind, SketchInventory, SketchProjection, SKETCH_TYPE,
-};
+use crate::sketch::{project, SketchProjection as Projected};
+use crate::sketch::{PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 const CONSTRUCTION_FLAG: u32 = 0x8_0000;
@@ -51,7 +50,7 @@ fn add_relation(inventory: &mut SketchInventory) {
     );
 }
 
-fn projection(inventory: &SketchInventory) -> SketchProjection {
+fn projection(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
@@ -63,17 +62,18 @@ fn an_inconsistent_construction_line_stays_native_and_the_sketch_closes() {
     let (mut inventory, _) = closed_square_inventory();
     edit_first_side(&mut inventory, CONSTRUCTION_FLAG, true);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.native_carrier_conflicts, 1);
     assert_eq!(projected.unresolved_entities, 1);
     // Four points and three sides; the line has no neutral geometry.
-    assert_eq!(projected.entities.len(), 7);
+    assert_eq!(projected.reads.entities.len(), 7);
     assert!(projected
+        .reads
         .entities
         .iter()
         .all(|entity| entity.native_ref.as_deref() != Some(FIRST_SIDE)));
     // The construction line bounds no profile, and three sides close none.
-    assert!(projected.sketches[0].profiles.is_empty());
+    assert!(projected.reads.sketches[0].profiles.is_empty());
 }
 
 #[test]
@@ -82,8 +82,8 @@ fn a_relation_on_an_inconsistent_construction_line_stays_native() {
     edit_first_side(&mut inventory, CONSTRUCTION_FLAG, true);
     add_relation(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert!(projected.constraints.is_empty());
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unresolved_constraints, 1);
     assert_eq!(projected.native_carrier_conflicts, 1);
 }
@@ -94,8 +94,8 @@ fn the_same_relation_projects_on_a_consistent_construction_line() {
     edit_first_side(&mut inventory, CONSTRUCTION_FLAG, false);
     add_relation(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert_eq!(projected.constraints.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.constraints.len(), 1);
     assert_eq!(projected.unresolved_constraints, 0);
 }
 
@@ -104,8 +104,8 @@ fn an_inconsistent_line_without_a_construction_bit_keeps_the_sketch_open() {
     let (mut inventory, _) = closed_square_inventory();
     edit_first_side(&mut inventory, PROFILE_FLAG, true);
     let projected = projection(&inventory);
-    assert!(projected.sketches.is_empty());
-    assert!(projected.entities.is_empty());
+    assert!(projected.reads.sketches.is_empty());
+    assert!(projected.reads.entities.is_empty());
     assert_eq!(projected.native_carrier_conflicts, 0);
 }
 
@@ -114,11 +114,12 @@ fn a_consistent_construction_line_projects_as_before() {
     let (mut inventory, _) = closed_square_inventory();
     edit_first_side(&mut inventory, CONSTRUCTION_FLAG, false);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.native_carrier_conflicts, 0);
-    assert_eq!(projected.entities.len(), 8);
+    assert_eq!(projected.reads.entities.len(), 8);
     assert_eq!(
         projected
+            .reads
             .entities
             .iter()
             .filter(|entity| entity.construction)

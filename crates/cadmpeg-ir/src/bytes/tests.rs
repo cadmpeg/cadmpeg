@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use std::fmt::Debug;
@@ -42,8 +41,14 @@ fn byte_payloads_use_nonempty_base64_and_reject_invalid_text() {
         &["retention", "data"],
     );
     assert_base64_round_trip_and_rejection(
-        &TessellationChannel::new(ChannelAddressing::Vertex {}, 3, 0, 0, vec![1, 2, 3])
-            .expect("valid channel"),
+        &TessellationChannel::new(
+            ChannelAddressing::Vertex {},
+            3,
+            crate::codec_name!("test:channel"),
+            None,
+            vec![1, 2, 3],
+        )
+        .expect("valid channel"),
         &["data"],
     );
 }
