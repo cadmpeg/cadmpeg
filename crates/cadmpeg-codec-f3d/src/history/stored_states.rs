@@ -95,6 +95,7 @@ pub(crate) struct Want {
 }
 
 /// The records of one stored state.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct StateRecords {
     pub(crate) records: Topology,
     /// The native records of the state that its records leave undecoded.
@@ -183,6 +184,8 @@ impl StateReader {
             archive: &archive,
             tolerances: &self.tolerances,
             budget: &self.work,
+            #[cfg(test)]
+            shadow: std::cell::Cell::new(None),
         };
         let mut head = None::<Result<(i64, Head), String>>;
         let mut stopped = None::<String>;
@@ -203,6 +206,8 @@ impl StateReader {
                 let state_id = states[index].state_id;
                 if head.is_none() {
                     match task(ctx, "its head", |ctx| {
+                        #[cfg(test)]
+                        decoder.check_state(ctx, |ctx| decoder.head(ctx, versions, current, keys));
                         decoder.head(ctx, versions, current, keys)
                     }) {
                         Ok(found) => {
@@ -232,6 +237,10 @@ impl StateReader {
                         continue;
                     }
                     match task(ctx, "its record table", |ctx| {
+                        #[cfg(test)]
+                        decoder.check_state(ctx, |ctx| {
+                            decoder.state(ctx, versions, current, found, &want.consumed)
+                        });
                         decoder.state(ctx, versions, current, found, &want.consumed)
                     }) {
                         Ok(records) => {
@@ -267,6 +276,7 @@ impl StateReader {
 }
 
 /// The head of a history.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 struct Head {
     bodies: BTreeSet<BodyId>,
     /// Its body of each consumed body-map key that selects one.
@@ -285,6 +295,30 @@ struct StateDecoder<'a> {
     archive: &'a super::HistoricalRecordArchive,
     tolerances: &'a Tolerances,
     budget: &'a WorkBudget,
+    /// How [`StateDecoder::check_state`] decodes a table, while it runs.
+    #[cfg(test)]
+    shadow: std::cell::Cell<Option<Decode>>,
+}
+
+/// What decodes one record table of a history.
+#[cfg(test)]
+type DecodeTable = fn(
+    &DecodeContext<'_>,
+    &[cadmpeg_asm::sab::Record],
+    &[u8],
+    &cadmpeg_asm::kernel_header::KernelHeader,
+    &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    &str,
+) -> Result<Brep, CodecError>;
+
+/// How a test decodes a record table.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+enum Decode {
+    /// As the model decode does.
+    Model,
+    /// As stored states are decoded.
+    State,
 }
 
 impl StateDecoder<'_> {
@@ -399,14 +433,22 @@ impl StateDecoder<'_> {
         ctx: &DecodeContext<'_>,
         versions: &super::binding::FastMap<i64, i64>,
     ) -> Result<Result<Brep, String>, CodecError> {
-        if !self.budget.charge_by(versions.len()) {
+        #[cfg(test)]
+        let (charged, decode): (bool, DecodeTable) = match self.shadow.get() {
+            None => (true, crate::brep::decode_state),
+            Some(Decode::Model) => (false, crate::brep::decode_state_as_model),
+            Some(Decode::State) => (false, crate::brep::decode_state),
+        };
+        #[cfg(not(test))]
+        let (charged, decode) = (true, crate::brep::decode_state);
+        if charged && !self.budget.charge_by(versions.len()) {
             return Ok(Err("the state work bound is reached".to_owned()));
         }
         let Some(table) = super::history_bodies::materialize_hashed_table(versions, self.archive)
         else {
             return Ok(Err("its record table is incomplete".to_owned()));
         };
-        let decoded = crate::brep::decode_state(
+        let decoded = decode(
             ctx,
             &table,
             self.blob.bytes,
@@ -459,6 +501,34 @@ impl StateDecoder<'_> {
             Err(error @ CodecError::ResourceLimit(_)) => Err(error),
             Err(error) => Ok(Err(format!("its records do not transfer: {error}"))),
         }
+    }
+}
+
+#[cfg(test)]
+impl StateDecoder<'_> {
+    /// Decodes a table with `decode` as the model decode builds the graph
+    /// and as stored states are decoded, each on a checkpoint of `ctx`, and
+    /// asserts that both give the same result, charges and refusal.
+    fn check_state<T: PartialEq + std::fmt::Debug>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        decode: impl Fn(&DecodeContext<'_>) -> Result<Result<T, String>, CodecError>,
+    ) {
+        let run = |how| {
+            self.shadow.set(Some(how));
+            let arena = DecodeArena::new();
+            let local = ctx.checkpoint().resume(&arena);
+            let out = decode(&local).map_err(|error| error.to_string());
+            self.shadow.set(None);
+            let refused = local.resource_refusal().is_some();
+            (refused, (!refused).then(|| (out, local.usage())))
+        };
+        let model = run(Decode::Model);
+        let state = run(Decode::State);
+        assert_eq!(
+            model, state,
+            "a stored state decodes unlike the model decode"
+        );
     }
 }
 

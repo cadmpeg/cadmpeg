@@ -238,6 +238,27 @@ pub(crate) fn decode_state(
     )?)
 }
 
+/// [`decode_state`] as the model decode builds the graph.
+#[cfg(test)]
+pub(crate) fn decode_state_as_model(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    records: &[Record],
+    bytes: &[u8],
+    header: &cadmpeg_asm::kernel_header::KernelHeader,
+    carriers: &cadmpeg_asm::brep::carriers::StreamCarriers<'_>,
+    stream: &str,
+) -> Result<Brep, CodecError> {
+    Brep::from_asm(cadmpeg_asm::brep::decode_model_with_carriers(
+        ctx,
+        records,
+        bytes,
+        Some(header),
+        carriers,
+        stream,
+        crate::ids::ID_FORMAT,
+    )?)
+}
+
 /// Decode a parsed text stream ([`cadmpeg_asm::sat`]) into the IR B-rep graph.
 ///
 /// The text parser already typed the records and converted lengths into the
