@@ -104,7 +104,7 @@ Codes follow `family.detail` and are stable (never renamed, removed, or recatego
 | `volume.orientation-conflict` | input | Face sense disagrees with loop winding/witness, or shell volume sign contradicts role. |
 | `volume.orientation-unverified` | unsupported | A declared-orientation face on the body remains unconfirmed. |
 | `volume.closure-flux` | input | Unit-field closure flux exceeds closure tolerance. |
-| `aggregate.member-unavailable` | from the member | Sum or union has an unavailable member (`entity` names it). |
+| `aggregate.member-unavailable` | from member | Sum or union has an unavailable member (`entity` names it). |
 | `sweep.unsupported-carrier` | unsupported | Sweep on an elliptic cone or non-ring torus. |
 | `bbox.interior-unbounded` | unsupported | No interior bound exists for the carrier. |
 | `bbox.nonpositive-weights` | unsupported | NURBS control hull requires positive weights. |
