@@ -672,6 +672,77 @@ fn same_sketch_profile_group_composes_merged_regions_and_charges_union_assumptio
 }
 
 #[test]
+fn bound_whole_loop_region_that_holds_an_unlisted_loop_divides_with_a_loss() {
+    // Loop 0 holds loop 2, and loop 2 holds loop 1.
+    let (sketch, entities, curves, _) = fixture_with(
+        vec![
+            circle((0.0, 0.0), 9.0),
+            circle((0.0, 0.0), 1.0),
+            circle((0.0, 0.0), 4.0),
+        ],
+        &[&[0], &[1], &[2]],
+        &[1],
+    );
+    let regions = |regions: Vec<SketchProfileRegion>| {
+        ProfileRef::Planar(PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).unwrap())
+    };
+    let scopes = [DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:scope#10",
+        DesignScopePayload::Extrude(Some(DesignExtrudeScope::default())),
+        10,
+    )];
+    let mut extrusion = crate::test_support::extrusion::new_body(
+        &scopes[0],
+        regions(vec![SketchProfileRegion::loops(0, vec![1]).unwrap()]),
+    );
+    let work = ProfileGeometryWork::new();
+    let losses = crate::test_support::with_decode_context(|ctx| {
+        let sketches = [sketch.clone()];
+        bind_extrude_profile_selections(
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
+                groups: &[],
+                members: &[],
+                sketches: &sketches,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: &curves,
+                    sketches: &sketches,
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: &[],
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: REGION_TOLERANCE,
+                    angular_tolerance: ANGULAR_TOLERANCE,
+                    profile_work: &work,
+                    ctx,
+                },
+            },
+        )
+    })
+    .unwrap();
+    assert_eq!(
+        extrusion.profile,
+        regions(vec![
+            SketchProfileRegion::loops(0, vec![2]).unwrap(),
+            SketchProfileRegion::loops(2, vec![1]).unwrap(),
+        ])
+    );
+    assert!(losses
+        .iter()
+        .any(|note| note.code == F3dLossCode::FeatureProfileRegionDivisionAssumed.kind()));
+}
+
+#[test]
 fn model_profile_names_both_atomic_regions_of_a_split_exterior() {
     let geometry = vec![
         line((0.0, 0.0), (4.0, 0.0)),

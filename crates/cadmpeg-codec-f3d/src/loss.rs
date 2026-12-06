@@ -678,6 +678,10 @@ pub(crate) enum F3dLossCode {
     /// Extrude profile selections assume that an inserted region's holes belong to the selected
     /// profile.
     FeatureProfileRegionHoleInferred,
+    /// Extrude profile selections assume that a whole-loop region also
+    /// covers the sketch loops inside it that its hole list does not name, and
+    /// divide it into the atomic regions of the loop nesting.
+    FeatureProfileRegionDivisionAssumed,
     /// Extrude profile selections assume the smallest concentric sketch-circle ring set that
     /// covers a cap bounded by a preceding body cylinder.
     FeatureProfileBodyCircleRingsAssumed,
@@ -1572,6 +1576,7 @@ impl F3dLossCode {
             Self::FeatureProfileCapCarrierAssumed => "feature.profile-cap-carrier-assumed",
             Self::FeatureProfileHoleBoundaryInferred => "feature.profile-hole-boundary-inferred",
             Self::FeatureProfileRegionHoleInferred => "feature.profile-region-hole-inferred",
+            Self::FeatureProfileRegionDivisionAssumed => "feature.profile-region-division-assumed",
             Self::FeatureProfileBodyCircleRingsAssumed => {
                 "feature.profile-body-circle-rings-assumed"
             }
@@ -2284,6 +2289,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCapCarrierAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
+            | Self::FeatureProfileRegionDivisionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -2796,6 +2802,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCapCarrierAssumed
             | Self::FeatureProfileHoleBoundaryInferred
             | Self::FeatureProfileRegionHoleInferred
+            | Self::FeatureProfileRegionDivisionAssumed
             | Self::FeatureProfileBodyCircleRingsAssumed
             | Self::FeatureSpatialProfileTransitionAssumed
             | Self::DeleteFaceFrameControlsAssumed
@@ -3444,6 +3451,7 @@ mod tests {
                 "feature.profile-cap-carrier-assumed",
                 "feature.profile-hole-boundary-inferred",
                 "feature.profile-region-hole-inferred",
+                "feature.profile-region-division-assumed",
                 "feature.profile-body-circle-rings-assumed",
                 "feature.spatial-profile-transition-assumed",
                 "feature.delete-face-frame-controls-assumed",

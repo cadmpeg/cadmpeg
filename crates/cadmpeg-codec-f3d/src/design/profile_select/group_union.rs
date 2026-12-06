@@ -89,6 +89,52 @@ pub(super) fn further_regions_compose_first(
     )
 }
 
+/// Whether whole-loop `further` regions are the atomic regions of the
+/// whole-loop region `first`.
+///
+/// Each region counts its exterior loop once and each hole loop minus once.
+/// The further regions are at least one distinct region, and their counts
+/// summed per loop equal the counts of `first`. Equal sums give equal point
+/// sets for any nesting of the loops.
+pub(super) fn further_loop_regions_compose_first(
+    further: &[SketchProfileRegion],
+    first: &SketchProfileRegion,
+) -> bool {
+    fn add_counts(
+        region: &SketchProfileRegion,
+        counts: &mut std::collections::BTreeMap<u32, i64>,
+    ) -> Option<()> {
+        let SketchProfileRegion::Loops { loops } = region else {
+            return None;
+        };
+        *counts.entry(loops.outer()).or_default() += 1;
+        for hole in loops.holes() {
+            *counts.entry(*hole).or_default() -= 1;
+        }
+        Some(())
+    }
+    let mut distinct: Vec<&SketchProfileRegion> = Vec::new();
+    for region in further {
+        if !distinct.contains(&region) {
+            distinct.push(region);
+        }
+    }
+    if distinct.is_empty() || distinct.contains(&first) {
+        return false;
+    }
+    let mut expected = std::collections::BTreeMap::new();
+    let mut summed = std::collections::BTreeMap::new();
+    if add_counts(first, &mut expected).is_none()
+        || distinct
+            .iter()
+            .any(|region| add_counts(region, &mut summed).is_none())
+    {
+        return false;
+    }
+    summed.retain(|_, count| *count != 0);
+    summed == expected
+}
+
 /// The directed outer intervals of `regions` that remain after opposite uses
 /// of the same curve interval cancel. `None` when a region has holes.
 fn union_outer_uses(regions: &[SketchProfileRegion]) -> Option<Vec<&SketchProfileBoundaryUse>> {

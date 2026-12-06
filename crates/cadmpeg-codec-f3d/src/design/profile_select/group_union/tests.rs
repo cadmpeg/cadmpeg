@@ -245,3 +245,50 @@ fn one_further_region_composes_no_first_region() {
     let repeated = vec![halves[0].clone(), halves[0].clone()];
     assert!(!composes(&repeated, &SIDES));
 }
+
+fn loops(outer: u32, holes: &[u32]) -> SketchProfileRegion {
+    SketchProfileRegion::loops(outer, holes.to_vec()).unwrap()
+}
+
+#[test]
+fn whole_loop_regions_compose_a_first_region_that_skips_a_nested_loop() {
+    // Loop 0 holds loops 1 and 3, and loop 1 holds loop 2.
+    let further = [loops(0, &[1, 3]), loops(1, &[2]), loops(3, &[])];
+    assert!(further_loop_regions_compose_first(
+        &further,
+        &loops(0, &[2])
+    ));
+    assert!(further_loop_regions_compose_first(
+        &further[..2],
+        &loops(0, &[3, 2])
+    ));
+}
+
+#[test]
+fn whole_loop_regions_that_leave_part_of_the_first_region_do_not_compose_it() {
+    let further = [loops(0, &[1, 3]), loops(3, &[])];
+    assert!(!further_loop_regions_compose_first(
+        &further,
+        &loops(0, &[2])
+    ));
+    assert!(!further_loop_regions_compose_first(&[], &loops(0, &[2])));
+    assert!(!further_loop_regions_compose_first(
+        &[loops(0, &[2])],
+        &loops(0, &[2])
+    ));
+}
+
+#[test]
+fn repeated_further_regions_count_once() {
+    let further = [loops(0, &[1]), loops(1, &[]), loops(1, &[])];
+    assert!(further_loop_regions_compose_first(&further, &loops(0, &[])));
+}
+
+#[test]
+fn trimmed_regions_do_not_compose_whole_loop_regions() {
+    let further = [loops(0, &[1]), divided_disc().remove(0)];
+    assert!(!further_loop_regions_compose_first(
+        &further,
+        &loops(0, &[])
+    ));
+}
