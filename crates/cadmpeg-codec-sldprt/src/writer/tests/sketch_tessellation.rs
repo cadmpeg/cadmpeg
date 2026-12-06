@@ -28,6 +28,9 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
+const EPS_VALUE: f64 = 1.0e-12;
+const EPS_PARAMETER: f64 = 1.0e-12;
+
 const EPS_SKETCH_ANGLE: f64 = 1.0e-12;
 
 use cadmpeg_ir::codec::write::EncodeInput;
@@ -161,7 +164,7 @@ fn semantic_writer_applies_line_sketch_edits() {
             _ => None,
         })
         .flatten()
-        .filter(|value| (*value - 1.0).abs() < 1.0e-12)
+        .filter(|value| (*value - 1.0).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
@@ -217,7 +220,7 @@ fn semantic_writer_applies_compressed_line_sketch_edits() {
             _ => None,
         })
         .flatten()
-        .filter(|value| (*value - 2.0).abs() < 1.0e-12)
+        .filter(|value| (*value - 2.0).abs() < EPS_VALUE)
         .count();
     assert_eq!(edited, 2);
 }
@@ -461,7 +464,7 @@ fn semantic_writer_applies_rational_and_non_rational_sketch_nurbs_edits() {
     assert_eq!(splines.len(), 2);
     assert!(splines
         .iter()
-        .all(|(points, _)| (points[1].get().v - 1250.0).abs() < 1.0e-12));
+        .all(|(points, _)| (points[1].get().v - 1250.0).abs() < EPS_PARAMETER));
     assert!(splines
         .iter()
         .any(|(_, weights)| *weights == Some(vec![1.0, 0.75, 1.0])));
@@ -478,7 +481,7 @@ fn semantic_writer_preserves_opaque_auxiliary_blocks() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,
@@ -543,7 +546,7 @@ fn semantic_writer_round_trips_all_supported_lanes_together() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 2.0,
@@ -638,7 +641,7 @@ fn semantic_writer_preserves_display_list_geometry() {
     let mut decoded = EditableDecodeResult::from(decoded);
     let moved = decoded.ir_mut().geometry.points[0].position().get();
     decoded.ir_mut().geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x,
             moved.y,
             moved.z + 1.0,

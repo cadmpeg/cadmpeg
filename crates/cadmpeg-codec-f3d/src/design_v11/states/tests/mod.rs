@@ -12,6 +12,7 @@ use cadmpeg_ir::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateDelta,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
@@ -20,8 +21,6 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, PointId, ProductDefinitionId, SurfaceId, UnknownId};
@@ -29,21 +28,23 @@ use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::products::{ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::topology::{Body, BodyKind, Point};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::decode::geometry_admission::Note;
 use crate::design::components::HistoryPairOwner;
-use crate::history::stored_states::{Blob, Read, StateRecords, Want};
+use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
 use crate::test_support::zip_fixture::f3d_with_smbh;
 
+use super::steps::{step, Stepper, Versions};
 use super::{
-    attach_bound, bind, held, history_owners, inherited_bodies, mark_current, marked, omitted,
-    placed, plan, poses_assumed, project, resolve, role, step, stopped, tails_assumed, unresolved,
-    unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks, Plan, Planned,
-    Reader, Role, Rule, Scope, Tail, Tails,
+    attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
+    omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
+    unresolved, unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks,
+    Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
 
 mod gaps_and_stops;
@@ -83,7 +84,11 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let head = points(vec![point("3", 3.0)]);
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
-    step(&before, &after, &head, &current, &mut delta).expect("the step");
+    let versions = Versions::new(&head, &current);
+    step(
+        &before, &after, &head, &current, &versions, None, &mut delta,
+    )
+    .expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
 }
@@ -92,7 +97,12 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
 fn a_step_between_equal_states_is_empty() {
     let state = points(vec![point("1", 0.0), point("2", 1.0)]);
     let mut delta = StateDelta::default();
-    step(&state, &state, &state, &Topology::default(), &mut delta).expect("the step");
+    let current = Topology::default();
+    let versions = Versions::new(&state, &current);
+    step(
+        &state, &state, &state, &current, &versions, None, &mut delta,
+    )
+    .expect("the step");
     assert_eq!(delta, StateDelta::default());
 }
 
@@ -118,6 +128,11 @@ fn operation(name: &str) -> FeatureOperation {
         _ if name.starts_with("joint") => family(OperationFamily::Joint),
         _ if name.starts_with("move") => family(OperationFamily::TransformBodies),
         _ if name.starts_with("group") => family(OperationFamily::RigidGroup),
+        _ if name.starts_with("cut") => FeatureOperation::Native {
+            kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "CutPaste").expect("a codec name"),
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        },
         _ if name.starts_with("component") => FeatureOperation::Native {
             kind: CodecName::new(&cadmpeg_ir::codec_id!("f3d"), "NewComponent")
                 .expect("a codec name"),
@@ -228,6 +243,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let sources = super::super::Sources {
         records: &super::super::records::Records::default(),
         sketches: &crate::design::sketches::Sketches::default(),
+        parameters: &[],
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -438,6 +454,7 @@ fn walk<'d>(
         .collect::<Vec<_>>();
     let histories = histories(stored);
     let heads = heads(&histories);
+    contest(&mut entries, &histories);
     let inferred = resolve(&mut entries, &heads, &histories);
     let Position::After(at) = &design.scope.at else {
         panic!("a position after a member");
@@ -458,16 +475,81 @@ fn plan_of(entries: &[Entry<'_>], stored: &[Stored]) -> Plan {
     plan(entries, &heads(&histories(stored)), &names)
 }
 
+/// A read history: its head state, the records of its head, and its
+/// stored states as the walk reads them.
+struct HistoryRead {
+    read: Read,
+    head_records: Topology,
+    states: Vec<(Want, Result<StateRecords, String>)>,
+}
+
 /// A read history whose head `head` holds `records`, with the stored
 /// `states`.
-fn read(head: i64, records: Topology, states: Vec<(Want, Result<StateRecords, String>)>) -> Read {
-    Read {
-        head,
+fn read(
+    head: i64,
+    records: Topology,
+    states: Vec<(Want, Result<StateRecords, String>)>,
+) -> HistoryRead {
+    HistoryRead {
+        read: Read {
+            head,
+            head_consumed: BTreeMap::new(),
+            head_unnamed: BTreeSet::new(),
+        },
         head_records: records,
-        head_consumed: BTreeMap::new(),
-        head_unnamed: BTreeSet::new(),
         states,
     }
+}
+
+/// The walks of `reads` along the targets of `wants`.
+fn walks(
+    reads: &[Result<HistoryRead, String>],
+    histories: &[History<'_>],
+    wants: &[Vec<Option<Want>>],
+    heads: &[Option<i64>],
+    current: &cadmpeg_ir::design::edit::state_view::ResolvedState,
+) -> Vec<Result<Walk, String>> {
+    let names = current
+        .names()
+        .keys()
+        .map(EntityRef::id)
+        .collect::<std::collections::HashSet<_>>();
+    reads
+        .iter()
+        .enumerate()
+        .map(|(at, read)| {
+            let fixture = read.as_ref().map_err(Clone::clone)?;
+            let head = heads[at].map(|state| want(state, &[]));
+            let mut stepper = Stepper::new(
+                targets(head, wants, at),
+                current.records(),
+                &names,
+                &histories[at].space,
+            );
+            stepper.head(fixture.head_records.clone(), 0);
+            for (found, records) in &fixture.states {
+                let records = records
+                    .as_ref()
+                    .map_err(Clone::clone)
+                    .map(|records| StateRecords {
+                        records: records.records.clone(),
+                        unknowns: records.unknowns.clone(),
+                        notes: records.notes.clone(),
+                        sequence: 0,
+                        dirty: None,
+                    });
+                stepper.state(found, records);
+            }
+            Ok(Walk {
+                read: Read {
+                    head: fixture.read.head,
+                    head_consumed: fixture.read.head_consumed.clone(),
+                    head_unnamed: fixture.read.head_unnamed.clone(),
+                },
+                steps: stepper.finish(),
+            })
+        })
+        .collect()
 }
 
 fn want(state: i64, consumed: &[u64]) -> Want {
@@ -482,6 +564,8 @@ fn records(records: Topology) -> StateRecords {
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
+        sequence: 0,
+        dirty: None,
     }
 }
 
@@ -500,7 +584,7 @@ fn run(
     design: &Design,
     kinds: Vec<Kind>,
     stored: &[Stored],
-    reads: &[Result<Read, String>],
+    reads: &[Result<HistoryRead, String>],
     consumed: &[Consumed],
     fidelity: &SourceFidelity,
 ) -> Outcome {
@@ -521,7 +605,7 @@ fn run_under(
     design: &Design,
     kinds: Vec<Kind>,
     stored: &[Stored],
-    reads: &[Result<Read, String>],
+    reads: &[Result<HistoryRead, String>],
     consumed: &[Consumed],
     fidelity: &SourceFidelity,
 ) -> Outcome {
@@ -538,7 +622,7 @@ fn run_under(
     let definition = &design.scope.definition;
     let mut losses = unstated(definition, &entries)
         .into_iter()
-        .chain(unresolved(definition, &entries))
+        .chain(unresolved(definition, &entries, &histories))
         .chain(
             gaps.iter()
                 .chain(&stop)
@@ -556,13 +640,14 @@ fn run_under(
         .expect("the current state");
     let held = vec![design.scope.bodies.clone(); histories.len()];
     let owners = history_owners(&held, &current);
+    let walks = walks(reads, &histories, &wants, &heads, &current);
     let chain = Chain {
         entries: &entries,
         planned: &planned,
         wants: &wants,
         histories: &histories,
         heads: &heads,
-        reads,
+        reads: &walks,
         held: &held,
         owners: &owners,
         consumed,
@@ -784,9 +869,9 @@ fn a_body_of_the_head_that_no_item_consumes_charges_a_loss() {
         ..Consumed::default()
     };
     let mut head = read(3, Topology::default(), Vec::new());
-    head.head_consumed =
+    head.read.head_consumed =
         BTreeMap::from([(5, body("consumed", None).id), (7, body("hidden", None).id)]);
-    let [loss] = omitted(&definition, "BREP.x", &consumed, &head)
+    let [loss] = omitted(&definition, "BREP.x", &consumed, &head.read)
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
@@ -796,8 +881,8 @@ fn a_body_of_the_head_that_no_item_consumes_charges_a_loss() {
         "{}",
         loss.message
     );
-    head.head_consumed.remove(&7);
-    assert!(omitted(&definition, "BREP.x", &consumed, &head).is_empty());
+    head.read.head_consumed.remove(&7);
+    assert!(omitted(&definition, "BREP.x", &consumed, &head.read).is_empty());
 }
 
 #[test]
@@ -889,6 +974,51 @@ fn a_body_before_the_first_item_of_a_history_is_charged() {
 }
 
 #[test]
+fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = [
+        Stored {
+            name: "BREP.x.smbh",
+            states: &[1, 2],
+        },
+        Stored {
+            name: "BREP.y.smbh",
+            states: &[4, 5],
+        },
+    ];
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 1, Some(1)),
+            bound(1, 5, Some(4)),
+            bound(0, 2, Some(1)),
+        ],
+        &stored,
+    );
+    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let [loss] = unstated_starts(
+        &design.scope.definition,
+        &entries,
+        &histories(&stored),
+        &held,
+    )
+    .try_into()
+    .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(
+        loss.message.contains(&format!(
+            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
+            feature_id("b")
+        )),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
     let histories = histories(&[
         Stored {
@@ -920,6 +1050,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
             state: 5,
             stored: vec![0, 1],
             previous: Some(3),
+            contested: None,
         }
     );
     assert_eq!(bind(&histories, &tail(None), 2), bound(0, 2, Some(1)));
@@ -927,6 +1058,33 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
         bind(&histories, &tail(None), 4),
         Kind::Unresolved(_)
     ));
+}
+
+#[test]
+fn the_state_before_a_cut_paste_names_the_unread_occurrence_membership() {
+    let design = design(&["a", "cut", "c"], "c", Vec::new());
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), Kind::NoState, bound(0, 2, Some(1))],
+        &[Stored {
+            name: "BREP.x",
+            states: &[1, 2],
+        }],
+        &[Ok(read(
+            2,
+            points(vec![point("p", 2.0)]),
+            vec![(want(1, &[]), Ok(records(points(vec![point("p", 1.0)]))))],
+        ))],
+        &[Consumed::default()],
+        &no_fidelity(),
+    );
+    let loss = outcome
+        .losses
+        .iter()
+        .find(|loss| loss.code == F3dLossCode::HistoryStatePosesAssumed.kind())
+        .expect("unread occurrence membership");
+    assert!(loss.message.contains(feature_id("cut").as_str()));
+    assert!(loss.message.contains(feature_id("a").as_str()));
 }
 
 #[test]
@@ -1197,7 +1355,10 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
         }]
     );
     assert!(gaps.iter().all(|gap| gap.features.is_empty()));
-    assert_eq!(unresolved(&design.scope.definition, &entries).len(), 2);
+    assert_eq!(
+        unresolved(&design.scope.definition, &entries, &histories(&stored)).len(),
+        2
+    );
 }
 
 #[test]
@@ -1332,7 +1493,7 @@ fn a_state_keeps_the_current_name_of_a_changed_entity_and_drops_that_of_a_remove
 
 /// A design whose one earlier state holds a surface whose record is the
 /// native record `spline`, which the state holds with `bytes`.
-fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<Read, String>>, UnknownRecord) {
+fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, UnknownRecord) {
     let design = design(&["a", "c"], "c", Vec::new());
     let spline = UnknownId::mint("f3d:brep:spline#5").expect("identity grammar");
     let surface = Surface {
@@ -1361,6 +1522,8 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<Read, String>>, UnknownR
                 },
                 unknowns: vec![unknown.clone(), unreferenced],
                 notes: Vec::new(),
+                sequence: 0,
+                dirty: None,
             }),
         )],
     ))];
@@ -1612,9 +1775,9 @@ fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_o
             ),
         ],
     );
-    stored.head_consumed =
+    stored.read.head_consumed =
         BTreeMap::from([(77, body("tool", None).id), (78, body("other", None).id)]);
-    let [loss] = omitted(&design.scope.definition, "BREP.x", &consumed, &stored)
+    let [loss] = omitted(&design.scope.definition, "BREP.x", &consumed, &stored.read)
         .try_into()
         .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
@@ -1721,9 +1884,9 @@ fn head_bodies_and_body_map_pairs_that_no_state_joins_charge_losses() {
         ..Consumed::default()
     };
     let mut head = read(3, Topology::default(), Vec::new());
-    head.head_consumed = BTreeMap::from([(5, body("consumed", None).id)]);
-    head.head_unnamed = BTreeSet::from([body("loose", None).id]);
-    let [unnamed, unselected] = omitted(&definition, "BREP.x", &consumed, &head)
+    head.read.head_consumed = BTreeMap::from([(5, body("consumed", None).id)]);
+    head.read.head_unnamed = BTreeSet::from([body("loose", None).id]);
+    let [unnamed, unselected] = omitted(&definition, "BREP.x", &consumed, &head.read)
         .try_into()
         .expect("two losses");
     assert_eq!(unnamed.code, F3dLossCode::HistoryStateBodyOmitted.kind());

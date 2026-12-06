@@ -42,7 +42,6 @@ mod index;
 mod intersection;
 mod mesh;
 mod offset;
-pub(crate) mod read_ledger;
 pub(crate) mod replay_solves;
 mod sp_curve;
 pub(crate) mod spline;
@@ -322,45 +321,6 @@ pub(crate) fn parse_carrier(body: &[u8], off: usize) -> Option<Carrier> {
     carriers.next().is_none().then_some(carrier)
 }
 
-/// Every compact analytic carrier the body admits, as body-relative spans.
-///
-/// The sweep matches the carrier scan of `index`: each `00 TT` offset is
-/// parsed with the same structural and geometry invariants, and every success
-/// names its record extent. `Some(deltas)` selects the record framing of one
-/// stream role, as [`parse_carrier_for_role`] does. Spline tags are not
-/// analytic carriers and never match.
-pub(crate) fn analytic_spans(body: &[u8], role: Option<bool>) -> Vec<read_ledger::RawSpan> {
-    let mut spans = Vec::new();
-    let mut i = 0usize;
-    while i + 2 <= body.len() {
-        if body[i] == 0x00 {
-            let carrier = match role {
-                Some(deltas) => parse_carrier_for_role(body, i, deltas),
-                None => parse_carrier(body, i),
-            };
-            if let Some(carrier) = carrier {
-                let (attr, end) = match &carrier {
-                    Carrier::Curve(carrier) => (carrier.attr, carrier.end),
-                    Carrier::Surface(carrier) => (carrier.attr, carrier.end),
-                };
-                if let (Some(tag), Some(length)) = (
-                    body.get(i + 1).copied(),
-                    end.checked_sub(i).filter(|length| *length > 0),
-                ) {
-                    spans.push(read_ledger::RawSpan {
-                        offset: i,
-                        length,
-                        tag,
-                        record: attr,
-                    });
-                }
-            }
-        }
-        i += 1;
-    }
-    spans
-}
-
 pub(super) fn parse_carrier_for_role(body: &[u8], off: usize, deltas: bool) -> Option<Carrier> {
     let carrier = parse_carrier(body, off)?;
     let tag = *body.get(off.checked_add(1)?)?;
@@ -482,6 +442,9 @@ mod tests {
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::math::Vector3;
     use cadmpeg_parasolid::pointer::write;
+
+    const EPS_RADIUS: f64 = 1.0e-12;
+    const EPS_ANGLE: f64 = 1.0e-12;
 
     fn compact_carrier(tag: u8, attr: u16, values: &[f64]) -> Vec<u8> {
         let mut bytes = vec![0, tag];
@@ -676,9 +639,9 @@ mod tests {
         assert_eq!(origin, Point3::new(0.0, 0.0, 6.7));
         assert_eq!(axis, Vector3::new(0.0, 0.0, -1.0));
         assert_eq!(ref_direction, Vector3::new(-1.0, 0.0, 0.0));
-        assert!((radius - 1.5).abs() < 1.0e-12);
+        assert!((radius - 1.5).abs() < EPS_RADIUS);
         assert_eq!(ratio, 1.0);
-        assert!((half_angle - std::f64::consts::FRAC_PI_4).abs() < 1.0e-12);
+        assert!((half_angle - std::f64::consts::FRAC_PI_4).abs() < EPS_ANGLE);
     }
 
     #[test]
@@ -705,8 +668,8 @@ mod tests {
         assert_eq!(center, Point3::new(0.0, 0.0, 0.2));
         assert_eq!(axis, Vector3::new(0.0, 0.0, -1.0));
         assert_eq!(ref_direction, Vector3::new(-1.0, 0.0, 0.0));
-        assert!((major_radius - 2.2).abs() < 1.0e-12);
-        assert!((minor_radius - 0.2).abs() < 1.0e-12);
+        assert!((major_radius - 2.2).abs() < EPS_RADIUS);
+        assert!((minor_radius - 0.2).abs() < EPS_RADIUS);
         assert!(!carrier.orientation_reversed);
     }
 
@@ -755,8 +718,8 @@ mod tests {
         };
         let major_radius = torus_surface.major_radius().get();
         let minor_radius = torus_surface.minor_radius().get();
-        assert!((major_radius - 2.2).abs() < 1.0e-12);
-        assert!((minor_radius - 4.4).abs() < 1.0e-12);
+        assert!((major_radius - 2.2).abs() < EPS_RADIUS);
+        assert!((minor_radius - 4.4).abs() < EPS_RADIUS);
     }
 
     #[test]
@@ -777,8 +740,8 @@ mod tests {
         };
         let major_radius = torus_surface.major_radius().get();
         let minor_radius = torus_surface.minor_radius().get();
-        assert!((major_radius - 2.2).abs() < 1.0e-12);
-        assert!((minor_radius - 4.4).abs() < 1.0e-12);
+        assert!((major_radius - 2.2).abs() < EPS_RADIUS);
+        assert!((minor_radius - 4.4).abs() < EPS_RADIUS);
         assert!(carrier.orientation_reversed);
     }
 

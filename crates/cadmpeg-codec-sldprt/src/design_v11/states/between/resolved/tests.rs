@@ -11,9 +11,9 @@ use cadmpeg_ir::design::evaluation::{
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::EvaluationId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::Exactness;
 use serde_json::Value;
@@ -312,6 +312,7 @@ fn read(features: &[Feature], base: StateBase, status: EvaluationStatus) -> Opti
         names: &names,
         definition: &ProductDefinitionId::mint("sldprt:model:product-definition#root").unwrap(),
         features,
+        solves: &crate::brep::replay_solves::ReplaySolves::default(),
     };
     let end = End {
         configuration: None,
@@ -419,4 +420,14 @@ fn the_edges_of_the_fillets_of_a_nist_part_resolve() {
             }
         }
     }
+}
+
+#[test]
+fn face_operand_requires_one_input_face() {
+    let state = cube(&[("top", 4)]);
+    let records = super::Records::new(&state);
+    let list = list(4).into_iter().map(i64::from).collect::<Vec<_>>();
+    assert!(matches!(records.entity(&[&list]), Some(EntityRef::Face(_))));
+    let ambiguous = cube(&[("top", 4), ("bottom", 4)]);
+    assert!(super::Records::new(&ambiguous).entity(&[&list]).is_none());
 }

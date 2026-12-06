@@ -8,7 +8,6 @@ use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -68,14 +67,11 @@ pub(crate) fn render_field(bytes: &[u8]) -> Result<[u8; 8], cadmpeg_core::CodecE
 }
 
 /// Source status fields. Undefined numeric values remain available to native serialization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceStatus {
-    #[serde(rename = "blank_status")]
     blank: u8,
-    #[serde(rename = "subordinate_status")]
     subordinate: u8,
     use_flag: u8,
-    #[serde(rename = "hierarchy_status")]
     hierarchy: u8,
 }
 
@@ -144,6 +140,11 @@ impl UseFlag {
 }
 
 impl SourceStatus {
+    /// The blank, subordinate, use flag, and hierarchy codes as read.
+    pub(crate) const fn codes(self) -> [u8; 4] {
+        [self.blank, self.subordinate, self.use_flag, self.hierarchy]
+    }
+
     /// Whether the source blank status is visible (00).
     pub(crate) fn is_visible(self) -> bool {
         self.blank == 0

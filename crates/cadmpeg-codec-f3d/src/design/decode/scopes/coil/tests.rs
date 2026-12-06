@@ -1047,7 +1047,11 @@ fn compact_coil_new_body_scope_accepts_unlinked_state_trailer() {
 
 #[test]
 fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
-    let scope = |frame_length: usize, operation: u32| {
+    let scope_with = |frame_length: usize,
+                      operation: u32,
+                      position: u32,
+                      shape: u32,
+                      edit: &dyn Fn(&mut [u8])| {
         let reference_members: [u32; 10] =
             [1001, 1002, 1003, 1004, 1005, 1006, 1007, 1008, 1009, 1010];
         let kind = "CoilPrimitive";
@@ -1066,6 +1070,9 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
             bytes[offset + 1..offset + 5].copy_from_slice(&target.to_le_bytes());
         }
         if matches!(frame_length, 572 | 578) {
+            let position_at = if frame_length == 572 { 220 } else { 216 };
+            put_u32(&mut bytes, position_at, position);
+            put_u32(&mut bytes, position_at + 15, shape);
             let matrix: [f64; 16] = [
                 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
             ];
@@ -1073,6 +1080,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
                 bytes[77 + ordinal * 8..85 + ordinal * 8].copy_from_slice(&value.to_le_bytes());
             }
         }
+        edit(bytes.as_mut_slice());
         bytes.extend_from_slice(
             &(u32::try_from(reference_members.len()).expect("fixture value fits u32"))
                 .to_le_bytes(),
@@ -1109,8 +1117,11 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         .unwrap()
         .expect("long Coil scope")
     };
+    let scope = |frame_length: usize, operation: u32, position: u32, shape: u32| {
+        scope_with(frame_length, operation, position, shape, &|_| {})
+    };
 
-    let boolean = scope(450, 1);
+    let boolean = scope(450, 1, 1, 1);
     assert_eq!(boolean.coil_operation(), Some(DesignExtrudeOperation::Join));
     assert_eq!(boolean.coil_operation_offset(), Some(22));
     assert_eq!(boolean.coil_extent(), None);
@@ -1124,7 +1135,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
     assert_eq!(boolean.coil_clockwise(), Some(false));
     assert_eq!(boolean.coil_clockwise_offset(), None);
 
-    let new_body = scope(578, 2);
+    let new_body = scope(578, 2, 1, 1);
     assert_eq!(
         new_body.coil_operation(),
         Some(DesignExtrudeOperation::NewBody)
@@ -1149,7 +1160,7 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
         (2, DesignExtrudeOperation::Cut),
         (3, DesignExtrudeOperation::Intersect),
     ] {
-        let boolean = scope(572, operation);
+        let boolean = scope(572, operation, 1, 1);
         assert_eq!(boolean.coil_operation(), Some(expected));
         let transform = boolean.coil_transform().expect("572-byte Coil placement");
         assert_eq!(transform.transform_offset, 77);
@@ -1165,6 +1176,106 @@ fn long_coil_scope_discriminators_use_the_ten_reference_envelope() {
             .unwrap()
         );
     }
+    for (length, operation, position_at) in [(572, 1, 220), (578, 2, 216)] {
+        for (position, shape, expected_position, expected_shape) in [
+            (
+                2,
+                2,
+                DesignCoilSectionPlacement::Center,
+                DesignCoilSection::Square,
+            ),
+            (
+                3,
+                1,
+                DesignCoilSectionPlacement::Outside,
+                DesignCoilSection::Circular,
+            ),
+            (
+                1,
+                3,
+                DesignCoilSectionPlacement::Inside,
+                DesignCoilSection::ExternalTriangle,
+            ),
+            (
+                1,
+                4,
+                DesignCoilSectionPlacement::Inside,
+                DesignCoilSection::InternalTriangle,
+            ),
+        ] {
+            let decoded = scope(length, operation, position, shape);
+            assert_eq!(decoded.coil_section_placement(), Some(expected_position));
+            assert_eq!(decoded.coil_section(), Some(expected_shape));
+            assert_eq!(decoded.coil_section_placement_offset(), Some(position_at));
+            assert_eq!(decoded.coil_section_offset(), Some(position_at + 15));
+        }
+        for position in [0, 4] {
+            let decoded = scope(length, operation, position, 2);
+            assert_eq!(decoded.coil_section_placement(), None);
+            assert_eq!(decoded.coil_section_placement_offset(), None);
+            assert_eq!(decoded.coil_section(), Some(DesignCoilSection::Square));
+            assert_eq!(decoded.coil_section_offset(), Some(position_at + 15));
+            assert!(decoded.coil_operation().is_some());
+            assert!(decoded.coil_transform().is_some());
+            assert_eq!(decoded.coil_clockwise(), Some(false));
+        }
+        for shape in [0, 5] {
+            let decoded = scope(length, operation, 3, shape);
+            assert_eq!(decoded.coil_section(), None);
+            assert_eq!(decoded.coil_section_offset(), None);
+            assert_eq!(
+                decoded.coil_section_placement(),
+                Some(DesignCoilSectionPlacement::Outside)
+            );
+            assert_eq!(decoded.coil_section_placement_offset(), Some(position_at));
+            assert!(decoded.coil_operation().is_some());
+            assert!(decoded.coil_transform().is_some());
+        }
+    }
+
+    for (operation, expected) in [
+        (2, DesignExtrudeOperation::Cut),
+        (3, DesignExtrudeOperation::Intersect),
+    ] {
+        let decoded = scope(572, operation, 3, 4);
+        assert_eq!(decoded.coil_operation(), Some(expected));
+        assert_eq!(
+            decoded.coil_section_placement(),
+            Some(DesignCoilSectionPlacement::Outside)
+        );
+        assert_eq!(
+            decoded.coil_section(),
+            Some(DesignCoilSection::InternalTriangle)
+        );
+        let decoded = scope(572, operation, 0, 0);
+        assert_eq!(decoded.coil_operation(), Some(expected));
+        assert_eq!(decoded.coil_operation_offset(), Some(22));
+        assert_eq!(decoded.coil_section(), None);
+        assert_eq!(decoded.coil_section_placement(), None);
+    }
+
+    for length in [572, 578] {
+        let decoded = scope_with(length, 2, 2, 2, &|bytes| {
+            bytes[77..85].copy_from_slice(&f64::NAN.to_le_bytes());
+        });
+        assert_eq!(decoded.coil_transform(), None);
+        assert_eq!(decoded.coil_operation(), None);
+        assert_eq!(decoded.coil_section(), None);
+        assert_eq!(decoded.coil_section_placement(), None);
+    }
+
+    let decoded = scope_with(450, 2, 1, 1, &|bytes| {
+        put_u32(bytes, 216, 3);
+        put_u32(bytes, 220, 2);
+    });
+    assert_eq!(decoded.coil_operation(), Some(DesignExtrudeOperation::Cut));
+    assert_eq!(decoded.coil_section(), Some(DesignCoilSection::Circular));
+    assert_eq!(decoded.coil_section_offset(), None);
+    assert_eq!(
+        decoded.coil_section_placement(),
+        Some(DesignCoilSectionPlacement::Inside)
+    );
+    assert_eq!(decoded.coil_section_placement_offset(), None);
 }
 
 #[test]

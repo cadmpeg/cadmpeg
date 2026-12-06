@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Semantic writer tests.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -34,6 +34,8 @@ use crate::test_support::parasolid::triangle_body;
 use crate::test_support::parasolid::FACE_COLOR_DEFINITION_ID;
 use crate::SldprtCodec;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
+
+const EPS_COORD: f64 = 1.0e-9;
 
 const EPS_COLOR_COMPONENT: f64 = 1.0e-6;
 
@@ -337,9 +339,9 @@ fn encoder_bakes_rigid_body_transform() {
         .unwrap();
 
     assert!(decoded.ir().geometry.points.iter().any(|point| {
-        (point.position().get().x - expected_point.x).abs() < 1.0e-9
-            && (point.position().get().y - expected_point.y).abs() < 1.0e-9
-            && (point.position().get().z - expected_point.z).abs() < 1.0e-9
+        (point.position().get().x - expected_point.x).abs() < EPS_COORD
+            && (point.position().get().y - expected_point.y).abs() < EPS_COORD
+            && (point.position().get().z - expected_point.z).abs() < EPS_COORD
     }));
     assert!(decoded.ir().geometry.surfaces.iter().any(|surface| {
         matches!(surface.geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(plane_surface))
@@ -553,8 +555,8 @@ fn semantic_writer_preserves_sheet_body_classification() {
         ))
         .expect("a finite position is a point"),
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 
     let mut encoded = Vec::new();
@@ -929,8 +931,8 @@ fn semantic_writer_preserves_unbound_material_definition() {
         ))
         .expect("a finite position is a point"),
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 
     let mut encoded = Vec::new();

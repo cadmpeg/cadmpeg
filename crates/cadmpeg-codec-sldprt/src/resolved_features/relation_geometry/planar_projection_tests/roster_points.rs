@@ -5,8 +5,8 @@ use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryD
 use crate::records::{FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use std::collections::BTreeMap;
 
 fn project_roster_points_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {

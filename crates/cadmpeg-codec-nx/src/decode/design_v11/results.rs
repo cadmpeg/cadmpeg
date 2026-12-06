@@ -12,10 +12,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{NameEntry, NameKind, NameTable, TopoName};
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::document::{CadIr, Design};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::native_name;

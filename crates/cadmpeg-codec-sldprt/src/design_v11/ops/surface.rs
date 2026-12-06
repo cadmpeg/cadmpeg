@@ -15,9 +15,9 @@ use cadmpeg_ir::design::ops::swept::{Helix, HelixLaw, HelixShape, HelixStart, Sp
 use cadmpeg_ir::design::options::{
     BodyForm, Hand, NativeOptions, SheetOutput, SolidOutput, Thickness,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{portable::Portable, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::sizes::{ANGLE, LENGTH, REAL};
@@ -263,6 +263,9 @@ mod fitted_helix_tests {
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{Angle, NonZeroLength, PositiveLength};
 
+    const EPS_COORD: f64 = 1.0e-12;
+    const EPS_ORTHO: f64 = 1.0e-12;
+
     #[test]
     fn fitted_frame_places_the_first_point_at_the_stated_angle() {
         for pitch in [2.0, -2.0] {
@@ -279,10 +282,10 @@ mod fitted_helix_tests {
             let x = Vector3::from(frame.x_axis);
             let y = Vector3::from(frame.y_axis);
             let z = Vector3::from(frame.z_axis);
-            assert!((y.x - 1.0).abs() < 1e-12);
-            assert!(y.y.abs() < 1e-12);
-            assert!((z.z - pitch.signum()).abs() < 1e-12);
-            assert!((x.cross(y).dot(z) - 1.0).abs() < 1e-12);
+            assert!((y.x - 1.0).abs() < EPS_COORD);
+            assert!(y.y.abs() < EPS_COORD);
+            assert!((z.z - pitch.signum()).abs() < EPS_COORD);
+            assert!((x.cross(y).dot(z) - 1.0).abs() < EPS_ORTHO);
         }
     }
 }

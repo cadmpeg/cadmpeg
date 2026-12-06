@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The record table of the state a walk of a history visits, patched from
+//! the table of the last decoded state by the slots that the boards of the
+//! states walked since then change.
+
+use std::collections::{BTreeSet, HashMap};
+
+use cadmpeg_asm::sab::{Record, Token};
+
+use crate::history::binding::FastMap;
+use crate::history::HistoricalRecordArchive;
+use crate::history_records::{AsmDeltaState, AsmEntityChangeKind};
+
+/// The record table of the last state a read decoded, in slot order, and
+/// what makes it incomplete.
+#[derive(Default)]
+pub(super) struct RecordTable {
+    /// The records of the slots whose revision the archive holds as a record
+    /// of that slot, in slot order.
+    records: Vec<Record>,
+    /// The slots of the table whose revision the archive does not hold, or
+    /// holds as a record of another slot.
+    unread: BTreeSet<i64>,
+    /// The references of `records` to each slot.
+    referrers: HashMap<i64, usize>,
+    /// The references of `records` to slots the table does not hold.
+    dangling: usize,
+    /// The slots that the boards of the states walked since the table was
+    /// last patched change, or `None` before the first table.
+    changed: Option<BTreeSet<i64>>,
+}
+
+impl RecordTable {
+    /// Takes the changes of `state`, the state the walk undid last.
+    pub(super) fn undo(&mut self, state: &AsmDeltaState) {
+        let Some(changed) = &mut self.changed else {
+            return;
+        };
+        for change in state
+            .bulletin_boards
+            .iter()
+            .flat_map(|board| &board.changes)
+        {
+            changed.insert(match change.kind {
+                AsmEntityChangeKind::Insert { new } | AsmEntityChangeKind::Update { new, .. } => {
+                    new
+                }
+                AsmEntityChangeKind::Delete { old } => old,
+            });
+        }
+    }
+
+    /// The records of the table `versions` maps each slot to the revision
+    /// of, in slot order, or `None` where the table is empty, the archive
+    /// does not hold a slot's revision as a record of that slot, or a record
+    /// refers to a slot the table does not hold.
+    pub(super) fn records(
+        &mut self,
+        versions: &FastMap<i64, i64>,
+        archive: &HistoricalRecordArchive,
+    ) -> Option<&[Record]> {
+        match self.changed.replace(BTreeSet::new()) {
+            None => {
+                let mut slots = versions.keys().copied().collect::<Vec<_>>();
+                slots.sort_unstable();
+                self.patch(&slots, versions, archive);
+            }
+            Some(changed) => {
+                let slots = changed.into_iter().collect::<Vec<_>>();
+                self.patch(&slots, versions, archive);
+            }
+        }
+        (!versions.is_empty() && self.unread.is_empty() && self.dangling == 0)
+            .then_some(self.records.as_slice())
+    }
+
+    /// Sets each of the sorted `slots` to the record of its revision in
+    /// `versions`, where each other slot of the table keeps its revision.
+    fn patch(
+        &mut self,
+        slots: &[i64],
+        versions: &FastMap<i64, i64>,
+        archive: &HistoricalRecordArchive,
+    ) {
+        let held = slots
+            .iter()
+            .map(|&slot| match usize::try_from(slot) {
+                Ok(slot) => self
+                    .records
+                    .binary_search_by_key(&slot, |record| record.index),
+                Err(_) => Err(0),
+            })
+            .collect::<Vec<_>>();
+        let was_live = slots
+            .iter()
+            .zip(&held)
+            .map(|(slot, held)| held.is_ok() || self.unread.contains(slot))
+            .collect::<Vec<_>>();
+        // A slot outside `slots` holds the same revision before and after.
+        let live_before = |target: i64| match slots.binary_search(&target) {
+            Ok(at) => was_live[at],
+            Err(_) => versions.contains_key(&target),
+        };
+        for position in held.iter().filter_map(|held| held.ok()) {
+            for target in references(&self.records[position].tokens) {
+                *self.referrers.entry(target).or_default() -= 1;
+                if !live_before(target) {
+                    self.dangling -= 1;
+                }
+            }
+        }
+        for (slot, was_live) in slots.iter().zip(&was_live) {
+            let referrers = self.referrers.get(slot).copied().unwrap_or(0);
+            match (*was_live, versions.contains_key(slot)) {
+                (true, false) => self.dangling += referrers,
+                (false, true) => self.dangling -= referrers,
+                _ => {}
+            }
+        }
+        let mut removed = Vec::new();
+        let mut placed = Vec::new();
+        for (slot, held) in slots.iter().zip(held) {
+            self.unread.remove(slot);
+            let record = versions.get(slot).map(|revision| {
+                archive
+                    .get(revision)
+                    .filter(|record| i64::try_from(record.index).ok() == Some(*slot))
+            });
+            if let Some(Some(record)) = record {
+                for target in references(&record.tokens) {
+                    *self.referrers.entry(target).or_default() += 1;
+                    if !versions.contains_key(&target) {
+                        self.dangling += 1;
+                    }
+                }
+            }
+            match (held, record) {
+                (Ok(position), Some(Some(record))) => self.records[position] = record.clone(),
+                (Ok(position), other) => {
+                    removed.push(position);
+                    if matches!(other, Some(None)) {
+                        self.unread.insert(*slot);
+                    }
+                }
+                (Err(_), Some(Some(record))) => placed.push(record.clone()),
+                (Err(_), Some(None)) => {
+                    self.unread.insert(*slot);
+                }
+                (Err(_), None) => {}
+            }
+        }
+        if removed.is_empty() && placed.is_empty() {
+            return;
+        }
+        let mut removed = removed.into_iter().peekable();
+        let held = std::mem::take(&mut self.records)
+            .into_iter()
+            .enumerate()
+            .filter(|(position, _)| removed.next_if_eq(position).is_none())
+            .map(|(_, record)| record);
+        self.records = merge(held, placed);
+    }
+}
+
+/// The slots that `tokens` refer to.
+fn references(tokens: &[Token]) -> impl Iterator<Item = i64> + '_ {
+    tokens.iter().filter_map(|token| match *token {
+        Token::Ref(target) if target >= 0 => Some(target),
+        _ => None,
+    })
+}
+
+/// The records of `held` and `placed`, each in slot order, in slot order.
+fn merge(held: impl Iterator<Item = Record>, placed: Vec<Record>) -> Vec<Record> {
+    let mut out = Vec::with_capacity(placed.len());
+    let mut held = held.peekable();
+    for record in placed {
+        while let Some(next) = held.next_if(|next| next.index < record.index) {
+            out.push(next);
+        }
+        out.push(record);
+    }
+    out.extend(held);
+    out
+}
+
+/// What identifies a record of a table: its slot, its bytes, and its
+/// payload as the archive holds it.
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Identity(usize, usize, usize, *const Token);
+
+#[cfg(test)]
+impl Identity {
+    pub(super) fn of(record: &Record) -> Self {
+        Self(
+            record.index,
+            record.offset,
+            record.len,
+            record.tokens.as_ptr(),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests;

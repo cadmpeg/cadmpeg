@@ -22,11 +22,12 @@ use crate::scalar::FiniteReal;
 
 /// The value of an expression node.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Value {
     /// A number in the canonical unit of its quantity.
     Number {
         /// The canonical value.
-        value: f64,
+        value: FiniteReal,
         /// The quantity.
         quantity: Quantity,
     },
@@ -129,7 +130,7 @@ fn type_error(text: impl Into<String>) -> EvalError {
 
 fn number(value: &Value, what: &str) -> Result<(f64, Quantity), EvalError> {
     match value {
-        Value::Number { value, quantity } => Ok((*value, *quantity)),
+        Value::Number { value, quantity } => Ok((value.get(), *quantity)),
         _ => Err(type_error(format!("{what} takes a number"))),
     }
 }
@@ -142,14 +143,9 @@ fn boolean(value: &Value, what: &str) -> Result<bool, EvalError> {
 }
 
 fn finite(value: f64, quantity: Quantity) -> Result<Value, EvalError> {
-    if value.is_finite() {
-        Ok(Value::Number {
-            value: value + 0.0,
-            quantity,
-        })
-    } else {
-        Err(EvalError::Domain("the result is not finite"))
-    }
+    FiniteReal::new(value + 0.0)
+        .map(|value| Value::Number { value, quantity })
+        .ok_or(EvalError::Domain("the result is not finite"))
 }
 
 fn same(left: Quantity, right: Quantity, what: &str) -> Result<Quantity, EvalError> {
@@ -554,14 +550,12 @@ pub(super) fn evaluate_tree<R>(
                     let (factor, quantity) = unit_factor(unit)?;
                     values.push(finite(value.get() * factor, quantity)?);
                 }
-                Node::Constant(Constant::Pi) => values.push(Value::Number {
-                    value: std::f64::consts::PI,
-                    quantity: DIMENSIONLESS,
-                }),
-                Node::Constant(Constant::E) => values.push(Value::Number {
-                    value: std::f64::consts::E,
-                    quantity: DIMENSIONLESS,
-                }),
+                Node::Constant(Constant::Pi) => {
+                    values.push(finite(std::f64::consts::PI, DIMENSIONLESS)?);
+                }
+                Node::Constant(Constant::E) => {
+                    values.push(finite(std::f64::consts::E, DIMENSIONLESS)?);
+                }
                 Node::Boolean(value) => values.push(Value::Boolean(*value)),
                 Node::Text(text) => values.push(Value::Text(text.clone())),
                 Node::Reference(target) => {
@@ -997,11 +991,11 @@ pub(crate) fn kind_type(kind: &ValueKind, found: Type) -> Result<(), String> {
 pub fn cache_value(kind: &ValueKind, cache: &ParameterValue) -> Option<Value> {
     match (kind, cache) {
         (ValueKind::Quantity(quantity), ParameterValue::Number(value)) => Some(Value::Number {
-            value: value.get(),
+            value: *value,
             quantity: *quantity,
         }),
         (ValueKind::Integer, ParameterValue::Integer(value)) => Some(Value::Number {
-            value: f64_from_i64(*value)?,
+            value: FiniteReal::new(f64_from_i64(*value)?)?,
             quantity: DIMENSIONLESS,
         }),
         (ValueKind::Boolean, ParameterValue::Boolean(value)) => Some(Value::Boolean(*value)),
@@ -1024,14 +1018,13 @@ pub fn kind_value(kind: &ValueKind, value: Value) -> Result<ParameterValue, Stri
                     "the value has the quantity {quantity:?}, not {expected:?}"
                 ));
             }
-            FiniteReal::new(value)
-                .map(ParameterValue::Number)
-                .ok_or_else(|| "the value is not finite".into())
+            Ok(ParameterValue::Number(value))
         }
         (ValueKind::Integer, Value::Number { value, quantity }) => {
             if quantity != DIMENSIONLESS {
                 return Err("an integer is dimensionless".into());
             }
+            let value = value.get();
             if value.fract() != 0.0 {
                 return Err(format!("{value} is not a whole number"));
             }

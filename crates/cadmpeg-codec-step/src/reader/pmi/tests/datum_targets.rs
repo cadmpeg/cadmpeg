@@ -48,8 +48,7 @@ fn decode(related: bool, records: &str) -> DecodeResult {
     );
     let text = text.replace("#CONTEXT", &format!("#{}", part.context));
     let result = decode_inline(&text);
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     result
 }

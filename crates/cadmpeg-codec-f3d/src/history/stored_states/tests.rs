@@ -13,7 +13,7 @@ use crate::history_records::{
     AsmBulletinBoard, AsmDeltaState, AsmEntityChange, AsmEntityChangeKind,
 };
 
-use super::{Ambiguous, Blob, Budget, Read, Want, MAX_STATE_WORK};
+use super::{Ambiguous, Blob, Read, StateReader, Want, MAX_STATE_WORK};
 
 fn state(state_id: i64, changes: Vec<AsmEntityChangeKind>) -> AsmDeltaState {
     AsmDeltaState {
@@ -97,17 +97,28 @@ fn blob(bytes: &[u8]) -> Blob<'_> {
 fn read_head(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     bytes: &[u8],
-    budget: &Budget,
+    reader: &StateReader,
 ) -> Result<Result<Read, String>, CodecError> {
-    super::read(
+    reader.read(
         ctx,
         &blob(bytes),
         &BTreeSet::new(),
         &BTreeSet::new(),
         &BTreeSet::new(),
-        &Tolerances::default(),
-        budget,
+        &mut Collected::default(),
     )
+}
+
+/// The wanted states that a read gives, in order.
+#[derive(Default)]
+struct Collected(Vec<(Want, Result<super::StateRecords, String>)>);
+
+impl super::Sink for Collected {
+    fn head(&mut self, _: cadmpeg_ir::document::Topology, _: u64) {}
+
+    fn state(&mut self, want: &Want, records: Result<super::StateRecords, String>) {
+        self.0.push((want.clone(), records));
+    }
 }
 
 /// The retained bytes that `work` charges under the desktop policy.
@@ -125,8 +136,8 @@ fn read_within(bytes: &[u8], limit: u64) -> Result<Read, String> {
     let mut policy = DecodePolicy::desktop();
     policy.limits.max_retained_bytes = limit;
     crate::test_support::with_decode_policy(&policy, |ctx| {
-        let budget = Budget::new(MAX_STATE_WORK);
-        let read = read_head(ctx, bytes, &budget).expect("no ceiling");
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let read = read_head(ctx, bytes, &reader).expect("no ceiling");
         assert_eq!(ctx.resource_refusal(), None);
         read
     })
@@ -163,8 +174,8 @@ fn a_task_past_the_decode_limits_gives_up_and_leaves_the_decode_unrefused() {
 fn a_head_past_the_retained_allowance_left_is_not_read_and_the_decode_goes_on() {
     let bytes = crate::history::tests::budgets::geometry_history(true);
     let total = retained(|ctx| {
-        let budget = Budget::new(MAX_STATE_WORK);
-        assert!(read_head(ctx, &bytes, &budget).expect("no ceiling").is_ok());
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        assert!(read_head(ctx, &bytes, &reader).expect("no ceiling").is_ok());
     });
     assert!(total > 0);
     let short = read_within(&bytes, total - 1).err().unwrap_or_default();
@@ -189,19 +200,177 @@ fn a_want_of_the_head_state_that_keeps_consumed_bodies_is_read() {
         consumed: BTreeSet::from([1]),
     };
     crate::test_support::with_decode_context(|ctx| {
-        let budget = Budget::new(MAX_STATE_WORK);
-        let read = super::read(
-            ctx,
-            &blob,
-            &BTreeSet::new(),
-            &BTreeSet::new(),
-            &BTreeSet::from([want.clone()]),
-            &Tolerances::default(),
-            &budget,
-        )
-        .expect("no ceiling")
-        .expect("history read");
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let mut states = Collected::default();
+        let read = reader
+            .read(
+                ctx,
+                &blob,
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                &BTreeSet::from([want.clone()]),
+                &mut states,
+            )
+            .expect("no ceiling")
+            .expect("history read");
         assert_eq!(read.head, head);
-        assert!(matches!(read.states.as_slice(), [(found, Ok(_))] if *found == want));
+        assert!(matches!(states.0.as_slice(), [(found, Ok(_))] if *found == want));
     });
+}
+
+/// A history whose states insert bodies, update edges of earlier bodies, and
+/// insert and delete a tool body.
+const CHANGES: crate::test_support::history_stream::DesignScale =
+    crate::test_support::history_stream::DesignScale {
+        states: 6,
+        bodies: 6,
+        faces_per_body: 2,
+        updates_per_state: 2,
+    };
+
+/// The bodies of the head of the history `bytes` and each of its states.
+fn head_bodies_and_states(bytes: &[u8]) -> (BTreeSet<cadmpeg_ir::ids::BodyId>, BTreeSet<Want>) {
+    let wanted = super::state_ids(&blob(bytes))
+        .expect("state headers")
+        .into_keys()
+        .map(|state| Want {
+            state,
+            consumed: BTreeSet::new(),
+        })
+        .collect::<BTreeSet<_>>();
+    let current = crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        read_head(ctx, bytes, &reader)
+            .expect("no ceiling")
+            .expect("history read")
+            .head_unnamed
+    });
+    assert!(!current.is_empty());
+    (current, wanted)
+}
+
+/// The states `wanted` of the history `bytes` whose head bodies `current`
+/// are current, read on `ctx`.
+fn read_states(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    current: &BTreeSet<cadmpeg_ir::ids::BodyId>,
+    wanted: &BTreeSet<Want>,
+) -> Vec<(Want, Result<super::StateRecords, String>)> {
+    let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+    let mut states = Collected::default();
+    let read = reader
+        .read(
+            ctx,
+            &blob(bytes),
+            current,
+            &BTreeSet::new(),
+            wanted,
+            &mut states,
+        )
+        .expect("no ceiling");
+    assert!(read.is_ok(), "{:?}", read.err());
+    states.0
+}
+
+#[test]
+fn each_stored_state_decodes_as_the_model_decode_does() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let states =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    assert_eq!(states.len(), CHANGES.states);
+    for (want, records) in &states {
+        let records = records.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+        assert!(
+            !records.records.faces.is_empty(),
+            "state {} has no faces",
+            want.state
+        );
+    }
+}
+
+#[test]
+fn each_stored_state_of_a_namespaced_blob_decodes_as_the_model_decode_does() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let current = current
+        .iter()
+        .map(|body| crate::brep::Brep::qualified_body(crate::ids::ID_FORMAT, "source", body))
+        .collect::<Result<BTreeSet<_>, _>>()
+        .expect("qualified body ids");
+    let states = crate::test_support::with_decode_context(|ctx| {
+        let reader = StateReader::new(Tolerances::default(), MAX_STATE_WORK);
+        let mut states = Collected::default();
+        let read = reader
+            .read(
+                ctx,
+                &Blob {
+                    namespace: Some("source"),
+                    ..blob(&bytes)
+                },
+                &current,
+                &BTreeSet::new(),
+                &wanted,
+                &mut states,
+            )
+            .expect("no ceiling");
+        assert!(read.is_ok(), "{:?}", read.err());
+        states.0
+    });
+    assert_eq!(states.len(), CHANGES.states);
+    for (want, records) in &states {
+        let records = records.as_ref().unwrap_or_else(|reason| panic!("{reason}"));
+        assert!(
+            records
+                .records
+                .faces
+                .iter()
+                .all(|face| face.id.as_str().starts_with("f3d:brep/source/")),
+            "state {} holds an unqualified face",
+            want.state
+        );
+        assert!(records.dirty.is_some() || records.sequence == 1);
+    }
+}
+
+#[test]
+fn each_stored_state_that_does_not_fit_is_refused_as_the_model_decode_refuses_it() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let head = retained(|ctx| {
+        read_states(ctx, &bytes, &current, &BTreeSet::new());
+    });
+    let all = retained(|ctx| {
+        read_states(ctx, &bytes, &current, &wanted);
+    });
+    assert!(all > head);
+    let mut policy = DecodePolicy::desktop();
+    policy.limits.max_retained_bytes = head + (all - head) / 2;
+    let states = crate::test_support::with_decode_policy(&policy, |ctx| {
+        read_states(ctx, &bytes, &current, &wanted)
+    });
+    assert!(states.iter().any(|(_, records)| records.is_ok()));
+    assert!(states.iter().any(|(_, records)| records.is_err()));
+}
+
+#[test]
+fn a_stored_state_names_as_dirty_only_the_records_of_the_bodies_it_changes() {
+    let bytes = CHANGES.history_smbh();
+    let (current, wanted) = head_bodies_and_states(&bytes);
+    let states =
+        crate::test_support::with_decode_context(|ctx| read_states(ctx, &bytes, &current, &wanted));
+    // Each state changes the bodies of at most one state's board; the
+    // first state holds only the bodies it changes.
+    let narrowed = states
+        .iter()
+        .filter_map(|(_, records)| records.as_ref().ok())
+        .filter(|records| {
+            records
+                .dirty
+                .as_ref()
+                .is_some_and(|dirty| dirty.arenas.faces.here.len() < records.records.faces.len())
+        })
+        .count();
+    assert_eq!(narrowed + 1, CHANGES.states);
 }

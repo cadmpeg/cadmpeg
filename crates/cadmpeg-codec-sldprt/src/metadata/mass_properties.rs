@@ -91,7 +91,7 @@ pub(crate) fn append(
     let Some(bodies) = configuration
         .bodies
         .as_ref()
-        .map(cadmpeg_ir::features::selections::DistinctMembers::as_slice)
+        .map(cadmpeg_ir::members::DistinctMembers::as_slice)
     else {
         not_compared(losses, "the active configuration body set is unresolved");
         return Ok(());
@@ -281,6 +281,9 @@ mod tests {
     use cadmpeg_ir::attributes::{AttributeTarget, AttributeValue, SourceAttribute};
     use cadmpeg_ir::ids::AttributeId;
 
+    const EPS_MASS_PROPERTY_E12: f64 = 1.0e-12;
+    const EPS_MASS_PROPERTY_E9: f64 = 1.0e-9;
+
     fn assert_approx(actual: f64, expected: f64, tolerance: f64) {
         assert!(
             (actual - expected).abs() <= tolerance,
@@ -312,10 +315,10 @@ mod tests {
             "0.000000, 0.000000, 0.000000, 0.000123, 0.000234, 0.000345, 0.000456, 0.000567, 0.000678, 0.000789, 0.000890, 0.000901, 1.000000, 0.000000",
         );
         let measures = saved_measures(&property).expect("mass-property values");
-        assert_approx(measures.volume.value, 123_000.0, 1.0e-9);
-        assert_approx(measures.volume.precision, 500.0, 1.0e-9);
-        assert_approx(measures.area.value, 234.0, 1.0e-12);
-        assert_approx(measures.area.precision, 0.5, 1.0e-12);
+        assert_approx(measures.volume.value, 123_000.0, EPS_MASS_PROPERTY_E9);
+        assert_approx(measures.volume.precision, 500.0, EPS_MASS_PROPERTY_E9);
+        assert_approx(measures.area.value, 234.0, EPS_MASS_PROPERTY_E12);
+        assert_approx(measures.area.precision, 0.5, EPS_MASS_PROPERTY_E12);
     }
 
     #[test]
