@@ -1378,7 +1378,7 @@ fn jt9_lane_search_probes_past_the_lanes_mark_the_bound_only_on_failure() {
     crate::test_support::with_decode_context(|ctx| {
         let probe = crate::jt::ArithmeticWorkBound::default();
         assert!(
-            crate::jt::frame_int32_cdp2(ctx, &probe, &representation[96..], 0)
+            crate::jt::frame_int32_cdp2(ctx, &probe, &representation[96..])
                 .unwrap()
                 .is_none()
         );
