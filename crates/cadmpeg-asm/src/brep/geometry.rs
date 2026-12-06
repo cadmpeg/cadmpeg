@@ -1205,16 +1205,25 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         };
         let curve = brep_id!(format, CurveId, "point-edge-curve", *index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
-        curves.push(Curve {
-            id: curve,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
-                *position,
-            ))),
-            parameter_range: None,
-            source_object: None,
-        });
+        curves.push((
+            *index,
+            Curve {
+                id: curve,
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+                    DegenerateCurve::new(*position),
+                )),
+                parameter_range: None,
+                source_object: None,
+            },
+        ));
     }
-    out.curves.extend(curves);
+    for (index, curve) in curves {
+        out.mark(
+            super::units::Pass::PointEdges,
+            usize::try_from(index).unwrap_or(usize::MAX),
+        );
+        out.curves.push(curve);
+    }
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &HashSet<EdgeId>) {

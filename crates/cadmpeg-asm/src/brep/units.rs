@@ -1,0 +1,721 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The graphs of the record tables of one stream, decoded by unit.
+//!
+//! A unit of a record table is a set of its records that references join:
+//! two records are in one unit where one refers to the other. A pass of the
+//! graph decode derives the rows of a record from that record and from the
+//! records it reaches through references, so the rows of a unit follow from
+//! the records of the unit alone. Two values of a graph span its units: the
+//! counts of its [`Stats`], which sum over the units, and the ordinal of each
+//! keyed body, which is the body's position among the keyed bodies.
+//!
+//! [`StreamUnits`] keeps, for the record tables of one stream, the units of
+//! the last table it decoded, the resource operations that decoding each unit
+//! made, and the rows of that table's graph with the pass and the record that
+//! emitted each row. The next table decodes alone each unit whose records the
+//! last table does not hold as they are. It takes the rows of every other
+//! unit from the last graph and replays that unit's operations. The rows of
+//! each arena take the order that the decode of the whole table gives them:
+//! the order of the passes that emit them, then of the records.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use cadmpeg_core::decode::{DecodeContext, DecodeTrace};
+use cadmpeg_core::CodecError;
+
+use super::{asm_arenas, AsmBrep, ChainOrder, Purpose, Stats};
+use crate::ids::IdFormat;
+use crate::sab::{Record, Token};
+
+/// The origin of a row that the last graph does not hold.
+pub const NEW: u32 = u32::MAX;
+
+/// No unit or record.
+const NONE: usize = usize::MAX;
+
+macro_rules! count {
+    ($($arena:ident),*) => {
+        /// The number of row arenas of an [`AsmBrep`].
+        const ARENAS: usize = [$(stringify!($arena)),*].len();
+
+        /// The number of rows of each arena of `graph`.
+        fn lens(graph: &AsmBrep) -> [usize; ARENAS] {
+            [$(graph.$arena.len()),*]
+        }
+    };
+}
+asm_arenas!(count);
+
+/// A pass of the graph decode that emits rows, in the order the decode runs
+/// the passes.
+#[derive(Clone, Copy)]
+pub(crate) enum Pass {
+    Faces,
+    WireShells,
+    Carriers,
+    Pcurves,
+    Points,
+    Vertices,
+    Edges,
+    Coedges,
+    Loops,
+    FaceRows,
+    Shells,
+    Containers,
+    SavedEdges,
+    Attributes,
+    InheritedAttributes,
+    Unknowns,
+    PointEdges,
+    End,
+}
+
+impl Pass {
+    fn ordinal(self) -> u64 {
+        match self {
+            Self::Faces => 1,
+            Self::WireShells => 2,
+            Self::Carriers => 3,
+            Self::Pcurves => 4,
+            Self::Points => 5,
+            Self::Vertices => 6,
+            Self::Edges => 7,
+            Self::Coedges => 8,
+            Self::Loops => 9,
+            Self::FaceRows => 10,
+            Self::Shells => 11,
+            Self::Containers => 12,
+            Self::SavedEdges => 13,
+            Self::Attributes => 14,
+            Self::InheritedAttributes => 15,
+            Self::Unknowns => 16,
+            Self::PointEdges => 17,
+            Self::End => 18,
+        }
+    }
+}
+
+/// The order of the rows that `pass` emits for the record `index`.
+fn key(pass: Pass, index: usize) -> u64 {
+    (pass.ordinal() << 48) | (u64::try_from(index).unwrap_or(u64::MAX) & ((1 << 48) - 1))
+}
+
+/// The rows of one arena that one pass emits for one record of one unit.
+#[derive(Clone, Copy, Debug)]
+struct Run {
+    key: u64,
+    unit: usize,
+    len: usize,
+}
+
+/// The pass and record that emitted each row of each arena of a graph.
+#[derive(Clone, Default)]
+pub struct RowOrder {
+    /// The order of the rows emitted since the last mark.
+    key: u64,
+    /// The number of rows of each arena at the last mark.
+    lens: [usize; ARENAS],
+    runs: [Vec<Run>; ARENAS],
+    /// Whether an arena lost rows that an earlier mark counted.
+    broken: bool,
+}
+
+impl RowOrder {
+    fn at(&mut self, key: u64, lens: [usize; ARENAS]) {
+        for ((runs, last), len) in self.runs.iter_mut().zip(&mut self.lens).zip(lens) {
+            if len == *last {
+                continue;
+            }
+            match len.checked_sub(*last) {
+                Some(grown) => runs.push(Run {
+                    key: self.key,
+                    unit: NONE,
+                    len: grown,
+                }),
+                None => self.broken = true,
+            }
+            *last = len;
+        }
+        self.key = key;
+    }
+}
+
+impl AsmBrep {
+    /// Starts the rows that `pass` emits for the record `index`, where the
+    /// decode records the order of the rows.
+    pub(crate) fn mark(&mut self, pass: Pass, index: usize) {
+        if self.order.is_none() {
+            return;
+        }
+        let lens = lens(self);
+        if let Some(order) = self.order.as_deref_mut() {
+            order.at(key(pass, index), lens);
+        }
+    }
+}
+
+macro_rules! origins {
+    ($($arena:ident),*) => {
+        /// Of each row of each arena of a graph, the position in the last
+        /// graph of the row that it is; [`NEW`] for a row of a unit that the
+        /// graph decodes.
+        #[derive(Debug, Default)]
+        pub struct Origins {
+            $(
+                #[doc = concat!("The origins of the rows of `", stringify!($arena), "`.")]
+                pub $arena: Vec<u32>,
+            )*
+        }
+    };
+}
+asm_arenas!(origins);
+
+/// The graph of a record table, and where its rows come from.
+pub struct Decoded {
+    /// The graph, with no row order.
+    pub graph: AsmBrep,
+    /// Where each row of `graph` comes from.
+    pub origins: Origins,
+}
+
+/// What the decode of one unit gave besides its rows.
+struct Unit {
+    /// The resource operations of its decode.
+    trace: Rc<DecodeTrace>,
+    stats: Stats,
+    /// Whether a record of the unit refers to a slot that its table does
+    /// not hold, which a later table may fill.
+    open: bool,
+}
+
+/// One record revision of a record table: its slot, its token buffer and
+/// its byte extent in the stream.
+#[derive(Clone)]
+struct Held {
+    index: usize,
+    tokens: Arc<[Token]>,
+    offset: usize,
+    len: usize,
+}
+
+impl Held {
+    fn of(record: &Record) -> Self {
+        Self {
+            index: record.index,
+            tokens: Arc::clone(&record.tokens),
+            offset: record.offset,
+            len: record.len,
+        }
+    }
+
+    /// Whether `record` is this revision. The held token buffer stays
+    /// allocated, so no other revision takes its address.
+    fn is(&self, record: &Record) -> bool {
+        self.index == record.index
+            && Arc::ptr_eq(&self.tokens, &record.tokens)
+            && self.offset == record.offset
+            && self.len == record.len
+    }
+}
+
+/// The units of the last record table of one stream that a decode by unit
+/// read, and the rows of its graph.
+#[derive(Default)]
+pub struct StreamUnits {
+    /// The record revisions of the table, in slot order.
+    records: Vec<Held>,
+    /// The unit of each of `records`.
+    labels: Vec<usize>,
+    units: Vec<Option<Unit>>,
+    /// The labels of `units` that hold no unit.
+    free: Vec<usize>,
+    /// The rows of the table's graph, while the caller keeps it.
+    graph: Option<AsmBrep>,
+    /// The runs of the rows of each arena of the graph, in order.
+    runs: [Vec<Run>; ARENAS],
+}
+
+/// The slots that `record` refers to.
+fn references(record: &Record) -> impl Iterator<Item = usize> + '_ {
+    record.tokens.iter().filter_map(|token| match *token {
+        Token::Ref(target) => usize::try_from(target).ok(),
+        _ => None,
+    })
+}
+
+fn find(parent: &mut [usize], mut at: usize) -> usize {
+    while parent[at] != at {
+        let up = parent[parent[at]];
+        parent[at] = up;
+        at = up;
+    }
+    at
+}
+
+fn malformed(what: &'static str) -> CodecError {
+    CodecError::malformed(what)
+}
+
+/// The rows of one arena of a graph, the row of the last graph that each
+/// is, and their runs.
+struct Merged<T> {
+    rows: Vec<T>,
+    origins: Vec<u32>,
+    runs: Vec<Run>,
+}
+
+/// The rows of one arena of a graph: the rows of the last graph of each
+/// unit that `clean` keeps, with the rows of each decoded unit, in the order
+/// of their runs.
+fn merge<T>(
+    last: Vec<T>,
+    last_runs: &[Run],
+    clean: &[bool],
+    decoded: Vec<(usize, Vec<T>, Vec<Run>)>,
+) -> Result<Merged<T>, CodecError> {
+    let order_error = || malformed("an ASM unit's rows do not follow the order of its decode");
+    let mut pending = Vec::new();
+    let mut sources = Vec::with_capacity(decoded.len());
+    for (source, (unit, rows, runs)) in decoded.into_iter().enumerate() {
+        if runs.iter().map(|run| run.len).sum::<usize>() != rows.len()
+            || runs.windows(2).any(|pair| pair[0].key >= pair[1].key)
+        {
+            return Err(order_error());
+        }
+        pending.extend(runs.into_iter().map(|run| (run.key, source, unit, run.len)));
+        sources.push(rows.into_iter());
+    }
+    pending.sort_unstable_by_key(|(key, ..)| *key);
+    if pending.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        || last_runs.iter().map(|run| run.len).sum::<usize>() != last.len()
+    {
+        return Err(order_error());
+    }
+    let capacity = last.len() + sources.iter().map(ExactSizeIterator::len).sum::<usize>();
+    let mut rows = Vec::with_capacity(capacity);
+    let mut origins = Vec::with_capacity(capacity);
+    let mut runs = Vec::new();
+    let mut last = last.into_iter();
+    let mut position = 0_u32;
+    let too_long = || malformed("an ASM graph holds more rows than its origins count");
+    let mut pending = pending.into_iter().peekable();
+    let mut emit = |rows: &mut Vec<T>,
+                    origins: &mut Vec<u32>,
+                    runs: &mut Vec<Run>,
+                    (key, source, unit, len): (u64, usize, usize, usize)|
+     -> Result<(), CodecError> {
+        for _ in 0..len {
+            rows.push(sources[source].next().ok_or_else(order_error)?);
+            origins.push(NEW);
+        }
+        runs.push(Run { key, unit, len });
+        Ok(())
+    };
+    for run in last_runs {
+        while let Some(next) = pending.next_if(|next| next.0 < run.key) {
+            emit(&mut rows, &mut origins, &mut runs, next)?;
+        }
+        let kept = clean.get(run.unit).copied().unwrap_or(false);
+        if kept && pending.peek().is_some_and(|next| next.0 == run.key) {
+            return Err(order_error());
+        }
+        for _ in 0..run.len {
+            let row = last.next().ok_or_else(order_error)?;
+            if kept {
+                rows.push(row);
+                origins.push(position);
+            }
+            position = position.checked_add(1).ok_or_else(too_long)?;
+        }
+        if kept {
+            runs.push(*run);
+        }
+    }
+    for next in pending {
+        emit(&mut rows, &mut origins, &mut runs, next)?;
+    }
+    Ok(Merged {
+        rows,
+        origins,
+        runs,
+    })
+}
+
+/// The stream whose record tables a [`StreamUnits`] decodes.
+#[derive(Clone, Copy)]
+pub struct Source<'s, 't> {
+    /// The bytes of the stream.
+    pub bytes: &'s [u8],
+    /// Its kernel header.
+    pub header: Option<&'s crate::kernel_header::KernelHeader>,
+    /// The decoded carriers that its record tables share.
+    pub carriers: &'s super::carriers::StreamCarriers<'t>,
+    /// The name of the stream.
+    pub stream: &'s str,
+    /// The ids of its rows.
+    pub format: IdFormat,
+}
+
+impl StreamUnits {
+    /// No units.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes back the graph that the last decode gave, unchanged, so that
+    /// the next table may take its rows.
+    pub fn keep(&mut self, graph: AsmBrep) {
+        self.graph = Some(graph);
+    }
+
+    /// The graph of `records`, a record table of `source` in slot order, as
+    /// [`super::decode_with_carriers`] decodes it, with the row of the last
+    /// graph that each row is. Each unit that the last table held as it is
+    /// keeps its rows where `ctx` accepts the resource operations of its
+    /// decode; each other unit decodes alone. An error leaves no units, and
+    /// the caller decodes the table whole.
+    ///
+    /// # Errors
+    ///
+    /// The error of the decode of a unit, a refusal, or a graph whose rows
+    /// do not keep the order of their decode.
+    pub fn decode(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[Record],
+        source: Source<'_, '_>,
+    ) -> Result<Decoded, CodecError> {
+        let last = self.graph.take();
+        let decoded = match last {
+            Some(last) => self.decode_from(ctx, records, last, source),
+            None => {
+                *self = Self::default();
+                self.decode_from(ctx, records, AsmBrep::default(), source)
+            }
+        };
+        if decoded.is_err() || ctx.resource_refusal().is_some() {
+            *self = Self::default();
+        }
+        decoded
+    }
+
+    fn decode_from(
+        &mut self,
+        ctx: &DecodeContext<'_>,
+        records: &[Record],
+        mut last: AsmBrep,
+        source: Source<'_, '_>,
+    ) -> Result<Decoded, CodecError> {
+        if records
+            .windows(2)
+            .any(|pair| pair[0].index >= pair[1].index)
+        {
+            return Err(malformed("an ASM record table is not in slot order"));
+        }
+        // The unit of each record that the last table holds as it is, and
+        // the units of the last table that lose or change a record.
+        let mut labels = vec![NONE; records.len()];
+        let mut from = vec![NONE; records.len()];
+        let mut broken = vec![false; self.units.len()];
+        let mut old = 0;
+        for (at, record) in records.iter().enumerate() {
+            while self
+                .records
+                .get(old)
+                .is_some_and(|held| held.index < record.index)
+            {
+                broken[self.labels[old]] = true;
+                old += 1;
+            }
+            if let Some(held) = self
+                .records
+                .get(old)
+                .filter(|held| held.index == record.index)
+            {
+                if held.is(record) {
+                    labels[at] = self.labels[old];
+                    from[at] = old;
+                } else {
+                    broken[self.labels[old]] = true;
+                }
+                old += 1;
+            }
+        }
+        for &label in &self.labels[old..] {
+            broken[label] = true;
+        }
+        for (broken, unit) in broken.iter_mut().zip(&self.units) {
+            *broken |= unit.as_ref().is_some_and(|unit| unit.open);
+        }
+        let position = |slot: usize| {
+            records
+                .binary_search_by_key(&slot, |record| record.index)
+                .ok()
+        };
+        // A record that the last table does not hold joins each unit it
+        // refers to.
+        for (record, _) in records
+            .iter()
+            .zip(&labels)
+            .filter(|(_, label)| **label == NONE)
+        {
+            for target in references(record).filter_map(position) {
+                if labels[target] != NONE {
+                    broken[labels[target]] = true;
+                }
+            }
+        }
+        // The records of the units to decode, joined by their references.
+        let region = |label: usize| label == NONE || broken[label];
+        let mut parent = (0..records.len()).collect::<Vec<_>>();
+        let mut dangling = Vec::new();
+        for (at, record) in records.iter().enumerate() {
+            if !region(labels[at]) {
+                continue;
+            }
+            for target in references(record) {
+                let Some(target) = position(target) else {
+                    dangling.push(at);
+                    continue;
+                };
+                if !region(labels[target]) {
+                    return Err(malformed("an ASM record refers into a unit it is not in"));
+                }
+                let (a, b) = (find(&mut parent, at), find(&mut parent, target));
+                if a != b {
+                    parent[a.max(b)] = a.min(b);
+                }
+            }
+        }
+        let dangling = dangling
+            .into_iter()
+            .map(|at| find(&mut parent, at))
+            .collect::<std::collections::HashSet<_>>();
+        let mut members = std::collections::BTreeMap::<usize, Vec<usize>>::new();
+        for (at, label) in labels.iter().enumerate() {
+            if region(*label) {
+                members.entry(find(&mut parent, at)).or_default().push(at);
+            }
+        }
+
+        // The units that keep their rows replay the operations of their
+        // decode.
+        let clean = (0..self.units.len())
+            .map(|label| self.units[label].is_some() && !broken[label])
+            .collect::<Vec<_>>();
+        for unit in self
+            .units
+            .iter()
+            .zip(&clean)
+            .filter_map(|(unit, clean)| unit.as_ref().filter(|_| *clean))
+        {
+            if !ctx.accept_trace(&unit.trace) {
+                return Err(malformed("an ASM unit's operations do not fit the decode"));
+            }
+        }
+        // Each other unit decodes alone, under a label that no unit of the
+        // last table holds.
+        let mut next_label = self.units.len();
+        let mut fresh = std::mem::take(&mut self.free);
+        let mut decoded = Vec::with_capacity(members.len());
+        let mut units = Vec::with_capacity(members.len());
+        for (root, positions) in members {
+            let label = fresh.pop().unwrap_or_else(|| {
+                next_label += 1;
+                next_label - 1
+            });
+            let table = positions
+                .iter()
+                .map(|&at| records[at].clone())
+                .collect::<Vec<_>>();
+            let (graph, trace) = ctx.record_trace(|| {
+                super::decode_graph(
+                    ctx,
+                    &table,
+                    (source.header, source.carriers.table()),
+                    source.stream,
+                    source.format,
+                    Purpose::Unit(source.bytes),
+                    Some(source.carriers),
+                )
+            });
+            let mut graph = graph?;
+            if ctx.resource_refusal().is_some() {
+                return Err(malformed("an ASM unit's decode is refused"));
+            }
+            let order = graph
+                .order
+                .take()
+                .ok_or_else(|| malformed("an ASM unit's decode records no order"))?;
+            if order.broken {
+                return Err(malformed("an ASM unit's decode drops rows it emitted"));
+            }
+            for &at in &positions {
+                labels[at] = label;
+            }
+            units.push((
+                label,
+                Unit {
+                    trace: Rc::new(trace),
+                    stats: std::mem::take(&mut graph.stats),
+                    open: dangling.contains(&root),
+                },
+            ));
+            decoded.push((label, graph, order.runs));
+        }
+
+        // The rows of each arena, in the order of their decode.
+        let mut graph = AsmBrep::default();
+        let mut origins = Origins::default();
+        let mut runs: [Vec<Run>; ARENAS] = Default::default();
+        let mut arena = 0;
+        macro_rules! merge_arenas {
+            ($($name:ident),*) => {$(
+                let parts = decoded
+                    .iter_mut()
+                    .map(|(label, unit, order)| {
+                        let mut unit_runs = std::mem::take(&mut order[arena]);
+                        for run in &mut unit_runs {
+                            run.unit = *label;
+                        }
+                        (*label, std::mem::take(&mut unit.$name), unit_runs)
+                    })
+                    .collect::<Vec<_>>();
+                let merged = merge(
+                    std::mem::take(&mut last.$name),
+                    &self.runs[arena],
+                    &clean,
+                    parts,
+                )?;
+                graph.$name = merged.rows;
+                origins.$name = merged.origins;
+                runs[arena] = merged.runs;
+                arena += 1;
+            )*};
+        }
+        asm_arenas!(merge_arenas);
+        debug_assert_eq!(arena, ARENAS);
+        for (ordinal, key) in graph.body_native_keys.iter_mut().enumerate() {
+            key.body_ordinal = u32::try_from(ordinal)
+                .map_err(|_| malformed("ASM native record index exceeds the u32 range"))?;
+        }
+        // The chains of the units that keep their rows, and of the units
+        // decoded.
+        let held = |slot: &i64| {
+            usize::try_from(*slot)
+                .ok()
+                .and_then(|slot| {
+                    self.records
+                        .binary_search_by_key(&slot, |record| record.index)
+                        .ok()
+                })
+                .is_some_and(|at| clean.get(self.labels[at]).copied().unwrap_or(false))
+        };
+        let ChainOrder {
+            body_regions,
+            shell_faces,
+        } = std::mem::take(&mut last.chain_order);
+        graph.chain_order.body_regions = body_regions
+            .into_iter()
+            .filter(|(slot, _)| held(slot))
+            .collect();
+        graph.chain_order.shell_faces = shell_faces
+            .into_iter()
+            .filter(|(slot, _)| held(slot))
+            .collect();
+        for (_, unit, _) in &mut decoded {
+            let ChainOrder {
+                body_regions,
+                shell_faces,
+            } = std::mem::take(&mut unit.chain_order);
+            graph.chain_order.body_regions.extend(body_regions);
+            graph.chain_order.shell_faces.extend(shell_faces);
+        }
+
+        // The units of the table.
+        self.free = fresh;
+        for (label, broken) in broken.iter().enumerate() {
+            if *broken && self.units[label].take().is_some() {
+                self.free.push(label);
+            }
+        }
+        if self.units.len() < next_label {
+            self.units.resize_with(next_label, || None);
+        }
+        for (label, unit) in units {
+            self.units[label] = Some(unit);
+        }
+        for unit in self.units.iter().flatten() {
+            graph.stats.merge(&unit.stats);
+        }
+        let mut last_records = std::mem::take(&mut self.records).into_iter().enumerate();
+        self.records = records
+            .iter()
+            .zip(&from)
+            .map(|(record, &from)| {
+                if from == NONE {
+                    return Held::of(record);
+                }
+                last_records
+                    .by_ref()
+                    .find(|(at, _)| *at == from)
+                    .map_or_else(|| Held::of(record), |(_, held)| held)
+            })
+            .collect();
+        self.labels = labels;
+        self.runs = runs;
+        Ok(Decoded { graph, origins })
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+impl Clone for StreamUnits {
+    fn clone(&self) -> Self {
+        Self {
+            records: self.records.clone(),
+            labels: self.labels.clone(),
+            units: self
+                .units
+                .iter()
+                .map(|unit| {
+                    unit.as_ref().map(|unit| Unit {
+                        trace: Rc::clone(&unit.trace),
+                        stats: unit.stats.clone(),
+                        open: unit.open,
+                    })
+                })
+                .collect(),
+            free: self.free.clone(),
+            graph: self.graph.as_ref().map(clone_graph),
+            runs: self.runs.clone(),
+        }
+    }
+}
+
+/// A copy of a graph of a decode by unit, which holds no annotation records.
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn clone_graph(graph: &AsmBrep) -> AsmBrep {
+    assert!(graph.annotation_records.is_empty());
+    macro_rules! copy {
+        ($($arena:ident),*) => {
+            AsmBrep {
+                $($arena: copy!(@ $arena),)*
+                stats: graph.stats.clone(),
+                chain_order: ChainOrder {
+                    body_regions: graph.chain_order.body_regions.clone(),
+                    shell_faces: graph.chain_order.shell_faces.clone(),
+                },
+                order: graph.order.clone(),
+            }
+        };
+        (@ annotation_records) => { Vec::new() };
+        (@ $arena:ident) => { graph.$arena.clone() };
+    }
+    asm_arenas!(copy)
+}

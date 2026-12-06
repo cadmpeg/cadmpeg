@@ -133,6 +133,7 @@ pub fn transfer_into_ir<'ir>(
         unbounded_faces,
         chain_order: _,
         withheld,
+        order: _,
     } = brep;
     ir.model.attributes.extend(attributes);
 

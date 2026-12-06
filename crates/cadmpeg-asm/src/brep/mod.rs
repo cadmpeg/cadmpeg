@@ -30,6 +30,7 @@ mod subsets;
 use stats::Stats;
 mod topology;
 pub mod transfer;
+pub mod units;
 
 use crate::asm_header;
 use crate::ids::IdFormat;
@@ -148,7 +149,51 @@ pub struct AsmBrep {
     /// codec gives each up as a part (CADIR §3.3).
     #[serde(skip)]
     pub withheld: Vec<given_up::WithheldRecord>,
+    /// The pass and record that emitted each row, where a decode by unit
+    /// records them ([`units`]).
+    #[serde(skip)]
+    pub order: Option<Box<units::RowOrder>>,
 }
+
+/// Calls `$callback!` with the name of each row arena of [`AsmBrep`].
+macro_rules! asm_arenas {
+    ($callback:ident) => {
+        $callback! {
+            bodies,
+            regions,
+            shells,
+            faces,
+            loops,
+            coedges,
+            edges,
+            vertices,
+            points,
+            surfaces,
+            curves,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves,
+            edge_continuities,
+            edge_ownerships,
+            vertex_ownerships,
+            face_sidedness,
+            face_native_keys,
+            tolerant_coedge_parameters,
+            tolerant_edge_tails,
+            tolerant_vertex_tails,
+            mesh_surface_sentinels,
+            transform_hints,
+            body_native_keys,
+            wire_topologies,
+            attributes,
+            unknowns,
+            annotation_records,
+            unbounded_faces,
+            withheld
+        }
+    };
+}
+pub(crate) use asm_arenas;
 
 /// A face record that states no loop on a surface whose domain is unbounded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +304,7 @@ impl<'de> Deserialize<'de> for AsmBrep {
             unbounded_faces: Vec::new(),
             chain_order: ChainOrder::default(),
             withheld: Vec::new(),
+            order: None,
         })
     }
 }
@@ -268,6 +314,7 @@ impl AsmBrep {
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {
         self.chain_order = ChainOrder::default();
+        self.order = None;
         macro_rules! append_vecs {
             ($($field:ident),+ $(,)?) => {
                 $((self.$field).append(&mut other.$field);)+
@@ -306,7 +353,7 @@ impl AsmBrep {
             unbounded_faces,
             withheld,
         );
-        self.stats.merge(other.stats);
+        self.stats.merge(&other.stats);
     }
 }
 
@@ -403,6 +450,9 @@ enum Purpose<'a> {
     /// unknown records. It charges what the model decode charges, and builds
     /// no annotations, withheld records or record-kind counts.
     State(&'a [u8]),
+    /// A [`Purpose::State`] decode of one unit of a record table, which
+    /// records the pass and record that emit each row ([`units`]).
+    Unit(&'a [u8]),
     Inspect(Option<&'a [u8]>),
     History(&'a [u8]),
 }
@@ -650,7 +700,10 @@ fn decode_graph(
     shared: Option<&carriers::StreamCarriers<'_>>,
 ) -> Result<AsmBrep, cadmpeg_core::CodecError> {
     let (header, token_table) = tables;
-    let mut out = AsmBrep::default();
+    let mut out = AsmBrep {
+        order: matches!(purpose, Purpose::Unit(_)).then(Box::default),
+        ..AsmBrep::default()
+    };
 
     // Index records by RecordTable index (== position for a framed slice).
     let mut by_index: HashMap<i64, &Record> = HashMap::with_capacity(records.len());
@@ -682,9 +735,9 @@ fn decode_graph(
     let (mut carriers, inward_normal_surfaces) = decode_analytic_carriers(records)?;
     let mut reach = Reachable::default();
 
-    let keep = !matches!(purpose, Purpose::State(_));
+    let keep = !matches!(purpose, Purpose::State(_) | Purpose::Unit(_));
     let (topology, shell_bytes, source_bytes, withheld_bytes) = match purpose {
-        Purpose::Model(bytes) | Purpose::State(bytes) => {
+        Purpose::Model(bytes) | Purpose::State(bytes) | Purpose::Unit(bytes) => {
             (DecodePurpose::Model, Some(bytes), Some(bytes), Some(bytes))
         }
         Purpose::Inspect(bytes) => (DecodePurpose::Model, bytes, bytes, None),
@@ -812,6 +865,7 @@ fn decode_graph(
         attach_point_edge_carriers(&mut out, records, format);
     }
     clamp_edge_ranges_to_carrier_domains(&mut out)?;
+    out.mark(units::Pass::End, 0);
 
     Ok(out)
 }
