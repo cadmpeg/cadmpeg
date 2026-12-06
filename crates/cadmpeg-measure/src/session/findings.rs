@@ -26,21 +26,22 @@
 
 use crate::{fast_map, fast_map_with_capacity, FastMap};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use cadmpeg_core::decode::{DecodeContext, DecodeTrace, ResourceLimit};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeTrace, ResourceLimit};
 use cadmpeg_ir::report::check::{Check, Finding, RuleName};
 use cadmpeg_ir::report::Severity;
-use cadmpeg_ir::topology::{Face, LoopBoundary};
+use cadmpeg_ir::topology::{Edge, Face, LoopBoundary};
 
 use super::{faces_by_inverted_boundary, Measurer};
 use crate::body::{closure, BodyInput};
-use crate::budget::PassAllowance;
+use crate::budget::{ItemBudget, ItemKind, PassAllowance};
 use crate::canonical::placement::Placement;
 use crate::context::{Eval, Work};
 use crate::edges::{measure_edge, EdgeGeometry};
 use crate::face::{FaceInput, FaceResult, Verdict};
 use crate::failure::Outcome;
+use crate::parallel::in_parallel;
 use crate::reason::CaveatCode;
 use crate::report::{BodyMeasures, ListedOrder, NormalReading, WitnessKind};
 use crate::traversal::{traverse_counted, TraversalError};
@@ -156,6 +157,16 @@ impl<'ir> Measurer<'ir> {
     }
 }
 
+/// The placement of `body` in `placements`, the identity for no body.
+fn placement_in(
+    placements: &FastMap<&str, Outcome<Placement>>,
+    body: Option<&str>,
+) -> Outcome<Placement> {
+    body.and_then(|body| placements.get(body))
+        .cloned()
+        .unwrap_or(Ok(Placement::identity()))
+}
+
 struct MeasuredFaces<'ir> {
     faces: FastMap<&'ir str, FaceResult<'ir>>,
     orientation_override: FastMap<&'ir str, FaceResult<'ir>>,
@@ -187,12 +198,6 @@ struct CombinedResults<'a, 'ir> {
 }
 
 impl<'ir> CombinedPass<'_, 'ir> {
-    fn placement_of(&self, body: Option<&str>) -> Outcome<Placement> {
-        body.and_then(|body| self.placements.get(body))
-            .cloned()
-            .unwrap_or(Ok(Placement::identity()))
-    }
-
     fn collect_scope(&self) -> CombinedScope<'ir> {
         let mut declared_faces: BTreeSet<&'ir str> = BTreeSet::new();
         let mut declared_edges: BTreeSet<&'ir str> = BTreeSet::new();
@@ -224,55 +229,78 @@ impl<'ir> CombinedPass<'_, 'ir> {
         }
     }
 
+    /// The edges of `scope`: those of declared bodies under the declared
+    /// pass, then, in edge order under the orientation pass, the other edges
+    /// and the declared edges whose declared slice ran out. Each pass is
+    /// charged in the order a single walk over the edges charges it.
     fn measure_edges(
         &self,
         scope: &CombinedScope<'ir>,
         starved: &mut BTreeSet<&'ir str>,
     ) -> Result<FastMap<&'ir str, EdgeGeometry<'ir>>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &self.measurer.owners.index;
-        let mut edges = fast_map_with_capacity(scope.needed_edges.len());
-        for &edge_id in &scope.needed_edges {
-            let Some(edge) = owners.edge(edge_id) else {
-                continue;
-            };
-            let placement = self.placement_of(owners.edge_body(edge_id));
-            if scope.declared_edges.contains(edge_id) {
-                let slice = self.declared_pass.edge_slice();
+        let index = &owners.index;
+        let placements = self.placements;
+        let measure = |work: Work| {
+            move |ctx: &DecodeContext<'_>,
+                  slice: &ItemBudget<'_>,
+                  &(edge_id, edge): &(&'ir str, &'ir Edge)| {
                 let eval = Eval {
-                    ctx: self.ctx,
+                    ctx,
                     index,
-                    work: &slice,
+                    work: slice,
                 };
-                let geometry = measure_edge(&eval, owners, edge, &placement, Work::Row)?;
-                if slice.exhausted() {
-                    let orient_slice = self.orientation_pass.edge_slice();
-                    let orient_eval = Eval {
-                        ctx: self.ctx,
-                        index,
-                        work: &orient_slice,
-                    };
-                    // discarded-value: only checks whether orientation-only edge work exhausts its slice; `geometry` already holds `curve_length`.
-                    let _ =
-                        measure_edge(&orient_eval, owners, edge, &placement, Work::Orientation)?;
-                    if orient_slice.exhausted() {
-                        starved.insert(edge_id);
-                    }
-                }
-                edges.insert(edge_id, geometry);
-            } else {
-                let slice = self.orientation_pass.edge_slice();
-                let eval = Eval {
-                    ctx: self.ctx,
-                    index,
-                    work: &slice,
-                };
-                let geometry = measure_edge(&eval, owners, edge, &placement, Work::Orientation)?;
-                if slice.exhausted() {
-                    starved.insert(edge_id);
-                }
-                edges.insert(edge_id, geometry);
+                let placement = placement_in(placements, owners.edge_body(edge_id));
+                measure_edge(&eval, owners, edge, &placement, work)
             }
+        };
+        let needed: Vec<(&'ir str, &'ir Edge)> = scope
+            .needed_edges
+            .iter()
+            .filter_map(|&edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .collect();
+        let declared: Vec<(&'ir str, &'ir Edge)> = needed
+            .iter()
+            .copied()
+            .filter(|(edge_id, _)| scope.declared_edges.contains(edge_id))
+            .collect();
+        let rows = measured_in_order(
+            self.ctx,
+            self.declared_pass,
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
+            &declared,
+            measure(Work::Row),
+        )?;
+        let mut edges = fast_map_with_capacity(needed.len());
+        let mut ran_out: BTreeSet<&'ir str> = BTreeSet::new();
+        for (&(edge_id, _), (geometry, exhausted)) in declared.iter().zip(rows) {
+            if exhausted {
+                ran_out.insert(edge_id);
+            }
+            edges.insert(edge_id, geometry);
+        }
+        let oriented: Vec<(&'ir str, &'ir Edge)> = needed
+            .into_iter()
+            .filter(|(edge_id, _)| {
+                !scope.declared_edges.contains(edge_id) || ran_out.contains(edge_id)
+            })
+            .collect();
+        let orientations = measured_in_order(
+            self.ctx,
+            self.orientation_pass,
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
+            &oriented,
+            measure(Work::Orientation),
+        )?;
+        for (&(edge_id, _), (geometry, exhausted)) in oriented.iter().zip(orientations) {
+            if exhausted {
+                starved.insert(edge_id);
+            }
+            // A declared edge keeps its row geometry; its orientation
+            // measurement only tells whether the edge is starved.
+            edges.entry(edge_id).or_insert(geometry);
         }
         Ok(edges)
     }
@@ -314,7 +342,7 @@ impl<'ir> CombinedPass<'_, 'ir> {
         for &id in flux_bodies.iter().chain(self.declared_scope.iter()) {
             flux_origins.entry(id).or_insert_with(|| {
                 self.measurer
-                    .flux_origin(id, edges, &self.placement_of(Some(id)))
+                    .flux_origin(id, edges, &placement_in(self.placements, Some(id)))
             });
         }
         (flux_bodies, flux_origins)
@@ -334,6 +362,10 @@ impl<'ir> CombinedPass<'_, 'ir> {
             .any(|coedge| starved.contains(coedge.edge.as_str()))
     }
 
+    /// The faces of the document: those of declared bodies under the
+    /// declared pass, then under the orientation pass the declared faces
+    /// whose declared slice ran out and the other faces. Each pass is
+    /// charged in the order a single walk over the faces charges it.
     fn measure_faces(
         &self,
         scope: &CombinedScope<'ir>,
@@ -343,88 +375,84 @@ impl<'ir> CombinedPass<'_, 'ir> {
         starved: &mut BTreeSet<&'ir str>,
     ) -> Result<MeasuredFaces<'ir>, ResourceLimit> {
         let owners = &self.measurer.owners;
-        let index = &self.measurer.owners.index;
+        let index = &owners.index;
+        let placements = self.placements;
+        let fidelity = self.measurer.input.fidelity;
         let geometry = &self.measurer.input.ir.geometry;
-        let mut faces = fast_map_with_capacity(geometry.faces.len());
-        let mut orientation_override = fast_map();
-        for face_id in faces_by_inverted_boundary(owners, &scope.declared_faces) {
-            let Some(face) = owners.face(face_id) else {
-                continue;
-            };
-            let body = owners.face_body(face);
-            let slice = self.declared_pass.face_slice();
-            let eval = Eval {
-                ctx: self.ctx,
-                index,
-                work: &slice,
-            };
-            let input = FaceInput {
-                work: Work::Body,
-                owners,
-                edges,
-                fidelity: self.measurer.input.fidelity,
-                body,
-                placement: self.placement_of(body),
-                flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
-            };
-            let result = input.measure(&eval, face)?;
-            let uses_starved = self.face_uses_starved(face, starved);
-            if slice.exhausted() {
-                let orient_slice = self.orientation_pass.face_slice();
-                let orient_eval = Eval {
-                    ctx: self.ctx,
+        let measure = |work: Work| {
+            move |ctx: &DecodeContext<'_>, slice: &ItemBudget<'_>, &face: &&'ir Face| {
+                let body = owners.face_body(face);
+                let eval = Eval {
+                    ctx,
                     index,
-                    work: &orient_slice,
+                    work: slice,
                 };
-                let orient_input = FaceInput {
-                    work: Work::Orientation,
+                let (fidelity, flux_body) = match work {
+                    Work::Body => (fidelity, body),
+                    _ => (None, body.filter(|body| flux_bodies.contains(body))),
+                };
+                let input = FaceInput {
+                    work,
                     owners,
                     edges,
-                    fidelity: None,
+                    fidelity,
                     body,
-                    placement: self.placement_of(body),
-                    flux_origin: body
-                        .filter(|body| flux_bodies.contains(body))
-                        .and_then(|body| flux_origins.get(body).copied()),
+                    placement: placement_in(placements, body),
+                    flux_origin: flux_body.and_then(|body| flux_origins.get(body).copied()),
                 };
-                let orient_result = orient_input.measure(&orient_eval, face)?;
-                if orient_slice.exhausted() || uses_starved {
-                    starved.insert(face_id);
-                }
-                orientation_override.insert(face_id, orient_result);
-            } else if uses_starved {
-                starved.insert(face_id);
+                input.measure(&eval, face)
             }
-            faces.insert(face_id, result);
+        };
+        let declared: Vec<&'ir Face> = faces_by_inverted_boundary(owners, &scope.declared_faces)
+            .into_iter()
+            .filter_map(|face_id| owners.face(face_id))
+            .collect();
+        let rows = measured_in_order(
+            self.ctx,
+            self.declared_pass,
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
+            &declared,
+            measure(Work::Body),
+        )?;
+        let mut faces = fast_map_with_capacity(geometry.faces.len());
+        let mut oriented: Vec<&'ir Face> = Vec::new();
+        for (&face, (result, exhausted)) in declared.iter().zip(rows) {
+            if exhausted {
+                oriented.push(face);
+            } else if self.face_uses_starved(face, starved) {
+                starved.insert(face.id.as_str());
+            }
+            faces.insert(face.id.as_str(), result);
         }
-        for face in &geometry.faces {
+        let overridden = oriented.len();
+        oriented.extend(
+            geometry
+                .faces
+                .iter()
+                .filter(|face| !scope.declared_faces.contains(face.id.as_str())),
+        );
+        let orientations = measured_in_order(
+            self.ctx,
+            self.orientation_pass,
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
+            &oriented,
+            measure(Work::Orientation),
+        )?;
+        let mut orientation_override = fast_map();
+        for (position, (&face, (result, exhausted))) in
+            oriented.iter().zip(orientations).enumerate()
+        {
             let face_id = face.id.as_str();
-            if scope.declared_faces.contains(face_id) {
-                continue;
-            }
-            let body = owners.face_body(face);
-            let slice = self.orientation_pass.face_slice();
-            let eval = Eval {
-                ctx: self.ctx,
-                index,
-                work: &slice,
-            };
-            let input = FaceInput {
-                work: Work::Orientation,
-                owners,
-                edges,
-                fidelity: None,
-                body,
-                placement: self.placement_of(body),
-                flux_origin: body
-                    .filter(|body| flux_bodies.contains(body))
-                    .and_then(|body| flux_origins.get(body).copied()),
-            };
-            let result = input.measure(&eval, face)?;
-            if slice.exhausted() || self.face_uses_starved(face, starved) {
+            if exhausted || self.face_uses_starved(face, starved) {
                 starved.insert(face_id);
             }
-            faces.insert(face_id, result);
+            if position < overridden {
+                orientation_override.insert(face_id, result);
+            } else {
+                faces.insert(face_id, result);
+            }
         }
         Ok(MeasuredFaces {
             faces,
@@ -536,14 +564,75 @@ impl<'ir> CombinedPass<'_, 'ir> {
     }
 }
 
-/// One face measured by a parallel worker, with the work its slice used and
-/// the decode operations to apply in face order.
-struct ParallelFace<'ir> {
-    position: usize,
-    result: FaceResult<'ir>,
+/// One item measured on a worker thread: its result, whether its slice ran
+/// out, the work the slice used, and the decode operations to apply in item
+/// order.
+struct Measured<T> {
+    result: T,
     slice_exhausted: bool,
     used: usize,
     trace: DecodeTrace,
+}
+
+/// `measure` of every item in order, each under the slice of `kind` it
+/// draws from `pass`, with whether that slice ran out.
+///
+/// While the work committed before an item leaves at least a full slice in
+/// the pass, the item's slice is full and its result does not depend on the
+/// items before it. Up to `workers` threads therefore measure the items
+/// under copies of the pass and stop once their total work leaves less than
+/// a full slice; the results commit in item order until the context refuses
+/// a trace, and the items after the committed ones are measured in order on
+/// this thread.
+fn measured_in_order<'i, I: Sync, T: Send>(
+    ctx: &DecodeContext<'_>,
+    pass: &PassAllowance,
+    kind: ItemKind,
+    workers: usize,
+    items: &'i [I],
+    measure: impl Fn(&DecodeContext<'_>, &ItemBudget<'_>, &'i I) -> Result<T, ResourceLimit> + Sync,
+) -> Result<Vec<(T, bool)>, ResourceLimit> {
+    let in_slice = |ctx: &DecodeContext<'_>, pass: &PassAllowance, item: &'i I| {
+        let slice = pass.item_slice(kind);
+        let result = measure(ctx, &slice, item)?;
+        Ok((result, slice.exhausted()))
+    };
+    let mut measured = Vec::with_capacity(items.len());
+    let remaining = pass.remaining();
+    if let Some(spare) = remaining.checked_sub(pass.limit(kind)) {
+        let checkpoint = ctx.checkpoint();
+        let used = AtomicUsize::new(0);
+        let (face_limit, edge_limit) = (pass.face_limit(), pass.edge_limit());
+        let parallel = in_parallel(workers, items, |item| {
+            let arena = DecodeArena::new();
+            let local_ctx = checkpoint.resume(&arena);
+            let local_pass = PassAllowance::with_limits(remaining, face_limit, edge_limit);
+            let (result, slice_exhausted) = in_slice(&local_ctx, &local_pass, item).ok()?;
+            let item_used = local_pass.used();
+            used.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
+                total.checked_add(item_used).filter(|total| *total <= spare)
+            })
+            .ok()?;
+            Some(Measured {
+                result,
+                slice_exhausted,
+                used: item_used,
+                trace: local_ctx.take_trace(),
+            })
+        });
+        for item in parallel.into_iter().flatten() {
+            if !ctx.accept_trace(&item.trace) {
+                break;
+            }
+            // discarded-value: the workers left at least a full slice of the pass.
+            let _ = pass.charge_committed(item.used);
+            measured.push((item.result, item.slice_exhausted));
+        }
+    }
+    for item in &items[measured.len()..] {
+        measured.push(in_slice(ctx, pass, item)?);
+    }
+    Ok(measured)
 }
 
 impl<'ir> Measurer<'ir> {
@@ -570,11 +659,6 @@ impl<'ir> Measurer<'ir> {
         let mut starved: BTreeSet<&'ir str> = BTreeSet::new();
 
         let placements = self.body_placements()?;
-        let placement_of = |body: Option<&str>| -> Outcome<Placement> {
-            body.and_then(|body| placements.get(body))
-                .cloned()
-                .unwrap_or(Ok(Placement::identity()))
-        };
 
         let mut needed_edges: BTreeSet<&'ir str> = BTreeSet::new();
         for face in &geometry.faces {
@@ -588,21 +672,32 @@ impl<'ir> Measurer<'ir> {
                 }
             }
         }
+        let owners = &self.owners;
+        let index = &self.owners.index;
+        let needed_edges: Vec<(&'ir str, &'ir Edge)> = needed_edges
+            .into_iter()
+            .filter_map(|edge_id| owners.edge(edge_id).map(|edge| (edge_id, edge)))
+            .collect();
+        let measured_edges = measured_in_order(
+            ctx,
+            pass,
+            ItemKind::Edge,
+            cadmpeg_core::parallelism(),
+            &needed_edges,
+            |ctx, slice, &(edge_id, edge)| {
+                let eval = Eval {
+                    ctx,
+                    index,
+                    work: slice,
+                };
+                let placement = placement_in(&placements, owners.edge_body(edge_id));
+                measure_edge(&eval, owners, edge, &placement, Work::Orientation)
+            },
+        )?;
         let mut edges: FastMap<&'ir str, EdgeGeometry<'ir>> =
             fast_map_with_capacity(needed_edges.len());
-        for edge_id in needed_edges {
-            let Some(edge) = self.owners.edge(edge_id) else {
-                continue;
-            };
-            let slice = pass.edge_slice();
-            let eval = Eval {
-                ctx,
-                index: &self.owners.index,
-                work: &slice,
-            };
-            let placement = placement_of(self.owners.edge_body(edge_id));
-            let geometry = measure_edge(&eval, &self.owners, edge, &placement, Work::Orientation)?;
-            if slice.exhausted() {
+        for (&(edge_id, _), (geometry, exhausted)) in needed_edges.iter().zip(measured_edges) {
+            if exhausted {
                 starved.insert(edge_id);
             }
             edges.insert(edge_id, geometry);
@@ -632,149 +727,44 @@ impl<'ir> Measurer<'ir> {
         let mut flux_origins: FastMap<&'ir str, cadmpeg_ir::math::Point3> =
             fast_map_with_capacity(flux_bodies.len());
         for id in &flux_bodies {
-            flux_origins.insert(*id, self.flux_origin(id, &edges, &placement_of(Some(id))));
+            flux_origins.insert(
+                *id,
+                self.flux_origin(id, &edges, &placement_in(&placements, Some(id))),
+            );
         }
 
-        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
-            fast_map_with_capacity(geometry.faces.len());
-        let parallel_workers = cadmpeg_core::parallelism().min(6);
-        let pass_remaining = pass.remaining();
-        let face_limit = pass.face_limit();
-        let edge_limit = pass.edge_limit();
-        let mut measured_parallel = false;
-        if parallel_workers > 1 && geometry.faces.len() >= 16 && pass_remaining >= face_limit {
-            let checkpoint = ctx.checkpoint();
-            let next = AtomicUsize::new(0);
-            // Set when the parallel result is certain to be discarded: a
-            // face was refused, a worker pass ran out, or the workers used
-            // more than the pass can commit while keeping one face slice.
-            let stop = AtomicBool::new(false);
-            let used = AtomicUsize::new(0);
-            let spare = pass_remaining - face_limit;
-            let all_faces = geometry.faces.as_slice();
-            let owners = &self.owners;
-            let index = &self.owners.index;
-            let edges_ref = &edges;
-            let placements_ref = &placements;
-            let flux_origins_ref = &flux_origins;
-            let workers = std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..parallel_workers)
-                    .map(|_| {
-                        let (checkpoint, next, stop, used) = (&checkpoint, &next, &stop, &used);
-                        scope.spawn(move || {
-                            let local_pass =
-                                PassAllowance::with_limits(pass_remaining, face_limit, edge_limit);
-                            let mut measured = Vec::new();
-                            loop {
-                                if stop.load(Ordering::Relaxed) {
-                                    return None;
-                                }
-                                let position = next.fetch_add(1, Ordering::Relaxed);
-                                let Some(face) = all_faces.get(position) else {
-                                    return Some(measured);
-                                };
-                                let arena = cadmpeg_core::decode::DecodeArena::new();
-                                let local_ctx = checkpoint.resume(&arena);
-                                let before = local_pass.used();
-                                let body = owners.face_body(face);
-                                let slice = local_pass.face_slice();
-                                let eval = Eval {
-                                    ctx: &local_ctx,
-                                    index,
-                                    work: &slice,
-                                };
-                                let placement = body
-                                    .and_then(|body| placements_ref.get(body))
-                                    .cloned()
-                                    .unwrap_or(Ok(Placement::identity()));
-                                let input = FaceInput {
-                                    work: Work::Orientation,
-                                    owners,
-                                    edges: edges_ref,
-                                    fidelity: None,
-                                    body,
-                                    placement,
-                                    flux_origin: body
-                                        .and_then(|body| flux_origins_ref.get(body).copied()),
-                                };
-                                let Ok(result) = input.measure(&eval, face) else {
-                                    stop.store(true, Ordering::Relaxed);
-                                    return None;
-                                };
-                                let face_used = local_pass.used() - before;
-                                let total = used
-                                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |total| {
-                                        total.checked_add(face_used)
-                                    })
-                                    .ok()
-                                    .map(|total| total + face_used);
-                                if local_pass.exhausted() || total.is_none_or(|total| total > spare)
-                                {
-                                    stop.store(true, Ordering::Relaxed);
-                                    return None;
-                                }
-                                measured.push(ParallelFace {
-                                    position,
-                                    result,
-                                    slice_exhausted: slice.exhausted(),
-                                    used: face_used,
-                                    trace: local_ctx.take_trace(),
-                                });
-                            }
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|handle| handle.join().ok().flatten())
-                    .collect::<Option<Vec<_>>>()
-            });
-            if let Some(workers) = workers {
-                let mut in_order: Vec<ParallelFace<'ir>> = workers.into_iter().flatten().collect();
-                in_order.sort_unstable_by_key(|measured| measured.position);
-                debug_assert_eq!(in_order.len(), all_faces.len());
-                measured_parallel = true;
-                for (face, measured) in all_faces.iter().zip(in_order) {
-                    if !ctx.accept_trace(&measured.trace) {
-                        measured_parallel = false;
-                        break;
-                    }
-                    // discarded-value: the workers used at most pass_remaining - face_limit.
-                    let _ = pass.charge_committed(measured.used);
-                    if measured.slice_exhausted || self.uses_starved_edge(face, &starved) {
-                        starved.insert(face.id.as_str());
-                    }
-                    faces.insert(face.id.as_str(), measured.result);
-                }
-            }
-        }
-        if !measured_parallel {
-            for face in &geometry.faces {
-                if faces.contains_key(face.id.as_str()) {
-                    continue;
-                }
-                let body = self.owners.face_body(face);
-                let slice = pass.face_slice();
+        let measured_faces = measured_in_order(
+            ctx,
+            pass,
+            ItemKind::Face,
+            cadmpeg_core::parallelism(),
+            &geometry.faces,
+            |ctx, slice, face| {
+                let body = owners.face_body(face);
                 let eval = Eval {
                     ctx,
-                    index: &self.owners.index,
-                    work: &slice,
+                    index,
+                    work: slice,
                 };
                 let input = FaceInput {
                     work: Work::Orientation,
-                    owners: &self.owners,
+                    owners,
                     edges: &edges,
                     fidelity: None,
                     body,
-                    placement: placement_of(body),
+                    placement: placement_in(&placements, body),
                     flux_origin: body.and_then(|body| flux_origins.get(body).copied()),
                 };
-                let result = input.measure(&eval, face)?;
-                if slice.exhausted() || self.uses_starved_edge(face, &starved) {
-                    starved.insert(face.id.as_str());
-                }
-                faces.insert(face.id.as_str(), result);
+                input.measure(&eval, face)
+            },
+        )?;
+        let mut faces: FastMap<&'ir str, FaceResult<'ir>> =
+            fast_map_with_capacity(geometry.faces.len());
+        for (face, (result, exhausted)) in geometry.faces.iter().zip(measured_faces) {
+            if exhausted || self.uses_starved_edge(face, &starved) {
+                starved.insert(face.id.as_str());
             }
+            faces.insert(face.id.as_str(), result);
         }
         let witness_slice = pass.face_slice();
         WitnessInput {
@@ -1023,7 +1013,7 @@ mod tests {
     use cadmpeg_ir::report::Severity;
     use cadmpeg_ir::topology::Sense;
 
-    use crate::budget::PassAllowance;
+    use crate::budget::{ItemBudget, ItemKind, PassAllowance};
     use crate::canonical::placement::Placement;
     use crate::context::{Eval, Work};
     use crate::edges::measure_edge;
@@ -1079,6 +1069,47 @@ mod tests {
         assert_eq!(finding.severity, Severity::Info);
         assert!(finding.entity.is_none());
         finding
+    }
+
+    /// Items whose slices charge different work, some more than a slice
+    /// holds: under every allowance the parallel measurement gives the
+    /// results, charges and exhaustion of measuring them in order.
+    #[test]
+    fn items_measured_in_parallel_charge_and_run_out_as_in_order() {
+        use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+
+        let limit = 128;
+        let units: Vec<usize> = (0..40).map(|item| (item * 7919) % 150 + 1).collect();
+        let measure = |_: &DecodeContext<'_>,
+                       slice: &ItemBudget<'_>,
+                       &units: &usize|
+         -> Result<bool, ResourceLimit> { Ok(slice.charge(units).is_ok()) };
+        let total: usize = units.iter().sum();
+        let ctx = service_context();
+        for allowance in 0..=total + 2 * limit {
+            let in_order = PassAllowance::with_limits(allowance, limit, limit);
+            let expected = units
+                .iter()
+                .map(|item| {
+                    let slice = in_order.edge_slice();
+                    let charged = measure(&ctx, &slice, item)?;
+                    Ok((charged, slice.exhausted()))
+                })
+                .collect::<Result<Vec<_>, ResourceLimit>>()
+                .expect("no refusal");
+            let parallel = PassAllowance::with_limits(allowance, limit, limit);
+            // Several workers whatever `CADMPEG_THREADS` says, so that the
+            // parallel path runs.
+            let got = super::measured_in_order(&ctx, &parallel, ItemKind::Edge, 4, &units, measure)
+                .expect("no refusal");
+            assert_eq!(expected, got, "{allowance}");
+            assert_eq!(
+                (in_order.used(), in_order.exhausted()),
+                (parallel.used(), parallel.exhausted()),
+                "{allowance}"
+            );
+        }
+        ctx.finish_session().expect("session stays unrefused");
     }
 
     #[test]
