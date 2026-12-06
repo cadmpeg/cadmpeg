@@ -24,7 +24,7 @@ const MIN_PARALLEL_BYTES: usize = 4 << 20;
 /// its start.
 const MIN_RANGE_BYTES: usize = 1 << 20;
 /// Most ranges one section is cut into.
-const MAX_RANGES: usize = 16;
+const RANGE_CEILING: usize = 16;
 /// The stack of each parsing thread. Nested parameter lists recurse; this is
 /// the main thread's usual stack, so a range nests as deep as a serial parse.
 const RANGE_STACK_BYTES: usize = 8 << 20;
@@ -190,11 +190,16 @@ fn parse_range(
 /// fall inside a string; the range before it then does not end there, and
 /// is accepted only up to where it does end.
 pub(super) fn range_starts(input: &[u8], start: usize, threads: usize) -> Vec<usize> {
-    let length = input.len().saturating_sub(start);
+    let Some(length) = input.len().checked_sub(start) else {
+        return Vec::new();
+    };
     if threads < 2 || length < MIN_PARALLEL_BYTES {
         return Vec::new();
     }
-    let ranges = threads.min(MAX_RANGES).min(length / MIN_RANGE_BYTES).max(1);
+    let ranges = threads
+        .min(RANGE_CEILING)
+        .min(length / MIN_RANGE_BYTES)
+        .max(1);
     let step = length / ranges;
     let mut starts = vec![start];
     for index in 1..ranges {
