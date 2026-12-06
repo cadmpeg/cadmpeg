@@ -562,6 +562,9 @@ pub(crate) enum F3dLossCode {
     SketchOwnerConflict,
     /// One sketch relation has an unresolved owning Design entity.
     SketchRelationOwnerUnresolved,
+    /// Sketch relations store `1` in their final byte; their members, mask
+    /// and return order are read as for `0`.
+    SketchRelationFinalByteAssumed,
     /// Decoded sketch curves have no neutral sketch entity.
     SketchCurveUnprojected,
     /// Decoded sketch surfaces have no neutral spatial sketch entity.
@@ -1486,6 +1489,7 @@ impl F3dLossCode {
             Self::ConfigurationProjectionNative => "configuration.projection-native",
             Self::SketchOwnerConflict => "sketch.owner-conflict",
             Self::SketchRelationOwnerUnresolved => "sketch.relation-owner-unresolved",
+            Self::SketchRelationFinalByteAssumed => "sketch.relation-final-byte-assumed",
             Self::SketchCurveUnprojected => "sketch.curve-unprojected",
             Self::SketchSurfaceUnprojected => "sketch.surface-unprojected",
             Self::SketchTextUnprojected => "sketch.text-unprojected",
@@ -2461,6 +2465,7 @@ impl F3dLossCode {
             | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
+            | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
         }
     }
@@ -2589,6 +2594,7 @@ impl F3dLossCode {
             | Self::MeshScopePrefixUninterpreted
             | Self::XrefLineageDisagrees
             | Self::XrefIdentityBlank
+            | Self::SketchRelationFinalByteAssumed
             | Self::XrefArchiveIdentityDisagrees => LossTaxonomy::MetadataNotTransferred,
             Self::ActComponentLinkUnresolved
             | Self::AssemblyComponentsExternal
@@ -3384,6 +3390,7 @@ mod tests {
                 "configuration.projection-native",
                 "sketch.owner-conflict",
                 "sketch.relation-owner-unresolved",
+                "sketch.relation-final-byte-assumed",
                 "sketch.curve-unprojected",
                 "sketch.surface-unprojected",
                 "sketch.text-unprojected",
