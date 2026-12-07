@@ -1214,9 +1214,13 @@ pub(crate) fn inkfolder(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `moMaterialFolder_c`.
+/// `moMaterialFolder_c`: the folder, a Unicode `CString` and a u32, or
+/// nothing when the next object starts at once.
 pub(crate) fn matfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moMaterialFolder_c")?;
+    if objat(r, r.p) {
+        return Ok(n);
+    }
     r.cstring()?;
     r.u32()?;
     Ok(n)
@@ -1605,9 +1609,13 @@ pub(crate) fn histfolder(r: &mut Reader<'_>) -> Res<V> {
     Ok(n)
 }
 
-/// `moFavoriteFolder_c`.
+/// `moFavoriteFolder_c`: the folder, then u32 `0` and u32 `1`, or u32 `1`
+/// alone before an object, or nothing when the next object starts at once.
 pub(crate) fn favfolder(r: &mut Reader<'_>, _c: &str) -> Res<V> {
     let n = feature(r, "moFavoriteFolder_c")?;
+    if objat(r, r.p) {
+        return Ok(n);
+    }
     if r.eq(r.p, &[1, 0, 0, 0]) && objat(r, r.p + 4) {
         r.skip(4);
         return Ok(n);
