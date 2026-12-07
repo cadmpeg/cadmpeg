@@ -13,7 +13,7 @@ use super::{
 impl Parser<'_, '_, '_> {
     /// Parses one statement as a part. `Ok(Err(cause))` gives the statement
     /// up: it violates the grammar or exceeded a bound of one part.
-    fn statement_part<T>(
+    pub(super) fn statement_part<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<T, ParseError>,
     ) -> Result<Result<T, GiveUpCause>, ParseError> {
