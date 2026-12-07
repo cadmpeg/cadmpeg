@@ -44,6 +44,14 @@ fn feature(type_id: &str, marker: u16, count: u32, references: &[u32]) -> PmDcFe
 
 const FEATURE_TYPE: &str = "914d8790d011f8d10008cabc0663dc09";
 
+#[test]
+fn the_test_feature_type_is_the_feature_record_type() {
+    assert_eq!(
+        crate::record_identity::RecordTypeId::from_bytes(crate::feature::FEATURE_TYPE).as_str(),
+        FEATURE_TYPE
+    );
+}
+
 /// The 21 slots of the record form: null at the null slots, a qualified
 /// reference elsewhere.
 fn form_slots() -> Vec<u32> {
@@ -176,4 +184,17 @@ fn each_face_draft_node_reports_the_assumed_family() {
     );
     assert!(loss.message.contains(&CLASS_ID.to_string()), "{loss:?}");
     assert!(loss.message.contains(nodes[0].id.as_str()), "{loss:?}");
+    let unrecognized = crate::feature::unrecognized_class_losses(crate::feature::node::Nodes {
+        nodes: &nodes,
+        operations: &crate::feature::operation::NO_OPERATIONS,
+    });
+    let [other_form] = unrecognized.as_slice() else {
+        panic!("one unrecognized-class loss: {unrecognized:?}");
+    };
+    assert!(
+        other_form.message.contains(&format!(
+            "Retained 1 feature(s) of unrecognized feature-label class {CLASS_ID} "
+        )),
+        "{other_form:?}"
+    );
 }

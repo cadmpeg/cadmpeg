@@ -3048,7 +3048,7 @@ pub(crate) fn unrecognized_class_losses(
     let mut classes = BTreeMap::<&str, usize>::new();
     for (_, family) in nodes.native() {
         if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived {
+            if family != derived && family != face_draft::KIND {
                 *classes.entry(class).or_default() += 1;
             }
         }

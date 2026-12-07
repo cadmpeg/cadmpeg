@@ -12,11 +12,9 @@ pub(crate) const CLASS_ID: ClassId = ClassId(NativeBytes::new([
     0x00, 0x09, 0xfa, 0xf4, 0xd1, 0x11, 0x0b, 0x2e, 0x60, 0x00, 0x8e, 0xb8, 0x01, 0xf3, 0x1b, 0xb0,
 ]));
 
-/// The node family of a feature of [`CLASS_ID`] in the face-draft record form.
-pub(crate) const KIND: &str = "FaceDraft";
-
-/// The record type of the feature record.
-const FEATURE_TYPE: &str = "914d8790d011f8d10008cabc0663dc09";
+/// The node family of a feature of [`CLASS_ID`] in the 21-slot record form: the
+/// class family with the form named after it.
+pub(crate) const KIND: &str = "InventorClass:0009faf4d1110b2e60008eb801f31bb0/form-21";
 
 /// The property count of the record form.
 const PROPERTY_COUNT: usize = 21;
@@ -30,11 +28,12 @@ const NULL_SLOTS: [usize; 6] = [8, 10, 11, 12, 13, 19];
 pub(crate) fn has_record_form(feature: &PmDcFeature) -> bool {
     let properties = &feature.properties;
     let references = properties.references();
-    feature.identity.type_id.as_str() == FEATURE_TYPE
+    feature.identity.type_id
+        == crate::record_identity::RecordTypeId::from_bytes(super::FEATURE_TYPE)
         && properties.marker() == 2
         && properties
             .metadata()
-            .is_some_and(|metadata| matches!(metadata, crate::pmdc::PmDcListMetadata::U32([21, 0])))
+            .is_some_and(|metadata| matches!(metadata, crate::pmdc::PmDcListMetadata::U32([21, _])))
         && references.len() == PROPERTY_COUNT
         && references.iter().enumerate().all(|(slot, reference)| {
             if NULL_SLOTS.contains(&slot) {
@@ -64,9 +63,7 @@ pub(crate) fn assumed_family_losses(nodes: Nodes<'_>) -> Vec<cadmpeg_ir::report:
         .filter(|node| matches!(&node.kind, NodeKind::Feature(family) if family == KIND))
         .map(|node| {
             crate::loss::InventorLossCode::FeatureClassFamilyAssumed.note(format!(
-                "Feature {} of feature-label class {CLASS_ID} is stated as a draft with unread \
-                 operands: the family is assumed from the class's face-draft record form and \
-                 default label stem, not from a read construction grammar.",
+                "Feature {} of feature-label class {CLASS_ID} is stated as a draft with unread \n                 operands, an assumed family: the class's 21-slot record form and its default \n                 label stem support it, and the native class family is passed over.",
                 node.id
             ))
         })
