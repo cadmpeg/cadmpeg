@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::records::primary::PrimaryRecord;
 use cadmpeg_parasolid::records::{node_type, EdgeFrame, PrimaryRecords};
 use cadmpeg_parasolid::xmt::NonNullXmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// Primary framing of one stream, which outranks the fixed-record scan.
@@ -282,9 +282,9 @@ impl Graph {
 }
 
 /// The fixed records of a terminated node sequence: one candidate per
-/// supported node with the base field layout or the 34-, 35-, or 36-field
-/// BODY list, with an identity that two nodes
-/// share left out before the family checks. The kind and start of every
+/// supported node with the base field layout, and per BODY with the 34-, 35-,
+/// or 36-field list that a selected SHELL names, with an identity that two
+/// nodes share left out before the family checks. The kind and start of every
 /// supported non-EDGE node follow the selection.
 fn node_selection(
     stream: &[u8],
@@ -296,6 +296,7 @@ fn node_selection(
     let mut typed = Vec::new();
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
+    let mut mesh_bodies = BTreeSet::new();
     for node in primary.nodes() {
         let Some(kind) = u8::try_from(node.kind())
             .ok()
@@ -307,8 +308,11 @@ fn node_selection(
         if kind != NodeKind::Edge {
             supported.push((kind, node.index(), range.clone()));
         }
-        if !node.has_base_layout() && !node.has_mesh_body_layout() {
-            continue;
+        if !node.has_base_layout() {
+            if !node.has_mesh_body_layout() {
+                continue;
+            }
+            mesh_bodies.insert(range.start);
         }
         let Some(shift) = node
             .fields_start()
@@ -350,9 +354,20 @@ fn node_selection(
             })
             .collect()
     };
-    let selection = FixedRecordSelection {
-        typed: valid(typed),
-        ownership: valid(ownership),
-    };
+    let typed: Vec<NodeCandidate> = valid(typed);
+    let named_bodies: BTreeSet<u32> = typed
+        .iter()
+        .filter(|candidate| candidate.kind == NodeKind::Shell)
+        .filter_map(|candidate| candidate.materialize(stream)?.shell_fields()?.body)
+        .map(u32::from)
+        .collect();
+    let ownership: Vec<NodeCandidate> = valid(ownership)
+        .into_iter()
+        .filter(|candidate| {
+            !mesh_bodies.contains(&candidate.pos)
+                || named_bodies.contains(&u32::from(candidate.xmt))
+        })
+        .collect();
+    let selection = FixedRecordSelection { typed, ownership };
     (selection, supported)
 }

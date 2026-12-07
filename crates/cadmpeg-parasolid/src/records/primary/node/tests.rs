@@ -204,12 +204,21 @@ fn base_layout_admits_only_the_body_owner_class_edit() {
     });
 }
 
-/// A BODY whose first use declares the field list of edit-program `form`,
-/// with null pointers except `child`.
-fn declared_body(declaration: Vec<u8>, form: u8, index: u16, child: u16) -> Vec<u8> {
+/// The field names of edit-program `form`.
+fn form_fields(form: u8) -> Vec<&'static str> {
+    owned_deltas::body(form)
+        .2
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// A BODY whose first use is `declaration` and whose instance stores
+/// `fields`, with null pointers except `child`.
+fn declared_body(declaration: Vec<u8>, fields: &[&str], index: u16, child: u16) -> Vec<u8> {
     let mut bytes = declaration;
     bytes.extend_from_slice(&index.to_be_bytes());
-    for (name, _) in owned_deltas::body(form).2 {
+    for &name in fields {
         match name {
             "highest_node_id" | "index_map_offset" | "lowest_node_id" => {
                 bytes.extend_from_slice(&0u32.to_be_bytes());
@@ -246,7 +255,7 @@ fn mesh_body_layout_is_the_34_35_or_36_field_list() {
     with_decode_context(|_ctx| {
         for form in [27, 29, 34, 35, 36] {
             let declaration = owned_deltas::body(form).0;
-            let bytes = single_body(declared_body(declaration, form, 3, 12));
+            let bytes = single_body(declared_body(declaration, &form_fields(form), 3, 12));
             let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
             assert!(records.is_terminated());
             let node = records.nodes().next().unwrap();
@@ -263,18 +272,60 @@ fn mesh_body_layout_is_the_34_35_or_36_field_list() {
 fn mesh_body_layout_needs_each_field_name_of_its_list() {
     with_decode_context(|_ctx| {
         for (form, from, to) in [
-            (34, &b"polyline"[..], &b"polylind"[..]),
-            (35, b"lattice", b"latticf"),
-            (36, b"lattice", b"latticf"),
-            (36, b"owner", b"ownes"),
+            (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
+            (35, b"\x07lattice", b"\x07latticf"),
+            (36, b"\x07lattice", b"\x07latticf"),
+            (36, b"\x05owner", b"\x05ownes"),
         ] {
             let declaration = replaced(owned_deltas::body(form).0, from, to);
-            let bytes = single_body(declared_body(declaration, form, 3, 1));
+            let bytes = single_body(declared_body(declaration, &form_fields(form), 3, 1));
             let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
             let node = records.nodes().next().unwrap();
             assert_eq!(node.kind(), 12);
             assert!(!node.has_mesh_body_layout());
         }
+    });
+}
+
+#[test]
+fn mesh_body_layout_needs_lattice_with_boundary_lattice() {
+    with_decode_context(|_ctx| {
+        let mut declaration = replaced(
+            owned_deltas::body(36).0,
+            b"I\x07lattice\x00\xde\x00\x01",
+            b"",
+        );
+        declaration[2] -= 1;
+        let mut fields = form_fields(36);
+        fields.retain(|name| *name != "lattice");
+        let bytes = single_body(declared_body(declaration, &fields, 3, 1));
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        assert!(records.is_terminated());
+        let node = records.nodes().next().unwrap();
+        assert_eq!(node.kind(), 12);
+        assert_eq!(node.pointer("boundary_lattice"), Some(1));
+        assert!(!node.has_mesh_body_layout());
+    });
+}
+
+#[test]
+fn mesh_body_layout_needs_a_pointer_child() {
+    with_decode_context(|_ctx| {
+        let declaration = replaced(
+            owned_deltas::body(35).0,
+            b"\x05child\x00\x0c\x00\x01",
+            b"\x05child\x00\x00\x00\x01\x01d",
+        );
+        let mut fields = form_fields(35);
+        let child = fields.iter().position(|name| *name == "child").unwrap();
+        fields[child] = "lowest_node_id";
+        let bytes = single_body(declared_body(declaration, &fields, 3, 1));
+        let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+        assert!(records.is_terminated());
+        let node = records.nodes().next().unwrap();
+        assert_eq!(node.kind(), 12);
+        assert_eq!(node.integer("child"), Some(0));
+        assert!(!node.has_mesh_body_layout());
     });
 }
 

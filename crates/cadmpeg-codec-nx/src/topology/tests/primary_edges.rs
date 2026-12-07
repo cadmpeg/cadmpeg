@@ -671,34 +671,42 @@ fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
     });
 }
 
+/// The PS-25 fields of `form` that a [`declared_body`] can set, each with a
+/// nonzero value.
+///
+/// [`declared_body`]: crate::test_support::test_streams::declared_body
+fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
+    [
+        ("lattice", 36, 35),
+        ("mesh", 34, 34),
+        ("polyline", 34, 34),
+        ("boundary_lattice", 36, 36),
+        ("boundary_mesh", 34, 34),
+        ("boundary_polyline", 34, 34),
+        ("mesh_offset_data", 34, 34),
+        ("child", 12, 29),
+        ("lowest_node_id", 5, 29),
+    ]
+    .into_iter()
+    .filter(|(_, _, first_form)| form >= *first_form)
+    .map(|(name, value, _)| (name, value))
+    .collect()
+}
+
 #[test]
-fn terminated_declared_body_of_each_form_is_admitted_with_its_unprojected_fields() {
-    use crate::test_support::test_streams::declared_body;
+fn terminated_declared_body_that_a_shell_names_is_admitted_with_its_unprojected_fields() {
+    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
     for form in [27, 29, 34, 35, 36] {
-        for (set, unprojected) in [
-            (&[][..], &[][..]),
-            (&[("child", 12)][..], &["child"][..]),
-            (
-                &[("mesh", 7), ("lowest_node_id", 5)][..],
-                &["mesh", "lowest_node_id"][..],
-            ),
-        ] {
-            if set
-                .iter()
-                .any(|(name, _)| (form < 34 && *name == "mesh") || (form < 29 && *name == "child"))
-            {
-                continue;
-            }
-            let mut bytes = header(13006, true);
-            bytes.extend(declared_body(form, 3, set));
-            bytes.extend(END);
+        let all = unprojected_fields(form);
+        for set in [&[][..], &all[..]] {
+            let bytes = primary_terminated_declared_body_stream(form, set);
             with_decode_context(|_ctx| {
                 let graph = parse(&bytes);
                 assert!(graph.primary_node_refusals().is_empty(), "{form} {set:?}");
-                assert!(graph.get(NodeKind::Body, 3).is_some(), "{form} {set:?}");
+                assert!(graph.get(NodeKind::Body, 2).is_some(), "{form} {set:?}");
                 assert_eq!(
-                    graph.body_unprojected_fields(3),
-                    unprojected,
+                    graph.body_unprojected_fields(2),
+                    set.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
                     "{form} {set:?}"
                 );
             });
@@ -707,33 +715,64 @@ fn terminated_declared_body_of_each_form_is_admitted_with_its_unprojected_fields
 }
 
 #[test]
-fn terminated_declared_body_with_another_field_name_is_refused() {
+fn terminated_declared_body_that_no_shell_names_keeps_the_base_layout_rule() {
     use crate::test_support::test_streams::declared_body;
-    for (form, from, to) in [
-        (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
-        (35, b"\x07lattice", b"\x07latticf"),
-        (36, b"\x07lattice", b"\x07latticf"),
-    ] {
+    for form in [27, 29, 34, 35, 36] {
         let mut bytes = header(13006, true);
         let start = bytes.len();
-        let mut body = declared_body(form, 3, &[]);
-        let at = body
-            .windows(from.len())
-            .position(|window| window == from)
-            .unwrap();
-        body.splice(at..at + from.len(), to.iter().copied());
-        bytes.extend(body);
+        bytes.extend(declared_body(form, 3, &[]));
         bytes.extend(END);
         with_decode_context(|_ctx| {
             let graph = parse(&bytes);
-            assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");
+            let refused = form >= 34;
+            assert_eq!(
+                graph.kind_count(NodeKind::Body),
+                usize::from(!refused),
+                "{form}"
+            );
             assert_eq!(
                 graph
                     .primary_node_refusals()
                     .iter()
                     .map(|(kind, _, range)| (*kind, range.start))
                     .collect::<Vec<_>>(),
-                [(NodeKind::Body, start)],
+                if refused {
+                    vec![(NodeKind::Body, start)]
+                } else {
+                    vec![]
+                },
+                "{form}"
+            );
+        });
+    }
+}
+
+#[test]
+fn terminated_declared_body_with_another_field_name_is_refused() {
+    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
+    for (form, from, to) in [
+        (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
+        (35, b"\x07lattice", b"\x07latticf"),
+        (36, b"\x07lattice", b"\x07latticf"),
+    ] {
+        let mut bytes = primary_terminated_declared_body_stream(form, &[]);
+        let at = bytes
+            .windows(from.len())
+            .position(|window| window == from)
+            .unwrap();
+        bytes.splice(at..at + from.len(), to.iter().copied());
+        let start = bytes
+            .windows(2)
+            .position(|window| window == [0, 12])
+            .unwrap();
+        with_decode_context(|_ctx| {
+            let graph = parse(&bytes);
+            assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");
+            assert!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .any(|(kind, _, range)| *kind == NodeKind::Body && range.start == start),
                 "{form}"
             );
         });

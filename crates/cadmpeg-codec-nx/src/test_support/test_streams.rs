@@ -790,7 +790,8 @@ pub(crate) fn declared_body(form: u8, xmt: u32, set: &[(&str, u32)]) -> Vec<u8> 
             }
             "res_size" => s.extend(1.0e3f64.to_be_bytes()),
             "res_linear" => s.extend(1.0e-8f64.to_be_bytes()),
-            "state" | "nom_geom_state" => s.push(0),
+            "state" => s.push(0),
+            "nom_geom_state" => s.push(1),
             "body_type" => s.push(1),
             _ => s.extend(encoded_xmt(value.unwrap_or(1))),
         }

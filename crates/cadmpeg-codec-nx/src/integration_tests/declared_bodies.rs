@@ -5,6 +5,7 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
+use cadmpeg_ir::unknown::part::record_undecoded_kind;
 
 use crate::loss::NxLossCode;
 use crate::test_support::test_prt::prt_with_partition;
@@ -27,12 +28,17 @@ fn unprojected(result: &DecodeResult) -> Vec<&str> {
         .collect()
 }
 
-fn refuses_a_body(result: &DecodeResult) -> bool {
+/// The BODY nodes that the decode refuses, as the stream of each charge.
+fn refused_bodies(result: &DecodeResult) -> Vec<&str> {
+    let code = NxLossCode::PrimaryNodeUnresolved.kind().to_string();
     result
         .report()
         .losses
         .iter()
-        .any(|loss| loss.message.contains("Primary Body node"))
+        .filter(|loss| loss.code == record_undecoded_kind())
+        .filter(|loss| loss.message.contains(&code) && loss.message.contains("Primary Body node"))
+        .filter_map(|loss| loss.message.split('"').nth(1))
+        .collect()
 }
 
 #[test]
@@ -54,7 +60,7 @@ fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
             }
             let stream = primary_terminated_declared_body_stream(form, set);
             let result = decode(&prt_with_partition(&stream));
-            assert!(!refuses_a_body(&result), "{form} {set:?}");
+            assert!(refused_bodies(&result).is_empty(), "{form} {set:?}");
             assert_eq!(result.ir().geometry.bodies.len(), 1, "{form} {set:?}");
             assert!(!result.ir().geometry.faces.is_empty(), "{form} {set:?}");
             assert_eq!(unprojected(&result), expected, "{form} {set:?}");
@@ -63,9 +69,10 @@ fn a_declared_body_keeps_its_solid_and_states_each_unprojected_field() {
 }
 
 #[test]
-fn ctc_03_reads_every_body_node() {
+fn ctc_03_reads_its_partition_body() {
     let bytes = include_bytes!("../../../../corpus/nist-pmi/nx/nist_ctc_03_asme1_nx1980_rc.prt");
     let result = decode(bytes);
-    assert!(!refuses_a_body(&result));
+    let refused = refused_bodies(&result);
+    assert!(!refused.iter().any(|stream| stream.ends_with(":partition")));
     assert_eq!(result.ir().geometry.bodies.len(), 1);
 }
