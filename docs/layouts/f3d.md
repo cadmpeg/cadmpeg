@@ -12490,13 +12490,15 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 215 B
 
-Registered locator versions 4 and 5 share this exact null-construction matrix layout.
+Registered locator versions 4 and 5 share the suffix. Version-four admission leaves bytes 22 through 55 unconstrained.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `version_four_zero_run` | `bytes[10]` | little | spec | ten zero bytes at offsets 11 through 20 |
+| 21 | 1 | `version_four_null_byte` | `u8` | little | spec | a zero byte at 21 |
 | 56 | 1 | `construction_reference` | `u8` | little | spec | This null-construction matrix locator spans 215 bytes. |
 | 57 | 1 | `identity_flag` | `u8` | little | spec | This null-construction matrix locator spans 215 bytes. |
 | 58 | 128 | `transform` | `f64[16]` | little | spec | This null-construction matrix locator spans 215 bytes. |
@@ -12508,7 +12510,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..56` (56 B): Common wide prefix.
+- `0..11` (11 B): Indexed header.
+- `22..56` (34 B): Version-four admission imposes no constraint. Version five uses the wide prefix.
 
 ## `assembly_locator_prefix_two`
 

@@ -254,6 +254,9 @@ pub(crate) enum F3dLossCode {
     /// A projected joint reads an occurrence path with a nonzero identity-pair
     /// word as though the word were zero.
     AssemblyOperandPathWordAssumed,
+    /// A version-four wide locator takes its matrix as the operand frame and
+    /// assumes that its unread prefix leaves that frame unchanged.
+    AssemblyLocatorPrefixFrameAssumed,
     /// An F3Z drawing root was omitted while its derived 3D model transferred.
     DrawingDocumentOmitted,
     /// ASM history estimated retained size exceeded the session's remaining retained-byte allowance.
@@ -1287,6 +1290,7 @@ impl F3dLossCode {
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
+            Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
             Self::DrawingDocumentOmitted => "drawing.document-omitted",
             Self::HistoryBindingBudgetExceeded => "history.binding-budget-exceeded",
@@ -2112,6 +2116,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyOperandNestedPathRetained
+            | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyMemberJointPlacementBound
             | Self::AssemblyOperandDescentAmbiguous
@@ -2968,6 +2973,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyOperandNestedPathRetained
+            | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyOperandDescentAmbiguous
             | Self::AssemblyRootPathIdentitiesNative
@@ -3272,6 +3278,7 @@ mod tests {
                 "assembly.extended-typed-tail-assumed",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
+                "assembly.locator-prefix-frame-assumed",
                 "drawing.document-omitted",
                 "history.binding-budget-exceeded",
                 "history.binding-work-exceeded",

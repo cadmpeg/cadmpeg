@@ -10982,7 +10982,7 @@ pub(crate) mod assembly_version_five_scope {
 /// Spec §Assembly operands. Record length 215 B.
 ///
 /// ```text
-/// Registered locator versions 4 and 5 share this exact null-construction matrix layout.
+/// Registered locator versions 4 and 5 share the suffix. Version-four admission leaves bytes 22 through 55 unconstrained.
 /// ```
 pub(crate) mod assembly_wide_null_matrix_locator {
     /// Record length in bytes. Spec §Assembly operands.
