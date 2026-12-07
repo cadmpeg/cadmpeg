@@ -133,6 +133,10 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionOperandsNative,
     /// An extrusion retains its exact profile selection without a neutral sketch graph.
     FeatureExtrusionProfileNative,
+    /// Sheet-metal Cut uses the extrusion operand interpretation.
+    FeatureSheetMetalCutLayoutAssumed,
+    /// Sheet-metal Cut controls remain in native records.
+    FeatureSheetMetalCutControlsNative,
     /// A surface extrusion direction rests on the assumed polarity of Boolean slot 3.
     FeatureSurfaceExtrusionPolarityAssumed,
     /// A through-all surface extrusion reads its neutral extent as bounded by the selected solid body.
@@ -407,6 +411,8 @@ impl InventorLossCode {
             }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
+            Self::FeatureSheetMetalCutLayoutAssumed => "feature.sheet-metal-cut-layout-assumed",
+            Self::FeatureSheetMetalCutControlsNative => "feature.sheet-metal-cut-controls-native",
             Self::FeatureSurfaceExtrusionPolarityAssumed => {
                 "feature.surface-extrusion-polarity-assumed"
             }
@@ -610,6 +616,8 @@ impl InventorLossCode {
             | Self::FeatureFaceJoinIdenticalOwners
             | Self::FeatureExtrusionOperandsNative
             | Self::FeatureExtrusionProfileNative
+            | Self::FeatureSheetMetalCutLayoutAssumed
+            | Self::FeatureSheetMetalCutControlsNative
             | Self::FeatureSurfaceExtrusionPolarityAssumed
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
@@ -829,6 +837,8 @@ mod tests {
                 "feature.face-join-identical-owners",
                 "feature.extrusion-operands-native",
                 "feature.extrusion-profile-native",
+                "feature.sheet-metal-cut-layout-assumed",
+                "feature.sheet-metal-cut-controls-native",
                 "feature.surface-extrusion-polarity-assumed",
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",

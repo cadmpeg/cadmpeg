@@ -23,7 +23,15 @@ pub(super) fn project(
     index: &ProjectionIndex<'_>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<super::result::FeatureResult, cadmpeg_core::CodecError>> {
+    let sheet_cut = label.class_id() == super::sheet_cut::CLASS_ID;
+    if sheet_cut && !super::sheet_cut::accepts(source, index) {
+        losses.push(operand_loss());
+        return None;
+    }
     let projected = super::project_extrusion(ctx, source, label, index);
+    if sheet_cut && matches!(projected, Some(Ok(_))) {
+        losses.extend(super::sheet_cut::losses());
+    }
     if projected.is_none() {
         losses.push(operand_loss());
     }
@@ -396,7 +404,8 @@ pub(super) fn native_profile(
     index: &ProjectionIndex<'_>,
 ) -> Option<super::maps::ProfileRead> {
     let slots = source.properties.references();
-    if slots.get(23)? != slots.get(1)? {
+    let compact_cut = label.class_id() == super::sheet_cut::CLASS_ID && slots.len() == 20;
+    if !compact_cut && slots.get(23)? != slots.get(1)? {
         return None;
     }
     let [participant] = label.participants.references() else {

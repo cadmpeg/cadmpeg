@@ -2140,3 +2140,28 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `pm_dc_sheet_metal_cut_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `operation` | `u32` | little | spec | Slot 0 references the part-operation enumeration `(5, 2)` |
+| 1 | `extent` | `u32` | little | spec | Slot 6 references an extent enumeration of type 12 |
+
+## `pm_dc_sheet_metal_cut_compact_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The result collection is slot 19. Other operand roles use the extrusion reading with a layout-assumption loss.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `result_collection` | `u32` | little | spec | a result object collection in slot 19 |

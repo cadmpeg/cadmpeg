@@ -372,13 +372,13 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 ### DE-24. Feature class `55dbdf16d3118c9b6000f2b21d6eefb0`
 
-**Question.** What are the operand layout and the operation of feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0`, and does it make a sheet-metal Cut?
+**Question.** Which extrusion operand roles and sheet-metal controls apply to Cut class `55dbdf16d3118c9b6000f2b21d6eefb0`?
 
-**Known.** A feature of this class has a label with one sketch participant. Its feature record has 34 property slots, and the slot pattern is similar to the extrusion layout. Slot 0 is the part-operation enumeration `(5, 2)`. Slot 6 is an enumeration of type 12.
+**Known.** A feature of this class has a label with one sketch participant. Its feature record has 20 or 34 property slots, and the slot pattern is similar to the extrusion layout. Slot 0 is the part-operation enumeration `(5, 2)`. Slot 6 is an enumeration of type 12.
 
 **Need.** Parts with this class from at least three distinct designs, with the stored states before and after the feature. Each operand slot requires its role and valid values. The selected profile, depth rule, direction, and any sheet-normal controls require agreement with the stored result. Controlled changes must separate fixed depth, through-thickness termination, reversed direction, and cuts across bends.
 
-**Note.** The decoder reports `feature.native-class-unrecognized` for this class.
+**Note.** The decoder applies the extrusion operand reading with `feature.sheet-metal-cut-layout-assumed`. It retains the cut-across-bend and normal-to-thickness controls with `feature.sheet-metal-cut-controls-native`. A failed operand read retains the native feature with `feature.extrusion-operands-native`.
 
 ### DE-26. Zero-distance extrusion Cuts in sheet-metal parts
 

@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Sheet-metal Cut operand interpretation.
+
+use super::{ClassId, PmDcFeature, PmDcFeatureEnumFamily, ProjectionIndex};
+
+pub(super) const CLASS_ID: ClassId = ClassId(cadmpeg_ir::native::bytes::NativeBytes::new([
+    0x55, 0xdb, 0xdf, 0x16, 0xd3, 0x11, 0x8c, 0x9b, 0x60, 0x00, 0xf2, 0xb2, 0x1d, 0x6e, 0xef, 0xb0,
+]));
+
+pub(super) fn accepts(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> bool {
+    matches!(source.properties.references().len(), 20 | 34)
+        && super::enum16(source, 0, PmDcFeatureEnumFamily::PartOperation, index) == Some(2)
+}
+
+pub(super) fn losses() -> [cadmpeg_ir::report::loss::LossNote; 2] {
+    use crate::loss::InventorLossCode;
+    [
+        InventorLossCode::FeatureSheetMetalCutLayoutAssumed.note(
+            "Sheet-metal Cut assumes the extrusion profile, direction polarity, distance, extent, origin, and result slots.",
+        ),
+        InventorLossCode::FeatureSheetMetalCutControlsNative.note(
+            "Sheet-metal Cut retains its cut-across-bend and normal-to-thickness controls in native records; their operand roles remain unresolved.",
+        ),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cut_projects_profile_direction_extent_and_remove() {
+        use super::super::operation::{BodyBoolean, Extent, Operation, Termination};
+        for count in [20, 34] {
+            let (operation, _) = super::super::tests::generated_extrusion_with_class(
+                &[4],
+                cadmpeg_core::decode::DecodePolicy::service(),
+                CLASS_ID,
+                count,
+            )
+            .expect("Cut operands")
+            .expect("Cut projection");
+            let Operation::Extrude {
+                direction,
+                extent,
+                op: BodyBoolean::Cut,
+                solid: true,
+                ..
+            } = operation
+            else {
+                panic!("solid Cut extrusion");
+            };
+            assert_eq!(
+                *direction.as_raw(),
+                cadmpeg_ir::math::Vector3::new(0.0, 0.0, -1.0)
+            );
+            let Extent::One(side) = *extent else {
+                panic!("one extent")
+            };
+            assert!(matches!(side.termination, Termination::Blind(length) if length.get() == 12.0));
+        }
+    }
+
+    #[test]
+    fn missing_operands_keep_native_cut_with_operand_loss() {
+        use super::super::tests::{test_feature, test_label, test_projection_index};
+        let source = test_feature(100, 34, &[]);
+        let label = test_label(100, 1, CLASS_ID, &[42]);
+        let index = test_projection_index(&[], &[], &[], &[], &[], &[], &[], &[]);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::default();
+        let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)
+            .expect("context");
+        let mut notes = Vec::new();
+        assert!(
+            super::super::extrusion::project(&ctx, &source, &label, &index, &mut notes).is_none()
+        );
+        assert!(index.operations.borrow().is_empty());
+        assert_eq!(
+            notes[0].code.local_code(),
+            "feature.extrusion-operands-native"
+        );
+    }
+
+    #[test]
+    fn cut_requires_remove_operation_and_complete_property_vector() {
+        use super::super::tests::{test_feature, test_projection_index, test_property};
+        for (count, operation, expected) in [
+            (34, 2, true),
+            (33, 2, false),
+            (20, 2, true),
+            (34, 1, false),
+            (34, 3, false),
+        ] {
+            let properties = [test_property(
+                7,
+                super::super::PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::PartOperation,
+                    type_value: 5,
+                    value: operation,
+                },
+            )];
+            let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
+            let source = test_feature(100, count, &[(0, 7)]);
+            assert_eq!(accepts(&source, &index), expected);
+        }
+    }
+
+    #[test]
+    fn cut_class_selects_extrusion_and_pins_assumption_losses() {
+        assert!(matches!(
+            super::super::FeatureFamily::from_class_id(CLASS_ID),
+            Some(super::super::FeatureFamily::Extrusion)
+        ));
+        let notes = losses();
+        assert_eq!(
+            notes[0].code.local_code(),
+            "feature.sheet-metal-cut-layout-assumed"
+        );
+        assert_eq!(
+            notes[1].code.local_code(),
+            "feature.sheet-metal-cut-controls-native"
+        );
+    }
+}

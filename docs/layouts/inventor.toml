@@ -6118,3 +6118,36 @@ offset = 9
 type = "u32"
 source = "spec"
 anchor = "`third:u32`"
+
+[[record]]
+name = "pm_dc_sheet_metal_cut_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "identifies a sheet-metal Cut with 20 or 34 property slots"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs"
+
+[[record.field]]
+name = "operation"
+type = "u32"
+source = "spec"
+anchor = "Slot 0 references the part-operation enumeration `(5, 2)`"
+
+[[record.field]]
+name = "extent"
+type = "u32"
+source = "spec"
+anchor = "Slot 6 references an extent enumeration of type 12"
+
+[[record]]
+name = "pm_dc_sheet_metal_cut_compact_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "The 20-property Cut"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature.rs"
+note = "The result collection is slot 19. Other operand roles use the extrusion reading with a layout-assumption loss."
+
+[[record.field]]
+name = "result_collection"
+type = "u32"
+source = "spec"
+anchor = "a result object collection in slot 19"
