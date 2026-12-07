@@ -1111,7 +1111,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             Some(SketchCurveGeometry::Nurbs { .. }) => {
                 Some(crate::design::decode::sketch::CURRENT_SKETCH_NURBS_TYPE)
             }
-            None => None,
+            Some(SketchCurveGeometry::Ellipse { .. }) | None => None,
         };
         if !expected.is_some_and(|expected| design_type_matches(curve_type, expected)) {
             other_form.insert(id);
