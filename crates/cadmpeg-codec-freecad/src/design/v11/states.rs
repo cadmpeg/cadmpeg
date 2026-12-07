@@ -304,7 +304,6 @@ pub(crate) fn state(
                     return Ok(None);
                 }
                 Ok(Some(Base::current(
-                    ctx,
                     ir,
                     ir.design.scopes[0].current[body.current].at.clone(),
                     bodies,
@@ -713,14 +712,18 @@ struct Base {
 
 impl Base {
     /// The extent of the current state at `at`: its bodies and the records
-    /// of the payloads that hold them.
-    fn current(
-        ctx: &DecodeContext<'_>,
-        ir: &CadIr,
-        at: Position,
-        bodies: &[BodyId],
-    ) -> Result<Self, CodecError> {
-        let records = current_records(ctx, ir, bodies)?;
+    /// reached from those bodies.
+    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Result<Self, CodecError> {
+        let scope = ir
+            .design
+            .scopes
+            .first()
+            .ok_or_else(|| CodecError::malformed("missing design scope"))?;
+        let state = ir
+            .resolved_current_state(&scope.definition, &at)
+            .map_err(CodecError::malformed)?;
+        let mut records = state.records().clone();
+        records.finalize();
         Ok(Self {
             reference: StateBase::Current(at),
             resolved: Resolved {
@@ -729,34 +732,6 @@ impl Base {
             },
         })
     }
-}
-
-fn current_records(
-    ctx: &DecodeContext<'_>,
-    ir: &CadIr,
-    bodies: &[BodyId],
-) -> Result<Topology, CodecError> {
-    let keys = bodies
-        .iter()
-        .filter_map(|body| id_key(body.as_str()).rsplit_once(':'))
-        .map(|(key, _)| key)
-        .collect::<HashSet<_>>();
-    let mut records = Topology::default();
-    macro_rules! select {
-            ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-                records.$arena = ir
-                    .geometry
-                    .$arena
-                    .iter()
-                    .filter(|record| payload_of(record.id.as_str(), |key| keys.contains(key)).is_some())
-                    .cloned()
-                    .collect();
-            )*};
-        }
-    with_arenas!(select);
-    close_carriers(ctx, &mut records, &carrier_index(&ir.geometry))?;
-    records.finalize();
-    Ok(records)
 }
 
 fn carrier_index(topology: &Topology) -> Topology {
