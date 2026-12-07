@@ -6118,3 +6118,27 @@ offset = 9
 type = "u32"
 source = "spec"
 anchor = "`third:u32`"
+
+[[record]]
+name = "shell_operands"
+kind = "slot"
+section = "13"
+anchor = "Its property vector has these roles"
+
+[[record.field]]
+name = "slot_0"
+type = "subrecord"
+source = "spec"
+anchor = "| 0 | Shell direction enumeration |"
+
+[[record.field]]
+name = "slot_1"
+type = "subrecord"
+source = "spec"
+anchor = "| 1 | Removed-face collection |"
+
+[[record.field]]
+name = "slot_2"
+type = "subrecord"
+source = "spec"
+anchor = "| 2 | Unequal-thickness selection list |"

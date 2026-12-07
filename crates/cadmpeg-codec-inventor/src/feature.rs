@@ -414,6 +414,7 @@ pub(crate) enum PmDcFeatureEnumFamily {
     Auxiliary,
     PlateSide,
     Motion,
+    ShellDirection,
     ThickenControl13,
     ThickenControl14,
 }
@@ -1172,6 +1173,9 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         OBJECT_COLLECTION_TYPE => Some(parse_object_collection),
         BODY_SET_TYPE => Some(parse_body_set),
         FILLET_EDGE_SETS_TYPE => Some(parse_fillet_edge_sets),
+        [0xe4, 0x69, 0xa1, 0xb3, 0xd1, 0x11, 0x38, 0x29, 0x60, 0x00, 0x8c, 0xb8, 0x01, 0xf3, 0x1b, 0xb0] => {
+            Some(parse_shell_direction)
+        }
         RDX_VARIABLE_TYPE => Some(parse_rdx_variable),
         SURFACE_BODY_TYPE => Some(parse_surface_body),
         PROFILE_SELECTION_TYPE | PLATE_PROFILE_SELECTION_TYPE => Some(parse_profile_selection),
@@ -1202,6 +1206,14 @@ fn property(
         header,
         kind,
     }
+}
+
+fn parse_shell_direction(
+    _: &DecodeContext<'_>,
+    source: View<'_>,
+    version: u8,
+) -> Result<PmDcFeaturePropertyPayload, CodecError> {
+    parse_enumeration(source, version, PmDcFeatureEnumFamily::ShellDirection)
 }
 
 fn parse_enumeration(
@@ -4137,8 +4149,6 @@ fn project_chamfer(
     Some(Ok(result))
 }
 
-/// Project the ten-slot Shell branch with an empty selection list in slot 2 and null slot 4.
-/// Require distinct non-null removed faces, a positive length, and a resolved body result.
 fn project_shell(
     ctx: &DecodeContext<'_>,
     source: &PmDcFeature,
@@ -4161,15 +4171,54 @@ fn project_shell(
         .references()
         .iter()
         .all(|reference| reference.index() != 0 && distinct.insert(reference.index()))
-        || !references(source, 2, PmDcFeatureReferenceFamily::SelectionList, index)?
-            .references()
-            .is_empty()
     {
         return None;
     }
     let thickness =
         cadmpeg_ir::scalar::PositiveLength::try_from(length_parameter(source, 3, index)?).ok()?;
+    let direction = enum16(source, 0, PmDcFeatureEnumFamily::ShellDirection, index);
+    let mut overrides = Vec::new();
+    for reference in
+        references(source, 2, PmDcFeatureReferenceFamily::SelectionList, index)?.references()
+    {
+        let selection = resolve_property(
+            source.identity.segment_token.as_str(),
+            reference.index(),
+            index,
+        )?;
+        let PmDcFeaturePropertyKind::ThickenSelection { faces, parameter } = selection.kind else {
+            return None;
+        };
+        let collection =
+            resolve_property(source.identity.segment_token.as_str(), faces.index(), index)?;
+        let PmDcFeaturePropertyKind::References {
+            family: PmDcFeatureReferenceFamily::FaceCollection,
+            items,
+        } = &collection.kind
+        else {
+            return None;
+        };
+        if items.references().is_empty() {
+            return None;
+        }
+        let value = cadmpeg_ir::scalar::PositiveLength::try_from(length_reference(
+            source.identity.segment_token.as_str(),
+            parameter.index(),
+            index,
+        )?)
+        .ok()?;
+        let raw = index
+            .parameters
+            .get(&(
+                source.identity.segment_token.as_str(),
+                parameter.index().checked_sub(1)?,
+            ))?
+            .as_ref()?;
+        overrides.push((FaceRead::Native(collection.id()), value, raw.id()));
+    }
     let operation = Operation::Shell {
+        direction,
+        overrides,
         removed: if items.references().is_empty() {
             FaceRead::Empty
         } else {
@@ -4458,7 +4507,8 @@ fn enum16(
         PmDcFeatureEnumFamily::Fillet
         | PmDcFeatureEnumFamily::Chamfer
         | PmDcFeatureEnumFamily::PlateSide
-        | PmDcFeatureEnumFamily::Motion => 2,
+        | PmDcFeatureEnumFamily::Motion
+        | PmDcFeatureEnumFamily::ShellDirection => 2,
         PmDcFeatureEnumFamily::Auxiliary
         | PmDcFeatureEnumFamily::ThickenControl13
         | PmDcFeatureEnumFamily::ThickenControl14 => return None,

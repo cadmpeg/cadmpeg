@@ -476,6 +476,8 @@ fn unequal_two_distance_chamfer_names_its_support_face() {
 #[test]
 fn shell_keeps_empty_removed_faces_and_unknown_side() {
     let (FeatureOperation::Shell(value), None) = marked(&operation::Operation::Shell {
+        direction: None,
+        overrides: Vec::new(),
         removed: operands::FaceRead::Empty,
         thickness: positive(2.0),
     }) else {
@@ -888,6 +890,8 @@ fn shell_wall_and_thicken_bind_their_thickness() {
         stated
     };
     let shell = operation::Operation::Shell {
+        direction: None,
+        overrides: Vec::new(),
         removed: operands::FaceRead::Empty,
         thickness: positive(2.0),
     };
@@ -1959,4 +1963,38 @@ fn spotface_form_is_retained_when_the_hole_record_states_it() {
             cadmpeg_core::nonblank_literal!("spotface")
         )))
     );
+}
+
+#[test]
+fn shell_projects_direction_and_override_dimensions() {
+    use cadmpeg_ir::design::options::{Thickness, WallSide};
+    let faces = operands::FaceRead::Native("inventor:faces#override".into());
+    for direction in 0..=2 {
+        let (FeatureOperation::Shell(shell), None) = marked(&operation::Operation::Shell {
+            direction: Some(direction),
+            overrides: vec![(faces.clone(), positive(7.0), String::new())],
+            removed: operands::FaceRead::Empty,
+            thickness: positive(5.0),
+        }) else {
+            panic!("Shell");
+        };
+        assert_eq!(
+            shell.faces[0].thickness,
+            Some(Dimension::Literal(positive(7.0)))
+        );
+        assert_eq!(
+            shell.thickness,
+            Some(match direction {
+                0 | 1 => Thickness::OneSide {
+                    value: Some(Dimension::Literal(positive(5.0))),
+                    side: Some(if direction == 0 {
+                        WallSide::Inside
+                    } else {
+                        WallSide::Outside
+                    })
+                },
+                _ => Thickness::Symmetric(Dimension::Literal(positive(5.0))),
+            })
+        );
+    }
 }

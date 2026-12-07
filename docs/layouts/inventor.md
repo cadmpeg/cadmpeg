@@ -2140,3 +2140,13 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `shell_operands`
+
+Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `slot_0` | `subrecord` | little | spec | \| 0 \| Shell direction enumeration \| |
+| 1 | `slot_1` | `subrecord` | little | spec | \| 1 \| Removed-face collection \| |
+| 2 | `slot_2` | `subrecord` | little | spec | \| 2 \| Unequal-thickness selection list \| |

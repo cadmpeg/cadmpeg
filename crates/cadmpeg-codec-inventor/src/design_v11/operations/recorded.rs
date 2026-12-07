@@ -343,7 +343,12 @@ fn project(
         }
         Operation::Fillet { sets } => dressup::fillet(sets)?,
         Operation::Chamfer { edges, size, flip } => dressup::chamfer(edges, size, *flip)?,
-        Operation::Shell { removed, thickness } => dressup::shell(removed, *thickness)?,
+        Operation::Shell {
+            removed,
+            thickness,
+            direction,
+            overrides,
+        } => dressup::shell(removed, *thickness, *direction, overrides)?,
         Operation::Thicken { faces, thickness } => dressup::thicken(faces, *thickness)?,
         Operation::OffsetFaces { faces, distance } => dressup::offset(faces, *distance)?,
         Operation::MoveFaces {

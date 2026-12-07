@@ -785,77 +785,76 @@ pub(crate) fn project(
             continue;
         };
         let diameter = thread_diameter(operation);
-        let Some(operand) = operation.faces_mut() else {
-            continue;
-        };
-        let FaceRead::Native(native) = &*operand else {
-            continue;
-        };
-        let native = native.clone();
-        let token = source.identity.segment_token.as_str();
-        let Some(Some(collection)) = properties.get(native.as_str()) else {
-            continue;
-        };
-        let property = |reference: PmDcReference| {
-            by_ordinal
-                .get(&(token, reference.record_ordinal()?))?
-                .as_ref()
-                .copied()
-        };
-        let Some(operands) = selection_sources(collection, property) else {
-            continue;
-        };
-        let mut faces = Vec::new();
-        let mut unresolved = Vec::new();
-        let mut owners = HashSet::new();
-        let mut conflict = false;
-        let admitted_count = match kind {
-            Kind::Thread => operands.len() == 1,
-            _ => true,
-        };
-        for (item, selector) in operands {
-            let selected = inventory
-                .edge_inputs
-                .faces
-                .get(&(token.to_owned(), selector))
-                .filter(|face| face.item == item && face.form == SelectorForm::Naming)
-                .filter(|face| state_admitted(kind, face, source.header.source_index));
-            match selected {
-                Some(face) => {
-                    conflict |= !owners.insert(face.owner);
-                    conflict |=
-                        kind == Kind::Thread && !thread_surface_admitted(face.surface, diameter);
-                    faces.push(InputFace {
-                        id: face_id(token, selector)?,
-                        selector,
-                    });
-                }
-                None => {
-                    if let Some(Some(item)) = by_ordinal.get(&(token, item)) {
-                        let id = item.id();
-                        if !unresolved.contains(&id) {
-                            unresolved.push(id);
+        for operand in operation.faces_mut() {
+            let FaceRead::Native(native) = &*operand else {
+                continue;
+            };
+            let native = native.clone();
+            let token = source.identity.segment_token.as_str();
+            let Some(Some(collection)) = properties.get(native.as_str()) else {
+                continue;
+            };
+            let property = |reference: PmDcReference| {
+                by_ordinal
+                    .get(&(token, reference.record_ordinal()?))?
+                    .as_ref()
+                    .copied()
+            };
+            let Some(operands) = selection_sources(collection, property) else {
+                continue;
+            };
+            let mut faces = Vec::new();
+            let mut unresolved = Vec::new();
+            let mut owners = HashSet::new();
+            let mut conflict = false;
+            let admitted_count = match kind {
+                Kind::Thread => operands.len() == 1,
+                _ => true,
+            };
+            for (item, selector) in operands {
+                let selected = inventory
+                    .edge_inputs
+                    .faces
+                    .get(&(token.to_owned(), selector))
+                    .filter(|face| face.item == item && face.form == SelectorForm::Naming)
+                    .filter(|face| state_admitted(kind, face, source.header.source_index));
+                match selected {
+                    Some(face) => {
+                        conflict |= !owners.insert(face.owner);
+                        conflict |= kind == Kind::Thread
+                            && !thread_surface_admitted(face.surface, diameter);
+                        faces.push(InputFace {
+                            id: face_id(token, selector)?,
+                            selector,
+                        });
+                    }
+                    None => {
+                        if let Some(Some(item)) = by_ordinal.get(&(token, item)) {
+                            let id = item.id();
+                            if !unresolved.contains(&id) {
+                                unresolved.push(id);
+                            }
                         }
                     }
                 }
             }
+            if conflict
+                || faces.is_empty()
+                || !admitted_count
+                || (kind != Kind::MoveFace && !unresolved.is_empty())
+            {
+                continue;
+            }
+            ctx.charge_entities(
+                1 + cadmpeg_core::decode::u64_from_index(faces.len()),
+                "project Inventor historical faces",
+            )?;
+            *operand = FaceRead::Historical {
+                faces,
+                unresolved,
+                native,
+            };
         }
-        if conflict
-            || faces.is_empty()
-            || !admitted_count
-            || (kind != Kind::MoveFace && !unresolved.is_empty())
-        {
-            continue;
-        }
-        ctx.charge_entities(
-            1 + cadmpeg_core::decode::u64_from_index(faces.len()),
-            "project Inventor historical faces",
-        )?;
-        *operand = FaceRead::Historical {
-            faces,
-            unresolved,
-            native,
-        };
     }
     Ok(())
 }
@@ -918,9 +917,16 @@ pub(crate) fn assumption_losses(
     };
     let joined = operations
         .values()
-        .filter_map(|operation| match operation.faces()? {
-            FaceRead::Historical { faces, .. } => Some((operation, faces)),
-            FaceRead::Empty | FaceRead::Native(_) => None,
+        .filter_map(|operation| {
+            let faces = operation
+                .all_faces()
+                .into_iter()
+                .flat_map(|operand| match operand {
+                    FaceRead::Historical { faces, .. } => faces.iter(),
+                    FaceRead::Empty | FaceRead::Native(_) => [].iter(),
+                })
+                .collect::<Vec<_>>();
+            (!faces.is_empty()).then_some((operation, faces))
         })
         .collect::<Vec<_>>();
     let count = |ids: &[HistoricalFaceId]| {

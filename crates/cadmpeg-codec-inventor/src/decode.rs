@@ -1323,7 +1323,7 @@ fn decode_container<'a>(
             .count();
         if partial_shells != 0 {
             losses.push(InventorLossCode::FeatureShellDefinitionPartial.note(format!(
-                "Transferred {partial_shells} Inventor shell operation(s) with wall thickness and removed-face selections; construction controls remain native."
+                "Transferred {partial_shells} Inventor shell operation(s) with wall thickness, direction where read, removed-face selections, and unequal face thicknesses; corner and intersection controls remain native."
             )));
         }
         losses.extend(unresolved.profile_losses);
