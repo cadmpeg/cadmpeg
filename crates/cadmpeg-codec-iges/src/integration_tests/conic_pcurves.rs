@@ -92,6 +92,113 @@ fn crowded_nurbs_circle() -> PcurveGeometry {
     }
 }
 
+/// The fraction of a range that the steps comparing a use with its coedge
+/// take from their starts.
+const DIRECTION_STEP: f64 = 1.0e-3;
+
+/// Whether the one parameter curve use of each coedge on a plane in `ir`
+/// runs in the coedge's traversal: its point a thousandth along its
+/// interval, on the plane, lies nearer the coedge's point a thousandth along
+/// its traversal than the one a thousandth before the traversal's end.
+fn plane_uses_run_with_their_coedges(ir: &CadIr) -> bool {
+    use cadmpeg_ir::eval::admission::EvaluationAdmission::Standard;
+    use cadmpeg_ir::eval::decode::{curve_point, pcurve_uv, surface_point};
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+    use cadmpeg_ir::topology::Sense;
+    let geometry = &ir.geometry;
+    geometry
+        .coedges
+        .iter()
+        .filter(|coedge| coedge.pcurves.len() == 1)
+        .filter_map(|coedge| {
+            let face = geometry
+                .loops
+                .iter()
+                .find(|loop_| loop_.id == coedge.owner_loop)?
+                .face
+                .clone();
+            let surface = geometry
+                .faces
+                .iter()
+                .find(|candidate| candidate.id == face)?
+                .surface
+                .clone();
+            let surface = &geometry
+                .surfaces
+                .iter()
+                .find(|candidate| candidate.id == surface)?
+                .geometry;
+            if !matches!(
+                surface,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
+            ) {
+                return None;
+            }
+            Some((coedge, surface))
+        })
+        .all(|(coedge, surface)| {
+            let edge = geometry
+                .edges
+                .iter()
+                .find(|edge| edge.id == coedge.edge)
+                .expect("an edge");
+            let curve = edge.carrier.curve().expect("a curve");
+            let curve = geometry
+                .curves
+                .iter()
+                .find(|candidate| candidate.id == *curve)
+                .expect("a curve record");
+            let [start, end] = edge
+                .carrier
+                .param_range()
+                .or(curve.parameter_range.map(Into::into))
+                .map_or([0.0, TAU], |range| {
+                    range
+                        .finite_components()
+                        .map(cadmpeg_ir::scalar::FiniteReal::get)
+                });
+            let step = (end - start) * DIRECTION_STEP;
+            let (first, sign) = match coedge.sense {
+                Sense::Forward => (start, 1.0),
+                Sense::Reversed => (end, -1.0),
+            };
+            let edge_point = |parameter: f64| {
+                curve_point(Standard, &curve.geometry, parameter)
+                    .expect("an edge point")
+                    .get()
+            };
+            let ahead = edge_point(first + sign * step);
+            let behind = edge_point(first - sign * step);
+            let pcurve_use = &coedge.pcurves[0];
+            let pcurve = geometry
+                .pcurves
+                .iter()
+                .find(|candidate| candidate.id == pcurve_use.pcurve)
+                .expect("a pcurve");
+            let [from, to] = pcurve_use.parameter_range.map_or_else(
+                || {
+                    pcurve
+                        .parameter_range()
+                        .expect("a pcurve range")
+                        .finite_components()
+                        .map(cadmpeg_ir::scalar::FiniteReal::get)
+                },
+                cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints,
+            );
+            let uv = pcurve_uv(
+                Standard,
+                &pcurve.geometry,
+                from + (to - from) * DIRECTION_STEP,
+            )
+            .expect("a pcurve point")
+            .get();
+            let point = surface_point(Standard, surface, uv.u, uv.v)
+                .expect("a plane point")
+                .get();
+            point.distance(ahead) < point.distance(behind)
+        })
+}
+
 /// Writes `ir` to IGES 5.3 and reads it back: every face is written, each
 /// cap boundary runs its parameter curve with its edge use, and the
 /// cylinder keeps its measured volume, area and centroid.
@@ -122,6 +229,7 @@ fn assert_round_trip(ir: &CadIr) {
     let validation =
         cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
+    assert!(plane_uses_run_with_their_coedges(decoded.ir()));
     measures_agree("cylinder", ir, decoded.ir())
         .expect("the round trip keeps its measured geometry");
 }
