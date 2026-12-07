@@ -1378,12 +1378,14 @@ impl crate::IgesVersion {
                         | 314,
                     0
                 ) | (104, 1..=3)
+                    | (110, 2)
                     | (406, 15)
             ),
             crate::IgesVersion::V5_1 | crate::IgesVersion::V5_2 | crate::IgesVersion::V5_3 => {
                 match entity.type_code {
-                    100 | 102 | 110 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143
-                    | 144 | 186 | 314 => entity.form == 0,
+                    100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144
+                    | 186 | 314 => entity.form == 0,
+                    110 => matches!(entity.form, 0 | 2),
                     104 => matches!(entity.form, 0 | 2 | 3),
                     190 | 192 | 194 | 196 | 198 => entity.form == 1,
                     502 | 504 | 508 | 510 => entity.form == 1,
@@ -7381,6 +7383,13 @@ fn append_unowned_curves(
             curve.id.as_str(),
             |entities, _| {
                 let geometry = flatten_curve(solved_curve(curve)?)?;
+                if let (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line))) =
+                    (curve.parameter_range, &geometry)
+                {
+                    append_unbounded_line(entities, &curve.id, line, status, version)?;
+                    mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                    return Ok(());
+                }
                 let span = curve
                     .parameter_range
                     .map(|_| curve_reference_span(ctx, ir, &curve.id, &geometry))
@@ -7418,6 +7427,49 @@ fn append_unowned_curves(
         }
     }
     Ok(ignored_curves)
+}
+
+/// Appends the free line `line`, which states no parameter range, as the
+/// unbounded Type 110 Form 2 through its origin and the point one unit along
+/// its direction.
+fn append_unbounded_line(
+    entities: &mut Vec<Entity>,
+    curve_id: &CurveId,
+    line: &cadmpeg_ir::geometry::analytic::LineCurve,
+    status: EntityStatus,
+    version: crate::IgesVersion,
+) -> Result<usize, CodecError> {
+    if version == crate::IgesVersion::V4_0 {
+        return Err(CodecError::NotImplemented(
+            "IGES 4.0 defines no unbounded line (Type 110 Form 2)"
+                .into(),
+        ));
+    }
+    let origin = line.origin().get();
+    let through = origin.translated(*line.direction().as_raw(), 1.0);
+    let [start_x, start_y, start_z] = admitted_point(origin, "line origin")?.coordinates();
+    let [end_x, end_y, end_z] = admitted_point(through, "line direction point")?.coordinates();
+    let index = entities.len();
+    entities.push(Entity {
+        type_code: 110,
+        form: 2,
+        label: "LINE",
+        status,
+        parameter_body: format!(
+            "{},{},{},{},{},{};",
+            number(start_x),
+            number(start_y),
+            number(start_z),
+            number(end_x),
+            number(end_y),
+            number(end_z)
+        )
+        .into_bytes(),
+        transform: None,
+        restates: Vec::new(),
+    });
+    restate(&mut entities[index..], curve_id.as_str());
+    Ok(index)
 }
 
 fn mark_curve_descendants(
