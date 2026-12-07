@@ -69,7 +69,7 @@ fn generated_revolve_with_refusal(
     configure: impl FnOnce(
         &mut PmDcFeature,
         &mut Vec<PmDcFeatureProperty>,
-        &mut Vec<DesignParameter>,
+        &mut Vec<ReadParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -82,7 +82,7 @@ fn generated_revolve_projection(
     configure: impl FnOnce(
         &mut PmDcFeature,
         &mut Vec<PmDcFeatureProperty>,
-        &mut Vec<DesignParameter>,
+        &mut Vec<ReadParameter>,
         &mut Vec<crate::feature::revolve::Dimension>,
     ),
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
