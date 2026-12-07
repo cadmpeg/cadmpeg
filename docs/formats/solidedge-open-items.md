@@ -127,3 +127,29 @@
 **Known.** Older type tables name the classes `JAsmReference` and `JSite`; newer type tables name them `CLSID_JAsmReference` and `CLSID_JSite`. Four older assembly documents contain four references collections, 17 reference objects and 12 site objects, with root `JSite<N>` storages and an `Attach` stream. At the current collection identifier offset, three of 17 identifiers resolve to reference objects. No single identifier offset from 0 through 16 resolves all identifiers. In eight newer assembly documents, every listed identifier resolves at the current offset, and all 158 reference site fields name site-class objects.
 
 **Need.** Save an assembly with two occurrences, then add one occurrence while keeping the first two unchanged. Compare the references collection bytes, type table and object table to establish the count, identifier framing and order.
+
+### DR-1247. Drawing active sheet and property blocks
+
+**Question.** Does the later collection reference select the active sheet?
+What fields do the opaque sheet property blocks store, and what frames the
+five-byte collection list?
+
+**Known.** The sheet reference run ends at a zero word; empty slots use
+`0xffffffff`. Its following selector gives a 20-byte or 110-byte prefix
+through the start of the dimensions. The byte 48 bytes after the dimensions
+selects a name count 57 or 75 bytes after the dimensions. The longer form
+adds 18 bytes before the count. A same-length rename changes only text;
+a longer rename moves the suffix by twice the code-unit count change.
+The collection has counted background and view-section lists, then five-byte
+sheet entries whose fifth byte is zero. The working-sheet group stores tab
+order. In the three-working-sheet form, the collection reference at offset
+173 and the view-set reference at offset 8 change together from the third
+working sheet to the first when tab order changes. Active selection has not
+been isolated. The five-byte list starts at 43 with no view sections, 47
+with one, and 56 with three and three working sheets.
+
+**Need.** Keep three working sheets and their tab order fixed. Save once
+with each sheet active. Compare all changed bytes and resolve candidate
+references to sheet rank and tab position. Compare the collection header
+across view-section counts. Change each sheet property separately to assign
+the opaque prefix and name-extension fields.

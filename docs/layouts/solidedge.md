@@ -811,3 +811,158 @@ Unstated regions:
 
 - `0..8` (8 B): No field is stated in this range.
 - `44..52` (8 B): No field is stated in this range.
+
+## `sheet_dimension_pair`
+
+Spec §14.2 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `height` | `f64` | little | spec | \| 0 \| `f64` height in metres \| |
+| 8 | 8 | `width` | `f64` | little | spec | \| 8 \| `f64` width in metres \| |
+
+## `sheet_name_header`
+
+Spec §14.2 · layout: byte offsets · size: 4 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `code_units` | `u32` | little | spec | the count is at offset 0 and the text starts |
+
+## `working_sheet_reference_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 12 B
+
+The size ends after the first reference. Further references follow.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `first_reference` | `u32` | little | spec | sheet, the initial sequence of four-byte object references starts at object |
+
+Unstated regions:
+
+- `0..8` (8 B): PSM object frame.
+
+## `sheet_collection_prefix`
+
+Spec §14.3 · layout: byte offsets · size: 36 B
+
+Prefix through the view-section count; variable view-section references follow.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 12 | 4 | `background_count` | `u32` | little | spec | The background count is at object offset 12; |
+| 16 | 16 | `background_references` | `u32[4]` | little | spec | its four references start at offset 16. |
+| 32 | 4 | `view_section_count` | `u32` | little | spec | The view-section count is at offset 32; |
+
+Unstated regions:
+
+- `0..12` (12 B): Object frame and unresolved prefix.
+
+## `sheet_collection_entry`
+
+Spec §14.3 · layout: byte offsets · size: 5 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `sheet` | `u32` | little | spec | `u32` sheet reference at offset 0 |
+| 4 | 1 | `reserved` | `u8` | little | spec | and a zero byte at offset 4. |
+
+## `working_sheet_group_prefix`
+
+Spec §14.3 · layout: byte offsets · size: 12 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `count` | `u32` | little | spec | `u32` count is at object offset 8. |
+
+Unstated regions:
+
+- `0..8` (8 B): PSM frame or unresolved prefix.
+
+## `drawing_view_set`
+
+Spec §14.3 · layout: byte offsets · size: 24 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 4 | `identity` | `u32` | little | spec | its own object identity at offset 4 |
+| 8 | 4 | `sheet` | `u32` | little | spec | a sheet reference at offset 8 |
+| 12 | 4 | `reserved` | `u32` | little | spec | a zero word at offset 12 |
+| 16 | 4 | `count` | `u32` | little | spec | 1 at offset 16 |
+| 20 | 4 | `sheet_view` | `u32` | little | spec | a `SheetView` reference at offset 20 |
+
+Unstated regions:
+
+- `0..4` (4 B): PSM frame or unresolved prefix.
+
+## `sheet_reference_end`
+
+Spec §14.2 · layout: byte offsets · size: 8 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `terminator` | `u32` | little | spec | The reference sequence ends with a zero `u32` at `E`. |
+| 4 | 4 | `form` | `u32` | little | spec | The word at |
+
+## `sheet_name_locator`
+
+Spec §14.2 · layout: byte offsets · size: 49 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `extension` | `u8` | little | spec | A byte at `D + 48` selects the |
+
+Unstated regions:
+
+- `0..48` (48 B): Dimension pair and unresolved properties. Relative to D.
+
+## `sheet_short_dimension_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 36 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 8 | `height` | `f64` | little | spec | \| 0 \| `f64` height in metres \| |
+| 28 | 8 | `width` | `f64` | little | spec | \| 8 \| `f64` width in metres \| |
+
+Unstated regions:
+
+- `0..20` (20 B): Reference-sequence terminator, prefix-form selector, and opaque property block. Relative to E.
+
+## `sheet_long_dimension_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 126 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 110 | 8 | `height` | `f64` | little | spec | \| 0 \| `f64` height in metres \| |
+| 118 | 8 | `width` | `f64` | little | spec | \| 8 \| `f64` width in metres \| |
+
+Unstated regions:
+
+- `0..110` (110 B): Reference-sequence terminator, prefix-form selector, and opaque property block. Relative to E.
+
+## `sheet_short_name_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 61 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 57 | 4 | `name_count` | `u32` | little | spec | Zero puts the name count at `D + 57` |
+
+Unstated regions:
+
+- `0..57` (57 B): Dimension pair, name-prefix selector, and unresolved properties. Relative to D.
+
+## `sheet_long_name_prefix`
+
+Spec §14.2 · layout: byte offsets · size: 79 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 75 | 4 | `name_count` | `u32` | little | spec | puts the name count at `D + 75` |
+
+Unstated regions:
+
+- `0..75` (75 B): Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D.

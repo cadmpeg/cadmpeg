@@ -658,3 +658,93 @@ pub(crate) mod assembly_center_plane {
     /// Offset of `state` (`u32`, little-endian). Spec §9.11.
     pub(crate) const STATE: usize = 40;
 }
+
+/// Byte offsets for the `sheet_dimension_pair` record.
+///
+/// Spec §14.2. Record length 16 B.
+pub(crate) mod sheet_dimension_pair {
+    /// Offset of `height` (`f64`, little-endian). Spec §14.2.
+    pub(crate) const HEIGHT: usize = 0;
+    /// Offset of `width` (`f64`, little-endian). Spec §14.2.
+    pub(crate) const WIDTH: usize = 8;
+}
+
+/// Byte offsets for the `sheet_name_header` record.
+///
+/// Spec §14.2. Record length 4 B.
+pub(crate) mod sheet_name_header {
+    /// Record length in bytes. Spec §14.2.
+    pub(crate) const LEN: usize = 4;
+    /// Offset of `code_units` (`u32`, little-endian). Spec §14.2.
+    pub(crate) const CODE_UNITS: usize = 0;
+}
+
+/// Byte offsets for the `working_sheet_reference_prefix` record.
+///
+/// Spec §14.2. Record length 12 B.
+///
+/// ```text
+/// The size ends after the first reference. Further references follow.
+/// ```
+pub(crate) mod working_sheet_reference_prefix {
+    /// Offset of `first_reference` (`u32`, little-endian). Spec §14.2.
+    pub(crate) const FIRST_REFERENCE: usize = 8;
+}
+
+/// Byte offsets for the `working_sheet_group_prefix` record.
+///
+/// Spec §14.3. Record length 12 B.
+pub(crate) mod working_sheet_group_prefix {
+    /// Record length in bytes. Spec §14.3.
+    pub(crate) const LEN: usize = 12;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.3.
+    pub(crate) const COUNT: usize = 8;
+}
+
+/// Byte offsets for the `sheet_reference_end` record.
+///
+/// Spec §14.2. Record length 8 B.
+pub(crate) mod sheet_reference_end {
+    /// Offset of `form` (`u32`, little-endian). Spec §14.2.
+    pub(crate) const FORM: usize = 4;
+}
+
+/// Byte offsets for the `sheet_name_locator` record.
+///
+/// Spec §14.2. Record length 49 B.
+pub(crate) mod sheet_name_locator {
+    /// Offset of `extension` (`u8`). Spec §14.2.
+    pub(crate) const EXTENSION: usize = 48;
+}
+
+/// Byte offsets for the `sheet_short_dimension_prefix` record.
+///
+/// Spec §14.2. Record length 36 B.
+pub(crate) mod sheet_short_dimension_prefix {
+    /// Offset of `height` (`f64`, little-endian). Spec §14.2.
+    pub(crate) const HEIGHT: usize = 20;
+}
+
+/// Byte offsets for the `sheet_long_dimension_prefix` record.
+///
+/// Spec §14.2. Record length 126 B.
+pub(crate) mod sheet_long_dimension_prefix {
+    /// Offset of `height` (`f64`, little-endian). Spec §14.2.
+    pub(crate) const HEIGHT: usize = 110;
+}
+
+/// Byte offsets for the `sheet_short_name_prefix` record.
+///
+/// Spec §14.2. Record length 61 B.
+pub(crate) mod sheet_short_name_prefix {
+    /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
+    pub(crate) const NAME_COUNT: usize = 57;
+}
+
+/// Byte offsets for the `sheet_long_name_prefix` record.
+///
+/// Spec §14.2. Record length 79 B.
+pub(crate) mod sheet_long_name_prefix {
+    /// Offset of `name_count` (`u32`, little-endian). Spec §14.2.
+    pub(crate) const NAME_COUNT: usize = 75;
+}

@@ -1077,3 +1077,88 @@ identifier hold the same state.
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
+
+## 14. Drawings
+
+### 14.1 Drawing document
+
+A `.dft` drawing uses the compound container of §1 and the PSM storage of §3.
+The directory entries `JSitesList`, `PSMroots`, and
+`JDraftViewerInfo/JDraftDocumentInfo` identify a drawing by content.
+Its drawing classes include `JSheets Object`, `JSheet Object`, `SheetView`,
+`CLSID_JSheetGroup`, `CLSID_JBackgroundSheetWrapper`, `CLSID_JDrawingView3d`,
+`CLSID_ViewTable`, and `View Set Object`.
+
+### 14.2 Sheets
+
+A `JSheet Object` stores sheet data. Its object references include drawing
+content: background wrappers, drawing views, lines, text boxes, and balloons.
+The drawing view class is `CLSID_JDrawingView3d`. Sheet objects also represent
+backgrounds, the 2D model, and view sections.
+
+The sheet dimension pair stores height followed by width as little-endian
+`f64` values in metres. The pair occupies 16 bytes. Relative to the start of
+the dimension pair, the fields are:
+
+| Offset | Field |
+| ---: | --- |
+| 0 | `f64` height in metres |
+| 8 | `f64` width in metres |
+
+The dimension pair has a variable position in the sheet object. In a working
+sheet, the initial sequence of four-byte object references starts at object
+offset 8. It includes the background wrapper and drawing content. If `E` is
+the offset immediately after this sequence, the dimension pair starts at
+`E + 110`.
+
+A sheet name has a four-byte little-endian `u32` count immediately before
+its UTF-16LE text. The count gives the number of UTF-16 code units. Relative
+to the start of the name frame, the count is at offset 0 and the text starts
+at offset 4. The name frame has a variable position relative to the dimension
+pair. Name frames occur in working, background, 2D model, and view-section
+sheet objects. The count delimits the text; a trailing NUL is optional.
+
+The reference sequence ends with a zero `u32` at `E`. A value of
+`0xffffffff` inside the sequence is an empty reference slot. The word at
+`E + 4` selects the prefix form: zero has dimensions at `E + 20`; one has
+dimensions at `E + 110`. The zero form holds the 2D model sheet. The one
+form holds working, background, and view-section sheets. The bytes between
+this selector and the dimensions contain an opaque property block.
+
+Let `D` be the dimension-pair offset. A byte at `D + 48` selects the
+name prefix. Zero puts the name count at `D + 57`. One inserts an
+18-byte extension and puts the name count at `D + 75`. This selector
+is independent of sheet kind. The same working-sheet group can contain
+both forms. A rename changes the counted text. The fields after the text
+move by twice the change in code-unit count.
+
+The fixed layouts are in [the layout table](../layouts/solidedge.md#sheet_dimension_pair)
+and [the name header table](../layouts/solidedge.md#sheet_name_header).
+
+### 14.3 Sheet list and order
+
+`JSheets Object` stores a background-sheet list followed by a view-section
+sheet list. Each list has a little-endian `u32` count followed by that many
+four-byte sheet references. The background count is at object offset 12;
+its four references start at offset 16. The view-section count is at offset 32;
+its references start at offset 36. The view-section list has one entry per
+view-section sheet. A sheet collection also stores sheet references at a
+five-byte stride, in collection order. Each entry has a little-endian
+`u32` sheet reference at offset 0 and a zero byte at offset 4. The zero
+byte is shared by working, background, 2D model, and view-section sheets.
+The counted background and view-section lists identify those sheet kinds.
+The later model singleton identifies the 2D model sheet. Removing a drawing
+view removes its view-section sheet and its entries in both collection lists;
+the view-section count can be zero.
+
+`CLSID_JSheetGroup` stores working sheets in tab order. Its little-endian
+`u32` count is at object offset 8. The four-byte sheet references start at
+offset 12. Each reference position gives the one-based sheet number.
+Collection order and tab order are separate orders.
+
+`View Set Object` has its own object identity at offset 4 in the PSM frame,
+a sheet reference at offset 8, a zero word at offset 12, a word with value
+1 at offset 16, and a `SheetView` reference at offset 20. Each word is a
+little-endian `u32`.
+
+The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collection_prefix).

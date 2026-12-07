@@ -2002,3 +2002,309 @@ anchor = "The `u32` at offset 40 holds the relation state."
 offset = 44
 size = 8
 note = "No field is stated in this range."
+
+[[record]]
+name = "sheet_dimension_pair"
+kind = "byte"
+section = "14.2"
+anchor = "The pair occupies 16 bytes."
+size = 16
+
+[[record.field]]
+name = "height"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "| 0 | `f64` height in metres |"
+
+[[record.field]]
+name = "width"
+offset = 8
+type = "f64"
+source = "spec"
+anchor = "| 8 | `f64` width in metres |"
+
+[[record]]
+name = "sheet_name_header"
+kind = "byte"
+section = "14.2"
+anchor = "A sheet name has a four-byte little-endian `u32` count"
+size = 4
+
+[[record.field]]
+name = "code_units"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "the count is at offset 0 and the text starts"
+
+[[record]]
+name = "working_sheet_reference_prefix"
+kind = "byte"
+section = "14.2"
+anchor = "offset 8. It includes the background wrapper and drawing content."
+size = 12
+note = "The size ends after the first reference. Further references follow."
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "PSM object frame."
+
+[[record.field]]
+name = "first_reference"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "sheet, the initial sequence of four-byte object references starts at object"
+
+[[record]]
+name = "sheet_collection_prefix"
+kind = "byte"
+section = "14.3"
+anchor = "`JSheets Object` stores a background-sheet list"
+size = 36
+note = "Prefix through the view-section count; variable view-section references follow."
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "Object frame and unresolved prefix."
+
+[[record.field]]
+name = "background_count"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "The background count is at object offset 12;"
+
+[[record.field]]
+name = "background_references"
+offset = 16
+type = "u32[4]"
+source = "spec"
+anchor = "its four references start at offset 16."
+
+[[record.field]]
+name = "view_section_count"
+offset = 32
+type = "u32"
+source = "spec"
+anchor = "The view-section count is at offset 32;"
+
+[[record]]
+name = "sheet_collection_entry"
+kind = "byte"
+section = "14.3"
+anchor = "Each entry has a little-endian"
+size = 5
+
+[[record.field]]
+name = "sheet"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "`u32` sheet reference at offset 0"
+
+[[record.field]]
+name = "reserved"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "and a zero byte at offset 4."
+
+[[record]]
+name = "working_sheet_group_prefix"
+kind = "byte"
+section = "14.3"
+anchor = "`CLSID_JSheetGroup` stores working sheets in tab order."
+size = 12
+
+[[record.gap]]
+offset = 0
+size = 8
+note = "PSM frame or unresolved prefix."
+
+[[record.field]]
+name = "count"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "`u32` count is at object offset 8."
+
+[[record]]
+name = "drawing_view_set"
+kind = "byte"
+section = "14.3"
+anchor = "`View Set Object` has its own object identity"
+size = 24
+
+[[record.gap]]
+offset = 0
+size = 4
+note = "PSM frame or unresolved prefix."
+
+[[record.field]]
+name = "identity"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "its own object identity at offset 4"
+
+[[record.field]]
+name = "sheet"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a sheet reference at offset 8"
+
+[[record.field]]
+name = "reserved"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "a zero word at offset 12"
+
+[[record.field]]
+name = "count"
+offset = 16
+type = "u32"
+source = "spec"
+anchor = "1 at offset 16"
+
+[[record.field]]
+name = "sheet_view"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "a `SheetView` reference at offset 20"
+
+[[record]]
+name = "sheet_reference_end"
+kind = "byte"
+section = "14.2"
+anchor = "The reference sequence ends with a zero `u32` at `E`."
+size = 8
+
+[[record.field]]
+name = "terminator"
+offset = 0
+type = "u32"
+source = "spec"
+anchor = "The reference sequence ends with a zero `u32` at `E`."
+
+[[record.field]]
+name = "form"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "The word at"
+
+[[record]]
+name = "sheet_name_locator"
+kind = "byte"
+section = "14.2"
+anchor = "A byte at `D + 48` selects the"
+size = 49
+
+[[record.field]]
+name = "extension"
+offset = 48
+type = "u8"
+source = "spec"
+anchor = "A byte at `D + 48` selects the"
+
+[[record.gap]]
+offset = 0
+size = 48
+note = "Dimension pair and unresolved properties. Relative to D."
+
+[[record]]
+name = "sheet_short_dimension_prefix"
+kind = "byte"
+section = "14.2"
+anchor = "dimensions at `E + 20`"
+size = 36
+
+[[record.gap]]
+offset = 0
+size = 20
+note = "Reference-sequence terminator, prefix-form selector, and opaque property block. Relative to E."
+
+[[record.field]]
+name = "height"
+offset = 20
+type = "f64"
+source = "spec"
+anchor = "| 0 | `f64` height in metres |"
+
+[[record.field]]
+name = "width"
+offset = 28
+type = "f64"
+source = "spec"
+anchor = "| 8 | `f64` width in metres |"
+
+[[record]]
+name = "sheet_long_dimension_prefix"
+kind = "byte"
+section = "14.2"
+anchor = "dimensions at `E + 110`"
+size = 126
+
+[[record.gap]]
+offset = 0
+size = 110
+note = "Reference-sequence terminator, prefix-form selector, and opaque property block. Relative to E."
+
+[[record.field]]
+name = "height"
+offset = 110
+type = "f64"
+source = "spec"
+anchor = "| 0 | `f64` height in metres |"
+
+[[record.field]]
+name = "width"
+offset = 118
+type = "f64"
+source = "spec"
+anchor = "| 8 | `f64` width in metres |"
+
+[[record]]
+name = "sheet_short_name_prefix"
+kind = "byte"
+section = "14.2"
+anchor = "Zero puts the name count at `D + 57`"
+size = 61
+
+[[record.gap]]
+offset = 0
+size = 57
+note = "Dimension pair, name-prefix selector, and unresolved properties. Relative to D."
+
+[[record.field]]
+name = "name_count"
+offset = 57
+type = "u32"
+source = "spec"
+anchor = "Zero puts the name count at `D + 57`"
+
+[[record]]
+name = "sheet_long_name_prefix"
+kind = "byte"
+section = "14.2"
+anchor = "puts the name count at `D + 75`"
+size = 79
+
+[[record.gap]]
+offset = 0
+size = 75
+note = "Dimension pair, name-prefix selector, 18-byte extension, and unresolved properties. Relative to D."
+
+[[record.field]]
+name = "name_count"
+offset = 75
+type = "u32"
+source = "spec"
+anchor = "puts the name count at `D + 75`"
