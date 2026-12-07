@@ -924,8 +924,18 @@ mod rule_roles {
                 vec![Relation::Coincident, Relation::Coincident],
             ),
             (
+                16,
+                vec![Input::Typed(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+                vec![Relation::Coincident, Relation::Coincident],
+            ),
+            (
                 8,
                 vec![Input::Plain(FIRST_INPUT)],
+                vec![Relation::Coincident],
+            ),
+            (
+                8,
+                vec![Input::Typed(FIRST_INPUT)],
                 vec![Relation::Coincident],
             ),
             (6, vec![Input::Plain(FIRST_INPUT)], vec![Relation::AxisOf]),
@@ -957,32 +967,32 @@ mod rule_roles {
 
     #[test]
     fn a_rule_run_that_does_not_fit_its_rule_keeps_unknown_roles() {
-        for (reference_type, inputs, point) in [
-            (16, vec![Input::Plain(FIRST_INPUT)], false),
+        let line = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.0];
+        let shifted = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.5];
+        let two = || vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)];
+        for (reference_type, inputs, point, leading, values) in [
+            (16, vec![Input::Plain(FIRST_INPUT)], false, 0, line),
             (
                 16,
                 vec![Input::Plain(FIRST_INPUT), Input::Plain(FIRST_INPUT)],
                 false,
+                0,
+                line,
             ),
-            (
-                16,
-                vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
-                true,
-            ),
-            (
-                8,
-                vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
-                false,
-            ),
-            (8, vec![Input::CrossSegment(FIRST_INPUT)], false),
-            (6, vec![Input::Plain(FIRST_INPUT)], true),
-            (19, vec![Input::Plain(FIRST_INPUT)], false),
+            (16, two(), true, 0, line),
+            (16, two(), false, 1, line),
+            (16, two(), false, 0, shifted),
+            (8, two(), false, 0, line),
+            (8, vec![Input::CrossSegment(FIRST_INPUT)], false, 0, line),
+            (6, vec![Input::Plain(FIRST_INPUT)], true, 0, line),
+            (19, vec![Input::Plain(FIRST_INPUT)], false, 0, line),
         ] {
             let mut bytes = Vec::new();
             Carrier {
                 version: 4,
+                leading,
                 inputs,
-                ..Carrier::new([2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.0], reference_type)
+                ..Carrier::new(values, reference_type)
             }
             .write(&mut bytes);
             let mut types = carrier_types(4);

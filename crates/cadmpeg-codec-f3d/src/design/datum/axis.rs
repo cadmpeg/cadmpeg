@@ -353,8 +353,14 @@ pub(crate) fn read(
                     points,
                 ));
             } else if reference_type.value().is_some() {
-                if let Some(relations) = rule_roles(*reference_type, run, &points)
-                    .filter(|relations| relations.len() == axis.inputs.len())
+                if let Some(relations) = rule_roles(*reference_type, run, &candidate.endpoints)
+                    .filter(|relations| {
+                        relations.len() == axis.inputs.len()
+                            && geometry
+                            && parameters_zero
+                            && candidate.complete
+                            && !leading_layout_assumed
+                    })
                 {
                     for (input, relation) in axis.inputs.iter_mut().zip(relations) {
                         input.role = Some(InputRole {
@@ -362,7 +368,7 @@ pub(crate) fn read(
                             relation,
                         });
                     }
-                    losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {:?}; it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value())));
+                    losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
                 } else {
                     losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
                 }
@@ -471,14 +477,16 @@ pub(crate) fn read(
 /// The relations that the inputs of a run take under the rule of
 /// `reference_type`: `16`, the line where two planes meet; `8`, a straight
 /// edge; `6`, the axis of a face of revolution. `None` for another rule, or a
-/// run that does not hold that many distinct recipe-selection inputs read in
-/// full, none of which stores a point.
+/// run that does not hold that many distinct same-segment inputs read in full,
+/// each without an inline class other than the recipe selection, none of which
+/// names a point-data record of the carrier.
 fn rule_roles(
     reference_type: ReadField<u32>,
     run: &AxisReferenceRun,
-    points: &[Option<[f64; 3]>],
+    endpoints: &[crate::records::feature::work_axes::AxisEndpoint],
 ) -> Option<Vec<Relation>> {
-    const RECIPE_SELECTION_TYPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
+    use crate::records::feature::path_features::pipe::RECIPE_GUID;
+
     let relations = match reference_type.value()? {
         16 => vec![Relation::Coincident, Relation::Coincident],
         8 => vec![Relation::Coincident],
@@ -492,7 +500,7 @@ fn rule_roles(
             reference
                 .local()
                 .filter(|(_, inline)| {
-                    inline.is_none_or(|guid| guid.eq_ignore_ascii_case(RECIPE_SELECTION_TYPE_GUID))
+                    inline.is_none_or(|guid| guid.eq_ignore_ascii_case(RECIPE_GUID))
                 })
                 .map(|(target, _)| target)
         })
@@ -501,11 +509,13 @@ fn rule_roles(
         .iter()
         .collect::<std::collections::BTreeSet<_>>()
         .len();
-    (run.complete()
-        && targets.len() == relations.len()
-        && distinct == targets.len()
-        && points.iter().all(Option::is_none))
-    .then_some(relations)
+    let point = targets.iter().any(|target| {
+        endpoints
+            .iter()
+            .any(|endpoint| u64::from(endpoint.record_index) == *target)
+    });
+    (run.complete() && targets.len() == relations.len() && distinct == targets.len() && !point)
+        .then_some(relations)
 }
 
 #[cfg(test)]
