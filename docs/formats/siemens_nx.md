@@ -388,6 +388,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/UG_PART/DisplayJT`                 | indexed embedded JT display-model documents                                    |
 | `/Root/UG_PART/LastSavedToggleInfoStream` | saved toggle-information stream                                                |
 | `/Root/images/preview`                    | JPEG preview image                                                             |
+| `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
 | `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; child-part names, filesystem paths, occurrence handles         |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
@@ -549,6 +550,10 @@ width, and a non-zero component count. Its payload length is exactly
 `6 + 3 * component_count`. The bounded entry length and SHA-256 identify the
 preview asset; malformed marker lengths or a scan/EOI marker before SOF do not
 produce preview metadata.
+
+A `/Root/images/model_views/<view>` stream, where `<view>` is one non-empty
+path component without `/`, is a JPEG marker stream of the same form; it holds
+the image of the saved model view named `<view>`.
 
 Each `/Root/materialsTif/<name>` file entry contains one TIFF stream. The first
 eight bytes are byte-order magic `II`, version `42:u16 LE`, and a little-endian
