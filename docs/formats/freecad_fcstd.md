@@ -407,8 +407,21 @@ CADIR decision: non-boundary edges transfer as shell wire geometry. An edge that
 uses retains its boundary ownership. Repeated non-boundary uses share one shell wire edge. Their
 face incidence and native orientation remain in the native shape record, with
 `fcstd/topology.non-boundary-incidence-retained`.
+Across shells of one shape payload, boundary incidence has precedence over wire membership.
+An edge with no boundary incidence has its first listed shell as its neutral wire owner.
+Additional wire memberships remain in the native shape record with
+`fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+
+A vertex occurrence has the identity of its vertex TShape and composed location chain within
+its body root. A direct compound child can name the same occurrence as an edge endpoint.
+CADIR decision: edge endpoint incidence takes precedence over an additional free-vertex use
+of that occurrence. The additional use remains in the native shape record, with
+`fcstd/topology.free-vertex-incidence-retained`. A shell or region that contains only that
+additional use supplies no neutral container. Vertex and point geometry remain present.
+Different vertex TShapes or different location identities remain distinct, including vertices
+with equal coordinates or equal placement matrices.
 
 An edge endpoint accessor visits the edge's direct child uses in serialized order. Its endpoint
 incidence has exactly one `Forward` vertex use and exactly one `Reversed` vertex use: `Forward`

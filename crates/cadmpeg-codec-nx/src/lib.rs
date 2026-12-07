@@ -8,7 +8,7 @@
 //! records, and part metadata.
 //!
 //! <!-- generated: capability nx -->
-//! Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#siemens-nx-prt)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#siemens-nx-prt)).
 //! <!-- /generated: capability nx -->
 //!
 //! # Decode

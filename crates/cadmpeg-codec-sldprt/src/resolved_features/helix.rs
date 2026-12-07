@@ -391,6 +391,13 @@ fn solve_four(mut matrix: [[f64; 4]; 4], mut rhs: [[f64; 3]; 4]) -> Option<[[f64
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_COORD_E12: f64 = 1.0e-12;
+    const EPS_COORD_E9: f64 = 1.0e-9;
+    const EPS_COORD_E6: f64 = 1.0e-6;
+    const EPS_RADIUS: f64 = 1.0e-9;
+    const EPS_VALUE: f64 = 1.0e-9;
+
     fn revolutions(value: f64) -> cadmpeg_ir::scalar::PositiveReal {
         cadmpeg_ir::scalar::PositiveReal::new(value).expect("positive revolutions")
     }
@@ -478,14 +485,14 @@ mod tests {
             super::fit_helix_polyline(&ctx, &points, revolutions(0.25), false)
                 .unwrap()
                 .unwrap();
-        assert!((origin.x - 10.0).abs() < 1.0e-9);
-        assert!((origin.y - 20.0).abs() < 1.0e-9);
-        assert!((origin.z - 30.0).abs() < 1.0e-9);
-        assert!(axis.x.abs() < 1.0e-9);
-        assert!((axis.y + 1.0).abs() < 1.0e-12);
-        assert!(axis.z.abs() < 1.0e-9);
-        assert!((radius - 3.5).abs() < 1.0e-9);
-        assert!((rise - 3.2).abs() < 1.0e-9);
+        assert!((origin.x - 10.0).abs() < EPS_COORD_E9);
+        assert!((origin.y - 20.0).abs() < EPS_COORD_E9);
+        assert!((origin.z - 30.0).abs() < EPS_COORD_E9);
+        assert!(axis.x.abs() < EPS_COORD_E9);
+        assert!((axis.y + 1.0).abs() < EPS_COORD_E12);
+        assert!(axis.z.abs() < EPS_COORD_E9);
+        assert!((radius - 3.5).abs() < EPS_RADIUS);
+        assert!((rise - 3.2).abs() < EPS_VALUE);
     }
 
     #[test]
@@ -520,7 +527,7 @@ mod tests {
                 .unwrap();
         assert!(axis.x > 3.0e-5 && axis.x < 5.0e-5, "{axis:?}");
         assert!(axis.y < -0.999_999_99, "{axis:?}");
-        assert!(axis.z.abs() < 1.0e-6, "{axis:?}");
+        assert!(axis.z.abs() < EPS_COORD_E6, "{axis:?}");
         assert!((radius - 3.5).abs() < 1.0e-5);
     }
 }

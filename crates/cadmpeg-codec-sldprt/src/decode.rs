@@ -171,11 +171,7 @@ fn decode_scanned(
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
     // A scoped root lists only the bodies of its current states and its
-    // unproduced bodies. In a part with a timeline, a body of a configuration
-    // that is not active and whose state the design does not state stays in
-    // the geometry unlisted, as a scoped CATIA or Rhino root leaves its own
-    // (interim, errata A1). A part whose tree holds no feature lists such a
-    // body with its scope's unproduced bodies (interim).
+    // unproduced bodies.
     // Local digests are stamped after the root is complete.
     let current = if ctx.depth() == DecodeDepth::Geometry && part {
         decoded
@@ -2396,6 +2392,7 @@ fn build_ir(
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
         ctx, &histories, &mut lanes, linear,
@@ -2779,6 +2776,18 @@ fn build_ir(
         ctx,
         ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
     )?;
+    let mut appearance_ids = ir
+        .model
+        .appearances
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
+    let mut binding_ids = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
     for owned_face_color in brep.face_colors {
         let annotation_source = &owned_face_color.source_stream;
         let site = owned_face_color.site_key.as_deref().or_else(|| {
@@ -2809,12 +2818,7 @@ fn build_ir(
             "00_53_color",
             Exactness::ByteExact,
         )?;
-        if !ir
-            .model
-            .appearances
-            .iter()
-            .any(|appearance| appearance.id == id)
-        {
+        if appearance_ids.insert(id.clone()) {
             ir.model.appearances.push(Appearance {
                 id: id.clone(),
                 name: None,
@@ -2842,12 +2846,7 @@ fn build_ir(
                     "SLDPRT colour target is not an identity: {error}"
                 ))
             })?;
-            if !ir
-                .model
-                .appearance_bindings
-                .iter()
-                .any(|binding| binding.id == binding_id)
-            {
+            if binding_ids.insert(binding_id.clone()) {
                 ir.model.appearance_bindings.push(AppearanceBinding {
                     id: binding_id,
                     target: AppearanceTarget::Face(target).into(),
@@ -3108,15 +3107,17 @@ fn build_ir(
             &mut pmi_losses,
         )?
     } else if geometry_only && part {
+        let current = crate::design_v11::state_current_model(
+            ctx,
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            length_unit,
+            current_bodies,
+        )?;
+        pmi_losses.extend(current.losses);
         crate::design_v11::Projection {
-            retired: crate::design_v11::state_current_model(
-                ctx,
-                &mut ir,
-                &read,
-                &native.feature_histories,
-                length_unit,
-                current_bodies,
-            )?,
+            retired: current.retired,
             ..Default::default()
         }
     } else {

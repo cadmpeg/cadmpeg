@@ -28,7 +28,7 @@ use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_parasolid::deltas::replay::MainLine;
+use cadmpeg_parasolid::deltas::replay::{MainLine, Written};
 use cadmpeg_parasolid::records::deltas::{EventContent, Metadata};
 use cadmpeg_parasolid::records::PrimaryRecords;
 
@@ -518,8 +518,9 @@ impl Reader<'_, '_> {
         } else {
             end
         };
-        let read =
-            |transmit: &[u8], mark: u32, prefix: &Prefix| self.read(site, transmit, mark, prefix);
+        let read = |transmit: &PrimaryRecords<'_>, mark: u32, prefix: &Prefix| {
+            self.read(site, transmit, mark, prefix)
+        };
         self.replay(end, &line, &primary, &mut joined, read, output)?;
         Ok(joined.unread)
     }
@@ -527,7 +528,7 @@ impl Reader<'_, '_> {
     fn read(
         &self,
         site: &Site<'_>,
-        transmit: &[u8],
+        transmit: &PrimaryRecords<'_>,
         mark: u32,
         prefix: &Prefix,
     ) -> Result<Result<Read, String>, CodecError> {
@@ -564,7 +565,11 @@ impl Reader<'_, '_> {
         line: &MainLine<'_>,
         primary: &PrimaryRecords<'_>,
         joined: &mut Joined,
-        mut read: impl FnMut(&[u8], u32, &Prefix) -> Result<Result<Read, String>, CodecError>,
+        mut read: impl FnMut(
+            &PrimaryRecords<'_>,
+            u32,
+            &Prefix,
+        ) -> Result<Result<Read, String>, CodecError>,
         output: &mut Output<'_>,
     ) -> Result<(), CodecError> {
         let mut replay = match line.replay(primary) {
@@ -593,7 +598,12 @@ impl Reader<'_, '_> {
             };
             let id = evaluation_id(end.configuration, &feature);
             let (content, annotations) = if changed {
-                let state = match replay.transmit() {
+                let written = replay.write();
+                let state = match written
+                    .as_ref()
+                    .map_err(|error| *error)
+                    .and_then(Written::records)
+                {
                     Ok(transmit) => match read(&transmit, mark, &joined.prefix)? {
                         Ok(state) => state,
                         Err(reason) => {

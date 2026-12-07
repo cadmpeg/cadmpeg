@@ -683,7 +683,7 @@ pub(super) fn model_surface_point_by_id_inner(
                         .then(|| linear_nurbs_support_extension(admission, index, support, u, v))
                         .flatten()
                         .or_else(|| evaluate(admission, index, support, u, v, true))?;
-                    if support.refusal.is_some() {
+                    if distance.get() == 0.0 || support.refusal.is_some() {
                         return Some(support);
                     }
                     match support.oriented_normal {

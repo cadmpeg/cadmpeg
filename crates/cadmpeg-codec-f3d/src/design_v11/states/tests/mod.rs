@@ -41,8 +41,8 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Stepper, Versions};
 use super::{
-    attach_bound, bind, held, history_owners, inherited_bodies, mark_current, marked, omitted,
-    placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
+    attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
+    omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
     unresolved, unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks,
     Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
@@ -86,7 +86,10 @@ fn a_step_adds_the_changed_and_new_records_and_removes_the_absent_ones() {
     let current = points(vec![point("3", 5.0)]);
     let mut delta = StateDelta::default();
     let versions = Versions::new(&head, &current);
-    step(&before, &after, &head, &current, &versions, &mut delta).expect("the step");
+    step(
+        &before, &after, &head, &current, &versions, None, &mut delta,
+    )
+    .expect("the step");
     assert_eq!(delta.records.points, [point("2", 2.0), point("3", 5.0)]);
     assert_eq!(delta.removed, [RecordRef::Point(point("4", 0.0).id)]);
 }
@@ -97,7 +100,10 @@ fn a_step_between_equal_states_is_empty() {
     let mut delta = StateDelta::default();
     let current = Topology::default();
     let versions = Versions::new(&state, &current);
-    step(&state, &state, &state, &current, &versions, &mut delta).expect("the step");
+    step(
+        &state, &state, &state, &current, &versions, None, &mut delta,
+    )
+    .expect("the step");
     assert_eq!(delta, StateDelta::default());
 }
 
@@ -449,6 +455,7 @@ fn walk<'d>(
         .collect::<Vec<_>>();
     let histories = histories(stored);
     let heads = heads(&histories);
+    contest(&mut entries, &histories);
     let inferred = resolve(&mut entries, &heads, &histories);
     let Position::After(at) = &design.scope.at else {
         panic!("a position after a member");
@@ -527,13 +534,12 @@ fn walks(
             let unnamed = owners[at].is_some();
             let mut stepper = Stepper::new(
                 targets(head, wants, at, unnamed),
-                Some(fixture.read.head),
                 unnamed,
                 current.records(),
                 &names,
                 &histories[at].space,
             );
-            stepper.head(fixture.head_records.clone());
+            stepper.head(fixture.head_records.clone(), 0);
             for (found, records) in &fixture.states {
                 let records = records
                     .as_ref()
@@ -542,6 +548,8 @@ fn walks(
                         records: records.records.clone(),
                         unknowns: records.unknowns.clone(),
                         notes: records.notes.clone(),
+                        sequence: 0,
+                        dirty: None,
                     });
                 stepper.state(found, records);
             }
@@ -570,6 +578,8 @@ fn records(records: Topology) -> StateRecords {
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
+        sequence: 0,
+        dirty: None,
     }
 }
 
@@ -626,7 +636,7 @@ fn run_under(
     let definition = &design.scope.definition;
     let mut losses = unstated(definition, &entries)
         .into_iter()
-        .chain(unresolved(definition, &entries))
+        .chain(unresolved(definition, &entries, &histories))
         .chain(
             gaps.iter()
                 .chain(&stop)
@@ -986,6 +996,51 @@ fn a_body_before_the_first_item_of_a_history_is_charged() {
 }
 
 #[test]
+fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = [
+        Stored {
+            name: "BREP.x.smbh",
+            states: &[1, 2],
+        },
+        Stored {
+            name: "BREP.y.smbh",
+            states: &[4, 5],
+        },
+    ];
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 1, Some(1)),
+            bound(1, 5, Some(4)),
+            bound(0, 2, Some(1)),
+        ],
+        &stored,
+    );
+    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let [loss] = unstated_starts(
+        &design.scope.definition,
+        &entries,
+        &histories(&stored),
+        &held,
+    )
+    .try_into()
+    .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(
+        loss.message.contains(&format!(
+            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
+            feature_id("b")
+        )),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
     let histories = histories(&[
         Stored {
@@ -1017,6 +1072,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
             state: 5,
             stored: vec![0, 1],
             previous: Some(3),
+            contested: None,
         }
     );
     assert_eq!(bind(&histories, &tail(None), 2), bound(0, 2, Some(1)));
@@ -1321,7 +1377,10 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
         }]
     );
     assert!(gaps.iter().all(|gap| gap.features.is_empty()));
-    assert_eq!(unresolved(&design.scope.definition, &entries).len(), 2);
+    assert_eq!(
+        unresolved(&design.scope.definition, &entries, &histories(&stored)).len(),
+        2
+    );
 }
 
 #[test]
@@ -1485,6 +1544,8 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 },
                 unknowns: vec![unknown.clone(), unreferenced],
                 notes: Vec::new(),
+                sequence: 0,
+                dirty: None,
             }),
         )],
     ))];
@@ -1966,25 +2027,4 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
 }
 
-#[test]
-fn a_current_body_in_no_history_is_inherited_by_every_state_with_a_loss() {
-    let definition =
-        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
-    let bodies = [
-        body("kept", None).id,
-        BodyId::mint("f3d:mesh:entity#imported").expect("identity grammar"),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let (held, inherited) = held(&bodies, &["f3d:brep:"]);
-    assert_eq!(held, vec![BTreeSet::from([body("kept", None).id])]);
-    let loss = inherited_bodies(&definition, &inherited).expect("a loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyInherited.kind());
-    assert!(
-        loss.message.contains("f3d:mesh:entity#imported")
-            && !loss.message.contains("f3d:brep:entity#kept"),
-        "{}",
-        loss.message
-    );
-    assert!(inherited_bodies(&definition, &BTreeSet::new()).is_none());
-}
+mod current_body;

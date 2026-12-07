@@ -2503,12 +2503,14 @@ fn span_samples(domain: [f64; 2], knots: impl IntoIterator<Item = f64>) -> Vec<f
 /// closest point of the edge curve.
 ///
 /// `face_tolerance` is the IR-stated tolerance `stated_write_tolerance`
-/// gives.
+/// gives. `edge_samples` holds the samples of `edge` once a trim along it
+/// computed them.
 fn validate_nurbs_trim(
     ctx: &DecodeContext<'_>,
     surface: &cadmpeg_ir::geometry::nurbs::NurbsSurface,
     face_tolerance: f64,
     edge: &WritableEdge<'_>,
+    edge_samples: &std::cell::OnceCell<Option<EdgeSamples>>,
     ends: [cadmpeg_ir::math::Point3; 2],
     explicit: &WritablePcurve<'_>,
 ) -> Result<Option<String>, CodecError> {
@@ -2544,24 +2546,19 @@ fn validate_nurbs_trim(
             pcurve.id.as_str()
         )));
     }
-    let edge_domain = FiniteReal::raw_array(edge.domain);
-    let edge_knots = match edge.curve {
-        WritableEdgeCurve::Nurbs(nurbs) => nurbs.knots().to_vec(),
-        WritableEdgeCurve::Line(_) => Vec::new(),
-    };
-    let edge_parameters = span_samples(edge_domain, edge_knots);
-    let mut edge_points = Vec::with_capacity(edge_parameters.len());
-    for parameter in &edge_parameters {
-        match edge_curve_point(ctx, edge, *parameter)? {
-            Some(point) => edge_points.push(point),
-            None => {
-                return Ok(Some(format!(
-                    "edge curve {} cannot be evaluated over its edge domain",
-                    edge.curve_id
-                )))
-            }
+    let edge_samples = match edge_samples.get() {
+        Some(samples) => samples,
+        None => {
+            let samples = EdgeSamples::of(ctx, edge)?;
+            edge_samples.get_or_init(|| samples)
         }
-    }
+    };
+    let Some(edge_samples) = edge_samples else {
+        return Ok(Some(format!(
+            "edge curve {} cannot be evaluated over its edge domain",
+            edge.curve_id
+        )));
+    };
     let pcurve_knots = match &pcurve.geometry {
         cadmpeg_ir::geometry::pcurve::PcurveGeometry::Nurbs { nurbs } => nurbs.knots().to_vec(),
         _ => Vec::new(),
@@ -2577,6 +2574,8 @@ fn validate_nurbs_trim(
                 .fit_tolerance()
                 .map_or(0.0, cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
         );
+    let mut closest_sample = 0;
+    let mut sample_distances = Vec::new();
     let samples = span_samples(explicit.domain, pcurve_knots);
     let last = samples.len() - 1;
     for (index, parameter) in samples.into_iter().enumerate() {
@@ -2621,8 +2620,15 @@ fn validate_nurbs_trim(
                 }
             },
         };
-        let distance =
-            closest_edge_distance(ctx, edge, &edge_parameters, &edge_points, mapped, tolerance)?;
+        let distance = closest_edge_distance(
+            ctx,
+            edge,
+            edge_samples,
+            mapped,
+            tolerance,
+            &mut closest_sample,
+            &mut sample_distances,
+        )?;
         if !distance.is_finite() || distance > tolerance {
             return Ok(Some(format!(
                 "pcurve {} misses edge curve {} by {distance}",
@@ -2762,28 +2768,87 @@ fn singular_trim_iso(surface: WritableFaceSurface<'_>, pcurve: &WritablePcurve<'
     }
 }
 
-/// The distance from `point` to the edge curve: the closest of `points`,
-/// sampled at `parameters`, refined by golden-section search over the
-/// sample spans on either side of it. A closest sample within `tolerance`
-/// is returned unrefined, since refinement only lowers it.
+/// An edge curve sampled at `parameters`, and whether every point is
+/// finite.
+struct EdgeSamples {
+    parameters: Vec<f64>,
+    points: Vec<cadmpeg_ir::math::Point3>,
+    finite: bool,
+}
+
+impl EdgeSamples {
+    /// The samples of `edge`'s curve over the knot spans of its edge domain,
+    /// `None` where the curve has no point at one of them.
+    fn of(ctx: &DecodeContext<'_>, edge: &WritableEdge<'_>) -> Result<Option<Self>, CodecError> {
+        let knots = match edge.curve {
+            WritableEdgeCurve::Nurbs(nurbs) => nurbs.knots().to_vec(),
+            WritableEdgeCurve::Line(_) => Vec::new(),
+        };
+        let parameters = span_samples(FiniteReal::raw_array(edge.domain), knots);
+        let mut points = Vec::with_capacity(parameters.len());
+        for parameter in &parameters {
+            match edge_curve_point(ctx, edge, *parameter)? {
+                Some(point) => points.push(point),
+                None => return Ok(None),
+            }
+        }
+        Ok(Some(Self {
+            finite: points.iter().all(cadmpeg_ir::math::Point3::is_finite),
+            parameters,
+            points,
+        }))
+    }
+}
+
+/// The distance from `point` to the edge curve: the closest of the edge's
+/// samples, refined by golden-section search over the sample spans on
+/// either side of it. A distance within `tolerance` is returned as soon as
+/// one is found, since refinement only lowers it. The scan runs outward
+/// from sample `hint` and stores in `hint` the sample it found closest.
+/// `distances` is scratch space for the sample distances.
 fn closest_edge_distance(
     ctx: &DecodeContext<'_>,
     edge: &WritableEdge<'_>,
-    parameters: &[f64],
-    points: &[cadmpeg_ir::math::Point3],
+    samples: &EdgeSamples,
     point: cadmpeg_ir::math::Point3,
     tolerance: f64,
+    hint: &mut usize,
+    distances: &mut Vec<f64>,
 ) -> Result<f64, CodecError> {
-    let distances = points
+    let count = samples.points.len();
+    distances.resize(count, f64::NAN);
+    // A NaN distance can order first under `total_cmp`, so only finite
+    // distances end the scan early.
+    let early = samples.finite && point.is_finite() && tolerance.is_finite();
+    let start = *hint;
+    let outward = (0..count)
+        .flat_map(|step| {
+            [
+                start.checked_add(step).filter(|index| *index < count),
+                start.checked_sub(step).filter(|_| step > 0),
+            ]
+        })
+        .flatten();
+    for index in outward {
+        let distance = cadmpeg_ir::math::Point3::distance(samples.points[index], point);
+        if early && distance <= tolerance {
+            *hint = index;
+            return Ok(distance);
+        }
+        distances[index] = distance;
+    }
+    if let Some((closest, least)) = distances
         .iter()
-        .map(|sample| cadmpeg_ir::math::Point3::distance(*sample, point))
-        .collect::<Vec<_>>();
-    if let Some(least) = distances.iter().copied().min_by(f64::total_cmp) {
+        .copied()
+        .enumerate()
+        .min_by(|left, right| left.1.total_cmp(&right.1))
+    {
+        *hint = closest;
         if least <= tolerance {
             return Ok(least);
         }
     }
-    let closest = refine_closest(parameters, &distances, |parameter| {
+    let closest = refine_closest(&samples.parameters, distances, tolerance, |parameter| {
         Ok::<_, CodecError>(
             edge_curve_point(ctx, edge, parameter)?.map_or(f64::INFINITY, |sample| {
                 cadmpeg_ir::math::Point3::distance(sample, point)
@@ -2795,11 +2860,12 @@ fn closest_edge_distance(
 
 /// The parameter where `distance` is least and that distance: the sample of
 /// `parameters` with the least of `distances`, refined by golden-section
-/// search over the sample spans on either side of it. `None` where there
-/// are no samples.
+/// search over the sample spans on either side of it. The search stops at
+/// the first distance within `enough`. `None` where there are no samples.
 fn refine_closest<E>(
     parameters: &[f64],
     distances: &[f64],
+    enough: f64,
     mut distance: impl FnMut(f64) -> Result<f64, E>,
 ) -> Result<Option<(f64, f64)>, E> {
     let Some((closest, least)) = distances
@@ -2833,6 +2899,9 @@ fn refine_closest<E>(
     let mut fc = measure(at(a, b, 1.0 - ratio))?;
     let mut fd = measure(at(a, b, ratio))?;
     for _ in 0..CLOSEST_POINT_STEPS {
+        if fc.min(fd) <= enough {
+            break;
+        }
         if fc < fd {
             b = at(a, b, ratio).map_or(b, cadmpeg_ir::scalar::FiniteReal::get);
             fd = fc;

@@ -231,11 +231,11 @@ fn replayed(
         let primary_bytes = partition(&current());
         let primary = PrimaryRecords::read(&primary_bytes).unwrap().unwrap();
         let mut read_marks = Vec::new();
-        let read = |transmit: &[u8],
+        let read = |transmit: &PrimaryRecords<'_>,
                     mark: u32,
                     _: &super::Prefix|
          -> Result<Result<Read, String>, CodecError> {
-            assert!(!transmit.is_empty());
+            assert!(transmit.is_terminated());
             read_marks.push(mark);
             Ok(Ok(Read {
                 held: HeldState {

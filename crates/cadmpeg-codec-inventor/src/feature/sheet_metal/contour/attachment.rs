@@ -170,17 +170,23 @@ pub(super) fn read(
             bounded = true;
             return;
         }
+        let candidates = plates
+            .iter()
+            .filter(|plate| {
+                candidate(
+                    index.first.get(&plate.header.source_index).copied(),
+                    ordinal,
+                )
+            })
+            .collect::<Vec<_>>();
+        if candidates.is_empty() {
+            return;
+        }
         let Some(table) = materialize_record_table(versions, |revision| archive.get(&revision))
         else {
             return;
         };
-        for plate in &plates {
-            if !candidate(
-                index.first.get(&plate.header.source_index).copied(),
-                ordinal,
-            ) {
-                continue;
-            }
+        for plate in candidates {
             let token = plate.identity.segment_token.as_str();
             let Some(selectors) = selectors.get(token) else {
                 continue;

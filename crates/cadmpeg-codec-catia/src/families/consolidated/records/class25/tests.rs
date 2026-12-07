@@ -227,3 +227,43 @@ fn class25_sample_lanes_admit_endpoint_rounding_within_tolerance() {
         assert!(parse(&bytes).is_none());
     }
 }
+
+#[test]
+fn class25_uncompressed_selectors_decode_absent_affine_and_sampled_maps() {
+    for (selector, extra_kind) in [(0x0001_u16, 5), (0x0003, 13), (0x0005, 21)] {
+        let mut bytes = vec![0x82, 0x06, 0x8b, 0x0a, 0xc1, 0x01, 0x0a];
+        bytes.extend_from_slice(&selector.to_le_bytes());
+        for value in [0.0_f64, 10.0, -0.25] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        match extra_kind {
+            5 => {}
+            13 => {
+                for value in [0.0_f64, 5.0, -2.0, 10.0] {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            21 => {
+                for value in [0.0_f64, 5.0] {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+                bytes.push(0x82);
+                for value in [1.0_f64, 9.0, 4.0, 1.0] {
+                    bytes.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+            _ => unreachable!(),
+        }
+        for value in [2.0_f64, 8.0, 0.5] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        let map = parse(&bytes).expect("uncompressed class-25 map");
+        assert_eq!(u16::from(map.selector), selector);
+        match extra_kind {
+            5 => assert!(matches!(map.source, Class25SourceRelation::Absent)),
+            13 => assert!(matches!(map.source, Class25SourceRelation::Affine { .. })),
+            21 => assert!(matches!(map.source, Class25SourceRelation::Sampled { .. })),
+            _ => unreachable!(),
+        }
+    }
+}
