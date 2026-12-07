@@ -383,14 +383,15 @@ pub(super) fn motion_suppression(
             .stored_suppression()
             .or(feature.scope.configured_suppression)
         {
-            Some(stated) if stated != motion => {
-                losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
-                    "scope {} states suppression {stated} and its motion record {motion} at byte {}; read as suppressed.",
-                    feature.scope.id, activation.suppressed.offset
-                )));
-                feature.suppressed = true;
+            Some(stated) => {
+                if stated != motion {
+                    losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
+                        "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
+                        feature.scope.id, activation.suppressed.offset
+                    )));
+                }
+                feature.suppressed = stated;
             }
-            Some(stated) => feature.suppressed = stated,
             None => feature.suppressed = motion,
         }
     }

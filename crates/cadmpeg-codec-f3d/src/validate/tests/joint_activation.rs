@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Joint motion activation offsets.
 
-use crate::records::feature::joint_motion::{DesignJointActivation, DesignJointMotion};
+use crate::records::feature::joint_motion::{
+    DesignJointActivation, DesignJointFreedomWord, DesignJointMotion,
+};
 use crate::records::identity::Located;
 use crate::validate::assembly::joint_activation_offsets_hold;
 
@@ -43,4 +45,23 @@ fn joint_activation_bytes_keep_their_record_layout() {
     let mut without_entries = motion(1004, 1045, 1050);
     without_entries.freedoms.clear();
     assert!(!joint_activation_offsets_hold(&without_entries));
+    let mut word_one = motion(1004, 1045, 1050);
+    word_one.entry_words.push(DesignJointFreedomWord {
+        word: 1,
+        zero_second_value: false,
+        value: Some(0.0),
+    });
+    assert!(!joint_activation_offsets_hold(&word_one));
+    let entries = |count: u64| {
+        let mut entries = motion(1004, 1000 + 25 * count + 25, 1000 + 25 * count + 30);
+        entries.freedoms = (0..count)
+            .map(|n| Located {
+                value: 2,
+                offset: 1021 + 25 * n,
+            })
+            .collect();
+        entries
+    };
+    assert!(joint_activation_offsets_hold(&entries(3)));
+    assert!(!joint_activation_offsets_hold(&entries(4)));
 }

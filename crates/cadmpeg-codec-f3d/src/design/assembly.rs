@@ -1308,7 +1308,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     }
     if native_states != 0 {
         losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
-            "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint states no suppression, lock, or visibility, and the motion record keeps the bytes."
+            "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint has no suppression, lock, or visibility field, and the native joint motion keeps the bytes."
         )));
     }
     if assumed_path_words != 0 {

@@ -3014,9 +3014,9 @@ occurrence records of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA` version 2.
 Each freedom entry stores the lock byte at entry offset 4: `1` locks the
 joint and `0` leaves it free. The other seven lock bytes are zero. Every entry
 of one motion record stores the same lock byte. Entry offset 21 stores the u32
-freedom code. A motion record that names its joint at offset 24, where the
-joint's `Assemble` scope follows the joint record, ends with a 64-byte suffix
-when each of its entries stores word `3`. Suffix offset 0 stores the
+freedom code. A motion record outside the compact As-built form that names its
+joint at offset 24, where the joint's `Assemble` scope follows the joint
+record, ends with a 64-byte suffix when each of its entries stores word `3`. Suffix offset 0 stores the
 suppression byte: `1` suppresses the joint and `0` keeps it active. Offset 1
 stores the joint type: `1` revolute, `2` slider, `3` cylindrical, `4`
 pin-slot, `5` planar, and `6` ball. A revolute or slider record stores one

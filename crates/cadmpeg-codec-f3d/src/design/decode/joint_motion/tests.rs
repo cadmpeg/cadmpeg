@@ -113,6 +113,7 @@ fn as_built_motion_binds_the_registered_joint_after_occurrence_parents() {
             (20, (MOTION_TYPE_GUID, 3)),
         ]),
         joints: [10].into(),
+        ..AsBuiltJoints::default()
     };
     let scopes = HashMap::from([(11, true)]);
     let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
@@ -796,6 +797,19 @@ fn a_locked_entry_outside_a_stated_suffix_is_not_a_freedom() {
         true
     )
     .is_empty());
+    let bytes = activation_stream(true, &locked);
+    let as_built_scope = AsBuiltJoints {
+        scopes: [11].into(),
+        ..AsBuiltJoints::default()
+    };
+    let (motions, _) = super::decode_stream(
+        &bytes,
+        "Design/BulkStream.dat",
+        &crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes),
+        &HashMap::from([(11, true)]),
+        &as_built_scope,
+    );
+    assert!(motions.is_empty());
 }
 
 #[test]
@@ -832,6 +846,7 @@ fn an_as_built_motion_states_no_activation() {
     let as_built = AsBuiltJoints {
         types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
         joints: [10].into(),
+        ..AsBuiltJoints::default()
     };
     let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
     let scopes = HashMap::from([(11, true)]);

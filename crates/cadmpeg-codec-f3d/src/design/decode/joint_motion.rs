@@ -23,7 +23,7 @@ use crate::records::feature::joint_motion::{
     DesignJointActivation, DesignJointFreedomWord, DesignJointLimitLanes, DesignJointMotion,
     DesignJointRest,
 };
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::feature::scope_joint::ScopeJoint;
 use crate::records::identity::Located;
 use cadmpeg_core::container::ContainerRole;
@@ -76,6 +76,8 @@ pub(crate) struct UnboundMotion {
 struct AsBuiltJoints<'a> {
     types: HashMap<u64, (&'a str, u32)>,
     joints: HashSet<u32>,
+    /// The record indices of the stream's `AsBuilt` scopes.
+    scopes: HashSet<u32>,
 }
 
 /// Decode the motion of every joint whose motion record carries freedom
@@ -123,6 +125,14 @@ pub(crate) fn decode_joint_motions(
                 super::meta::stream_types_by_entity(types, &entry.name)
             },
             joints,
+            scopes: scopes
+                .iter()
+                .filter(|scope| {
+                    crate::ids::native_stream(&scope.id) == Some(stream.as_str())
+                        && scope.kind() == DesignFeatureKind::AsBuilt
+                })
+                .map(|scope| scope.record_index)
+                .collect(),
         };
         let records = scan.design_record_offsets(&entry.name)?;
         let (motions, skipped) =
@@ -285,10 +295,9 @@ fn decode_stream(
         // joint's `Assemble` scope follows the joint record.
         let current = |joint: u32| {
             marked_record_reference(bytes, motion.start + MOTION_JOINT_REFERENCE) == Some(joint)
-                && joint
-                    .checked_add(1)
-                    .and_then(|scope| assemble_scopes.get(&scope))
-                    == Some(&true)
+                && joint.checked_add(1).is_some_and(|scope| {
+                    assemble_scopes.get(&scope) == Some(&true) && !as_built.scopes.contains(&scope)
+                })
         };
         let read = |mut entries: FreedomEntries| {
             // A record with π entries stores no zero-lane entry.

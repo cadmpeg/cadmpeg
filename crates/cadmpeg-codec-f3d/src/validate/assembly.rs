@@ -754,9 +754,10 @@ pub(super) fn valid_component_pattern_occurrences(
         })
 }
 
-/// A joint motion's activation bytes sit where the motion record's layout
-/// places them: the lock byte inside the first freedom entry, and the
-/// suppression and light-bulb bytes in one suffix after the last entry.
+/// A joint motion's activation bytes belong to a record of one to three
+/// word-`3` freedom entries and sit where its layout places them: the lock
+/// byte inside the first entry, and the suppression and light-bulb bytes in
+/// one suffix after the last entry.
 pub(super) fn joint_activation_offsets_hold(
     motion: &records::feature::joint_motion::DesignJointMotion,
 ) -> bool {
@@ -764,6 +765,9 @@ pub(super) fn joint_activation_offsets_hold(
     let Some(activation) = motion.activation else {
         return true;
     };
+    if !motion.entry_words.is_empty() || motion.freedoms.len() > 3 {
+        return false;
+    }
     let (Some(first), Some(last)) = (motion.freedoms.first(), motion.freedoms.last()) else {
         return false;
     };
