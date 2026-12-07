@@ -5,7 +5,7 @@ use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::selection::{NativeOwner, Picks};
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId};
+use cadmpeg_ir::ids::HistoricalEdgeId;
 use cadmpeg_ir::scalar::{NonNegativeLength, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
 
@@ -76,8 +76,6 @@ fn input_edge(name: &str, selector: u32) -> InputEdge {
 
 fn historical() -> EdgeRead {
     EdgeRead::Historical {
-        state: FeatureInputTopologyId::mint("inventor:design:feature-input#plate")
-            .expect("state identity"),
         edges: vec![input_edge("second", 2), input_edge("first", 1)],
         native: ATTACHMENT.to_owned(),
     }
@@ -92,8 +90,6 @@ fn plate_profile() -> (ProfileRead, SketchId) {
             regions: vec![RegionRead::Loops {
                 outer: vec![circle],
                 holes: Vec::new(),
-                table_outer: 0,
-                table_holes: Vec::new(),
             }],
         },
         sketch,
