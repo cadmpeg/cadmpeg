@@ -100,12 +100,16 @@ fn chamfer_edges_outside_the_rollback_state_keep_the_typed_operation() {
     );
     let picks = set["edges"]["picks"]["value"].as_array().unwrap();
     assert_eq!(picks.len(), 2);
-    assert_eq!(picks[0]["native"]["value"]["value"], "upright");
-    assert_eq!(picks[0]["target"]["kind"], "native");
-    assert!(picks[0].get("witness").is_some());
-    assert_eq!(picks[1]["native"]["value"]["value"], "unavailable-edge");
-    assert_eq!(picks[1]["target"]["kind"], "native");
-    assert!(picks[1].get("witness").is_none());
+    let pick = |id: &str| {
+        picks
+            .iter()
+            .find(|pick| pick["native"]["value"]["value"] == id)
+            .unwrap_or_else(|| panic!("no pick {id}: {picks:?}"))
+    };
+    assert_eq!(pick("upright")["target"]["kind"], "native");
+    assert!(pick("upright").get("witness").is_some());
+    assert_eq!(pick("unavailable-edge")["target"]["kind"], "native");
+    assert!(pick("unavailable-edge").get("witness").is_none());
     validate(result);
 }
 
