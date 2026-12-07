@@ -212,6 +212,9 @@ impl Serialize for DesignParameterScope {
             DesignScopePayload::SilhouetteSplit(Some(value)) => {
                 emit!("silhouette_split_operation", value);
             }
+            DesignScopePayload::Rib(Some(value)) | DesignScopePayload::Web(Some(value)) => {
+                emit!("rib_operation", value);
+            }
             DesignScopePayload::Move(Some(value)) | DesignScopePayload::MoveFace(Some(value)) => {
                 emit!("move_operation", value);
             }

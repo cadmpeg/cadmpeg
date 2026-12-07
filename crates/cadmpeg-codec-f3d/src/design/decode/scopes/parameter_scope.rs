@@ -319,6 +319,17 @@ pub(crate) fn decode_parameter_scopes_for(
                     *slot = operation;
                 }
             }
+            if matches!(
+                scope.kind(),
+                scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
+            ) {
+                let operation = super::rib::decode(bytes, &scope, &stream_types);
+                if let scope::DesignScopePayloadMut::Rib(slot)
+                | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
+                {
+                    *slot = operation;
+                }
+            }
             let face_groups = super::mesh_face_groups::decode_prefix(
                 ctx,
                 bytes,

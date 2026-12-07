@@ -878,6 +878,14 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** The decoder places these scopes in record order and reports `feature.reverse-normal-link-order-assumed` for each scope when an item has two or more of them.
 
+### DR-1241. Rib and Web wall finish and side
+
+**Question.** What do wall-control bytes 0, 2, and 4 of a `Rib` or `Web` scope select, how do its draft angle and root fillet radius change the wall, on which side of the curves does a one-side wall lie, and what prefix does a `Rib` of type version `4` store?
+
+**Known.** `f3d.md` §3.1 "A `Rib` or `Web` scope grows a wall" gives the prefix. Wall-control bytes 0, 2, and 4 store zero, the draft-angle owner stores `0`, and the root-fillet owner stores `0`. Symmetry byte `0` puts the whole thickness on one side of the curves. The decoder admits only zero in bytes 0, 2, and 4, keeps the draft angle and the root fillet radius in the native options with `feature.rib-wall-finish-native`, and states no side for a one-side wall. A `Rib` of type version `4` stores a 370-byte or 392-byte frame, and the decoder keeps it as a native feature.
+
+**Need.** Saves that each change one of the thickness location, the draft direction, the draft angle, the root fillet radius, and the flip of a one-side wall, with the faces of each result, and saves of one `Rib` of type version `4` that each change one control.
+
 ### DR-308. Canvas flag byte before the second boundary
 
 **Question.** What does the flag byte before the second boundary segment of a Canvas geometry record select, and does a zero value change the image placement or display?

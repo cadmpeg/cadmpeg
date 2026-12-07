@@ -641,6 +641,16 @@ fn operation(
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))
         }
+        DesignScopePayload::Rib(Some(stored)) => Some(super::rib::rib(
+            stored,
+            cadmpeg_ir::design::ops::swept::RibGrowth::InPlane,
+            source,
+        )),
+        DesignScopePayload::Web(Some(stored)) => Some(super::rib::rib(
+            stored,
+            cadmpeg_ir::design::ops::swept::RibGrowth::Normal,
+            source,
+        )),
         DesignScopePayload::ReverseNormal(stored) => {
             Some(surfaces::reverse_normal(stored.as_ref(), source))
         }

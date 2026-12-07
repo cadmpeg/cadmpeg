@@ -414,6 +414,11 @@ cadmpeg_core::named_optional_field!(
     "silhouette_split_operation"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_rib_operation,
+    super::rib::DesignRibOperation,
+    "rib_operation"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_scale_operation,
     DesignScaleOperation,
     "scale_operation"
@@ -1055,6 +1060,8 @@ design_feature_kinds! {
         Scale => "Scale": Option<DesignScaleOperation>,
         MotionLink => "MotionLink": Option<super::motion_link::DesignLinkedRotations>,
         SilhouetteSplit => "SilhouetteSplit": Option<super::silhouette_split::DesignSilhouetteSplit>,
+        Rib => "Rib": Option<super::rib::DesignRibOperation>,
+        Web => "Web": Option<super::rib::DesignRibOperation>,
         Thread => "Thread": Option<DesignThreadConstruction>,
         Emboss => "Emboss": Option<DesignEmbossConstruction>,
         EdgeFlange => "EdgeFlange": DesignEdgeFlangeScope,
@@ -1508,6 +1515,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_silhouette_split_operation"
     )]
     silhouette_split_operation: Option<super::silhouette_split::DesignSilhouetteSplit>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rib_operation"
+    )]
+    rib_operation: Option<super::rib::DesignRibOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2423,6 +2436,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.silhouette_split_operation.is_some() {
             present.push("silhouette_split_operation");
         }
+        if wire.rib_operation.is_some() {
+            present.push("rib_operation");
+        }
         if wire.reverse_normal_operation.is_some() {
             present.push("reverse_normal_operation");
         }
@@ -2735,6 +2751,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::SilhouetteSplit => {
                 DesignScopePayload::SilhouetteSplit(wire.silhouette_split_operation.take())
             }
+            DesignFeatureKind::Rib => DesignScopePayload::Rib(wire.rib_operation.take()),
+            DesignFeatureKind::Web => DesignScopePayload::Web(wire.rib_operation.take()),
             DesignFeatureKind::ReverseNormal => {
                 DesignScopePayload::ReverseNormal(wire.reverse_normal_operation.take())
             }
@@ -2882,6 +2900,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.scale_operation.is_some()
             || wire.linked_rotations.is_some()
             || wire.silhouette_split_operation.is_some()
+            || wire.rib_operation.is_some()
             || wire.reverse_normal_operation.is_some()
             || wire.path_pattern_settings.is_some()
             || wire.contour_flange_operation.is_some()
@@ -3204,6 +3223,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             scale_operation: None,
             linked_rotations: None,
             silhouette_split_operation: None,
+            rib_operation: None,
             reverse_normal_operation: None,
             path_pattern_settings: None,
             contour_flange_operation: None,
@@ -3330,6 +3350,9 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::MotionLink(value) => wire.linked_rotations = value,
             DesignScopePayload::SilhouetteSplit(value) => {
                 wire.silhouette_split_operation = value;
+            }
+            DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => {
+                wire.rib_operation = value;
             }
             DesignScopePayload::ReverseNormal(value) => {
                 wire.reverse_normal_operation = value;
@@ -4123,6 +4146,13 @@ impl DesignParameterScope {
     pub(crate) fn reverse_normal_operation(&self) -> Option<&DesignReverseNormalOperation> {
         match &self.payload {
             DesignScopePayload::ReverseNormal(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn rib_operation(&self) -> Option<&super::rib::DesignRibOperation> {
+        match &self.payload {
+            DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => value.as_ref(),
             _ => None,
         }
     }
