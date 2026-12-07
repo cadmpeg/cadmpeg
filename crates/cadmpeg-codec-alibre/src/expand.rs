@@ -898,14 +898,14 @@ mod tests {
 
     #[test]
     fn a_stored_path_names_its_file_after_the_last_separator() {
-        assert_eq!(stem("D:/work/parts/asm_box"), "asm_box");
+        assert_eq!(stem("D:/a/b/asm_box"), "asm_box");
         assert_eq!(stem("C:\\parts\\bracket"), "bracket");
         assert_eq!(stem("plain"), "plain");
     }
 
     #[test]
     fn only_a_bare_name_is_looked_up() {
-        assert_eq!(bare_stem("D:/work/parts/asm_box"), Ok("asm_box"));
+        assert_eq!(bare_stem("D:/a/b/asm_box"), Ok("asm_box"));
         assert_eq!(bare_stem("C:\\parts\\my part (2)"), Ok("my part (2)"));
         for hostile in [
             "",
