@@ -1569,7 +1569,11 @@ mod start_face_tests {
             &document.records,
             &document.ir.model.assets,
             None,
-            (&document.ir.geometry.bodies, &document.ir.geometry.subds),
+            (
+                &document.ir.geometry.bodies,
+                &document.ir.geometry.subds,
+                &document.ir.geometry.procedural_surfaces,
+            ),
         );
         let mut read = Read::new(
             &index,
