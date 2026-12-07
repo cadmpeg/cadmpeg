@@ -360,8 +360,9 @@ pub(super) fn project(
 }
 
 /// Give each `Assemble` feature of `stored` the suppression its joint's
-/// motion record stores. A feature whose scope also states a suppression is
-/// suppressed when either source suppresses it.
+/// motion record stores. The tail state bytes of an `Assemble` scope keep
+/// their value when its joint is suppressed, so only set bytes or the active
+/// configuration state a suppression, and that stated value is kept.
 pub(super) fn motion_suppression(
     stored: &mut [crate::design::features::Feature<'_>],
     motions: &[crate::records::feature::joint_motion::DesignJointMotion],
@@ -381,6 +382,7 @@ pub(super) fn motion_suppression(
         match feature
             .scope
             .stored_suppression()
+            .filter(|suppressed| *suppressed)
             .or(feature.scope.configured_suppression)
         {
             Some(stated) => {
