@@ -341,6 +341,9 @@ pub(super) struct PlannedSketch<'a> {
     /// has no such sketch: its item precedes the owner's in the timeline.
     pub(super) kept: bool,
     pub(super) sketch: &'a SketchId,
+    /// The display name the sketch's Geometry member states, or `None` for
+    /// Fusion's default sketch name.
+    pub(super) name: Option<&'a str>,
     pub(super) support: Support,
     /// Whether the source normal is opposite the plane's, so that the
     /// sketch is written as its reflection.
@@ -895,10 +898,16 @@ impl<'a> PlannedSketch<'a> {
             .iter()
             .filter(|entity| entity.sketch == sketch.id)
             .collect::<Vec<_>>();
+        let name = feature
+            .name
+            .as_deref()
+            .filter(|name| !kept && !name.trim().is_empty());
+        let stated = name.filter(|name| !name.chars().any(char::is_control));
         let mut planned = Self {
             owner: &feature.id,
             kept,
             sketch: &sketch.id,
+            name: stated,
             support,
             mirrored: frame.sense < 0.0,
             points: Vec::new(),
@@ -909,14 +918,10 @@ impl<'a> PlannedSketch<'a> {
             dimensions: Vec::new(),
             losses: Vec::new(),
         };
-        if let Some(name) = feature
-            .name
-            .as_deref()
-            .filter(|name| !kept && !name.trim().is_empty())
-        {
+        if let (Some(name), None) = (name, stated) {
             notes.omit(
                 format!("its name {name}"),
-                "the writer stores Fusion's default sketch name",
+                "a sketch display name holds no control character, so the writer stores Fusion's default sketch name",
             );
         }
         let tolerance = target.tolerances.linear.get().max(MIN_LINEAR_TOLERANCE);

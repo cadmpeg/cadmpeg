@@ -1621,3 +1621,46 @@ fn a_tangent_via_a_shared_endpoint_writes_its_branch_and_branchless_uses_shared_
         .count();
     assert_eq!(decoded_tangents, 2, "{:#?}", report.losses);
 }
+
+/// A sketch feature's name is written as the sketch display name and reads
+/// back as the name of the sketch feature; a name with a control character
+/// keeps Fusion's default name and is reported.
+#[test]
+fn sketch_names_are_written_as_display_names() {
+    let (mut ir, _) = scoped_sketches();
+    let sketches = ir
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .map(|feature| feature.id.clone())
+        .collect::<Vec<_>>();
+    assert!(sketches.len() >= 2, "{sketches:?}");
+    let names = ["Profile A", "Bad\tName"];
+    for (feature, name) in ir
+        .design
+        .features
+        .iter_mut()
+        .filter(|feature| sketches.contains(&feature.id))
+        .zip(names)
+    {
+        feature.name = Some(name.to_owned());
+    }
+    let (report, decoded) = write(&ir);
+    let read: Vec<&str> = decoded
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
+        .filter_map(|feature| feature.name.as_deref())
+        .collect();
+    assert!(read.contains(&"Profile A"), "{read:?}");
+    assert!(!read.contains(&"Bad\tName"), "{read:?}");
+    let omitted = report
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("without its name"))
+        .collect::<Vec<_>>();
+    assert_eq!(omitted.len(), 1, "{:#?}", report.losses);
+    assert!(omitted[0].message.contains("Bad\tName"), "{:#?}", omitted);
+}
