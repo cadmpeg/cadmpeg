@@ -923,35 +923,38 @@ pub(super) fn project(
             component: None,
             driven_by: None,
             unstated: None,
-            native_ref: Some(relation.record.id.clone()),
+            native_ref: cadmpeg_ir::native::native_record_id(relation.record.id.clone()),
         });
     }
     if !roots.is_empty() {
-        let container = cadmpeg_ir::design::ids::ContainerId::compose(
-            &cadmpeg_ir::identity_namespace!("solidedge", "design", "assembly-relations"),
-            0_u32,
-        );
-        ir.design
-            .containers
-            .push(cadmpeg_ir::design::container::Container::Ordered {
-                id: container.clone(),
-                name: None,
-                kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
-                members: roots,
-                folders: Vec::new(),
-                rollback: None,
-                placement: None,
-            });
-        ir.design.scopes.push(DesignScope {
-            definition: root.clone(),
-            roots: vec![container],
-            unstated: None,
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-        });
+        match cadmpeg_ir::design::ids::ContainerId::mint("solidedge:design:assembly-relations#0") {
+            Ok(container) => {
+                ir.design
+                    .containers
+                    .push(cadmpeg_ir::design::container::Container::Ordered {
+                        id: container.clone(),
+                        name: None,
+                        kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
+                        members: roots,
+                        folders: Vec::new(),
+                        rollback: None,
+                        placement: None,
+                    });
+                ir.design.scopes.push(DesignScope {
+                    definition: root.clone(),
+                    roots: vec![container],
+                    unstated: None,
+                    active_configuration: None,
+                    active_arrangements: BTreeSet::new(),
+                    occurrences: BTreeMap::new(),
+                    current: Vec::new(),
+                    unproduced: BTreeSet::new(),
+                });
+            }
+            Err(reason) => losses.push(SolidEdgeLossCode::AssemblyRelationUnread.note(format!(
+                "assembly relation container identity is invalid: {reason}"
+            ))),
+        }
     }
     if untyped > 0 {
         losses.push(SolidEdgeLossCode::AssemblyRelationNotTyped.note(format!(
