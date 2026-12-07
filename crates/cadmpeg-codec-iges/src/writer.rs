@@ -7360,6 +7360,7 @@ fn append_unowned_curves(
     } = request;
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    let line_forms = source_line_forms(ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7382,14 +7383,16 @@ fn append_unowned_curves(
             curve.id.as_str(),
             |entities, _| {
                 let geometry = flatten_curve(solved_curve(curve)?)?;
-                if let (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line))) =
-                    (curve.parameter_range, &geometry)
+                let form = match source_sequence(curve.source_object.as_ref())
+                    .and_then(|sequence| line_forms.get(&sequence))
                 {
-                    let form = if source_line_form(ir, curve.source_object.as_ref()) == Some(1) {
-                        1
-                    } else {
-                        2
-                    };
+                    Some(0) => None,
+                    Some(1) => Some(1),
+                    _ => Some(2),
+                };
+                if let (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(form)) =
+                    (curve.parameter_range, &geometry, form)
+                {
                     append_unbounded_line(entities, &curve.id, line, form, status, version)?;
                     mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
                     return Ok(());
@@ -7433,37 +7436,45 @@ fn append_unowned_curves(
     Ok(ignored_curves)
 }
 
-/// The largest distance between the direction of an unbounded line and the
-/// unit direction that its two written points state: the rounding of a step
-/// no shorter than the largest origin coordinate.
+/// The largest distance between the unit direction of a written line and the
+/// unit direction that its two written points state: the rounding of its
+/// step.
 const UNBOUNDED_LINE_DIRECTION: f64 = 8.0 * f64::EPSILON;
 
-/// The form of the source Type 110 entity of a line read from IGES.
-fn source_line_form(
-    ir: &CadIr,
-    source: Option<&cadmpeg_ir::SourceObjectAssociation>,
-) -> Option<i64> {
-    let sequence = source
+/// The Directory sequence of the IGES entity that `source` names.
+fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u32> {
+    source
         .filter(|source| source.format == cadmpeg_ir::codec_id!("iges"))
         .and_then(|source| source.object_id.as_str().strip_prefix('D'))
-        .and_then(|sequence| sequence.parse::<u32>().ok())?;
-    let id = format!("iges:entity:directory#{sequence}");
+        .and_then(|sequence| sequence.parse::<u32>().ok())
+}
+
+/// The form of each native Type 110 entity, by Directory sequence.
+fn source_line_forms(ir: &CadIr) -> BTreeMap<u32, i64> {
     ir.native
-        .namespace("iges")?
-        .arenas()
-        .get("entities")?
-        .iter()
-        .find(|record| record.id() == id)
+        .namespace("iges")
+        .and_then(|namespace| namespace.arenas().get("entities"))
+        .into_iter()
+        .flatten()
         .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(110))
-        .and_then(|record| record.field("form"))
-        .and_then(|value| value.as_i64())
+        .filter_map(|record| {
+            let sequence = record
+                .id()
+                .strip_prefix("iges:entity:directory#")?
+                .parse::<u32>()
+                .ok()?;
+            let form = record.field("form").and_then(|value| value.as_i64())?;
+            Some((sequence, form))
+        })
+        .collect()
 }
 
 /// Appends the free line `line`, which states no parameter range, as the
-/// Type 110 of `form` through its origin and the point a power-of-two step
-/// along its direction, the step no shorter than any origin coordinate: the
-/// unbounded line (Form 2), or the line from its origin (Form 1) where its
-/// source is that semi-bounded line.
+/// Type 110 of `form` through its origin and the point `step` along its unit
+/// direction, where `step` is the least power of two that is at least 1 and
+/// at least the largest absolute coordinate of the origin: the unbounded
+/// line (Form 2), or the line from its origin (Form 1) where its source is
+/// that semi-bounded line.
 fn append_unbounded_line(
     entities: &mut Vec<Entity>,
     curve_id: &CurveId,
@@ -7479,7 +7490,9 @@ fn append_unbounded_line(
         )));
     }
     let origin = line.origin().get();
-    let direction = *line.direction().as_raw();
+    let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
+        .map(|direction| *direction.as_raw())
+        .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
     let magnitude = origin.x.abs().max(origin.y.abs()).max(origin.z.abs());
     let mut step = 1.0_f64;
     while step < magnitude {

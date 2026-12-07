@@ -138,6 +138,56 @@ fn an_iges_line_without_a_range_keeps_its_form() {
     }
 }
 
+/// A line whose step overflows has no second point that states its
+/// direction, so it stays out and is named.
+#[test]
+fn a_line_whose_points_do_not_state_its_direction_stays_out() {
+    let (_, losses) = write(
+        &free_line_at(Point3::new(1.0e308, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
+        IgesVersion::V5_3,
+    );
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind())
+            .count(),
+        1,
+        "{losses:?}"
+    );
+}
+
+/// The line of a Type 110 Form 0 segment, left without its wire edge, is not
+/// written as an unbounded line.
+#[test]
+fn the_line_of_a_segment_is_not_written_unbounded() {
+    let mut source = IgesCodec
+        .decode(&mut Cursor::new(line_file(0)), &DecodeOptions::default())
+        .expect("decode the source segment")
+        .ir()
+        .clone();
+    source.geometry.bodies.clear();
+    source.geometry.regions.clear();
+    source.geometry.shells.clear();
+    source.geometry.edges.clear();
+    source.geometry.vertices.clear();
+    source.geometry.points.clear();
+    let (output, _) = write(&source, IgesVersion::V5_3);
+    let decoded = IgesCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .expect("decode the written file");
+    let forms: Vec<i64> = decoded
+        .ir()
+        .native
+        .namespace("iges")
+        .and_then(|namespace| namespace.arenas().get("entities"))
+        .into_iter()
+        .flatten()
+        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(110))
+        .filter_map(|record| record.field("form").and_then(|value| value.as_i64()))
+        .collect();
+    assert!(forms.iter().all(|form| *form == 0), "{forms:?}");
+}
+
 /// IGES 4.0 and 5.0 define Type 110 Form 0 only, so the line stays out and
 /// is named.
 #[test]
