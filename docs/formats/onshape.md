@@ -38,6 +38,14 @@ Studio ID forms the member prefix `partstudios/<id>`. An assembly ID forms
 `assemblies/<id>`. `external` entries store `documentId`, `elementId`, and
 `microversionId` for references into other documents.
 
+The optional manifest field `external_format` is an integer. Value 1 adds two
+optional fields to each `external` entry: `versionId` and `configuration`
+select the referenced Part Studio state, and `fetched` is a member prefix
+`external/<n>`. An entry with `fetched` carries that Part Studio's
+`features.json`, `bodydetails.json` (final bodies) and `export.step` under the
+prefix. An absent or empty `configuration` selects the default configuration.
+A reader that does not read `external_format` reads the bundle as before.
+
 | Member | Value |
 | --- | --- |
 | `manifest.json` | Bundle identity and pinned document snapshot |
@@ -49,6 +57,9 @@ Studio ID forms the member prefix `partstudios/<id>`. An assembly ID forms
 | `partstudios/<id>/export.step` | Final geometry in STEP Part 21 UTF-8 text |
 | `partstudios/<id>/configuration.json` | Configuration response |
 | `partstudios/<id>/variables.json` | Variable response |
+| `external/<n>/features.json` | Referenced Part Studio feature response |
+| `external/<n>/bodydetails.json` | Referenced Part Studio final body response |
+| `external/<n>/export.step` | Referenced Part Studio final geometry |
 
 The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists
