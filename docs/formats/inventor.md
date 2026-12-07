@@ -821,7 +821,17 @@ In segment major versions 19 and 25, the following control tuple defines an in-p
 
 Slot 0 contains one selection wrapper. Its face collection contains one or more distinct face-item references. Each face item has a marker-2 integer list, metadata words `(1, 0x10000000)`, and one nonzero index. The indices are distinct within the collection. The wrapper's parameter reference identifies the parameter of the sole dimension in slot 9. That positive length parameter supplies the full displacement along the oriented input-face normal, in internal centimetres. Slot 15 contains one surface-body wrapper and identifies the offset result of the existing body.
 
-Feature-label class identifier `12963cb8d1118a2860008bb801f31bb0` identifies a Shell operation. Slot 1 identifies the removed-face collection. An empty collection removes no face. Collection members are non-null and distinct by record index. Slot 2 identifies a selection list. Slot 3 identifies the wall-thickness length parameter, with units as defined in section 11. Slot 4 stores a reference. Slot 9 identifies the result object collection, whose members identify the output bodies.
+Feature-label class identifier `12963cb8d1118a2860008bb801f31bb0` identifies a Shell operation. Its property vector has these roles:
+
+| Slot | Property |
+| --- | --- |
+| 1 | Removed-face collection |
+| 2 | Selection list |
+| 3 | Wall-thickness length parameter, with units and parameter ownership as defined in section 11 |
+| 4 | Reference |
+| 9 | Result object collection |
+
+An empty removed-face collection removes no face. Collection members are non-null and distinct by record index. The removed-face operands use the face-selection join defined above. The result object collection identifies the output bodies.
 
 A result object collection contains one or more distinct surface-body references in the same PmDc segment. This ordered surface-body list is the feature's native result-body identity.
 
