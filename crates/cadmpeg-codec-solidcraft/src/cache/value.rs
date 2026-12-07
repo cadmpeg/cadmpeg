@@ -17,12 +17,16 @@ use serde_json::{Map, Number, Value};
 /// The signature of a native B-rep body slice.
 pub(super) const SIGNATURE: &[u8; 8] = b"SCBREP05";
 /// Deepest nesting of one slice.
+// resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 48;
 /// Most values in one slice.
+// resource-cap: MAX_VALUES = 2
 const MAX_VALUES: usize = 20_000_000;
 /// Most entries in one collection.
+// resource-cap: MAX_ITEMS = 2
 const MAX_ITEMS: usize = 1_000_000;
 /// Most bytes in one string.
+// resource-cap: MAX_STRING = 2
 const MAX_STRING: usize = 1 << 20;
 
 /// Tag: null.

@@ -19,6 +19,7 @@ use serde_json::Value;
 /// The signature of a mesh body slice.
 pub(super) const SIGNATURE: &[u8; 8] = b"SCMESH01";
 /// Most bytes of a mesh slice header.
+// resource-cap: MAX_HEADER = 2
 const MAX_HEADER: usize = 16 << 20;
 /// Bytes of one position.
 const POSITION_BYTES: usize = 24;

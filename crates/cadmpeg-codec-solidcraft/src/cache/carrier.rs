@@ -36,6 +36,7 @@ use super::brep::{Curve, Curve2, Edge, Face, Frame, Surface};
 pub(super) type V3 = [f64; 3];
 
 /// Highest spline degree the evaluator takes, the record schema's own cap.
+// resource-cap: MAX_DEGREE = 1
 const MAX_DEGREE: usize = 16;
 /// Relative step of a finite-difference partial on a NURBS form.
 const DIFFERENCE_STEP: f64 = 1.0e-6;

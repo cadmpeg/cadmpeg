@@ -27,8 +27,10 @@ pub(super) enum Kind {
 /// The degree in radians.
 const DEGREE: f64 = PI / 180.0;
 /// Deepest operator nesting of one expression.
+// resource-cap: MAX_DEPTH = 2
 const MAX_DEPTH: usize = 64;
 /// Deepest parameter reference chain.
+// resource-cap: MAX_REFERENCES = 2
 const MAX_REFERENCES: usize = 64;
 
 /// Units: name, dimension, and size in millimetres or radians.

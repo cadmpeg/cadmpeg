@@ -25,6 +25,7 @@ use crate::package::Package;
 /// The blob magic of a point cloud.
 const MAGIC: &[u8; 8] = b"SCPNTS01";
 /// Most points one cloud may hold, as the application limits it.
+// resource-cap: MAX_POINTS = 2
 const MAX_POINTS: usize = 20_000_000;
 
 /// A cloud's points and colours.
