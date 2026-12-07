@@ -676,6 +676,7 @@ fn checked_design_history() -> (LoadedDocument, cadmpeg_ir::report::check::Valid
         &document,
         &options.policy,
         cadmpeg_measure::WorkProfile::Desktop,
+        cadmpeg_registry::GeometryFindings::All,
     )
     .expect("validate the FreeCAD design-history fixture");
     assert_eq!(validation.error_count(), 0, "{validation:?}");
@@ -700,6 +701,7 @@ fn prepare_cadir_for_step(ir: &CadIr, path: &Path, reject_errors: bool) -> Prepa
             forced: None,
             options: DecodeOptions::default(),
             work: cadmpeg_measure::WorkProfile::Desktop,
+            geometry: cadmpeg_registry::GeometryFindings::Declared,
         },
         export_target(TargetSelection::new(Format::Step, None)),
         &super::ConversionPolicy {
