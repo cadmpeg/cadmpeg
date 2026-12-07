@@ -989,6 +989,20 @@ fn the_mirror_class_guid_selects_the_mirror_family_for_any_stored_name() {
 }
 
 #[test]
+fn the_replace_face_class_guid_selects_replace_face_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let replace = super::family::from_type_guid("8bd31492-18f4-45c9-8512-d720ccfc2450");
+    assert_eq!(replace, Some(DesignFeatureKind::ReplaceFace));
+    for stored in ["ReplaceFace", "RemplacerLaFace"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, replace.as_ref()),
+            Some(DesignFeatureKind::ReplaceFace)
+        );
+    }
+}
+
+#[test]
 fn the_modify_class_guid_selects_the_modify_family() {
     use crate::records::feature::scope::DesignFeatureKind;
 

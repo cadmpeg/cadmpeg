@@ -159,6 +159,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::RemoveBody,
     ),
     (
+        "8BD31492-18F4-45C9-8512-D720CCFC2450",
+        DesignFeatureKind::ReplaceFace,
+    ),
+    (
         "693D6578-4BCE-44F8-B15A-2CE5162A23EE",
         DesignFeatureKind::ReverseNormal,
     ),

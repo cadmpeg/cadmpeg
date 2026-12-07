@@ -591,7 +591,14 @@ fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
 #[test]
 fn a_replacement_states_its_listed_groups_and_its_chain() {
     let stated = replace(Some(replacement(false)));
-    assert!(stated.noted(F3dLossCode::ReplaceFaceTangentChainAssumed));
+    assert!(
+        !stated
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains("tangent chain")),
+        "{:?}",
+        stated.losses
+    );
     assert!(stated.complete());
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
         panic!("expected replaced faces")

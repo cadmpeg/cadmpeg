@@ -4121,13 +4121,13 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-810. ReplaceFace control and partial support selections
 
-**Question.** Does the prologue Boolean expand the target selection to tangent faces, and which selection applies when a referenced support definition is incomplete or names a construction plane, what does the flagged-prefix word mean, and what does the trailing identifier select?
+**Question.** Which selection applies when a referenced support definition is incomplete, what does the flagged-prefix word mean, and what does the trailing identifier select?
 
-**Known.** The flag-01 prologue retains a u32 word before its Boolean. Each form retains a Boolean, separate ordered replacement and target group runs, and a trailing identifier. Replacement groups use roles `0x09` or `0x21`; target groups use role `0x10`.
+**Known.** `f3d.md` §3.1 "A `ReplaceFace` scope replaces" gives the prologue, the tangent chain of its Boolean control, and the construction-plane support. A flag-01 prologue can store word `0` and the null trailing identifier with a surface-body or a construction-plane replacement.
 
-**Need.** Controlled saves that change tangent chaining, construction-plane support, the flagged-prefix word and the trailing identifier independently, with complete definitions for each selected group.
+**Need.** Saves that each change the flagged-prefix word or the trailing identifier, with complete definitions for each selected group.
 
-**Note.** `feature.replace-face-flagged-prefix-word-assumed` retains the word as auxiliary metadata while applying the selections. `feature.replace-face-tangent-chain-assumed` retains the Boolean as target tangent expansion. `feature.replace-face-frame-assumed` uses owned group roles when the prefix is unresolved. `feature.design-operand-omitted` reports incomplete or ambiguous definitions. `feature.design-operand-native` names the native selectors. `feature.replace-face-identity-assumed` retains a nonnull identifier as auxiliary metadata.
+**Note.** `feature.replace-face-flagged-prefix-word-assumed` retains the word as auxiliary metadata while applying the selections. `feature.replace-face-frame-assumed` uses owned group roles when the prefix is unresolved. `feature.design-operand-omitted` reports incomplete or ambiguous definitions. `feature.design-operand-native` names the native selectors. `feature.replace-face-identity-assumed` retains a nonnull identifier as auxiliary metadata.
 
 ### DR-665. Planar face of an Extrude profile selection with an unbound member identity
 
