@@ -700,7 +700,7 @@ fn closed_manifold_shell_promotes_to_solid_with_exact_orientation() {
     }
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate solid box");
+    let report = cadmpeg_ir::validate_neutral(&ir).expect("validate solid box");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -895,7 +895,7 @@ fn hidden_inverted_and_multi_lump_closed_solids_validate_cleanly() {
     assert_eq!(ir.geometry.shells.len(), 2);
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate multi-lump solid");
+    let report = cadmpeg_ir::validate_neutral(&ir).expect("validate multi-lump solid");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -1103,6 +1103,6 @@ fn class_60_cavity_shell_stays_inward_on_same_region_while_distinct_lump_mints_n
 
     ir.finalize();
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    let report = cadmpeg_ir::validate_neutral(&ir, vec![]).expect("validate cavity solid");
+    let report = cadmpeg_ir::validate_neutral(&ir).expect("validate cavity solid");
     assert!(report.is_ok(), "{:?}", report.findings);
 }

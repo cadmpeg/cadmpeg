@@ -4440,6 +4440,24 @@ pub(crate) mod coil_short_ten_reference_compact_scope {
     pub(crate) const CONTROL_BYTES_VALUE: [u8; 2] = [0x01, 0x01];
 }
 
+/// Byte offsets for the `typed_persistent_selection_prefix` record.
+///
+/// Spec §Records of a sketch-driven Revolve. Record length 80 B.
+///
+/// ```text
+/// Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field.
+/// ```
+pub(crate) mod typed_persistent_selection_prefix {
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `nested_reference` (`bytes[51]`). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const NESTED_REFERENCE: usize = 21;
+    /// Offset of `asset_presence` (`u32`, little-endian). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const ASSET_PRESENCE: usize = 72;
+    /// Offset of `asset_uuid_length` (`u32`, little-endian). Spec §Records of a sketch-driven Revolve.
+    pub(crate) const ASSET_UUID_LENGTH: usize = 76;
+}
+
 /// Byte offsets for the `coil_compact_persistent_selection_prefix` record.
 ///
 /// Spec §3.1. Record length 40 B.
@@ -5007,6 +5025,28 @@ pub(crate) mod unmarked_u32_one_revolve_scope_frame {
     pub(crate) const ANGLE_RECORD_INDEX: usize = 35;
     /// Offset of `trailing_zero` (`bytes[2]`). Spec §3.1.
     pub(crate) const TRAILING_ZERO: usize = 43;
+}
+
+/// Byte offsets for the `typed_unmarked_u32_one_revolve_scope_frame` record.
+///
+/// Spec §3.1. Record length 390 B.
+///
+/// ```text
+/// Offsets are relative to the primary indexed header through the ordered-reference count. Every reference is the 51-byte typed local reference.
+/// ```
+pub(crate) mod typed_unmarked_u32_one_revolve_scope_frame {
+    /// Offset of `zero_run_10` (`bytes[10]`). Spec §3.1.
+    pub(crate) const ZERO_RUN_10: usize = 11;
+    /// Offset of `operation` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const OPERATION: usize = 21;
+    /// Offset of `extent_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const EXTENT_KIND: usize = 25;
+    /// Offset of `direction_kind` (`u8`). Spec §3.1.
+    pub(crate) const DIRECTION_KIND: usize = 29;
+    /// Offset of `u32_one` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const U32_ONE: usize = 30;
+    /// Offset of `angle_reference` (`bytes[51]`). Spec §3.1.
+    pub(crate) const ANGLE_REFERENCE: usize = 34;
 }
 
 /// Byte offsets for the `direction_pair_revolve_scope_frame` record.
@@ -13596,6 +13636,32 @@ pub(crate) mod base_feature_asset_settings {
         (458, 24),
         (483, 11),
     ];
+}
+
+/// Byte offsets for the `asset_settings_v18` record.
+///
+/// Spec §Records of a Base Feature design. Record length 515 B.
+///
+/// ```text
+/// Record 0 in the 515-byte form: the long run lies between the named-view slot and the lighting slot.
+/// ```
+pub(crate) mod asset_settings_v18 {
+    /// Record length in bytes. Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 515;
+    /// Offset of `zero_e` (`u8`). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_E: usize = 361;
+    /// Offset of `settings_reference` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const SETTINGS_REFERENCE: usize = 362;
+    /// Offset of `zero_f` (`u32`, little-endian). Spec §Records of a Base Feature design.
+    pub(crate) const ZERO_F: usize = 373;
+    /// Offset of `settings_reference_b` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const SETTINGS_REFERENCE_B: usize = 377;
+    /// Offset of `lighting` (`bytes[11]`). Spec §Records of a Base Feature design.
+    pub(crate) const LIGHTING: usize = 388;
+    /// Offset of `front_b` (`f64[3]`, little-endian). Spec §Records of a Base Feature design.
+    #[cfg(test)]
+    pub(crate) const FRONT_B: usize = 455;
 }
 
 /// Byte offsets for the `base_feature_browser_entry` record.
