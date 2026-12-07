@@ -11,11 +11,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -447,6 +447,7 @@ pub(crate) fn project<'a>(
     losses.extend(notes);
     let id = container_id();
     let container = Container::Ordered {
+        name: None,
         id: id.clone(),
         kind: OrderedKind::Timeline,
         members: features

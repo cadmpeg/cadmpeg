@@ -3,7 +3,7 @@
 //! planar, axial, tangent, angular, point and gear relations between occurrences.
 //!
 //! The `Constraints Collection Object` lists the relation objects. Each ground
-//! relation becomes a grounded `AssemblyJoint` whose connector frame is the
+//! relation becomes a grounded `Joint` whose connector frame is the
 //! placement of the grounded occurrence. A ground relation and the state word
 //! of the occurrence (§9.2) state the same fact: where they disagree the
 //! occurrence states no joint and the document adds
@@ -25,11 +25,24 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::construction::{
+    kinds, Construction, ConstructionInput, FrameValue, InputReference, InputRole,
+    Relation as ConstructionRelation, Subject,
+};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion, JointOffset};
+use cadmpeg_ir::design::scope::DesignScope;
+use cadmpeg_ir::design::selection::{
+    Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks,
+    PrincipalEntity, Selection, StepRef,
+};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::OccurrenceId;
-use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointId, JointOperand};
+use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 use serde::Serialize;
 
 use crate::extents::MM_PER_M;
@@ -188,9 +201,65 @@ fn relation_id(object: u32) -> String {
     format!("solidedge:assembly:relation#{object}")
 }
 
-fn joint_id(object: u32) -> JointId {
-    JointId::compose(
-        &cadmpeg_ir::identity_namespace!("solidedge", "model", "joint"),
+fn ground_connector(
+    frame: Transform,
+    occurrence: Option<OccurrenceId>,
+) -> Result<JointConnector, CodecError> {
+    let [r0, r1, r2] = frame.affine_rows();
+    let column = |c: usize| UnitVector3::normalized(Vector3::new(r0[c], r1[c], r2[c]));
+    let resolved = (|| {
+        Some(FrameValue {
+            origin: FinitePoint3::new(Point3::new(r0[3], r1[3], r2[3]))?,
+            x_axis: column(0)?,
+            y_axis: column(1)?,
+            z_axis: column(2)?,
+        })
+    })();
+    let mut inputs = Vec::new();
+    if let Some(occurrence) = occurrence {
+        inputs.push(ConstructionInput {
+            role: Some(InputRole {
+                subject: Subject::Whole,
+                relation: ConstructionRelation::Coincident,
+            }),
+            reference: Some(InputReference::Picks(Selection {
+                at: Anchor::Current,
+                picks: Picks::Named(
+                    Members::new(vec![Picked {
+                        target: PickTarget::Principal {
+                            entity: PrincipalEntity::Frame,
+                            container: None,
+                        },
+                        context: Some(PickContext::Occurrence(OccurrencePath(vec![PathStep {
+                            occurrence: StepRef::Occurrence(occurrence),
+                            configuration: None,
+                        }]))),
+                        native: None,
+                        domain: None,
+                        witness: None,
+                        resolved: None,
+                    }])
+                    .map_err(CodecError::malformed)?,
+                ),
+                native: None,
+            })),
+            value: None,
+            reversed: None,
+        });
+    }
+    Ok(JointConnector::Frame(Construction::<kinds::Frame> {
+        inputs,
+        after: Vec::new(),
+        solution: None,
+        mode: None,
+        resolved,
+        resolved_in: BTreeMap::new(),
+    }))
+}
+
+fn joint_id(object: u32) -> FeatureId {
+    FeatureId::compose(
+        &cadmpeg_ir::identity_namespace!("solidedge", "design", "joint"),
         object,
     )
 }
@@ -725,6 +794,7 @@ pub(super) fn project(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     placements: &Placements,
+    root: &cadmpeg_ir::ids::ProductDefinitionId,
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
@@ -778,6 +848,7 @@ pub(super) fn project(
             )));
         }
     }
+    let mut roots = Vec::new();
     let mut jointed = BTreeSet::new();
     let mut untyped = 0_usize;
     for relation in &relations {
@@ -815,21 +886,72 @@ pub(super) fn project(
             )));
             continue;
         };
-        let mut joint = AssemblyJoint::grounded(
-            joint_id(relation.record.object),
-            JointConnector {
-                operand: JointOperand::occurrence(
-                    placed.occurrence.clone(),
-                    reference.to_string(),
-                    Vec::new(),
-                ),
-                frame,
-                detached: false,
+        let joint = Joint {
+            connectors: [
+                ground_connector(frame, None)?,
+                ground_connector(Transform::identity(), Some(placed.occurrence.clone()))?,
+            ],
+            kind: JointKind::Motion {
+                motion: JointMotion::Rigid,
+                axes: None,
+                offset: JointOffset {
+                    x: None,
+                    y: None,
+                    z: None,
+                    angle: None,
+                },
+                limits: Vec::new(),
+                drives: Vec::new(),
             },
-            None,
+            alignment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        };
+        let id = joint_id(relation.record.object);
+        roots.push(cadmpeg_ir::design::refs::Member::Feature(id.clone()));
+        ir.design.features.push(Feature {
+            id,
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation: FeatureOperation::Joint(Box::new(joint)),
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: Some(relation.record.id.clone()),
+        });
+    }
+    if !roots.is_empty() {
+        let container = cadmpeg_ir::design::ids::ContainerId::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "design", "assembly-relations"),
+            0_u32,
         );
-        joint.native_ref = Some(relation.record.id.clone());
-        ir.model.assembly_joints.push(joint);
+        ir.design
+            .containers
+            .push(cadmpeg_ir::design::container::Container::Ordered {
+                id: container.clone(),
+                name: None,
+                kind: cadmpeg_ir::design::container::OrderedKind::Timeline,
+                members: roots,
+                folders: Vec::new(),
+                rollback: None,
+                placement: None,
+            });
+        ir.design.scopes.push(DesignScope {
+            definition: root.clone(),
+            roots: vec![container],
+            unstated: None,
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced: BTreeSet::new(),
+        });
     }
     if untyped > 0 {
         losses.push(SolidEdgeLossCode::AssemblyRelationNotTyped.note(format!(

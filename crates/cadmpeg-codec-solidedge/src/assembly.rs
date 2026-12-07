@@ -599,7 +599,7 @@ pub(crate) fn project<'a>(
     }
     ir.model.product_definitions.extend(new_definitions);
     ir.model.occurrences.extend(occurrences);
-    relations::project(ctx, &cluster, &types, &placements, ir, losses)
+    relations::project(ctx, &cluster, &types, &placements, root, ir, losses)
 }
 
 #[cfg(test)]
