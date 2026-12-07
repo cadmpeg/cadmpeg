@@ -379,7 +379,7 @@ pub(crate) enum F3dLossCode {
     HoleReferenceDimensionsNative,
     HoleParametersIndependentAssumed,
     HoleExtentLeadingWordAssumed,
-    /// A tapped Hole keeps its stored diameter instead of the bore of its thread size.
+    /// A tapped Hole without a thread minor diameter keeps its stored diameter.
     HoleTappedDiameterStored,
     /// A Hole with an absent stored diameter uses its Thread minor diameter as the bore.
     HoleThreadMinorDiameterAssumed,

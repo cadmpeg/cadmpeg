@@ -124,6 +124,9 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source_settings: NativeOptions::new(),
     };
     super::thread::of_hole(&mut hole, source);
+    if tap == HOLE_TAP_TAPPED {
+        tapped_bore(&hole, source);
+    }
     Some(FeatureOperation::Hole(Box::new(hole)))
 }
 
@@ -136,11 +139,7 @@ const HOLE_TAP_TAPER_TAPPED: u32 = 3;
 /// Note what the bore that a tap type makes is read from.
 fn tap_type(tap: u32, source: &mut Source<'_>) {
     match tap {
-        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE => {}
-        HOLE_TAP_TAPPED => source.assume(
-            F3dLossCode::HoleTappedDiameterStored,
-            "the tapped hole keeps its stored HoleDiameter; Fusion models the bore diameter that its thread size gives",
-        ),
+        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE | HOLE_TAP_TAPPED => {}
         HOLE_TAP_TAPER_TAPPED => source.assume(
             F3dLossCode::HoleTaperTappedBoreCylindrical,
             "the taper-tapped hole keeps a cylindrical bore of its stored HoleDiameter; Fusion models the tapered bore that its thread size gives",
@@ -149,6 +148,21 @@ fn tap_type(tap: u32, source: &mut Source<'_>) {
             F3dLossCode::HoleExtentLeadingWordAssumed,
             format_args!("its sizes are read independently of its tap type {other} (DR-106)"),
         ),
+    }
+}
+
+/// Note a tapped hole whose thread states no minor diameter, the diameter to
+/// which its thread sets the bore.
+fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
+    if hole
+        .thread
+        .as_ref()
+        .is_none_or(|thread| thread.minor_diameter.is_none())
+    {
+        source.assume(
+            F3dLossCode::HoleTappedDiameterStored,
+            "the tapped hole keeps its stored HoleDiameter; the minor diameter of its thread, which Fusion gives the bore, is unread",
+        );
     }
 }
 
