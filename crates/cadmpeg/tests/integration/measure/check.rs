@@ -221,22 +221,30 @@ fn conflicting_void_solid(dir: &Path) -> std::path::PathBuf {
 }
 
 #[cfg(feature = "iges")]
+/// Convert succeeds with the measurement warnings of its document, and
+/// reports them only under `--geometry-findings`.
 #[test]
-fn conversion_carries_measurement_warnings_and_succeeds() {
+fn conversion_carries_measurement_warnings_when_asked_and_succeeds() {
     let dir = tempdir().unwrap();
     let path = conflicting_void_solid(dir.path());
-    let report = dir.path().join("conversion.json");
-    super::cadmpeg()
-        .arg("convert")
-        .arg(&path)
-        .arg("-o")
-        .arg(dir.path().join("void.cadir.json"))
-        .arg("--report")
-        .arg(&report)
-        .assert()
-        .success();
-    let report: Value = json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-    assert_eq!(warnings(&report, "orientation").len(), 5);
+    for (name, args, expected) in [
+        ("default", &[][..], 0),
+        ("asked", &["--geometry-findings"][..], 5),
+    ] {
+        let report = dir.path().join(format!("{name}.json"));
+        super::cadmpeg()
+            .arg("convert")
+            .arg(&path)
+            .arg("-o")
+            .arg(dir.path().join(format!("{name}.cadir.json")))
+            .arg("--report")
+            .arg(&report)
+            .args(args)
+            .assert()
+            .success();
+        let report: Value = json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        assert_eq!(warnings(&report, "orientation").len(), expected, "{args:?}");
+    }
 }
 
 #[cfg(feature = "step")]

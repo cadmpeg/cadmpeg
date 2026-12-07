@@ -247,6 +247,7 @@ dependencies = [
  "cadmpeg-ir",
  "cadmpeg-measure",
  "cadmpeg-test-support",
+ "serde_json",
 ]
 
 [[package]]
@@ -365,9 +366,11 @@ version = "0.7.0"
 dependencies = [
  "cadmpeg-asm",
  "cadmpeg-codec-sldprt",
+ "cadmpeg-codec-step",
  "cadmpeg-container",
  "cadmpeg-core",
  "cadmpeg-ir",
+ "cadmpeg-measure",
  "cadmpeg-parasolid",
  "cadmpeg-test-support",
  "flate2",

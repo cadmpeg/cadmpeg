@@ -3685,6 +3685,9 @@ impl DesignParameterScope {
                     vec![relative]
                 } else if typed {
                     crate::design::decode::scopes::parameter_scope::typed_scope_previous_history_offset(kind, tail).into_iter().collect()
+                } else if kind == "As-built" && draft.reference_members.is_empty() {
+                    crate::design::assembly::OrdinaryRigidGroupTail::previous_history_offsets(tail)
+                        .collect()
                 } else {
                     [false, true]
                         .into_iter()
@@ -3692,7 +3695,6 @@ impl DesignParameterScope {
                             crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
                                 kind,
                                 tail,
-                                draft.reference_members.is_empty(),
                                 second_tail_reference,
                             )
                         })
