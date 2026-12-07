@@ -214,6 +214,12 @@ pub(crate) enum Operation {
         op: BodyBoolean,
         solid: bool,
     },
+    Coil {
+        profile: ProfileRead,
+        helix: Box<cadmpeg_ir::design::ops::swept::Helix>,
+        op: BodyBoolean,
+        options: cadmpeg_ir::design::options::NativeOptions,
+    },
     Revolve {
         profile: ProfileRead,
         origin: FinitePoint3,
@@ -427,6 +433,7 @@ impl Operation {
             Self::Stitch { .. }
             | Self::SplitFace { .. }
             | Self::Extrude { .. }
+            | Self::Coil { .. }
             | Self::Revolve { .. }
             | Self::Sweep { .. }
             | Self::Loft { .. }
@@ -462,6 +469,7 @@ impl Operation {
             Self::Pattern { .. } => OperationFamily::Pattern,
             Self::Stitch { .. } => OperationFamily::Knit,
             Self::Extrude { .. } => OperationFamily::Extrude,
+            Self::Coil { .. } => OperationFamily::HelicalSweep,
             Self::Revolve { .. } => OperationFamily::Revolve,
             Self::Sweep { .. } => OperationFamily::Sweep,
             Self::Loft { .. } => OperationFamily::Loft,
@@ -576,6 +584,7 @@ impl Operation {
             | Self::MirrorBodies { .. } => "mirror",
             Self::Stitch { .. } => super::stitch::TAG,
             Self::Extrude { .. } => "extrude",
+            Self::Coil { .. } => "helical_sweep",
             Self::Revolve { .. } => "revolve",
             Self::Sweep { .. } => "sweep",
             Self::Loft { .. } => LOFT_TAG,

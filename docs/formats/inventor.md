@@ -877,17 +877,27 @@ The generated body node has label class `5bb87e87ac4a0f14d314ef89ad8b5a7f`. It h
 
 Feature-label class `da1419b4d211dad0600012a99dccefb0` identifies Coil. Its owner uses the generic feature record grammar of this section. In segment major version 19, its type-2 property vector has 20 slots. The slots select these property records:
 
-| Slot | Property record |
+| Slot | Property record and role |
 | --- | --- |
-| 0 | Part-operation enumeration |
-| 1 | Boundary patch |
-| 2 | Work axis |
-| 3, 4, 10, 13 | Boolean |
-| 5 | Property reference |
-| 6, 7, 8, 9, 11, 12, 14, 15 | Numeric parameter |
+| 0 | Part-operation enumeration: 1 new body, 2 cut, 3 join, 4 intersect |
+| 1 | Boundary patch; its profile selection resolves through the entity link |
+| 2 | Work axis; origin and span define the axis line in centimetres |
+| 3 | Boolean axis-direction control |
+| 4 | Rotation Boolean of type `9f8f2a40d21120e66000aaabc8433cb0`: true counterclockwise, false clockwise |
+| 5 | Coil extent selector |
+| 6 | Pitch parameter in centimetres |
+| 7 | Height parameter in centimetres |
+| 8 | Revolution parameter, dimensionless |
+| 9 | Taper-angle parameter in radians |
+| 10 | Flat-start Boolean |
+| 11, 12 | Start angular-span parameters in radians |
+| 13 | Flat-end Boolean |
+| 14, 15 | End angular-span parameters in radians |
 | 16, 17 | Null |
 | 18 | Feature dimensions |
-| 19 | Object collection |
+| 19 | Object collection of result-body wrappers |
+
+The rotation Boolean uses the Boolean grammar. The Coil extent selector has type `b80cb14fd21158d6600013a99dccefb0`. After the content header it stores `type_value:i16 = 3`, `value:u16`, and `terminal:u32 = 0`. The selector values are 0 for pitch and revolutions, 1 for revolutions and height, 2 for pitch and height, and 3 for spiral. The active parameters are slots 6 and 8, 7 and 8, 6 and 7, and 6 and 8 respectively. Inactive parameters remain stored. A numeric parameter retains its unit and formula references through section 11.
 
 ### 13.1 Feature history
 

@@ -400,3 +400,160 @@ fn coil_prefix_checks_patch_marker_count_and_member_references() {
         assert_eq!(reason(&source, &properties), NativeReason::Profile);
     }
 }
+
+fn law(extent: u16) -> cadmpeg_ir::design::ops::swept::HelixShape {
+    super::shape(
+        extent,
+        Some(7.0),
+        Some(21.0),
+        Some(3.0),
+        cadmpeg_ir::scalar::Angle::ZERO,
+    )
+    .expect("synthetic law")
+}
+
+#[test]
+fn pitch_turns_selects_driving_parameters() {
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
+    assert!(matches!(
+        law(0),
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchTurns { .. }),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn height_turns_selects_driving_parameters() {
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
+    assert!(matches!(
+        law(1),
+        HelixShape::Helix {
+            law: Some(HelixLaw::HeightTurns { .. }),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn pitch_height_selects_driving_parameters() {
+    use cadmpeg_ir::design::ops::swept::{HelixLaw, HelixShape};
+    assert!(matches!(
+        law(2),
+        HelixShape::Helix {
+            law: Some(HelixLaw::PitchHeight { .. }),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn spiral_has_radial_pitch() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::swept::{HelixShape, SpiralLaw};
+    let HelixShape::Spiral {
+        law:
+            Some(SpiralLaw::PitchTurns {
+                pitch: Some(Dimension::Literal(pitch)),
+                ..
+            }),
+    } = law(3)
+    else {
+        panic!("spiral law")
+    };
+    assert_eq!(pitch.get(), 7.0);
+}
+
+#[test]
+fn taper_angle_is_retained() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ops::swept::{HelixShape, HelixTaper};
+    let angle = cadmpeg_ir::scalar::Angle::new(0.2).expect("angle");
+    let value = super::shape(0, Some(7.0), None, Some(3.0), angle).expect("shape");
+    assert!(
+        matches!(value, HelixShape::Helix { taper: Some(HelixTaper::Angle(Dimension::Literal(value))), .. } if value == angle)
+    );
+}
+
+#[test]
+fn unresolved_law_and_missing_drivers_are_refused() {
+    use cadmpeg_ir::scalar::Angle;
+    assert!(super::shape(4, Some(7.0), Some(21.0), Some(3.0), Angle::ZERO).is_none());
+    assert!(super::shape(0, Some(7.0), None, None, Angle::ZERO).is_none());
+    assert!(super::shape(0, Some(0.0), None, Some(3.0), Angle::ZERO).is_none());
+}
+
+#[test]
+fn rotation_boolean_selects_hand() {
+    use cadmpeg_ir::design::options::Hand;
+    assert_eq!(super::hand(true), Hand::Right);
+    assert_eq!(super::hand(false), Hand::Left);
+}
+
+#[test]
+fn operation_enum_selects_body_effect() {
+    use crate::feature::operation::BodyBoolean;
+    for (value, operation) in [
+        (1, BodyBoolean::NewBody),
+        (2, BodyBoolean::Cut),
+        (3, BodyBoolean::Join),
+        (4, BodyBoolean::Intersect),
+    ] {
+        assert_eq!(super::output_operation(value), Some(operation));
+    }
+    assert!(super::output_operation(0).is_none());
+}
+
+#[test]
+fn work_axis_placement_converts_units_and_reverses_span() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    let real = |v| FiniteReal::new(v).expect("finite");
+    let origin = [real(1.0), real(2.0), real(3.0)];
+    let span = [real(0.0), real(0.0), real(2.0)];
+    for (reversed, direction) in [(false, 1.0), (true, -1.0)] {
+        let frame = super::axis_frame(origin, span, reversed)
+            .expect("axis")
+            .resolved
+            .expect("frame");
+        assert_eq!(frame.origin.as_raw().z, 30.0);
+        assert_eq!(frame.z_axis.as_raw().z, direction);
+    }
+    assert!(super::axis_frame(origin, [FiniteReal::ZERO; 3], false).is_none());
+}
+
+#[test]
+fn flat_end_options_keep_flags_and_distinct_angular_spans() {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::NativeOption;
+    use cadmpeg_ir::scalar::Angle;
+    let options = super::end_options(
+        |slot| Some(slot == 10),
+        |slot| Angle::new(slot as f64 / 10.0),
+    )
+    .expect("ends");
+    assert!(matches!(
+        options.get(&cadmpeg_ir::codec_name!("inventor:flat_start")),
+        Some(NativeOption::Bool(Dimension::Literal(true)))
+    ));
+    assert!(matches!(
+        options.get(&cadmpeg_ir::codec_name!("inventor:flat_end")),
+        Some(NativeOption::Bool(Dimension::Literal(false)))
+    ));
+    for (key, expected) in [
+        (
+            cadmpeg_ir::codec_name!("inventor:start_transition_angle"),
+            1.1,
+        ),
+        (cadmpeg_ir::codec_name!("inventor:start_flat_angle"), 1.2),
+        (
+            cadmpeg_ir::codec_name!("inventor:end_transition_angle"),
+            1.4,
+        ),
+        (cadmpeg_ir::codec_name!("inventor:end_flat_angle"), 1.5),
+    ] {
+        assert!(
+            matches!(options.get(&key), Some(NativeOption::Angle(Dimension::Literal(value))) if value.get() == expected)
+        );
+    }
+}
