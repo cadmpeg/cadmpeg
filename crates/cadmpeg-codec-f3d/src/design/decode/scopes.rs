@@ -57,6 +57,7 @@ mod split_face;
 mod surfaces;
 mod thicken_shell;
 mod thread;
+mod unstitch;
 mod work_axes;
 mod work_geometry;
 

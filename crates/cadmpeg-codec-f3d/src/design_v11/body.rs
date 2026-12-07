@@ -631,7 +631,7 @@ fn operation(
             source,
         )),
         DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
-        DesignScopePayload::UnStitch => Some(surfaces::unstitch(source)),
+        DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))

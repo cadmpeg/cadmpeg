@@ -86,6 +86,84 @@ fn an_unstitch_unsews_the_faces_of_its_group() {
     assert_eq!(names(&unsew.faces), [101, 102]);
 }
 
+fn unstitch_prologue(
+    chain: bool,
+    separated: &[u32],
+    consumed: Option<u32>,
+    face_group: u32,
+) -> DesignScopePayload {
+    let located = |value| Located { value, offset: 0 };
+    DesignScopePayload::UnStitch(Some(DesignUnstitchOperation {
+        chain_selection: Located {
+            value: chain,
+            offset: 0,
+        },
+        separated_bodies: separated.iter().copied().map(located).collect(),
+        consumed_body: consumed.map(located),
+        face_group: located(face_group),
+    }))
+}
+
+fn unstitched(payload: DesignScopePayload, members: &[u32]) -> Stated {
+    Document::new([scope(payload)])
+        .groups([group(0, 100, members, FACES)])
+        .stated()
+}
+
+fn chain_selection(stated: &Stated) -> Option<&NativeOption> {
+    let FeatureOperation::UnsewFaces(unsew) = &stated.operation else {
+        panic!("expected an unsewing of faces")
+    };
+    unsew
+        .native_options
+        .get(&cadmpeg_ir::codec_name!("f3d:chain_selection"))
+}
+
+#[test]
+fn an_unstitch_prologue_with_one_body_for_each_member_face_states_its_chain_selection() {
+    for chain in [false, true] {
+        let stated = unstitched(
+            unstitch_prologue(chain, &[201, 202], None, 100),
+            &[101, 102],
+        );
+        assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+        assert_eq!(
+            chain_selection(&stated),
+            Some(&NativeOption::Bool(Dimension::Literal(chain)))
+        );
+        let FeatureOperation::UnsewFaces(unsew) = &stated.operation else {
+            panic!("expected an unsewing of faces")
+        };
+        assert_eq!(names(&unsew.faces), [101, 102]);
+    }
+}
+
+#[test]
+fn an_unstitch_prologue_that_consumes_the_one_body_of_its_group_separates_every_face() {
+    let stated = unstitched(
+        unstitch_prologue(false, &[201, 202, 203], Some(300), 100),
+        &[101],
+    );
+    assert!(!stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+    assert!(chain_selection(&stated).is_some());
+}
+
+#[test]
+fn an_unstitch_prologue_that_disagrees_with_its_group_keeps_the_assumption() {
+    for (separated, consumed, face_group, members) in [
+        (&[201, 202, 203][..], None, 100, &[101, 102][..]),
+        (&[201, 202, 203][..], Some(300), 100, &[101, 102][..]),
+        (&[201, 202][..], None, 110, &[101, 102][..]),
+    ] {
+        let stated = unstitched(
+            unstitch_prologue(true, separated, consumed, face_group),
+            members,
+        );
+        assert!(stated.noted(F3dLossCode::UnstitchPrologueControlsAssumed));
+        assert_eq!(chain_selection(&stated), None);
+    }
+}
+
 fn extension(method_code: Option<u32>, edges: &[u32]) -> Stated {
     Document::new([scope(DesignScopePayload::SurfaceExtend(Some(
         DesignSurfaceExtendOperation {

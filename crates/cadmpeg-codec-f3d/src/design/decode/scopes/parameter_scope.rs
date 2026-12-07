@@ -331,6 +331,12 @@ pub(crate) fn decode_parameter_scopes_for(
                     *slot = operation;
                 }
             }
+            if scope.kind() == scope::DesignFeatureKind::UnStitch {
+                let operation = super::unstitch::decode(bytes, &scope);
+                if let scope::DesignScopePayloadMut::UnStitch(slot) = scope.payload_mut() {
+                    *slot = operation;
+                }
+            }
             let face_groups = super::mesh_face_groups::decode_prefix(
                 ctx,
                 bytes,

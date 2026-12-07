@@ -434,6 +434,11 @@ cadmpeg_core::named_optional_field!(
     "reverse_normal_operation"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_unstitch_operation,
+    super::unstitch::DesignUnstitchOperation,
+    "unstitch_operation"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_solid_primitive,
     DesignSolidPrimitive,
     "solid_primitive"
@@ -1084,6 +1089,7 @@ design_feature_kinds! {
         ReverseNormal => "Reverse Normal": Option<DesignReverseNormalOperation>,
         GenerateFaceGroups => "GenerateFaceGroups": Option<super::mesh_face_groups::DesignMeshFaceGroups>,
         CombineFaceGroups => "CombineFaceGroups": Option<super::mesh_face_groups::DesignMeshFaceGroups>,
+        UnStitch => "UnStitch": Option<super::unstitch::DesignUnstitchOperation>,
     }
     fixed {
         Revolve => "Revolve": Option<DesignRevolveConstruction>,
@@ -1107,7 +1113,6 @@ design_feature_kinds! {
         Form => "Form",
         DeleteFace => "DeleteFace",
         SurfaceDeleteFace => "SurfaceDeleteFace",
-        UnStitch => "UnStitch",
         RemoveBody => "RemoveBody",
         Face => "Face",
         Bend => "Bend",
@@ -1581,6 +1586,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_mesh_face_groups"
     )]
     mesh_face_groups: Option<super::mesh_face_groups::DesignMeshFaceGroups>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_unstitch_operation"
+    )]
+    unstitch_operation: Option<super::unstitch::DesignUnstitchOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2462,6 +2473,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         if wire.mesh_face_groups.is_some() {
             present.push("mesh_face_groups");
         }
+        if wire.unstitch_operation.is_some() {
+            present.push("unstitch_operation");
+        }
         if wire.path_pattern_settings.is_some() {
             present.push("path_pattern_settings");
         }
@@ -2847,7 +2861,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             }
             DesignFeatureKind::DeleteFace => DesignScopePayload::DeleteFace,
             DesignFeatureKind::SurfaceDeleteFace => DesignScopePayload::SurfaceDeleteFace,
-            DesignFeatureKind::UnStitch => DesignScopePayload::UnStitch,
+            DesignFeatureKind::UnStitch => {
+                DesignScopePayload::UnStitch(wire.unstitch_operation.take())
+            }
             DesignFeatureKind::RemoveBody => DesignScopePayload::RemoveBody,
             DesignFeatureKind::Face => DesignScopePayload::Face,
             DesignFeatureKind::Bend => DesignScopePayload::Bend,
@@ -2924,6 +2940,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.unfold_operation.is_some()
             || wire.refold_operation.is_some()
             || wire.mesh_face_groups.is_some()
+            || wire.unstitch_operation.is_some()
             || wire.split_tool_extension.is_some()
             || wire.surface_stitch_operation.is_some()
             || wire.surface_extend_operation.is_some()
@@ -3264,6 +3281,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             unfold_operation: None,
             refold_operation: None,
             mesh_face_groups: None,
+            unstitch_operation: None,
             split_tool_extension: None,
             surface_stitch_operation: None,
             surface_extend_operation: None,
@@ -3394,6 +3412,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::PathPattern(value) => wire.path_pattern_settings = value,
             DesignScopePayload::GenerateFaceGroups(value)
             | DesignScopePayload::CombineFaceGroups(value) => wire.mesh_face_groups = value,
+            DesignScopePayload::UnStitch(value) => wire.unstitch_operation = value,
             DesignScopePayload::SurfaceStitch(value) => wire.surface_stitch_operation = Some(value),
             DesignScopePayload::SurfaceExtend(value) => wire.surface_extend_operation = value,
             DesignScopePayload::SurfaceUntrim(value) => wire.surface_untrim_operation = value,
@@ -3476,7 +3495,6 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             | DesignScopePayload::Form
             | DesignScopePayload::DeleteFace
             | DesignScopePayload::SurfaceDeleteFace
-            | DesignScopePayload::UnStitch
             | DesignScopePayload::RemoveBody
             | DesignScopePayload::Face
             | DesignScopePayload::Bend
@@ -4195,6 +4213,13 @@ impl DesignParameterScope {
     pub(crate) fn rib_operation(&self) -> Option<&super::rib::DesignRibOperation> {
         match &self.payload {
             DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unstitch_operation(&self) -> Option<&super::unstitch::DesignUnstitchOperation> {
+        match &self.payload {
+            DesignScopePayload::UnStitch(value) => value.as_ref(),
             _ => None,
         }
     }

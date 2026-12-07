@@ -40,6 +40,8 @@ use crate::records::feature::surface_ops::{
     DesignSurfaceExtendOperation, DesignSurfaceStitchOperation, DesignSurfaceUntrimLoops,
     DesignSurfaceUntrimOperation,
 };
+use crate::records::feature::unstitch::DesignUnstitchOperation;
+use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 /// A knit of the surface of each group. It merges coincident entities and
@@ -73,7 +75,10 @@ pub(super) fn stitch(
     }))
 }
 
-pub(super) fn unstitch(source: &mut Source<'_>) -> FeatureOperation {
+pub(super) fn unstitch(
+    stored: Option<&DesignUnstitchOperation>,
+    source: &mut Source<'_>,
+) -> FeatureOperation {
     let group = source.group(DesignOperandRole::ROLE_0X10);
     if !known_unstitch_frame(source.scope) {
         source.assume(
@@ -81,15 +86,36 @@ pub(super) fn unstitch(source: &mut Source<'_>) -> FeatureOperation {
             "the frame is assumed not to change the separation of the faces",
         );
     }
-    source.assume(
-        F3dLossCode::UnstitchPrologueControlsAssumed,
-        "the flags and the identity runs of the prologue are assumed to separate exactly the faces of the group",
-    );
+    let mut native_options = NativeOptions::new();
+    match stored.filter(|stored| group.is_some_and(|group| separates_group(stored, group))) {
+        Some(stored) => {
+            native_options.insert(
+                cadmpeg_ir::codec_name!("f3d:chain_selection"),
+                NativeOption::Bool(Dimension::Literal(stored.chain_selection.value)),
+            );
+        }
+        None => source.assume(
+            F3dLossCode::UnstitchPrologueControlsAssumed,
+            "the flags and the identity runs of the prologue are assumed to separate exactly the faces of the group",
+        ),
+    }
     FeatureOperation::UnsewFaces(Box::new(UnsewFaces {
         faces: source.members(group, "the separated faces"),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// The prologue separates the faces of `group`: one face for each member, or
+/// every face of the one body that the group names and the operation consumes.
+fn separates_group(
+    stored: &DesignUnstitchOperation,
+    group: &DesignConstructionOperandGroup,
+) -> bool {
+    let members = group.members().len();
+    stored.face_group.value == group.record_index
+        && (stored.separated_bodies.len() == members
+            || (members == 1 && stored.consumed_body.is_some()))
 }
 
 pub(super) fn extend(
