@@ -227,7 +227,10 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         (2, Some(first), Some(second)) => vec![first, second],
         _ => Vec::new(),
     };
-    if distances.is_empty() && !edges.is_empty() {
+    let held = ["RefDim1", "RefDim2"]
+        .iter()
+        .any(|role| !source.held(role).is_empty());
+    if distances.is_empty() && (held || !edges.is_empty()) {
         source.unstated("the distances of a position");
     }
     edges

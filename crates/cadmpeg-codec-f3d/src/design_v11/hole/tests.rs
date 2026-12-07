@@ -277,7 +277,41 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
         panic!("expected the two distance parameters")
     };
     assert_eq!((first, second), (&ref_dim_1.id, &ref_dim_2.id));
-    // A second distance with one edge, or two edges with one distance, stays unread.
+    // The reference-table order of the groups, not their record order, pairs
+    // the distances.
+    let reversed = document(extent())
+        .groups([
+            group(1, 50, &[51], DesignOperandRole::ROLE_0X21),
+            group(0, 60, &[61], DesignOperandRole::ROLE_0X21),
+        ])
+        .parameter("RefDim2", LENGTH, number(7.0))
+        .parameter("RefDim1", LENGTH, number(6.0));
+    let reversed_stated = reversed.stated();
+    let HolePositions::Placed(points) = &hole(&reversed_stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [.., ref_dim_2, ref_dim_1] = reversed.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    let paired = points[0]
+        .inputs
+        .iter()
+        .map(|input| {
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paired,
+        [
+            (vec![61], ref_dim_1.id.clone()),
+            (vec![51], ref_dim_2.id.clone())
+        ]
+    );
+    // A second distance with one edge, two edges with one distance, or a
+    // distance with no edge stays unread.
     for unpaired in [
         document(extent())
             .groups([edge(50)])
@@ -286,6 +320,9 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
             .stated(),
         document(extent())
             .groups([edge(50), edge(60)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+        document(extent())
             .parameter("RefDim1", LENGTH, number(6.0))
             .stated(),
     ] {
