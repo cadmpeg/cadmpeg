@@ -362,13 +362,12 @@ pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>
                 )
             )
         });
-    let bodies =
-        |group: &&crate::records::topology::construction::DesignConstructionOperandGroup| {
-            matches!(
-                group.role(),
-                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-            ) || (participants && LimitGroups::shape(group))
-        };
+    let bodies = |group: &&Group| {
+        matches!(
+            group.role(),
+            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+        ) || (participants && LimitGroups::shape(group))
+    };
     let held = source.read.groups(source.scope).iter().any(bodies);
     if operation == DesignExtrudeOperation::NewBody {
         if held {
