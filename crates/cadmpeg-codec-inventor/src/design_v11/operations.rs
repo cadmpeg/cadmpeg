@@ -295,7 +295,7 @@ fn bind_operands(
                             set(pitch, binding(6));
                             set(height, binding(7));
                         }
-                        None => {}
+                        Some(HelixLaw::Native(_)) | None => {}
                     }
                     if let Some(HelixTaper::Angle(angle)) = taper {
                         if let Some(id) = binding(9) {
