@@ -42,6 +42,7 @@ pub(crate) mod delete_face;
 pub(crate) mod derived;
 pub(crate) mod edge_selection;
 pub(crate) mod extrusion;
+pub(crate) mod face_draft;
 pub(crate) mod face_selection;
 pub(crate) mod fillet;
 pub(crate) mod history;
@@ -2662,15 +2663,19 @@ pub(crate) fn project(
                     }
                 }
                 charge_history_feature(ctx)?;
+                let mut node = node::Node::feature(
+                    &feature.identity,
+                    feature.id(),
+                    feature.header.flags,
+                    label,
+                )?;
+                if let Some(kind) = face_draft::node_kind(label, feature) {
+                    node.kind = kind;
+                }
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
 
-                    node: node::Node::feature(
-                        &feature.identity,
-                        feature.id(),
-                        feature.header.flags,
-                        label,
-                    )?,
+                    node,
                     label,
                     result: None,
                     neutral: false,
