@@ -466,3 +466,87 @@ fn a_cone_tip_keeps_its_loss() {
     ir.finalize();
     assert_kept_out("cone tip", &ir);
 }
+
+/// A bore through a block, as a STEP file states it: a reversed cylinder
+/// face of radius 4 and height 35 whose loop runs the top circle, the seam
+/// down, the bottom circle backwards and the seam up, with no pcurves.
+#[test]
+fn a_bore_with_its_seam_used_both_ways_is_written() {
+    const BORE_RADIUS: f64 = 4.0;
+    const BORE_HEIGHT: f64 = 35.0;
+    let origin = Point3::new(20.0, 15.0, 0.0);
+    let axis = Vector3::new(0.0, 0.0, 1.0);
+    let reference = Vector3::new(0.817_868_193_157_977_2, 0.575_405_612_260_174, 0.0);
+    let mut ir = sheet(Support::CYLINDER, Sense::Reversed);
+    ir.geometry.surfaces[0].geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(
+        CylinderSurface::try_new(origin, axis, reference, BORE_RADIUS).expect("a cylinder"),
+    ));
+    let seam_at = |z: f64| {
+        Point3::new(
+            origin.x + BORE_RADIUS * reference.x,
+            origin.y + BORE_RADIUS * reference.y,
+            z,
+        )
+    };
+    vertex(&mut ir, "bottom", seam_at(0.0));
+    vertex(&mut ir, "top", seam_at(BORE_HEIGHT));
+    let circle = |z: f64| {
+        SolvedCurveGeometry::Circle(
+            CircleCurve::try_new(
+                Point3::new(origin.x, origin.y, z),
+                axis,
+                reference,
+                BORE_RADIUS,
+            )
+            .expect("a circle"),
+        )
+    };
+    edge(
+        &mut ir,
+        "top",
+        circle(BORE_HEIGHT),
+        [0.0, TAU],
+        ("top", "top"),
+    );
+    edge(
+        &mut ir,
+        "bottom",
+        circle(0.0),
+        [0.0, TAU],
+        ("bottom", "bottom"),
+    );
+    let (seam, seam_range) = line(seam_at(0.0), seam_at(BORE_HEIGHT));
+    edge(&mut ir, "seam", seam, seam_range, ("bottom", "top"));
+    let uses = [
+        ("top", "top", Sense::Forward, "top"),
+        ("seam.down", "seam", Sense::Reversed, "seam.up"),
+        ("bottom", "bottom", Sense::Reversed, "bottom"),
+        ("seam.up", "seam", Sense::Forward, "seam.down"),
+    ];
+    let mut ring = Vec::new();
+    for (key, edge_key, sense, partner) in uses {
+        ir.geometry.coedges.push(Coedge {
+            id: id("coedge", key),
+            owner_loop: id("loop", "bore"),
+            edge: id::<EdgeId>("edge", edge_key),
+            radial_next: id::<CoedgeId>("coedge", partner),
+            sense,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+        ring.push(id::<CoedgeId>("coedge", key));
+    }
+    ir.geometry.loops.push(Loop {
+        id: id::<LoopId>("loop", "bore"),
+        face: id("face", "band"),
+        boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).expect("a ring")),
+    });
+    ir.geometry.faces[0].loops = FaceLoops::unspecified(vec![id("loop", "bore")]);
+    ir.finalize();
+    let (_, losses) = written(&ir);
+    assert!(
+        !losses.iter().any(|loss| loss.contains("misses")),
+        "bore: {losses:#?}"
+    );
+    assert_round_trip("bore", &ir);
+}
