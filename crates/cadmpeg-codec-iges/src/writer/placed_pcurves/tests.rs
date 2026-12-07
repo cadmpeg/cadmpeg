@@ -32,7 +32,11 @@ fn same(point: Point2) -> Point2 {
 /// The points of `curve` at `SAMPLES` equal steps over its knot domain,
 /// with both ends.
 fn samples(curve: &NurbsCurve) -> Vec<Point2> {
-    let knots: Vec<f64> = curve.knots().finite_knots().map(|knot| knot.get()).collect();
+    let knots: Vec<f64> = curve
+        .knots()
+        .finite_knots()
+        .map(|knot| knot.get())
+        .collect();
     let (start, end) = (knots[0], knots[knots.len() - 1]);
     (0..=SAMPLES)
         .map(|step| {
@@ -69,7 +73,10 @@ fn a_circle_arc_is_written_on_its_circle() {
     for point in &points {
         let radius = (point.u - 1.0).hypot(point.v - 2.0);
         assert!((radius - 2.0).abs() <= ON_CONIC * 2.0, "{point:?}");
-        assert!(!(point.u > 1.0 && point.v < 2.0), "{point:?} is in the unswept quarter");
+        assert!(
+            !(point.u > 1.0 && point.v < 2.0),
+            "{point:?} is in the unswept quarter"
+        );
     }
     assert!(close(points[0], Point2::new(3.0, 2.0), 3.0));
     assert!(close(points[points.len() - 1], Point2::new(1.0, 0.0), 3.0));
@@ -155,4 +162,34 @@ fn a_circle_range_longer_than_a_turn_is_refused() {
         .expect("a circle"),
     );
     assert!(lifted("circle", &circle, range(0.0, TAU + 0.5), &same).is_err());
+}
+
+/// A full turn stated with twelve significant digits is one turn.
+#[test]
+fn a_turn_stated_with_twelve_digits_is_one_turn() {
+    let circle = PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, 1.0),
+            1.0,
+        )
+        .expect("a circle"),
+    );
+    assert!(lifted("circle", &circle, range(0.0, 6.283_185_307_18), &same).is_ok());
+}
+
+/// A line along u placed by a quarter turn holds u constant, so it is
+/// isoparametric as the line u = 0 is.
+#[test]
+fn a_placed_line_along_a_parameter_is_isoparametric() {
+    let basis = PcurveGeometry::Line(
+        LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).expect("a line"),
+    );
+    let transform =
+        Transform2::affine([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0]]).expect("a rigid motion");
+    let placed = PcurveGeometry::Transformed(
+        PlacedPcurve::try_new(Box::new(basis), transform).expect("a placed line"),
+    );
+    assert!(crate::writer::holds_one_parameter_constant(&placed));
 }

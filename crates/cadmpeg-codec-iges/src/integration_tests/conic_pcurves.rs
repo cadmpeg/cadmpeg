@@ -53,12 +53,15 @@ fn cylinder_with_circle_pcurves() -> CadIr {
             parameter_range: None,
         });
     }
-    ir.geometry.pcurves.sort_by(|left, right| left.id.cmp(&right.id));
+    ir.geometry
+        .pcurves
+        .sort_by(|left, right| left.id.cmp(&right.id));
     ir
 }
 
-/// Both caps keep their faces and the cylinder keeps its measured volume,
-/// area and centroid.
+/// Both caps keep their faces, each closed cap boundary runs its parameter
+/// curve in the direction of its edge use, and the cylinder keeps its
+/// measured volume, area and centroid.
 #[test]
 fn caps_bounded_by_circle_pcurves_keep_their_faces() {
     let ir = cylinder_with_circle_pcurves();
@@ -77,6 +80,17 @@ fn caps_bounded_by_circle_pcurves_keep_their_faces() {
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("decode the written cylinder");
     assert_eq!(decoded.ir().geometry.faces.len(), 3);
+    assert!(
+        !decoded.report().losses.iter().any(|loss| {
+            loss.code == IgesLossCode::BoundaryPcurveDisagrees.kind()
+                || loss.code == IgesLossCode::BoundaryWindingUnresolved.kind()
+        }),
+        "{:?}",
+        decoded.report().losses
+    );
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{validation:#?}");
     measures_agree("cylinder", &ir, decoded.ir())
         .expect("the round trip keeps its measured geometry");
 }

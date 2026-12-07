@@ -29,7 +29,7 @@ use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{BodyId, CoedgeId, CurveId, FaceId, PointId, ShellId, SurfaceId, VertexId};
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::{
     export::{CensusBasis, EntityCensus},
     loss::LossNote,
@@ -4998,6 +4998,27 @@ fn source_pcurve(
     };
     let mut pcurve = pcurve.clone();
     let PcurveGeometry::Nurbs { nurbs } = &mut pcurve.geometry else {
+        if (u_factor, u_offset, v_factor, v_offset) == (1.0, 0.0, 1.0, 0.0) {
+            return Ok(pcurve);
+        }
+        let chart = cadmpeg_ir::transform::Transform2::affine([
+            [u_factor, 0.0, u_offset],
+            [0.0, v_factor, v_offset],
+        ])
+        .ok_or_else(|| {
+            CodecError::NotImplemented(format!(
+                "IGES pcurve {} has no affine source chart",
+                pcurve.id
+            ))
+        })?;
+        let placed = cadmpeg_ir::geometry::pcurve::PlacedPcurve::try_new(
+            Box::new(pcurve.geometry.clone()),
+            chart,
+        )
+        .map_err(|error| {
+            CodecError::NotImplemented(format!("IGES pcurve {} chart: {error}", pcurve.id))
+        })?;
+        pcurve.geometry = PcurveGeometry::Transformed(placed);
         return Ok(pcurve);
     };
     nurbs
@@ -5213,13 +5234,42 @@ fn holds_one_parameter_constant(geometry: &PcurveGeometry) -> bool {
                 .into_iter()
                 .map(FinitePoint2::get)
                 .collect::<Vec<_>>();
-            points.first().is_some_and(|first| {
-                points.iter().all(|point| point.u == first.u)
-                    || points.iter().all(|point| point.v == first.v)
-            })
+            one_parameter_constant(&points)
+        }
+        PcurveGeometry::Transformed(placed) => {
+            let transform = *placed.transform();
+            let points = match placed.basis() {
+                PcurveGeometry::Line(line) => {
+                    let origin = line.origin().get();
+                    let direction = line.direction().as_raw();
+                    vec![
+                        origin,
+                        Point2::new(origin.u + direction.u, origin.v + direction.v),
+                    ]
+                }
+                PcurveGeometry::Nurbs { nurbs } => nurbs
+                    .control_points()
+                    .into_iter()
+                    .map(FinitePoint2::get)
+                    .collect(),
+                _ => return false,
+            };
+            let placed = points
+                .into_iter()
+                .map(|point| transform.apply_point(point))
+                .collect::<Vec<_>>();
+            one_parameter_constant(&placed)
         }
         _ => false,
     }
+}
+
+/// Whether `points` share one u value or one v value.
+fn one_parameter_constant(points: &[Point2]) -> bool {
+    points.first().is_some_and(|first| {
+        points.iter().all(|point| point.u == first.u)
+            || points.iter().all(|point| point.v == first.v)
+    })
 }
 
 fn validate_brep_pcurve_uses(
@@ -5307,10 +5357,21 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         } else {
             (self.natural_end, self.natural_start)
         };
-        if pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance) {
+        let along = pcurve_chain_matches(&mapped, directed_start, directed_end, tolerance);
+        let against = pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance);
+        if along && against {
+            if let Some(natural) = self.closed_chain_runs_along(uses)? {
+                return Ok(if natural {
+                    Sense::Forward
+                } else {
+                    Sense::Reversed
+                });
+            }
+        }
+        if along {
             return Ok(traversal);
         }
-        if pcurve_chain_matches(&mapped, directed_end, directed_start, tolerance) {
+        if against {
             return Ok(match traversal {
                 Sense::Forward => Sense::Reversed,
                 Sense::Reversed => Sense::Forward,
@@ -5320,6 +5381,82 @@ impl<'a> PcurveOrientationContext<'a, '_> {
             "IGES {} pcurve chain endpoints disagree with its directed support edge",
             self.owner
         )))
+    }
+
+    /// Whether the one use of a closed chain runs along the natural direction
+    /// of its edge, where both ends of the chain meet both ends of the edge:
+    /// its point an eighth of the way along its range lies nearer the edge's
+    /// point an eighth of the way from the edge's start than the one an eighth
+    /// of the way from its end. `None` where the owner is no coedge, the chain
+    /// has another number of uses, or a point cannot be evaluated.
+    fn closed_chain_runs_along(&self, uses: &[PcurveUse]) -> Result<Option<bool>, CodecError> {
+        let [pcurve_use] = uses else {
+            return Ok(None);
+        };
+        let Some(edge) = self
+            .index
+            .coedges
+            .get(self.owner)
+            .and_then(|coedge| self.index.edges.get(coedge.edge.as_str()))
+            .copied()
+        else {
+            return Ok(None);
+        };
+        let Some(curve) = edge
+            .curve()
+            .and_then(|curve| self.index.curves.get(curve.as_str()))
+            .copied()
+        else {
+            return Ok(None);
+        };
+        let geometry = flatten_curve(solved_curve(curve)?)?;
+        let span = edge_span(self.ctx, self.index, edge, &geometry)?;
+        let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
+        let edge_point = |parameter: f64| {
+            cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &geometry,
+                parameter,
+            )
+            .ok()
+            .map(FinitePoint3::get)
+        };
+        let eighth = (edge_end - edge_start) / 8.0;
+        let (Some(forward), Some(backward)) = (
+            edge_point(edge_start + eighth),
+            edge_point(edge_end - eighth),
+        ) else {
+            return Ok(None);
+        };
+        let Some(pcurve) = self.index.pcurves.get(pcurve_use.pcurve.as_str()).copied() else {
+            return Ok(None);
+        };
+        let [from, to] = match &pcurve_use.parameter_range {
+            Some(range) => range.endpoints(),
+            None => match pcurve.parameter_range() {
+                Some(range) => range.finite_components().map(FiniteReal::get),
+                None => return Ok(None),
+            },
+        };
+        let Ok(uv) = cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+            &pcurve.geometry,
+            from + (to - from) / 8.0,
+        ) else {
+            return Ok(None);
+        };
+        let uv = uv.get();
+        let Ok(probe) = model_surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+            &self.index.model,
+            self.surface,
+            uv.u,
+            uv.v,
+        ) else {
+            return Ok(None);
+        };
+        let probe = probe.get();
+        Ok(Some(probe.distance(forward) < probe.distance(backward)))
     }
 
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {

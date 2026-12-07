@@ -14,6 +14,11 @@ use cadmpeg_ir::units::FiniteVector;
 /// The longest sweep of one rational quadratic arc.
 const ARC_SWEEP: f64 = FRAC_PI_2;
 
+/// The fraction by which a stated sweep may exceed a whole number of
+/// quarter turns and still be that number: the rounding of a turn written
+/// with twelve significant digits.
+const ONE_TURN_ALLOWANCE: f64 = 1.0e-9;
+
 /// `geometry` over `range`, mapped by `place`, as a NURBS curve in the plane
 /// z = 0. The curve starts and ends where `geometry` does at the ends of
 /// `range` and traces the same points between them; a circle or an ellipse
@@ -102,7 +107,7 @@ fn conic(
     let sweep = end - start;
     let arcs = (1_u8..=4)
         .map(f64::from)
-        .find(|arcs| sweep > 0.0 && sweep <= ARC_SWEEP * arcs * (1.0 + f64::EPSILON))
+        .find(|arcs| sweep > 0.0 && sweep <= ARC_SWEEP * arcs * (1.0 + ONE_TURN_ALLOWANCE))
         .ok_or_else(|| {
             CodecError::NotImplemented(format!(
                 "IGES pcurve {id} range [{start}, {end}] is not a turn or less"
@@ -129,7 +134,11 @@ fn conic(
         weights.push(shoulder);
         points.push(at(to, 1.0));
         weights.push(1.0);
-        knots.extend(if remaining > 0.0 { vec![to; 2] } else { vec![end; 3] });
+        knots.extend(if remaining > 0.0 {
+            vec![to; 2]
+        } else {
+            vec![end; 3]
+        });
         from = to;
     }
     NurbsCurve::from_lanes(2, knots, points, Some(weights), false)
