@@ -14352,14 +14352,14 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | after the leading byte `1` · value `1` |
+| 0 | 1 | `marker` | `u8` | little | spec | byte `1`, eight lock bytes · value `1` |
 | 4 | 1 | `locked` | `u8` | little | spec | stores the lock byte at entry offset 4 |
 | 21 | 4 | `code` | `u32` | little | spec | Entry offset 21 stores the u32 freedom code |
 
 Unstated regions:
 
-- `1..4` (3 B): Zero bytes of the f64 `0` before the lock byte.
-- `5..21` (16 B): Zero bytes of the f64 `0` after the lock byte, the f64 π, and the u32 word.
+- `1..4` (3 B): Lock bytes before the lock byte at offset 4; zero.
+- `5..21` (16 B): Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code.
 
 ## `assembly_motion_suffix`
 

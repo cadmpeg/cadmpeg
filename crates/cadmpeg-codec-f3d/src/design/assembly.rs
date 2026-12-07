@@ -1195,9 +1195,11 @@ pub(crate) fn project_assembly_joints_with_paths(
                 {
                     assumed_active += usize::from(activation.is_none()) + members.joints.len();
                 }
-                if activation
-                    .is_some_and(|activation| activation.locked.value || !activation.light_bulb.value)
-                {
+                if activation.is_some_and(|activation| {
+                    activation.suppressed.value
+                        || activation.locked.value
+                        || !activation.light_bulb.value
+                }) {
                     native_states += 1;
                 }
                 paired_joints += members.paired;
@@ -1301,12 +1303,12 @@ pub(crate) fn project_assembly_joints_with_paths(
     assumed_active += linked;
     if assumed_active != 0 {
         losses.push(F3dLossCode::AssemblyJointActivationAssumed.note(format!(
-            "{assumed_active} projected Design assembly joint(s) are assumed active: their motion records state no suppression."
+            "{assumed_active} projected Design assembly joint(s) are assumed active: no suppression byte of their motion records was read."
         )));
     }
     if native_states != 0 {
         losses.push(F3dLossCode::AssemblyJointStateNative.note(format!(
-            "{native_states} projected Design assembly joint(s) are locked or have their light bulb off: the joint feature states no lock or visibility, and the motion record keeps the bytes."
+            "{native_states} projected Design assembly joint(s) are suppressed, locked, or have their light bulb off: the assembly joint states no suppression, lock, or visibility, and the motion record keeps the bytes."
         )));
     }
     if assumed_path_words != 0 {
@@ -3175,22 +3177,26 @@ mod tests {
             [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
         );
 
-        let stated = |locked: bool, light_bulb: bool| {
+        let stated = |suppressed: bool, locked: bool, light_bulb: bool| {
             let flag = |value, offset| crate::records::identity::Located { value, offset };
             let mut stated = motion(&[2], [1, 1]);
             stated.activation = Some(
                 crate::records::feature::joint_motion::DesignJointActivation {
                     locked: flag(locked, 933),
-                    suppressed: flag(false, 974),
+                    suppressed: flag(suppressed, 974),
                     light_bulb: flag(light_bulb, 979),
                 },
             );
             crate::test_support::loss_codes(&project(&[stated]).losses)
         };
-        assert!(stated(false, true).is_empty());
-        for (locked, light_bulb) in [(true, true), (false, false)] {
+        assert!(stated(false, false, true).is_empty());
+        for (suppressed, locked, light_bulb) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
             assert_eq!(
-                stated(locked, light_bulb),
+                stated(suppressed, locked, light_bulb),
                 [crate::loss::F3dLossCode::AssemblyJointStateNative.kind()]
             );
         }

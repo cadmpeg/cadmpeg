@@ -217,12 +217,16 @@ pub(crate) enum F3dLossCode {
     /// Fusion joint features whose design record keeps `Unresolved`: their
     /// joint record does not restate as a v11 joint or rigid group.
     AssemblyDesignJointUnprojected,
-    /// Projected Design assembly joints assumed active because their motion
-    /// records state no suppression.
+    /// Projected Design assembly joints assumed active because no suppression
+    /// byte of their motion record was read.
     AssemblyJointActivationAssumed,
-    /// Projected Design assembly joints whose motion record stores a lock or
-    /// a light bulb that is off, which the joint feature does not state.
+    /// Projected Design assembly joints whose motion record stores a
+    /// suppression, a lock, or a light bulb that is off, which the assembly
+    /// joint does not state.
     AssemblyJointStateNative,
+    /// A joint feature whose stored or configured suppression disagrees with
+    /// the suppression byte of its motion record. Read it as suppressed.
+    AssemblyJointSuppressionConflict,
     /// Design joints stated rigid where the motion record of their scope is
     /// unread: two motion records bind the scope, or the scope binds none
     /// where a record of freedom entries binds no joint record of its
@@ -1272,6 +1276,7 @@ impl F3dLossCode {
             Self::AssemblyDesignJointUnprojected => "assembly.design-joint-unprojected",
             Self::AssemblyJointActivationAssumed => "assembly.joint-activation-assumed",
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
+            Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
@@ -2103,6 +2108,7 @@ impl F3dLossCode {
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
@@ -2959,6 +2965,7 @@ impl F3dLossCode {
             | Self::AssemblyDesignJointUnprojected
             | Self::AssemblyJointActivationAssumed
             | Self::AssemblyJointStateNative
+            | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
@@ -3258,6 +3265,7 @@ mod tests {
                 "assembly.design-joint-unprojected",
                 "assembly.joint-activation-assumed",
                 "assembly.joint-state-native",
+                "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
                 "assembly.joint-angular-limits-native",
                 "assembly.operand-path-pairs-native",

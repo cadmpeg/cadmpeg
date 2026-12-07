@@ -1489,8 +1489,18 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         (21, DesignFeatureKind::Assemble),
         (31, DesignFeatureKind::Assemble),
         (41, DesignFeatureKind::Extrude),
+        (51, DesignFeatureKind::Assemble),
+        (61, DesignFeatureKind::Assemble),
     ]
-    .map(|(ordinal, kind)| DesignParameterScope::empty(&scope(ordinal), kind, ordinal));
+    .map(|(ordinal, kind)| {
+        let mut scope = DesignParameterScope::empty(&scope(ordinal), kind, ordinal);
+        scope.configured_suppression = match ordinal {
+            51 => Some(true),
+            61 => Some(false),
+            _ => None,
+        };
+        scope
+    });
     let mut stored = scopes
         .iter()
         .map(|scope| crate::design::features::Feature {
@@ -1507,13 +1517,21 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         stated(21, false),
         motion(31, &[2], None),
         stated(41, true),
+        stated(51, false),
+        stated(61, false),
     ];
-    motion_suppression(&mut stored, &motions);
+    let mut losses = Vec::new();
+    motion_suppression(&mut stored, &motions, &mut losses);
     assert_eq!(
         stored
             .iter()
             .map(|feature| feature.suppressed)
             .collect::<Vec<_>>(),
-        [true, false, false, false]
+        [true, false, false, false, true, false]
     );
+    assert_eq!(
+        crate::test_support::loss_codes(&losses),
+        [crate::loss::F3dLossCode::AssemblyJointSuppressionConflict.kind()]
+    );
+    assert!(losses[0].message.contains(&scope(51)));
 }

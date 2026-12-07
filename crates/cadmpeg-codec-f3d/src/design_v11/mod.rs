@@ -162,7 +162,7 @@ pub(crate) fn project(
         &records.design_sketch_placements,
         &mut Vec::new(),
     );
-    joint::motion_suppression(&mut stored, &records.design_joint_motions);
+    joint::motion_suppression(&mut stored, &records.design_joint_motions, losses);
     let merged;
     let sketches = match sources {
         Some(sources) => sources.sketches,

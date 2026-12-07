@@ -3000,7 +3000,7 @@ The direct-path subform of the class-283/264 and class-347/260 generations uses 
 
 The class-307 JointOrigin scope is 366 bytes and has a paired class-264 header. It is a pathless operand qualifier for the current document root. Marked references occur at +21 and +33. One 36-code-unit identity GUID starts at +44. A three-byte separator starts at +120. A u32 reference count 12 at +123 introduces twelve marked references starting at +127. Four FF bytes follow the reference table. The 11-code-unit `JointOrigin` kind starts at +263, and the feature ordinal is at +289. An operand frame that references this scope uses the scope's solved transform and projects an operand with no occurrence or external-document qualifier. A variable-reference `Assemble` can pair this qualifier with a class-363 occurrence-path qualifier; operand-frame order fixes operand order.
 
-An assembly joint has a joint record and, when the joint has relative motion, a motion record. An adjacent-joint `Assemble` scope references the joint record whose index is one less than its scope's; the motion record stores a marked same-segment reference to the joint record at offset 24. In the earlier generation, which has no `Assemble` scope, the motion record's index is one more than its joint record's, and the motion record references the joint record. A motion record stores one freedom entry for each degree of freedom: byte `1`, f64 `0`, f64 π, a u32 word, and the u32 freedom code. The word is `3` or `1`, and an entry whose word is `1` stores an f64 after its code. A word-`1` entry can store f64 `0` in place of π; a motion record whose entries store π stores no such entry. A joint whose motion record has no freedom entry is rigid. Freedom code `1` is a rotation about the joint's local y axis, code `2` a rotation about its local z axis, and code `8` a translation along its local z axis. Eleven bytes after its marked self-reference, the joint record stores two limit flag bytes, each `0` or `1`. Twenty-three bytes after the self-reference it stores the finite f64 maximum followed by the finite f64 minimum. A rotation's limits are in radians and a translation's are in centimetres. A joint without limits stores flags `0 0` and zero values. Thirteen bytes after the self-reference, after the two limit flags, the joint record stores the rest flag byte, `0` or `1`. Thirty-nine bytes after the self-reference, after the minimum, the joint record stores the finite f64 rest value in the same unit. The rest value can be nonzero while the rest flag is `0`.
+An assembly joint has a joint record and, when the joint has relative motion, a motion record. An adjacent-joint `Assemble` scope references the joint record whose index is one less than its scope's; the motion record stores a marked same-segment reference to the joint record at offset 24. In the earlier generation, which has no `Assemble` scope, the motion record's index is one more than its joint record's, and the motion record references the joint record. A motion record stores one freedom entry for each degree of freedom: byte `1`, eight lock bytes, f64 π, a u32 word, and the u32 freedom code. The word is `3` or `1`, and an entry whose word is `1` stores an f64 after its code. A word-`1` entry can store f64 `0` in place of π; a motion record whose entries store π stores no such entry. A joint whose motion record has no freedom entry is rigid. Freedom code `1` is a rotation about the joint's local y axis, code `2` a rotation about its local z axis, and code `8` a translation along its local z axis. Eleven bytes after its marked self-reference, the joint record stores two limit flag bytes, each `0` or `1`. Twenty-three bytes after the self-reference it stores the finite f64 maximum followed by the finite f64 minimum. A rotation's limits are in radians and a translation's are in centimetres. A joint without limits stores flags `0 0` and zero values. Thirteen bytes after the self-reference, after the two limit flags, the joint record stores the rest flag byte, `0` or `1`. Thirty-nine bytes after the self-reference, after the minimum, the joint record stores the finite f64 rest value in the same unit. The rest value can be nonzero while the rest flag is `0`.
 
 A version-3 motion record of type `8C188F11-5D1B-4E1C-8E87-AF7214CA3C83`
 stores its parent count at offset 20 and its first parent reference at
@@ -3012,14 +3012,17 @@ names a version-5 joint. The preceding entries, when present, name
 occurrence records of type `CE2913AA-CFE0-4F04-9102-24424ED3BCFA` version 2.
 
 Each freedom entry stores the lock byte at entry offset 4: `1` locks the
-joint and `0` leaves it free. Every entry of one motion record stores the same
-lock byte. The f64 `0` after the leading byte `1` is the value of a free
-joint. Entry offset 21 stores the u32 freedom code. A motion record that names
-its joint at offset 24 ends with a 64-byte suffix. Suffix offset 0 stores the
+joint and `0` leaves it free. The other seven lock bytes are zero. Every entry
+of one motion record stores the same lock byte. Entry offset 21 stores the u32
+freedom code. A motion record that names its joint at offset 24, where the
+joint's `Assemble` scope follows the joint record, ends with a 64-byte suffix
+when each of its entries stores word `3`. Suffix offset 0 stores the
 suppression byte: `1` suppresses the joint and `0` keeps it active. Offset 1
 stores the joint type: `1` revolute, `2` slider, `3` cylindrical, `4`
-pin-slot, `5` planar, and `6` ball. Offsets 2 through 4 store zero bytes.
-Offset 5 stores the light-bulb byte: `1` shows the joint and `0` hides it.
+pin-slot, `5` planar, and `6` ball. A revolute or slider record stores one
+freedom entry, a cylindrical or pin-slot record two, and a planar or ball
+record three. Offsets 2 through 4 store zero bytes. Offset 5 stores the
+light-bulb byte: `1` shows the joint and `0` hides it.
 
 The class-363 carrier subform uses the operand-frame reference as its locator.
 The class-363 frame is 389 bytes and has a paired class-264 header. Its rigid

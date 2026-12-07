@@ -715,7 +715,7 @@ fn a_record_outside_the_suffix_layout_states_no_activation() {
             ..REVOLUTE
         },
         Activation {
-            entries: &[(1, 2), (0, 8)],
+            joint_type: 3,
             ..REVOLUTE
         },
         Activation {
@@ -724,9 +724,20 @@ fn a_record_outside_the_suffix_layout_states_no_activation() {
         },
     ] {
         let (codes, stated) = activation(true, &record);
-        assert!(!codes.is_empty());
+        assert_eq!(codes, [2]);
         assert!(stated.is_none());
     }
+    let (codes, stated) = activation(
+        true,
+        &Activation {
+            entries: &[(1, 2), (0, 8)],
+            gap: 8,
+            joint_type: 3,
+            ..REVOLUTE
+        },
+    );
+    assert_eq!(codes, [8]);
+    assert!(stated.is_none());
     let bytes = activation_stream(true, &Activation { gap: 0, ..REVOLUTE });
     let suffix = bytes.len() - 11 - 64;
     let short = [&bytes[..suffix], &bytes[suffix + 1..]].concat();
@@ -742,4 +753,98 @@ fn a_record_outside_the_suffix_layout_states_no_activation() {
     let (codes, stated) = activation(false, &REVOLUTE);
     assert_eq!(codes, [2]);
     assert!(stated.is_none());
+
+    // An earlier-generation motion record 11, with no `Assemble` scope, that
+    // names its joint at offset 24.
+    let mut prefix = Vec::new();
+    joint(&mut prefix, 10, None);
+    let joint_end = prefix.len();
+    scope(&mut prefix, 11, 10);
+    let current = activation_stream(true, &REVOLUTE);
+    let mut earlier = current[..joint_end].to_vec();
+    header(&mut earlier, *b"328", 11);
+    earlier.extend_from_slice(&current[prefix.len() + 11..]);
+    let [motion] = decode_stream(&earlier, "Design/BulkStream.dat", &HashMap::new())
+        .try_into()
+        .unwrap();
+    assert_eq!(motion.joint_record_index, 10);
+    assert!(motion.activation.is_none());
+}
+
+#[test]
+fn a_locked_entry_outside_a_stated_suffix_is_not_a_freedom() {
+    let locked = Activation {
+        entries: &[(1, 2)],
+        ..REVOLUTE
+    };
+    let read = |current, record: &Activation, assemble| {
+        decode_stream(
+            &activation_stream(current, record),
+            "Design/BulkStream.dat",
+            &HashMap::from([(11, assemble)]),
+        )
+    };
+    assert_eq!(read(true, &locked, true).len(), 1);
+    assert!(read(false, &locked, true).is_empty());
+    assert!(read(true, &locked, false).is_empty());
+    assert!(read(
+        true,
+        &Activation {
+            joint_type: 0,
+            ..locked
+        },
+        true
+    )
+    .is_empty());
+}
+
+#[test]
+fn a_freedom_entry_reads_its_word_and_code_inside_its_record() {
+    let mut bytes = Vec::new();
+    joint(&mut bytes, 10, None);
+    scope(&mut bytes, 11, 10);
+    header(&mut bytes, *b"328", 20);
+    bytes.extend_from_slice(&[0; 13]);
+    reference(&mut bytes, 10);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&FREEDOM_ENTRY_PREFIX);
+    bytes.extend_from_slice(&3_u32.to_le_bytes());
+    header(&mut bytes, *b"350", 21);
+    assert!(codes(&bytes, &HashMap::from([(11, true)])).is_empty());
+}
+
+#[test]
+fn an_as_built_motion_states_no_activation() {
+    let mut bytes = Vec::new();
+    joint(&mut bytes, 10, None);
+    scope(&mut bytes, 11, 10);
+    header(&mut bytes, *b"368", 20);
+    bytes.extend_from_slice(&[0; 9]);
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    reference(&mut bytes, 10);
+    bytes.extend_from_slice(&0_u32.to_le_bytes());
+    freedom(&mut bytes, 8);
+    let mut suffix = [0; 64];
+    suffix[1] = 2;
+    suffix[5] = 1;
+    bytes.extend_from_slice(&suffix);
+    header(&mut bytes, *b"350", 21);
+    let as_built = AsBuiltJoints {
+        types: HashMap::from([(10, (JOINT_TYPE_GUID, 5)), (20, (MOTION_TYPE_GUID, 3))]),
+        joints: [10].into(),
+    };
+    let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+    let scopes = HashMap::from([(11, true)]);
+    let [motion]: [_; 1] = super::decode_stream(
+        &bytes,
+        "Design/BulkStream.dat",
+        &records,
+        &scopes,
+        &as_built,
+    )
+    .0
+    .try_into()
+    .unwrap();
+    assert_eq!(motion.joint_record_index, 10);
+    assert!(motion.activation.is_none());
 }

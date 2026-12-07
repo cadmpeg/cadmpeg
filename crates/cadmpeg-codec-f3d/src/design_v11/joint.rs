@@ -360,20 +360,38 @@ pub(super) fn project(
 }
 
 /// Give each `Assemble` feature of `stored` the suppression its joint's
-/// motion record stores.
+/// motion record stores. A feature whose scope also states a suppression is
+/// suppressed when either source suppresses it.
 pub(super) fn motion_suppression(
     stored: &mut [crate::design::features::Feature<'_>],
     motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    losses: &mut Vec<LossNote>,
 ) {
     for feature in stored {
         let Some(stream) = crate::ids::native_stream(&feature.scope.id) else {
             continue;
         };
-        if let Some(activation) = crate::design::assembly::assemble_joint_activation(
+        let Some(activation) = crate::design::assembly::assemble_joint_activation(
             feature.scope,
             crate::design::assembly::scope_joint_motion(feature.scope, stream, motions),
-        ) {
-            feature.suppressed = activation.suppressed.value;
+        ) else {
+            continue;
+        };
+        let motion = activation.suppressed.value;
+        match feature
+            .scope
+            .stored_suppression()
+            .or(feature.scope.configured_suppression)
+        {
+            Some(stated) if stated != motion => {
+                losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
+                    "scope {} states suppression {stated} and its motion record {motion} at byte {}; read as suppressed.",
+                    feature.scope.id, activation.suppressed.offset
+                )));
+                feature.suppressed = true;
+            }
+            Some(stated) => feature.suppressed = stated,
+            None => feature.suppressed = motion,
         }
     }
 }
