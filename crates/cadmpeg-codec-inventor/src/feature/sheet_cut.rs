@@ -19,14 +19,108 @@ pub(super) fn losses() -> [cadmpeg_ir::report::loss::LossNote; 2] {
             "Sheet-metal Cut assumes the extrusion profile, direction polarity, distance, extent, origin, and result slots.",
         ),
         InventorLossCode::FeatureSheetMetalCutControlsNative.note(
-            "Sheet-metal Cut retains its cut-across-bend and normal-to-thickness controls in native records; their operand roles remain unresolved.",
+            "Sheet-metal Cut retains cut_across_bends and cut_normal_to_flat in native options; the neutral extrusion drops these controls.",
         ),
     ]
+}
+
+pub(super) fn extent(source: &PmDcFeature, index: &ProjectionIndex<'_>) -> Option<u16> {
+    if super::boolean(source, 16, index) == Some(true) {
+        Some(super::EXTENT_THROUGH_ALL)
+    } else {
+        super::enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)
+    }
+}
+
+pub(super) fn controls(
+    source: &PmDcFeature,
+    index: &ProjectionIndex<'_>,
+) -> cadmpeg_ir::design::options::NativeOptions {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+    let mut options = NativeOptions::new();
+    for (slot, key) in [
+        (16, cadmpeg_ir::codec_name!("inventor:cut_across_bends")),
+        (18, cadmpeg_ir::codec_name!("inventor:cut_normal_to_flat")),
+    ] {
+        if let Some(value) = super::boolean(source, slot, index) {
+            options.insert(key, NativeOption::Bool(Dimension::Literal(value)));
+        }
+    }
+    options
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distance_extent_and_across_bends_termination() {
+        use super::super::tests::{test_feature, test_projection_index, test_property};
+        for (value, across, expected) in [(1, false, 1), (5, false, 5), (1, true, 5)] {
+            let properties = [
+                test_property(
+                    7,
+                    super::super::PmDcFeaturePropertyKind::Enumeration {
+                        family: PmDcFeatureEnumFamily::Extent,
+                        type_value: 11,
+                        value,
+                    },
+                ),
+                test_property(
+                    8,
+                    super::super::PmDcFeaturePropertyKind::Boolean {
+                        name: String::new(),
+                        name_value: 0,
+                        value: across,
+                    },
+                ),
+            ];
+            let source = test_feature(100, 20, &[(6, 7), (16, 8)]);
+            let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
+            assert_eq!(extent(&source, &index), Some(expected));
+        }
+    }
+
+    #[test]
+    fn cut_controls_keep_both_boolean_states() {
+        use super::super::tests::{test_feature, test_projection_index, test_property};
+        use cadmpeg_ir::design::dimension::Dimension;
+        use cadmpeg_ir::design::options::NativeOption;
+        for across in [false, true] {
+            for normal in [false, true] {
+                let properties = [
+                    test_property(
+                        7,
+                        super::super::PmDcFeaturePropertyKind::Boolean {
+                            name: String::new(),
+                            name_value: 0,
+                            value: across,
+                        },
+                    ),
+                    test_property(
+                        8,
+                        super::super::PmDcFeaturePropertyKind::Boolean {
+                            name: String::new(),
+                            name_value: 0,
+                            value: normal,
+                        },
+                    ),
+                ];
+                let source = test_feature(100, 20, &[(16, 7), (18, 8)]);
+                let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
+                let options = controls(&source, &index);
+                assert_eq!(
+                    options.get(&cadmpeg_ir::codec_name!("inventor:cut_across_bends")),
+                    Some(&NativeOption::Bool(Dimension::Literal(across)))
+                );
+                assert_eq!(
+                    options.get(&cadmpeg_ir::codec_name!("inventor:cut_normal_to_flat")),
+                    Some(&NativeOption::Bool(Dimension::Literal(normal)))
+                );
+            }
+        }
+    }
 
     #[test]
     fn cut_projects_profile_direction_extent_and_remove() {

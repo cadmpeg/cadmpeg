@@ -2592,6 +2592,14 @@ pub(crate) fn project(
         };
         match value {
             Some(result) => {
+                if label.is_some_and(|label| label.class_id() == sheet_cut::CLASS_ID) {
+                    if let Some(result) = &result {
+                        feature_options.insert(
+                            result.output_of.clone(),
+                            sheet_cut::controls(feature, &index),
+                        );
+                    }
+                }
                 neutral += 1;
                 let mut node = node::Node::feature(
                     &feature.identity,

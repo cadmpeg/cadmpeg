@@ -2151,7 +2151,7 @@ Parsed by:
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
 | 0 | `operation` | `u32` | little | spec | Slot 0 references the part-operation enumeration `(5, 2)` |
-| 1 | `extent` | `u32` | little | spec | Slot 6 references an extent enumeration of type 12 |
+| 1 | `extent` | `u32` | little | spec | Slot 6 references an extent enumeration of type 11 |
 
 ## `pm_dc_sheet_metal_cut_compact_property_slots`
 
@@ -2165,6 +2165,10 @@ Parsed by:
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
 | 0 | `result_collection` | `u32` | little | spec | a result object collection in slot 19 |
+| 1 | `distance` | `u32` | little | spec | Slot 4 references the distance parameter |
+| 2 | `taper` | `u32` | little | spec | Slot 5 references the taper parameter |
+| 3 | `cut_across_bends` | `u32` | little | spec | Slot 16 is the cut-across-bends Boolean |
+| 4 | `cut_normal_to_flat` | `u32` | little | spec | Slot 18 is the cut-normal-to-flat Boolean |
 
 ## `pm_dc_sheet_metal_seam_property_slots`
 

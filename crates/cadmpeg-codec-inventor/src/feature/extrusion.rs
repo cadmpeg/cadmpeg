@@ -30,7 +30,11 @@ pub(super) fn project(
     }
     let projected = super::project_extrusion(ctx, source, label, index);
     if sheet_cut && matches!(projected, Some(Ok(_))) {
-        losses.extend(super::sheet_cut::losses());
+        let [layout, controls] = super::sheet_cut::losses();
+        losses.push(layout);
+        if boolean(source, 16, index) == Some(true) || boolean(source, 18, index) == Some(true) {
+            losses.push(controls);
+        }
     }
     if projected.is_none() {
         losses.push(operand_loss());
@@ -305,7 +309,11 @@ pub(super) fn indexed_operands(
     if boolean(source, 3, index)? {
         direction = direction.reversed();
     }
-    let extent_value = enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)?;
+    let extent_value = if label.class_id() == super::sheet_cut::CLASS_ID {
+        super::sheet_cut::extent(source, index)?
+    } else {
+        enum16(source, 6, PmDcFeatureEnumFamily::Extent, index)?
+    };
     let symmetric = boolean(source, 7, index)?;
     let second_extent = source
         .properties

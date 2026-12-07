@@ -1386,9 +1386,9 @@ The body selection names one body. The stationary face item selects one face. Th
 
 In the projected form, slot 3 is Boolean true, the fold list is empty, and the fold enumeration is `(5, 1)`. The Unfold keeps the slot-1 face item as its stationary face and the slot-2 face collection as its bend faces. The Refold has no source Unfold.
 
-Feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0` identifies a sheet-metal Cut with 20 or 34 property slots. Slot 0 references the part-operation enumeration `(5, 2)`. Slot 6 references an extent enumeration of type 12. The feature label has one sketch participant.
+Feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0` identifies a sheet-metal Cut with 20 or 34 property slots. Slot 0 references the part-operation enumeration `(5, 2)`. Slot 6 references an extent enumeration of type 11 before segment major version 22 and type 12 from version 22. The feature label has one sketch participant.
 
-The 20-property Cut has a boundary patch in slot 1, a direction in slot 2, parameters in slots 4 and 5, Booleans in slots 3, 7, 16, and 18, feature dimensions in slot 15, and a result object collection in slot 19.
+The 20-property Cut has a boundary patch in slot 1, a direction in slot 2, parameters in slots 4 and 5, Booleans in slots 3, 7, 16, and 18, feature dimensions in slot 15, and a result object collection in slot 19. Slot 4 references the distance parameter. Slot 5 references the taper parameter. Extent value 1 selects distance and value 5 selects through-all. Slot 16 is the cut-across-bends Boolean. A cut across bends terminates through all material. Slot 18 is the cut-normal-to-flat Boolean.
 
 ### 13.6 Rectangular patterns
 

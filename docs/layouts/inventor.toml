@@ -6136,7 +6136,7 @@ anchor = "Slot 0 references the part-operation enumeration `(5, 2)`"
 name = "extent"
 type = "u32"
 source = "spec"
-anchor = "Slot 6 references an extent enumeration of type 12"
+anchor = "Slot 6 references an extent enumeration of type 11"
 
 [[record]]
 name = "pm_dc_sheet_metal_cut_compact_property_slots"
@@ -6151,6 +6151,31 @@ name = "result_collection"
 type = "u32"
 source = "spec"
 anchor = "a result object collection in slot 19"
+
+
+[[record.field]]
+name = "distance"
+type = "u32"
+source = "spec"
+anchor = "Slot 4 references the distance parameter"
+
+[[record.field]]
+name = "taper"
+type = "u32"
+source = "spec"
+anchor = "Slot 5 references the taper parameter"
+
+[[record.field]]
+name = "cut_across_bends"
+type = "u32"
+source = "spec"
+anchor = "Slot 16 is the cut-across-bends Boolean"
+
+[[record.field]]
+name = "cut_normal_to_flat"
+type = "u32"
+source = "spec"
+anchor = "Slot 18 is the cut-normal-to-flat Boolean"
 
 [[record]]
 name = "pm_dc_sheet_metal_seam_property_slots"
