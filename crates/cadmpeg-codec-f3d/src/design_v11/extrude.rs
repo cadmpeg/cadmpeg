@@ -349,17 +349,27 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
 
 /// The bodies that an extrusion or a revolution acts on.
 pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>) -> Targets {
-    let bodies = |role| {
-        matches!(
-            role,
-            DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
-        )
-    };
-    let held = source
-        .read
-        .groups(source.scope)
-        .iter()
-        .any(|group| bodies(group.role()));
+    let participants = operation == DesignExtrudeOperation::Cut
+        && source.scope.extrude_prologue().is_some_and(|prologue| {
+            matches!(
+                prologue.extent(),
+                Some(
+                    DesignExtrudeExtent::OneSidedThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAll
+                        | DesignExtrudeExtent::SymmetricThroughAll
+                        | DesignExtrudeExtent::TwoSidedDistanceThroughAll
+                        | DesignExtrudeExtent::TwoSidedThroughAllToFace
+                )
+            )
+        });
+    let bodies =
+        |group: &&crate::records::topology::construction::DesignConstructionOperandGroup| {
+            matches!(
+                group.role(),
+                DesignOperandRole::BODIES_A | DesignOperandRole::BODIES_B
+            ) || (participants && LimitGroups::shape(group))
+        };
+    let held = source.read.groups(source.scope).iter().any(bodies);
     if operation == DesignExtrudeOperation::NewBody {
         if held {
             source.unstated("the bodies of a new body");
@@ -373,7 +383,14 @@ pub(super) fn targets(operation: DesignExtrudeOperation, source: &mut Source<'_>
         }
         return Targets::unread(Anchor::Input);
     }
-    Targets::Selected(source.role_members(bodies, "the target bodies"))
+    let records = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .filter(|group| bodies(group))
+        .flat_map(|group| group.members().iter().map(|member| member.value))
+        .collect::<std::collections::BTreeSet<_>>();
+    Targets::Selected(source.records(records, "the target bodies"))
 }
 
 pub(super) fn body_form(solid: Option<bool>) -> Option<BodyForm> {
@@ -766,7 +783,10 @@ fn assumptions(prologue: DesignExtrudePrologue, source: &Source<'_>, losses: &mu
             | Form::TwoSidedThroughAllToFace,
         ) => {
             let groups = source.read.groups(source.scope);
-            if groups.iter().any(|group| LimitGroups::shape(group)) {
+            if (prologue.operation() != DesignExtrudeOperation::Cut
+                || prologue.extent() == Some(Form::OneSidedDistance))
+                && groups.iter().any(|group| LimitGroups::shape(group))
+            {
                 losses.push(F3dLossCode::FeatureExtrudeAuxiliarySelectionNative.note(format!(
                     "Extrude {feature} retains an auxiliary selection in its native scope (DR-328)."
                 )));
