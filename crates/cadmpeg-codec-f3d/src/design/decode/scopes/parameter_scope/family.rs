@@ -227,6 +227,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::SurfacePatch,
     ),
     (
+        "BB4EDD5D-0BE0-4E13-B667-365B7C99C972",
+        DesignFeatureKind::SurfaceRuled,
+    ),
+    (
         "16722593-7399-4963-9EB3-656FE1949577",
         DesignFeatureKind::SurfaceStitch,
     ),

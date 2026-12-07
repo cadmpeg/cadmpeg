@@ -954,6 +954,7 @@ The feature-family name is display text that varies with the application languag
 | `D2BCAE08-CF42-4316-865F-8ED1DFD548E4` | `SurfaceExtend` |
 | `1589BC73-D484-4A6E-8E69-2A1531E845F5` | `SurfaceOffset` |
 | `BF77AE1A-E8F6-43AB-A325-A2C984AF1C6B` | `SurfacePatch` |
+| `BB4EDD5D-0BE0-4E13-B667-365B7C99C972` | `SurfaceRuled` |
 | `16722593-7399-4963-9EB3-656FE1949577` | `SurfaceStitch` |
 | `FF1741AE-E78B-4A5F-8418-751899E12F66` | `SurfaceTrim` |
 | `4082E43B-D693-40D7-B44B-26800C9148DB` | `SurfaceUntrim` |
