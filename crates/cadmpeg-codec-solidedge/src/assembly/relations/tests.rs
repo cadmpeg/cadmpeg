@@ -191,7 +191,10 @@ fn a_ground_relation_states_a_grounded_joint_at_the_occurrence_placement() {
     assert_eq!(records[0]["kind"], "ground");
     let arena = &result.ir().native.namespace("solidedge").unwrap().arenas()["assembly_relations"];
     assert_eq!(
-        joint.native_ref.as_deref(),
+        joint
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(arena[0].id()),
         "the joint names its native record"
     );

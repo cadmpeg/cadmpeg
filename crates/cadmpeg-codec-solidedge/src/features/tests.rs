@@ -403,7 +403,7 @@ fn history_scope_keeps_partition_bodies_unproduced() {
     .unwrap();
     assert_eq!(ir.design.scopes[0].unproduced, bodies.into_iter().collect());
     assert!(ir.design.scopes[0].current.is_empty());
-    let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
     ctx.finish_session().unwrap();
 }
