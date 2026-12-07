@@ -201,7 +201,8 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .find(|component| {
             component
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("Assembly"))
         })
         .expect("neutral assembly component");
@@ -210,7 +211,16 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == component.native_ref.as_deref())
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == component
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+        })
         .expect("assembly occurrence");
     let link_occurrences = result
         .ir()
@@ -220,7 +230,8 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
         .filter(|occurrence| {
             occurrence
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("Occurrence"))
         })
         .collect::<Vec<_>>();
@@ -276,7 +287,7 @@ pub(crate) fn recovers_product_prototypes_occurrences_and_placements() {
     corrupted.model.occurrences[0].prototype =
         cadmpeg_ir::ids::ProductDefinitionId::mint("fcstd:model:component#missing")
             .expect("identity grammar");
-    assert!(cadmpeg_ir::validate_neutral(&corrupted, Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(&corrupted)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -1086,7 +1097,11 @@ fn link_array_occurrences_are_admitted_before_they_are_built() {
             .occurrences
             .iter()
             .filter(|occurrence| {
-                occurrence.native_ref.as_deref() == Some("fcstd:native:object#Occurrence")
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("fcstd:native:object#Occurrence")
             })
             .count(),
         1000
@@ -1130,7 +1145,11 @@ fn link_array_element_count_above_the_named_limit_is_given_up() {
         .occurrences
         .iter()
         .filter(|occurrence| {
-            occurrence.native_ref.as_deref() == Some("fcstd:native:object#Occurrence")
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Occurrence")
         })
         .count();
     assert_eq!(uses, 1);
@@ -1203,7 +1222,8 @@ fn retains_populated_link_arrays_when_element_count_is_zero() {
             .filter(|occurrence| {
                 occurrence
                     .native_ref
-                    .as_deref()
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     .is_some_and(|native_ref| native_ref.ends_with("Occurrence"))
             })
             .count(),
@@ -1243,7 +1263,8 @@ fn composes_nested_link_prototype_placements_once_by_policy() {
             .find(|occurrence| {
                 occurrence
                     .native_ref
-                    .as_deref()
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     .is_some_and(|id| id.ends_with(name))
                     && !occurrence.id.as_str().ends_with(":container")
             })
@@ -1296,7 +1317,8 @@ fn transfers_external_product_paths_and_targets() {
         .find(|occurrence| {
             occurrence
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("ByPath"))
         })
         .expect("path occurrence");
@@ -1810,7 +1832,8 @@ fn ordinary_group_membership_does_not_compete_with_a_part_placement_parent() {
         .iter()
         .find(|o| {
             o.native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("#Shape"))
         })
         .expect("shape occurrence");
@@ -1823,7 +1846,8 @@ fn ordinary_group_membership_does_not_compete_with_a_part_placement_parent() {
             .iter()
             .filter(|o| o
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("#Shape")))
             .count(),
         1
@@ -1889,7 +1913,6 @@ fn assembly_joints_and_linked_prototypes_are_not_occurrences() {
             "fcstd:model:product_definition#document:root"
         ])
     );
-    assert!(model.assembly_joints.is_empty());
     let grounded = result
         .ir()
         .design

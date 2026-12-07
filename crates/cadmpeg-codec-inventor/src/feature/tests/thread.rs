@@ -2,9 +2,10 @@
 //! Thread annotations and native face selections.
 
 use super::*;
+use crate::feature::operation::{operands::FaceRead, Operation};
 use crate::feature::{
-    parse_face_collection, parse_face_item, project_thread, thread_face_collection,
-    FeatureInventory, ProjectedSketches, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID,
+    parse_face_collection, parse_face_item, thread_face_collection, FeatureInventory,
+    ProjectedSketches, FACE_COLLECTION_TYPE, FACE_ITEM_TYPE, THREAD_CLASS_ID,
 };
 use cadmpeg_core::serde_erase::json;
 
@@ -281,19 +282,25 @@ fn thread_projects_native_faces_without_size_or_result_bodies() -> TestResult {
     )?;
     assert_eq!(projection.unresolved_features, 0);
     assert_eq!(projection.unresolved_states, 1);
-    assert!(projection.result_topologies.is_empty());
-    assert_eq!(projection.features.len(), 1);
-    let feature = &projection.features[0];
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-            face: cadmpeg_ir::features::selections::FaceSelection::Native(native),
-            diameter: None, extent: None, ..
-        }) if *native == expected_face
-    ));
-    assert_eq!(feature.source_properties["property_1_boolean"], "true");
-    assert_eq!(feature.source_properties["property_2_boolean"], "false");
-    assert_eq!(feature.source_properties["property_6_boolean"], "false");
+    assert!(projection.results.is_empty());
+    assert_eq!(projection.nodes.len(), 1);
+    let operation = projection
+        .operations
+        .get(&inventory.features[0].id())
+        .expect("thread operation");
+    assert!(matches!(operation, Operation::Thread {
+        face: FaceRead::Native(native), diameter: None, pitch: None, ..
+    } if *native == expected_face));
+    for (ordinal, expected) in [(11, true), (12, false), (16, false)] {
+        let property = inventory
+            .properties
+            .iter()
+            .find(|property| property.identity.record_ordinal == ordinal)
+            .expect("thread property");
+        assert!(
+            matches!(property.kind, PmDcFeaturePropertyKind::Boolean { value, .. } if value == expected)
+        );
+    }
     Ok(())
 }
 
@@ -308,12 +315,14 @@ fn thread_refuses_open_selections_and_propagates_entity_limits() -> TestResult {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 0;
         let (limited, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-        assert!(matches!(project_thread(&limited, &source, &label, &index),
+        assert!(
+            matches!(crate::feature::project_thread(&limited, &source, &label, &index),
             Some(Err(CodecError::ResourceLimit(limit)))
-                if limit.operation == "project Inventor thread annotation"));
+                if limit.operation == "project Inventor thread annotation")
+        );
         let index =
             test_projection_index(&properties, &parameters[..1], &[], &[], &[], &[], &[], &[]);
-        assert!(project_thread(&ctx, &source, &label, &index).is_none());
+        assert!(crate::feature::project_thread(&ctx, &source, &label, &index).is_none());
     }
     let mut empty = properties.clone();
     empty[1] = thread_property(
@@ -324,7 +333,7 @@ fn thread_refuses_open_selections_and_propagates_entity_limits() -> TestResult {
         },
     )?;
     let index = test_projection_index(&empty, &parameters, &[], &[], &[], &[], &[], &[]);
-    assert!(project_thread(&ctx, &source, &label, &index).is_none());
+    assert!(crate::feature::project_thread(&ctx, &source, &label, &index).is_none());
     let mut wrong_kind = properties.clone();
     wrong_kind[1] = thread_property(
         19,
@@ -335,7 +344,7 @@ fn thread_refuses_open_selections_and_propagates_entity_limits() -> TestResult {
         },
     )?;
     let index = test_projection_index(&wrong_kind, &parameters, &[], &[], &[], &[], &[], &[]);
-    assert!(project_thread(&ctx, &source, &label, &index).is_none());
+    assert!(crate::feature::project_thread(&ctx, &source, &label, &index).is_none());
     for items in [
         reference_list(&[]),
         reference_list(&[0]),
@@ -350,7 +359,7 @@ fn thread_refuses_open_selections_and_propagates_entity_limits() -> TestResult {
             },
         )?;
         let index = test_projection_index(&candidate, &parameters, &[], &[], &[], &[], &[], &[]);
-        assert!(project_thread(&ctx, &source, &label, &index).is_none());
+        assert!(crate::feature::project_thread(&ctx, &source, &label, &index).is_none());
     }
     Ok(())
 }
@@ -576,40 +585,40 @@ fn thread_projects_parsed_metric_and_inch_sizes_with_native_polarities() -> Test
             let mut index =
                 test_projection_index(&properties, &parameters, &[], &[], &[], &[], &[], &[]);
             index.thread_definitions = &definitions;
-            let feature =
-                project_thread(&ctx, &source, &label, &index).ok_or("missing thread")??;
-            let FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
+            crate::feature::project_thread(&ctx, &source, &label, &index)
+                .ok_or("missing thread")??;
+            let operation = index
+                .operations
+                .borrow()
+                .get(&source.id())
+                .cloned()
+                .ok_or("missing operation")?;
+            let Operation::Thread {
                 diameter: Some(diameter),
                 pitch: Some(pitch),
-                extent,
-                modeled,
                 ..
-            }) = feature.evaluation.definition()
+            } = operation
             else {
                 return Err("missing resolved sizing".into());
             };
             assert_eq!(diameter.get(), expected_diameter);
             assert_eq!(pitch.get(), expected_pitch);
-            assert!(extent.is_none());
-            assert!(modeled.is_none());
             let mut invalid = json::to_value(&definitions[0])?;
             invalid["controls"][1] = cadmpeg_core::json!(0xffff);
             let invalid = [json::from_value(invalid)?];
             index.thread_definitions = &invalid;
-            let fallback = project_thread(&ctx, &source, &label, &index)
+            crate::feature::project_thread(&ctx, &source, &label, &index)
                 .ok_or("missing native-sizing annotation")??;
-            assert!(matches!(
-                fallback.evaluation.definition(),
-                FeatureDefinition::Operation(FeatureOperation::CosmeticThread {
-                    diameter: None,
-                    pitch: None,
-                    standard: Some(actual_standard),
-                    designation: Some(actual_designation),
-                    extent: None,
-                    modeled: None,
-                    ..
-                }) if actual_standard.as_str() == standard && actual_designation.as_str() == designation
-            ));
+            let fallback = index
+                .operations
+                .borrow()
+                .get(&source.id())
+                .cloned()
+                .ok_or("missing operation")?;
+            assert!(matches!(fallback, Operation::Thread {
+                diameter: None, pitch: None,
+                standard: Some(actual_standard), designation: Some(actual_designation), ..
+            } if actual_standard.as_str() == standard && actual_designation.as_str() == designation));
             assert_eq!(
                 crate::feature::thread::partial_loss(1)
                     .ok_or("missing native-sizing loss")?

@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{
     derive_reference_direction, Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry,
@@ -22,12 +21,14 @@ use crate::subd::{
 use crate::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
+use crate::units::FinitePoint3;
 use crate::units::{OrthonormalFrame3, UnitVector3};
 
 const EPS_EXAMPLES_DIRECTED_SUBD_SUM_E9: f64 = 1.0e-9;
 
 /// Failure while assembling a hand-built example document.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum ExampleError {
     /// A cache constructor rejected its payload.
     #[error(transparent)]
@@ -46,7 +47,7 @@ pub enum ExampleError {
     LoopRing(#[from] crate::topology::LoopRingError),
     /// A shell had no admitted members.
     #[error(transparent)]
-    Shell(#[from] crate::features::selections::BodySelectionError),
+    Shell(#[from] crate::members::BodySelectionError),
 }
 
 macro_rules! cube_id {
@@ -71,81 +72,6 @@ type FaceDef = (
     (f64, f64, f64),
     [(usize, bool); 4],
 );
-
-/// [`unit_cube`] with one history body: a second copy of the cube, held in a
-/// nest whose identities are in the `history-body` scope, as the result of a
-/// base feature. The model arenas hold the first copy and the feature only.
-pub fn unit_cube_with_history_body() -> Result<CadIr, ExampleError> {
-    use crate::history_body::{BodyTopology, HistoryBody, HistoryStateRef};
-    use crate::schema::rewrite::typed::{IdentityMap, RewriteIdentities};
-
-    let mut ir = unit_cube()?;
-    let geometry = ir.geometry.clone();
-    let body = geometry
-        .bodies
-        .into_iter()
-        .next()
-        .ok_or(ExampleError::Geometry("the cube has a body"))?;
-    let mut nest = BodyTopology::new(body);
-    nest.regions = geometry.regions;
-    nest.shells = geometry.shells;
-    nest.faces = geometry.faces;
-    nest.loops = geometry.loops;
-    nest.coedges = geometry.coedges;
-    nest.edges = geometry.edges;
-    nest.vertices = geometry.vertices;
-    nest.surfaces = geometry.surfaces;
-    nest.curves = geometry.curves;
-    nest.pcurves = geometry.pcurves;
-    nest.points = geometry.points;
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
-        &[],
-        &arena,
-        &cadmpeg_core::decode::DecodePolicy::default(),
-    )?;
-    let mut map = IdentityMap::new(|id: &str| Ok(id.replacen(":cube:", ":history-body:", 1)));
-    let nest = nest.rewrite_identities(&ctx, &mut map)?;
-    map.finish()?;
-    ctx.finish_session()?;
-    let feature = crate::features::FeatureId::mint("synthetic:model:feature#base")
-        .map_err(|_| ExampleError::Geometry("the base feature has an identity"))?;
-    ir.model.features.push(crate::features::Feature {
-        product_definition: None,
-        id: feature.clone(),
-        ordinal: 0,
-        name: Some("Base Feature".to_owned()),
-        suppressed: Some(false),
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: std::collections::BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::Sketch {
-                    sketch: crate::features::SketchFeatureBinding::Unresolved,
-                },
-            ),
-        ),
-        native_ref: None,
-    });
-    ir.model.history_bodies.push(HistoryBody {
-        id: crate::ids::HistoryBodyId::compose(
-            &crate::identity_namespace!("synthetic", "history-body", "nest"),
-            crate::identity_key!("0"),
-        ),
-        produced_by: Some(feature),
-        consumed_by: None,
-        state_of: None,
-        state: HistoryStateRef {
-            ordinal: 0,
-            identifier: 1,
-        },
-        topology: Box::new(nest),
-    });
-    Ok(ir)
-}
 
 /// A `10 mm` axis-aligned cube spanning the origin to `(10, 10, 10)`, with
 /// the root definition that lists its body (§8.1).
@@ -381,6 +307,7 @@ pub fn unit_cube() -> Result<CadIr, ExampleError> {
 /// Adds the root definition that a document holding a model record states
 /// (§8.1), listing the bodies no other definition lists. A document that
 /// states a root keeps it.
+#[doc(hidden)]
 pub fn add_document_root(ir: &mut CadIr) {
     use crate::products::{ExternalDocument, ProductDefinition};
     if ir
@@ -425,6 +352,7 @@ pub fn add_document_root(ir: &mut CadIr) {
 }
 
 /// A canonical fixture covering directed `SubD` and a Sum procedural surface.
+#[doc(hidden)]
 pub fn directed_subd_sum() -> Result<CadIr, ExampleError> {
     let mut ir = CadIr::empty();
     ir.geometry.curves = vec![

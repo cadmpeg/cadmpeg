@@ -2479,6 +2479,30 @@ pub(crate) mod component_face_flagged_operation_prefix {
     pub(crate) const COMPONENT_MARKER: usize = 68;
 }
 
+/// Byte offsets for the `component_face_shell_operation_prefix` record.
+///
+/// Spec §2. Record length 122 B.
+///
+/// ```text
+/// Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+/// ```
+pub(crate) mod component_face_shell_operation_prefix {
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 104;
+}
+
+/// Byte offsets for the `component_face_shell_extended_operation_prefix` record.
+///
+/// Spec §2. Record length 126 B.
+///
+/// ```text
+/// Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+/// ```
+pub(crate) mod component_face_shell_extended_operation_prefix {
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 108;
+}
+
 /// Byte offsets for the `temporary_axis_reference_nine_scalar` record.
 ///
 /// Spec §2. Record length 311 B.
@@ -3107,6 +3131,150 @@ pub(crate) mod wide_spatial_marker_coordinate_prefix {
     pub(crate) const COORDINATE_TAG: usize = 64;
     /// Offset of `coordinates` (`f64[3]`, little-endian). Spec §2.
     pub(crate) const COORDINATES: usize = 66;
+}
+
+/// Byte offsets for the `mate_list_header` record.
+///
+/// Spec §11.3. Record length 6 B.
+///
+/// ```text
+/// The head of a Contents/Config-N-MatesList section.
+/// ```
+pub(crate) mod mate_list_header {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `class_map_base` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const CLASS_MAP_BASE: usize = 0;
+    /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const MATE_COUNT: usize = 4;
+}
+
+/// Byte offsets for the `mate_name_tail` record.
+///
+/// Spec §11.3. Record length 163 B.
+///
+/// ```text
+/// Offsets are from the end of the mate name. A D1 parameter name has the same first 16 bytes.
+/// ```
+pub(crate) mod mate_name_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 163;
+    /// Offset of `mark` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const MARK: usize = 4;
+    /// Stated value of `mark` (`u32`). Spec §11.3.
+    pub(crate) const MARK_VALUE: u32 = 0x4000_0000;
+    /// Offset of `source_id` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const SOURCE_ID: usize = 8;
+    /// Offset of `zero` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const ZERO: usize = 12;
+    /// Stated value of `zero` (`u32`). Spec §11.3.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+    /// Offset of `suppressed` (`u8`). Spec §11.3.
+    pub(crate) const SUPPRESSED: usize = 32;
+}
+
+/// Byte offsets for the `mate_operand_head` record.
+///
+/// Spec §11.3. Record length 13 B.
+///
+/// ```text
+/// Offsets are from the end of the name tail.
+/// ```
+pub(crate) mod mate_operand_head {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 13;
+    /// Offset of `alignment` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const ALIGNMENT: usize = 0;
+    /// Offset of `marker` (`bytes[3]`). Spec §11.3.
+    pub(crate) const MARKER: usize = 2;
+    /// Stated value of `marker` (`bytes[3]`). Spec §11.3.
+    pub(crate) const MARKER_VALUE: [u8; 3] = [0x01, 0x00, 0x00];
+    /// Offset of `count` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const COUNT: usize = 5;
+    /// Offset of `zero` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const ZERO: usize = 9;
+    /// Stated value of `zero` (`u32`). Spec §11.3.
+    pub(crate) const ZERO_VALUE: u32 = 0x0000_0000;
+}
+
+/// Byte offsets for the `mate_parameter_value` record.
+///
+/// Spec §11.3. Record length 30 B.
+///
+/// ```text
+/// Offsets are from the end of the D1 parameter name.
+/// ```
+pub(crate) mod mate_parameter_value {
+    /// Offset of `value` (`f64`, little-endian). Spec §11.3.
+    pub(crate) const VALUE: usize = 22;
+}
+
+/// Byte offsets for the `mate_concentric_tail` record.
+///
+/// Spec §11.3. Record length 16 B.
+///
+/// ```text
+/// Offsets are from 16 bytes before the end of a concentric mate record.
+/// ```
+pub(crate) mod mate_concentric_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `empty_strings` (`bytes[8]`). Spec §11.3.
+    pub(crate) const EMPTY_STRINGS: usize = 0;
+    /// Stated value of `empty_strings` (`bytes[8]`). Spec §11.3.
+    pub(crate) const EMPTY_STRINGS_VALUE: [u8; 8] =
+        [0xff, 0xfe, 0xff, 0x00, 0xff, 0xfe, 0xff, 0x00];
+    /// Offset of `lock_rotation` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const LOCK_ROTATION: usize = 8;
+    /// Offset of `end_mark` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const END_MARK: usize = 12;
+    /// Stated value of `end_mark` (`u32`). Spec §11.3.
+    pub(crate) const END_MARK_VALUE: u32 = 0xffff_ffff;
+}
+
+/// Byte offsets for the `mate_distance_tail` record.
+///
+/// Spec §11.3. Record length 16 B.
+///
+/// ```text
+/// Offsets are from 16 bytes before the end of a distance mate record.
+/// ```
+pub(crate) mod mate_distance_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 16;
+    /// Offset of `unflipped` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const UNFLIPPED: usize = 0;
+    /// Offset of `close` (`bytes[14]`). Spec §11.3.
+    pub(crate) const CLOSE: usize = 2;
+    /// Stated value of `close` (`bytes[14]`). Spec §11.3.
+    pub(crate) const CLOSE_VALUE: [u8; 14] = [
+        0x01, 0x00, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+}
+
+/// Byte offsets for the `mate_angle_tail` record.
+///
+/// Spec §11.3. Record length 38 B.
+///
+/// ```text
+/// Offsets are from 38 bytes before the end of an angle mate record.
+/// ```
+pub(crate) mod mate_angle_tail {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 38;
+    /// Offset of `lead` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const LEAD: usize = 0;
+    /// Stated value of `lead` (`u32`). Spec §11.3.
+    pub(crate) const LEAD_VALUE: u32 = 0x0000_0018;
+    /// Offset of `unflipped` (`u32`, little-endian). Spec §11.3.
+    pub(crate) const UNFLIPPED: usize = 4;
+    /// Offset of `unit_pair` (`bytes[16]`). Spec §11.3.
+    pub(crate) const UNIT_PAIR: usize = 22;
+    /// Stated value of `unit_pair` (`bytes[16]`). Spec §11.3.
+    pub(crate) const UNIT_PAIR_VALUE: [u8; 16] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf0,
+        0xbf,
+    ];
 }
 
 /// Byte offsets for the `swift_gtol_display_head` record.
@@ -4018,6 +4186,27 @@ pub(crate) mod sweep_component_suffix {
     pub(crate) const ZEROS: usize = 8;
     /// Stated value of `zeros` (`bytes[6]`). Spec §2.
     pub(crate) const ZEROS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `loft_section_tail` record.
+///
+/// Spec §2. Record length 29 B.
+pub(crate) mod loft_section_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `zeros` (`bytes[20]`). Spec §2.
+    pub(crate) const ZEROS: usize = 0;
+    /// Stated value of `zeros` (`bytes[20]`). Spec §2.
+    pub(crate) const ZEROS_VALUE: [u8; 20] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 20;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 28;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
 }
 
 /// Byte offsets for the `sweep_reference_blob_prefix` record.

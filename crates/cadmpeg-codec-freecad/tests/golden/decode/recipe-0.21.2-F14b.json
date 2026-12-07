@@ -24,6 +24,7 @@
                 "value": "fcstd:design:feature#SketchDatumPoint"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "before",
               "value": {
@@ -2087,7 +2088,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -3,7 +3,8 @@
   "fragment": false,
   "scope": {
     "model": true,
-    "design": true
+    "design": true,
+    "process": true
   },
   "units": {
     "length": "millimeter",
@@ -37,17 +38,14 @@
     "product_definitions": [],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
-    "tessellûtions": [],
+    "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],
     "attributes": [],
     "pmi": [],
     "presentation_layers": [],
     "physical_materials": [],
-    "mass_properties": [],
+    "mass_pçoperties": [],
     "rigid_bodies": [],
     "colliders": [],
     "articulations": [],
@@ -69,10 +67,25 @@
     "parameters": [],
     "spreadsheets": [],
     "sheet_metal_rules": [],
+    "programs": [],
     "configurations": [],
     "arrangements": [],
+    "publications": [],
     "evaluations": [],
     "names": []
+  },
+  "process": {
+    "setups": [],
+    "operations": [],
+    "features": [],
+    "groups": [],
+    "tools": [],
+    "presets": [],
+    "machines": [],
+    "programs": [],
+    "parameters": [],
+    "toolpaths": [],
+    "states": []
   },
   "native": {}
 }

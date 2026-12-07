@@ -3,8 +3,8 @@
 use cadmpeg_core::serde_erase::json;
 use std::collections::{HashMap, HashSet};
 
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_core::decode::u64_from_index;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -1301,35 +1301,22 @@ fn loss_codes(losses: &[LossNote]) -> Vec<cadmpeg_ir::report::loss::LossKind> {
     losses.iter().map(|loss| loss.code.clone()).collect()
 }
 
-fn profile_faces(extrude: &Extrude) -> Option<Vec<String>> {
+fn profile_faces(extrude: &Extrude) -> Option<Vec<i64>> {
     profile_faces_after(extrude, 1)
 }
 
-fn profile_faces_after(extrude: &Extrude, previous: i64) -> Option<Vec<String>> {
+fn profile_faces_after(extrude: &Extrude, previous: i64) -> Option<Vec<i64>> {
     let ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-        state,
-        faces,
+        state_id,
+        slots,
         native,
     }) = &extrude.profile
     else {
         return None;
     };
-    let input = crate::ids::neutral_feature_id(&scope());
-    assert_eq!(
-        *state,
-        crate::ids::feature_input_topology_id(&input, previous)
-    );
+    assert_eq!(*state_id, previous);
     assert_eq!(native.as_slice(), [GROUP.to_owned()]);
-    Some(faces.iter().map(ToString::to_string).collect())
-}
-
-fn input_faces(slots: &[i64]) -> Vec<String> {
-    let input = crate::ids::neutral_feature_id(&scope());
-    let prefix = crate::ids::history_input_prefix(&input.key(), 1);
-    slots
-        .iter()
-        .map(|slot| crate::ids::history_input_face_id(&prefix, *slot).to_string())
-        .collect()
+    Some(slots.to_vec())
 }
 
 #[test]
@@ -1339,7 +1326,7 @@ fn a_blind_cut_profile_takes_the_faces_its_cap_covers_with_inference_and_order_l
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![])],
     );
-    assert_eq!(profile_faces(&features[0]), Some(input_faces(&[1, 2])));
+    assert_eq!(profile_faces(&features[0]), Some(vec![1, 2]));
     assert_eq!(
         loss_codes(&losses),
         [
@@ -1357,7 +1344,7 @@ fn a_resolved_member_keeps_its_face_and_one_unresolved_member_states_only_the_in
         &mut features,
         &[operand(110, 0, vec![2]), operand(111, 1, vec![])],
     );
-    assert_eq!(profile_faces(&features[0]), Some(input_faces(&[2, 1])));
+    assert_eq!(profile_faces(&features[0]), Some(vec![2, 1]));
     assert_eq!(
         loss_codes(&losses),
         [F3dLossCode::FeatureExtrudeProfileCapFacesInferred.kind()]
@@ -1415,7 +1402,7 @@ fn without_a_cap_the_deleted_faces_on_the_resolved_plane_are_the_inferred_profil
         &mut features,
         &[operand(110, 0, vec![]), operand(111, 1, vec![1])],
     );
-    assert_eq!(profile_faces(&features[0]), Some(input_faces(&[2, 1])));
+    assert_eq!(profile_faces(&features[0]), Some(vec![2, 1]));
     assert_eq!(
         loss_codes(&losses),
         [F3dLossCode::FeatureExtrudeProfileDeletedFacesInferred.kind()]

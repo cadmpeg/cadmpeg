@@ -531,10 +531,10 @@ fn tolerance(id: &str, kind: GeometricToleranceKind, magnitude: f64, target: u32
         targets: vec![PmiTarget::Face { face: face(target) }.into()],
         definition: PmiDefinition::GeometricTolerance {
             tolerance: kind,
-            magnitude: PmiMagnitude::from_parts(
+            magnitude: Some(PmiMagnitude::from_parts(
                 NonNegativeReal::new(magnitude).expect("magnitude"),
                 PmiQuantity::Length,
-            ),
+            )),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -942,15 +942,11 @@ fn a_disagreeing_datum_system_withholds_the_display_datum_systems() {
         visible: None,
         targets: Vec::new(),
         definition: PmiDefinition::DatumSystem {
-            references: cadmpeg_ir::pmi::DatumReferences::try_from(vec![
-                cadmpeg_ir::pmi::DatumReference {
-                    datum: pmi("G"),
-                    precedence: std::num::NonZeroU32::MIN,
-                    common_group: None,
-                    modifiers: Vec::new(),
-                },
-            ])
-            .expect("datum references"),
+            references: vec![cadmpeg_ir::pmi::DatumReference {
+                datum: pmi("G"),
+                precedence: std::num::NonZeroU32::MIN,
+                modifiers: Vec::new(),
+            }],
         },
         native_ref: None,
         native_options: NativeOptions::new(),

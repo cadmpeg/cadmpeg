@@ -127,13 +127,16 @@ impl Projection<'_, '_, '_> {
                 PmiDefinition::Dimension(dimension),
             );
             annotation.name = self.name();
-            annotation.native_ref = Some(self.site.record.to_owned());
+            annotation.native_ref = cadmpeg_ir::native::native_record_id(self.site.record);
             semantics.push(dimension_id);
             annotations.push(annotation);
         }
         let mut presentation = Presentation::new(
             text,
-            self.site.frame.as_ref().map(|frame| frame.placement(at)),
+            self.site
+                .frame
+                .as_ref()
+                .map(|frame| frame.placement(at, None)),
             semantics,
         );
         presentation.form = Some(form);
@@ -144,7 +147,7 @@ impl Projection<'_, '_, '_> {
             PmiDefinition::Presentation(presentation),
         );
         shown.visible = self.site.visible;
-        shown.native_ref = Some(self.site.record.to_owned());
+        shown.native_ref = cadmpeg_ir::native::native_record_id(self.site.record);
         shown.native_options = self.shown.into_map();
         match annotations.first_mut() {
             Some(dimension) => dimension.native_options = self.measured.into_map(),
@@ -208,7 +211,13 @@ impl Projection<'_, '_, '_> {
         stated.measured = match (self.site.space, self.site.detail) {
             (Space::Model, _) => Some(MeasuredIn::Model),
             (Space::Page(_), Some(detail)) => Some(MeasuredIn::View(detail.id.clone())),
-            (Space::Page(_) | Space::Unknown, _) => None,
+            (Space::Page(_), None) => match &self.site.frame {
+                Some(Frame::Sheet { on, .. }) if self.dimension.detail_measured.is_nil() => {
+                    Some(MeasuredIn::Sheet(on.clone()))
+                }
+                _ => None,
+            },
+            (Space::Unknown, _) => None,
         };
         if stated.measured.is_none() {
             self.unstated("the space it measures");

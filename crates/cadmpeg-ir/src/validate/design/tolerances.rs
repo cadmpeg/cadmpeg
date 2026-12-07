@@ -162,7 +162,7 @@ fn check_general(
         parameter.decimals.is_some_and(|key| map.contains_key(&key))
     };
     let entry = match (&parameter.kind, general) {
-        (ValueKind::Quantity(Quantity::LENGTH), Some(general)) => {
+        (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(general)) => {
             general.linear.as_ref().map(|linear| match linear {
                 LinearGeneral::Iso2768(class) => match &parameter.value {
                     Some(ParameterValue::Number(size)) => iso2768_holds(*class, size.get()),
@@ -172,7 +172,7 @@ fn check_general(
                 LinearGeneral::Uniform(_) => true,
             })
         }
-        (ValueKind::Quantity(Quantity::ANGLE), Some(general)) => {
+        (Some(ValueKind::Quantity(Quantity::ANGLE)), Some(general)) => {
             general.angular.as_ref().map(|angular| match angular {
                 AngularGeneral::ByDecimals(map) => at_decimals(map),
                 AngularGeneral::Uniform(_) => true,

@@ -2,10 +2,9 @@
 //! The entities of the current model that the selections of the read
 //! operations name.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureDefinition;
 use cadmpeg_ir::ids::{BodyId, EdgeId, FaceId};
 
 use super::feature::ReadFeature;
@@ -13,13 +12,12 @@ use super::operand::{ReadEdges, Resolvable};
 use super::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
-/// Resolves the face, edge, and path selections of `read` into the
-/// current model, and states each changed operation in the feature arena. A
-/// selection resolves only into the current model: the records of an
+/// Resolves the face, edge, and path selections of `read` into the current
+/// model. A selection resolves only into the current model: the records of an
 /// intermediate payload belong to a state of its Body or to the object's
 /// native record, not to the geometry (§5.4, §5.5).
 pub(crate) fn resolve_operation_selections(
-    ir: &mut CadIr,
+    ir: &CadIr,
     read: &mut [ReadFeature],
     properties: &[PropertyRecord],
     occurrences: &[TopologyOccurrence],
@@ -102,26 +100,10 @@ pub(crate) fn resolve_operation_selections(
         edges,
         outputs: &outputs,
     };
-    let mut changed = BTreeMap::new();
     for feature in read {
-        let mut resolved = false;
         for selection in feature.operation.selections() {
-            resolved |= resolver.resolve(selection);
+            resolver.resolve(selection);
         }
-        if resolved && feature.arena_copy.is_none() {
-            changed.insert(&feature.id, feature.operation.arena(&feature.kind));
-        }
-    }
-    for feature in &mut ir.model.features {
-        let Some(resolved) = changed.remove(&feature.id).flatten() else {
-            continue;
-        };
-        feature.evaluation.edit(|definition, _| {
-            *match definition {
-                FeatureDefinition::PostProcess { operation, .. }
-                | FeatureDefinition::Operation(operation) => operation,
-            } = resolved;
-        });
     }
 }
 
@@ -138,44 +120,39 @@ struct Resolver<'a> {
 }
 
 impl Resolver<'_> {
-    /// Resolves one selection. Returns whether it names current entities.
-    fn resolve(&self, selection: Resolvable<'_>) -> bool {
+    /// Resolves one selection, where it names current entities.
+    fn resolve(&self, selection: Resolvable<'_>) {
         match selection {
             Resolvable::Faces(read) => {
-                let Some(faces) = self.named(&read.selection.property, "Face", &self.faces) else {
-                    return false;
-                };
-                read.resolved = faces;
+                if let Some(faces) = self.named(&read.selection.property, "Face", &self.faces) {
+                    read.resolved = faces;
+                }
             }
             Resolvable::Path(read) => {
-                let Some(edges) = self.named(&read.selection.property, "Edge", &self.edges) else {
-                    return false;
-                };
-                read.resolved = edges;
+                if let Some(edges) = self.named(&read.selection.property, "Edge", &self.edges) {
+                    read.resolved = edges;
+                }
             }
-            Resolvable::Edges(ReadEdges::All(_)) => return false,
+            Resolvable::Edges(ReadEdges::All(_)) => {}
             Resolvable::Edges(ReadEdges::Named {
                 base,
                 numbers,
                 resolved,
             }) => {
                 let numbered = || self.numbered(&base.property, &numbers.as_ref()?.1);
-                let Some(edges) = self
+                if let Some(edges) = self
                     .named(&base.property, "Edge", &self.edges)
                     .or_else(numbered)
-                else {
-                    return false;
-                };
-                *resolved = edges;
+                {
+                    *resolved = edges;
+                }
             }
             Resolvable::Mirror(read) => {
-                let Some(bodies) = self.bodies(&read.source.property) else {
-                    return false;
-                };
-                read.resolved = bodies;
+                if let Some(bodies) = self.bodies(&read.source.property) {
+                    read.resolved = bodies;
+                }
             }
         }
-        true
     }
 
     /// The bodies of the objects selection property `property` links, where

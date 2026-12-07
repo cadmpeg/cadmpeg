@@ -3,9 +3,9 @@
 
 use super::legacy_cache::{FitTolerance, LegacyCache};
 use super::lofts::LoftPathCurve;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::scalar::FiniteReal;
+use crate::units::{FinitePoint3, FiniteVector3};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

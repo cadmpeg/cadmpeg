@@ -25,9 +25,9 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumReferences, DimensionModifier, FitZone, GeometricToleranceKind,
-    LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind,
-    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
+    PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -617,13 +617,12 @@ fn dimension(
     } = tolerance(&value, scale);
     let mut definition = PmiDimension::new(kind);
     match value.display {
-        1 if stated.is_none() && nominal.is_some() => stated = Some(DimensionTolerance::Basic),
+        1 if !resolved => {}
+        1 if stated.is_none() => stated = Some(DimensionTolerance::Basic),
         1 => {
             definition
                 .modifiers
-                .insert(DimensionModifier::Other(cadmpeg_core::nonblank_literal!(
-                    "theoretical"
-                )));
+                .insert(DimensionModifier::TheoreticallyExact);
         }
         2 => {
             definition.modifiers.insert(DimensionModifier::Reference);
@@ -631,6 +630,7 @@ fn dimension(
         _ => {}
     }
     definition.nominal = nominal.map(Dimension::Literal);
+    let display_without_tolerance = value.display == 1 && !resolved;
     let displayed_form = stated.is_some() && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
@@ -644,6 +644,12 @@ fn dimension(
         PmiDefinition::Dimension(definition),
     );
     annotation.name = name.map(str::to_owned);
+    if display_without_tolerance {
+        annotation.native_options.insert(
+            cadmpeg_ir::codec_name!("inventor:display"),
+            NativeOption::Integer(Dimension::Literal(i64::from(value.display))),
+        );
+    }
     if displayed_form {
         annotation.source_settings.insert(
             cadmpeg_ir::codec_name!("inventor:tol_type"),
@@ -1113,7 +1119,6 @@ fn frame(
                 Some(DatumReference {
                     datum: datum_ids.get(datum)?.clone(),
                     precedence: std::num::NonZeroU32::new(precedence)?,
-                    common_group: None,
                     modifiers: Vec::new(),
                 })
             })
@@ -1126,9 +1131,6 @@ fn frame(
             Some(references) if references.is_empty() => None,
             Some(references) => {
                 let id = datum_system_id(segment, owner_ordinal)?;
-                let references = DatumReferences::try_from(references).map_err(|error| {
-                    CodecError::malformed(format_args!("Inventor datum system: {error}"))
-                })?;
                 annotations.push(PmiAnnotation {
                     unstated: None,
                     id: id.clone(),
@@ -1155,7 +1157,7 @@ fn frame(
             .collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: kind,
-            magnitude,
+            magnitude: Some(magnitude),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,

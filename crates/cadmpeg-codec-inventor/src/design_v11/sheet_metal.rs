@@ -10,8 +10,9 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, Relief, ReliefShape, SheetMetalRule,
 };
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::CadIr;
 
 use crate::design::{PmDcUnitDimension, ReadParameter};
@@ -81,7 +82,7 @@ pub(super) fn project(
         ir.design
             .parameters
             .iter()
-            .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+            .filter_map(|parameter| Some((parameter.native_ref.as_ref()?.as_str(), parameter))),
     );
     let binding = |style: &Style, reference: PmDcReference| {
         let parameter = raw
@@ -92,10 +93,10 @@ pub(super) fn project(
             .as_ref()?;
         let parameter = design.get(parameter.id().as_str())?.as_ref()?;
         (parameter.kind
-            == cadmpeg_ir::design::units::ValueKind::Quantity(
+            == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                 cadmpeg_ir::design::units::Quantity::LENGTH,
-            ))
-        .then(|| Dimension::Parameter(parameter.id.clone()))
+            )))
+        .then(|| parameter.id.clone())
     };
     let mut projected = rules(
         ctx,
@@ -114,9 +115,9 @@ pub(super) fn project(
                     .and_then(Option::as_ref)
                     .filter(|parameter| {
                         parameter.kind
-                            == cadmpeg_ir::design::units::ValueKind::Quantity(
+                            == Some(cadmpeg_ir::design::units::ValueKind::Quantity(
                                 cadmpeg_ir::design::units::Quantity::REAL,
-                            )
+                            ))
                     })
                 {
                     rule.allowance = Some(BendAllowance::KFactor(Dimension::Parameter(
@@ -125,8 +126,12 @@ pub(super) fn project(
                 }
             }
         }
-        rule.thickness = binding(style, style.thickness).or_else(|| rule.thickness.take());
-        rule.bend.radius = binding(style, style.bend_radius).or_else(|| rule.bend.radius.take());
+        rule.thickness = binding(style, style.thickness)
+            .map(Dimension::Parameter)
+            .or_else(|| rule.thickness.take());
+        rule.bend.radius = binding(style, style.bend_radius)
+            .map(Dimension::Parameter)
+            .or_else(|| rule.bend.radius.take());
         let shape = style
             .bend_relief_form
             .record_ordinal()
@@ -141,7 +146,7 @@ pub(super) fn project(
             .map(ReliefShape::Native);
         let positive = |reference| {
             let value = PositiveLength::try_from(length(style, reference)?).ok()?;
-            Some(binding(style, reference).unwrap_or(Dimension::Literal(value)))
+            Some(binding(style, reference).map_or(Dimension::Literal(value), Dimension::Parameter))
         };
         let width = positive(style.bend_relief_width);
         let depth = positive(style.bend_relief_depth);
@@ -278,6 +283,9 @@ fn rules(
                 .ok()
                 .map(Dimension::Literal)
         };
+        let radius = length(style, style.bend_radius)
+            .and_then(|radius| NonNegativeLength::try_from(radius).ok())
+            .map(Dimension::Literal);
         let id =
             SheetMetalRuleId::mint(crate::feature::history_feature_id(&style.identity)?.as_str())
                 .map_err(CodecError::malformed)?;
@@ -316,14 +324,14 @@ fn rules(
             name: None,
             thickness: literal(style.thickness),
             bend: BendSpec {
-                radius: literal(style.bend_radius),
+                radius,
                 radius_side: None,
                 relief: None,
             },
             allowance: allowance.map(|value| BendAllowance::KFactor(Dimension::Literal(value))),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: Some(style.id()),
+            native_ref: native_record_id(style.id()),
         });
     }
     Ok(rules)
@@ -377,7 +385,8 @@ pub(super) fn feature_reliefs(
         };
         let Some(source) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|id| sources.get(id))
             .and_then(Option::as_ref)
         else {

@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::bytes::find_iter;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 use serde::{Deserialize, Serialize};
 
@@ -417,9 +417,25 @@ pub(crate) fn scan_with_graph(
     Ok(scan)
 }
 
+/// The node graph and the schema-declaration reader can both read one
+/// first-instance record; that record is one construction.
 fn append_declared_composite_curves(stream: &[u8], constructions: &mut Vec<CompositeCurve>) {
-    let declared = topology::declared_composite_curves(stream);
-    constructions.extend(declared);
+    let framed = constructions.len();
+    for declared in topology::declared_composite_curves(stream) {
+        let same_record = constructions[..framed]
+            .iter()
+            .any(|framed| framed.pos == declared.pos && same_construction(framed, &declared));
+        if !same_record {
+            constructions.push(declared);
+        }
+    }
+}
+
+fn same_construction(a: &CompositeCurve, b: &CompositeCurve) -> bool {
+    a.xmt == b.xmt
+        && a.header_references == b.header_references
+        && a.sense == b.sense
+        && a.references == b.references
 }
 
 #[derive(Clone, Copy)]

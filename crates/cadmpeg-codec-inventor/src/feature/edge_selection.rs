@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Persistent edge operands joined through NMX matching attributes.
 
+use super::node::Node;
 use super::operation::operands::{EdgeRead, GeneratedEdge};
 use super::operation::{Operation, Operations};
+use super::result::FeatureResult;
 use super::{PmDcFeature, PmDcFeatureProperty, PmDcFeaturePropertyKind, ProjectionIndex};
 use crate::{
     kernel::ActiveCarrierState,
@@ -147,7 +149,7 @@ fn generated_candidate(record: &Record) -> bool {
             .any(|token| matches!(token, Token::SubIdent(name) if name == "NMx_Brep_Name_tag"))
 }
 
-/// The leading class of an `NMx` naming attribute in a schema-38, 40, or 42
+/// The leading class of an `NMx` naming attribute in a schema-38, 40, 41, or 42
 /// carrier, for an active record or an `End-of-ASM-History-Section` snapshot.
 pub(super) fn legacy_family(record: &Record) -> Option<&str> {
     if record.name == "End-of-ASM-History-Section" {
@@ -160,10 +162,9 @@ pub(super) fn legacy_family(record: &Record) -> Option<&str> {
     }
 }
 
-/// Whether an ASM carrier schema stores the `NMx` naming attributes in the
-/// class-chain form instead of the `ATTRIB_CUSTOM` form.
+/// Whether an ASM carrier schema admits class-chain generated names.
 pub(super) const fn legacy_schema(schema: u32) -> bool {
-    matches!(schema, 38 | 40 | 42)
+    matches!(schema, 38 | 40 | 41 | 42)
 }
 
 pub(super) fn source_names(
@@ -177,7 +178,7 @@ pub(super) fn source_names(
         return None;
     };
     if custom(record) {
-        if schema != 44 {
+        if !matches!(schema, 41 | 44) {
             return None;
         }
         let [Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), ..] =
@@ -327,7 +328,7 @@ pub(super) fn matched_qualified(record: &Record, schema: u32) -> Option<(u32, u3
         }
         (owner, source, key, qualifier)
     } else {
-        if !custom(record) {
+        if schema != 44 || !custom(record) {
             return None;
         }
         let [Token::Ref(_), Token::Long(_), Token::Ref(_), Token::Ref(_), Token::Ref(owner), Token::Str(family), Token::Long(1), Token::Long(44), Token::Long(1), Token::Long(source), Token::Long(-1), Token::Long(key), Token::Long(qualifier)] =
@@ -357,7 +358,7 @@ fn matched(record: &Record, schema: u32) -> Option<(u32, u32, i64)> {
 }
 
 fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
-    if legacy_schema(schema) {
+    if legacy_schema(schema) && (schema != 41 || !custom(record)) {
         return legacy_generated(record, schema);
     }
     if !custom(record) {
@@ -394,7 +395,7 @@ fn generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
     ))
 }
 
-/// A generated edge name of a schema-38, 40, or 42 carrier. A name with one
+/// A generated edge name of a schema-38, 40, 41, or 42 carrier. A name with one
 /// source pair carries the same generator, associative identifier, and role
 /// as the `ATTRIB_CUSTOM` name of a schema-44 carrier.
 fn legacy_generated(record: &Record, schema: u32) -> Option<(i64, EdgeName)> {
@@ -477,7 +478,7 @@ fn names(
 }
 
 /// Whether the selector-to-name join runs for a carrier schema. A schema-44
-/// carrier joins in every document; a schema-38, 40, or 42 carrier joins in a
+/// carrier joins in every document; a schema-38, 40, 41, or 42 carrier joins in a
 /// document with a sheet-metal flange.
 const fn names_joined(schema: u32, has_flange: bool) -> bool {
     schema == 44 || (legacy_schema(schema) && has_flange)
@@ -634,7 +635,7 @@ pub(super) fn inventory(
             keep
         });
     }
-    let name_corners = has_flange && matches!(carrier.schema, 38 | 40 | 42 | 44);
+    let name_corners = has_flange && matches!(carrier.schema, 38 | 40 | 41 | 42 | 44);
     if tokens.len() != 1
         || (stored_selectors.is_empty()
             && face_selectors.is_empty()
@@ -735,7 +736,7 @@ fn sketch_entity(
     sketches: &crate::sketch::SketchInventory,
     feature: &PmDcFeature,
     name: &EdgeName,
-) -> Option<cadmpeg_ir::sketches::SketchEntityId> {
+) -> Option<cadmpeg_ir::design::ids::SketchEntityId> {
     let token = feature.identity.segment_token.as_str();
     let mut labels = inventory.labels.iter().filter(|label| {
         label.identity.segment_token.as_str() == token
@@ -826,7 +827,7 @@ pub(super) fn generated_names(
     inventory: &super::FeatureInventory,
     history: &super::history::History,
     sketches: &crate::sketch::SketchInventory,
-    consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::features::FeatureId>,
+    consumed: &std::collections::BTreeMap<(String, u32), cadmpeg_ir::design::ids::FeatureId>,
 ) -> HashMap<(String, u32), Option<GeneratedEdge>> {
     let features = unique_index(inventory.features.iter().map(|feature| {
         (
@@ -1003,23 +1004,6 @@ pub(crate) fn all_items_empty<'a>(
         })
 }
 
-pub(crate) fn matches_selection(
-    selection: &cadmpeg_ir::features::selections::EdgeSelection,
-    native: &str,
-    direct: bool,
-) -> bool {
-    match selection {
-        cadmpeg_ir::features::selections::EdgeSelection::Native(actual) => actual == native,
-        cadmpeg_ir::features::selections::EdgeSelection::Generated { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { native: actual, .. } => {
-            direct && actual.as_str() == native
-        }
-        _ => false,
-    }
-}
-
 pub(crate) fn native_losses(
     inventory: &super::FeatureInventory,
     nodes: super::node::Nodes<'_>,
@@ -1030,6 +1014,7 @@ pub(crate) fn native_losses(
     losses.extend(historical::native_losses(operations));
     losses.extend(historical::ambiguous_owner_losses(inventory, operations));
     losses.extend(historical::generator_losses(inventory, operations));
+    losses.extend(historical::secondary_losses(inventory, operations));
     losses
 }
 
@@ -1224,14 +1209,14 @@ fn empty_set_losses(
 }
 
 /// Keeps a generated edge operand only where every edge names an earlier
-/// feature. Returns whether the operand changed.
-fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) -> bool {
+/// feature.
+fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<String, u64>) {
     let EdgeRead::Generated {
         edges: members,
         native,
     } = edges
     else {
-        return false;
+        return;
     };
     let later = members.iter().any(|edge| {
         producers
@@ -1241,78 +1226,48 @@ fn retain_producers(edges: &mut EdgeRead, ordinal: u64, producers: &HashMap<Stri
     if later {
         *edges = EdgeRead::Native(std::mem::take(native));
     }
-    later
 }
 
+/// Keeps the generated edges that earlier features produce, and names each on
+/// the result of its producer.
 pub(super) fn bind_generated(
-    features: &mut [cadmpeg_ir::features::Feature],
+    nodes: &[Node],
     operations: &mut Operations,
-    results: &mut [cadmpeg_ir::features::evaluation::FeatureResultTopology],
-) -> Result<(), CodecError> {
-    use cadmpeg_ir::features::evaluation::{FeatureResultMembers, FeatureResultTopology};
-    let producers = features
+    results: &mut [FeatureResult],
+) {
+    let producers = nodes
         .iter()
-        .map(|feature| (feature.id.as_str().to_owned(), feature.ordinal))
+        .map(|node| (node.id.as_str().to_owned(), node.ordinal))
         .collect::<HashMap<_, _>>();
-    let mut outputs: HashMap<String, Vec<NonBlankString>> = HashMap::new();
-    for feature in features.iter_mut() {
-        let Some(operation) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|record| operations.get_mut(record))
-        else {
+    let mut positions = HashMap::new();
+    for (position, result) in results.iter().enumerate() {
+        positions
+            .entry(result.output_of.clone())
+            .or_insert(position);
+    }
+    for node in nodes {
+        let Some(operation) = operations.get_mut(&node.record) else {
             continue;
         };
-        let mut changed = false;
         for edges in operation.edges_mut() {
-            changed |= retain_producers(edges, feature.ordinal, &producers);
-        }
-        if changed {
-            operation.copy_to(feature)?;
+            retain_producers(edges, node.ordinal, &producers);
         }
         for edges in operation.edges() {
             let EdgeRead::Generated { edges, .. } = edges else {
                 continue;
             };
             for edge in edges {
-                feature.dependencies.insert(edge.feature.clone());
-                let members = outputs.entry(edge.feature.as_str().to_owned()).or_default();
-                if !members.contains(&edge.local_id) {
-                    members.push(edge.local_id.clone());
+                let result = positions
+                    .get(&edge.feature)
+                    .and_then(|position| results.get_mut(*position));
+                if let Some(result) = result {
+                    if !result.edges.contains(&edge.local_id) {
+                        result.edges.push(edge.local_id.clone());
+                    }
                 }
             }
         }
     }
-    for feature in features {
-        let Some(selected) = outputs.remove(feature.id.as_str()) else {
-            continue;
-        };
-        if let Some(result) = results
-            .iter_mut()
-            .find(|result| result.output_of == feature.id)
-        {
-            let mut edges = result.edges().to_vec();
-            for edge in selected {
-                if !edges.contains(&edge) {
-                    edges.push(edge);
-                }
-            }
-            let members = FeatureResultMembers::new(
-                result.bodies().to_vec(),
-                result.faces().to_vec(),
-                edges,
-                result.vertices().to_vec(),
-            )
-            .map_err(CodecError::malformed)?;
-            *result = FeatureResultTopology::new(
-                result.id.clone(),
-                result.output_of.clone(),
-                members,
-                result.native_ref.clone(),
-            );
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

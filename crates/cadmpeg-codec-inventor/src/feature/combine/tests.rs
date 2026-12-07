@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use crate::feature::tests::{
-    reference, test_feature, test_label, test_projection_index, test_property,
-};
+use crate::feature::maps::BodyForm;
+use crate::feature::operation::{CombineOp, Operation};
+use crate::feature::tests::{reference, test_feature, test_projection_index, test_property};
 use crate::test_support::test_fixtures::parse;
-use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::selections::{BodySelection, NativeSelections};
-use cadmpeg_ir::features::FeatureOperation;
 
 fn packed_reference_list(values: &[u32]) -> crate::pmdc::PmDcReferenceList {
     crate::pmdc::PmDcReferenceList::new(
@@ -77,57 +74,50 @@ fn properties(
 #[test]
 fn combine_projects_boolean_modes_tools_and_retained_target() {
     let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
-    let label = test_label(0, 2, CLASS_ID, &[]);
-    for (value, expected) in [
-        (2, BooleanKind::Cut),
-        (3, BooleanKind::Join),
-        (4, BooleanKind::Intersect),
-    ] {
+    for (value, expected) in [(2, 0), (3, 1), (4, 2)] {
         for keep in [false, true] {
             for tools in [vec![7], vec![8, 7]] {
                 let properties = properties(&[6], &tools, value, keep);
                 let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
                 parse(&[], |ctx, _| {
-                    let (feature, result) = project(ctx, &source, &label, &index)
+                    let result = project(ctx, &source, &index)
                         .expect("supported Combine")
                         .expect("project Combine");
-                    let FeatureDefinition::Operation(FeatureOperation::Combine {
-                        operands,
+                    let operation = index.operations.borrow();
+                    let Operation::Combine {
+                        target,
+                        tools: actual_tools,
                         op,
                         keep_tools,
-                        ..
-                    }) = feature.evaluation.definition()
+                    } = operation.get(&source.id()).expect("combine operation")
                     else {
-                        panic!("neutral Combine");
+                        panic!("combine")
                     };
                     let expected_tools = tools
                         .iter()
-                        .map(|index| {
-                            properties
-                                [usize::try_from(index - 2).expect("synthetic property index")]
-                            .id()
-                        })
+                        .map(|index| properties[usize::try_from(index - 2).expect("index")].id())
                         .collect::<Vec<_>>();
-                    let (target, actual_tools) = operands.clone().into_parts();
-                    assert_eq!(target, BodySelection::Native(properties[4].id()));
-                    assert_eq!(
-                        actual_tools,
-                        if expected_tools.len() == 1 {
-                            BodySelection::Native(expected_tools[0].clone())
-                        } else {
-                            BodySelection::NativeSet(
-                                NativeSelections::try_from(expected_tools)
-                                    .expect("distinct synthetic tools"),
-                            )
-                        }
+                    assert!(
+                        matches!(&target.form, BodyForm::One(native) if *native == properties[4].id())
                     );
-                    assert_eq!(*op, expected);
+                    match (&actual_tools.form, expected_tools.as_slice()) {
+                        (BodyForm::One(actual), [expected]) => assert_eq!(actual, expected),
+                        (BodyForm::Set { names }, expected) => assert_eq!(names, expected),
+                        _ => panic!("tool selection"),
+                    }
+                    assert!(matches!(
+                        (op, expected),
+                        (CombineOp::Cut, 0) | (CombineOp::Join, 1) | (CombineOp::Intersect, 2)
+                    ));
                     assert_eq!(*keep_tools, keep);
-                    assert_eq!(result.output_of, feature.id);
-                    assert_eq!(result.native_ref, Some(properties[0].id()));
+                    assert_eq!(
+                        result.output_of,
+                        crate::feature::history_feature_id(&source.identity).expect("feature id")
+                    );
+                    assert_eq!(result.native_ref, properties[0].id());
                     assert_eq!(
                         result
-                            .bodies()
+                            .bodies
                             .iter()
                             .map(cadmpeg_core::text::NonBlankString::as_str)
                             .collect::<Vec<_>>(),
@@ -145,18 +135,15 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     for (targets, tools, operation) in [
         (vec![], vec![7], 3),
         (vec![6, 8], vec![7], 3),
-        (vec![6], vec![], 3),
         (vec![6], vec![6], 3),
         (vec![6], vec![7, 6], 3),
-        (vec![6], vec![7, 7], 3),
-        (vec![6], vec![7, 0x8000_0007], 3),
         (vec![6], vec![0x8000_0006], 3),
         (vec![6], vec![99], 3),
         (vec![0], vec![7], 3),
         (vec![6], vec![7], 1),
     ] {
         let properties = properties(&targets, &tools, operation, false);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -169,7 +156,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
             u32::try_from(corrupt + 1).expect("synthetic property ordinal"),
             PmDcFeaturePropertyKind::TerminationFlag { value: 1 },
         );
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -179,7 +166,7 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
     let properties = properties(&[6], &[7], 3, false);
     for count in [3, 5] {
         let source = test_feature(0, count, &[(0, 1), (1, 2), (2, 3)]);
-        let projected = definition(&source, |index| {
+        let projected = stated(&source, |index| {
             properties
                 .iter()
                 .find(|p| p.identity.record_ordinal + 1 == index)
@@ -189,11 +176,56 @@ fn combine_refuses_missing_ambiguous_or_overlapping_operands() {
 }
 
 #[test]
+fn an_empty_tool_collection_is_no_tool() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    let (targets, tools, operation) = (vec![6], vec![], 3);
+    let properties = properties(&targets, &tools, operation, false);
+    let mut operation = stated(&source, |index| {
+        properties
+            .iter()
+            .find(|p| p.identity.record_ordinal + 1 == index)
+    })
+    .expect("record");
+    operation.resolve(
+        &std::collections::HashMap::new(),
+        &std::collections::HashSet::new(),
+        Some(&properties[1].id()),
+        false,
+    );
+    let super::super::operation::Operation::Combine { tools, .. } = operation else {
+        panic!("combine");
+    };
+    assert!(matches!(
+        tools.decision,
+        super::super::maps::BodyDecision::Set { names } if names.is_empty()
+    ));
+}
+
+#[test]
+fn a_combine_preserves_repeated_tool_records() {
+    let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
+    for tools in [&[7, 7], &[7, 0x8000_0007]] {
+        let properties = properties(&[6], tools, 3, false);
+        let operation = stated(&source, |index| {
+            properties
+                .iter()
+                .find(|p| p.identity.record_ordinal + 1 == index)
+        })
+        .expect("record");
+        let Operation::Combine { tools, .. } = operation else {
+            panic!("combine")
+        };
+        assert!(
+            matches!(tools.form, BodyForm::Set { names } if names.len() == 2 && names[0] == names[1])
+        );
+    }
+}
+
+#[test]
 fn combine_propagates_result_and_feature_entity_refusals() {
     use cadmpeg_core::decode::{DecodeArena, DecodePolicy, ResourceDimension};
 
     let source = test_feature(0, 4, &[(0, 1), (1, 2), (2, 3), (3, 4)]);
-    let label = test_label(0, 2, CLASS_ID, &[]);
     let properties = properties(&[6], &[7], 3, false);
     let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
     let arena = DecodeArena::new();
@@ -206,7 +238,7 @@ fn combine_propagates_result_and_feature_entity_refusals() {
         let (ctx, _) =
             DecodeContext::from_root_bytes(&[], &arena, &policy).expect("decode context");
         assert!(matches!(
-            project(&ctx, &source, &label, &index),
+            project(&ctx, &source, &index),
             Some(Err(CodecError::ResourceLimit(limit)))
                 if limit.dimension == ResourceDimension::Entities && limit.operation == operation
         ));

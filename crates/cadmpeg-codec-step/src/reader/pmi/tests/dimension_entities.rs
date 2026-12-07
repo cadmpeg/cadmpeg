@@ -26,9 +26,7 @@ fn aspect(id: &str) -> InstanceTarget<PmiTarget> {
 }
 
 fn other(name: &str) -> DimensionKind {
-    DimensionKind::Other(
-        cadmpeg_core::text::NonBlankString::new(name.to_owned()).expect("nonblank kind"),
-    )
+    DimensionKind::Native(crate::pmi_words::native(name).expect("nonblank kind"))
 }
 
 fn directed_location() -> DimensionKind {

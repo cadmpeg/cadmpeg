@@ -1,15 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Faces made from wires and ruled surfaces as their properties store them.
-//!
-//! `arena` is the feature-arena copy. The design statement matches the record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::operation_settings::RuledCurveOrientation;
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::sweeps::FaceMaker;
-use cadmpeg_ir::features::FeatureOperation;
 
 use super::operand::{Links, ReadSelection};
 use super::PropertyRecord;
@@ -19,16 +12,6 @@ use super::PropertyRecord;
 pub(crate) struct ReadFace {
     pub(super) sources: ReadSelection,
     pub(super) face_maker: String,
-}
-
-impl ReadFace {
-    /// The feature-arena copy. `None` where the arena refuses the class.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        Some(FeatureOperation::FaceFromShapes {
-            sources: BodySelection::Native(self.sources.property.clone()),
-            face_maker: FaceMaker::new(self.face_maker.clone())?,
-        })
-    }
 }
 
 pub(super) fn read_face(
@@ -63,22 +46,6 @@ pub(super) enum ReadRuledOrientation {
 pub(crate) struct ReadRuled {
     pub(super) curves: [ReadSelection; 2],
     pub(super) orientation: ReadRuledOrientation,
-}
-
-impl ReadRuled {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        let [first, second] = &self.curves;
-        FeatureOperation::RuledBetweenCurves {
-            first: PathRef::Native(first.property.clone()),
-            second: PathRef::Native(second.property.clone()),
-            orientation: match self.orientation {
-                ReadRuledOrientation::Automatic => RuledCurveOrientation::Automatic,
-                ReadRuledOrientation::Forward => RuledCurveOrientation::Forward,
-                ReadRuledOrientation::Reversed => RuledCurveOrientation::Reversed,
-            },
-        }
-    }
 }
 
 pub(super) fn read_ruled(

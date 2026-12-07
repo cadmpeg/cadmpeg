@@ -13,10 +13,10 @@
 
 use crate::design::construction::FrameValue;
 use crate::design::container::Container;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::topology::Body;
 use crate::transform::Transform;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 use super::records::{DesignRecords, MemberKey};
 

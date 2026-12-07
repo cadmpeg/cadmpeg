@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use crate::design::features::Feature;
+use crate::design::sketches::{Sketch, SpatialSketch};
 use crate::ids::{native_stream, neutral_sketch_id, neutral_spatial_sketch_id};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::sketch_placement::DesignSketchPlacement;
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{Sketch, SpatialSketch};
+
 use std::collections::HashMap;
 
 pub(crate) fn exact_scope_placement<'a>(
@@ -23,32 +24,30 @@ pub(crate) fn exact_scope_placement<'a>(
 }
 
 pub(crate) fn bind_sketch_names(
-    features: &[Feature],
-    scopes: &[DesignParameterScope],
+    features: &[Feature<'_>],
     placements: &[DesignSketchPlacement],
     sketches: &mut [Sketch],
     spatial_sketches: &mut [SpatialSketch],
 ) -> Vec<LossNote> {
     let mut composed = 0usize;
     let mut owners = HashMap::new();
-    for scope in scopes
+    for feature in features
         .iter()
-        .filter(|scope| scope.kind() == DesignFeatureKind::Sketch)
+        .filter(|feature| feature.scope.kind() == DesignFeatureKind::Sketch)
     {
-        let Some(placement) = exact_scope_placement(scope, placements) else {
+        let Some(placement) = exact_scope_placement(feature.scope, placements) else {
             continue;
         };
         if placement.display_name.is_some() {
             continue;
         }
-        let mut matching = features
-            .iter()
-            .filter(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()));
-        let name = matching.next().and_then(|feature| feature.name.as_deref());
-        let name = name.filter(|name| {
+        let name = Some(feature.name.as_str()).filter(|name| {
             !name.is_empty()
-                && matching.next().is_none()
-                && scope.label.as_ref().is_none_or(|l| l.value != *name)
+                && feature
+                    .scope
+                    .label
+                    .as_ref()
+                    .is_none_or(|label| label.value != *name)
         });
         owners
             .entry(neutral_sketch_id(placement))

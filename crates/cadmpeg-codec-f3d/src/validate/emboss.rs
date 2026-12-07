@@ -107,7 +107,7 @@ fn links_hold(
                     if *kind == "Rotation Angle" {
                         matches!(unit.value.as_str(), "deg" | "rad")
                     } else {
-                        crate::design::feature_project::design_length_unit(unit.value.as_str())
+                        crate::design::parameters::design_length_unit(unit.value.as_str())
                     }
                 })
         });

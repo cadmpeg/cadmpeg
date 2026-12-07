@@ -71,7 +71,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000001"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -111,7 +131,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000002"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -151,7 +191,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000003"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -191,7 +251,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000004"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -231,7 +311,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000005"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -271,7 +371,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000006"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -311,7 +431,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000007"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -351,7 +491,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000008"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -391,7 +551,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000009"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -431,7 +611,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000010"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -471,7 +671,27 @@
               "operation": {
                 "kind": "combine",
                 "value": {
-                  "native_options": {},
+                  "native_options": {
+                    "nx:parents": {
+                      "kind": "ordered_selection",
+                      "value": {
+                        "at": {
+                          "kind": "input"
+                        },
+                        "picks": {
+                          "kind": "named",
+                          "value": [
+                            {
+                              "target": {
+                                "kind": "feature",
+                                "value": "nx:feature-history:feature#0000000000-0000000011"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  },
                   "op": {
                     "kind": "join"
                   },
@@ -635,7 +855,6 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
         "tessellations": []
       },

@@ -8,7 +8,6 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -19,6 +18,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -569,10 +569,10 @@ fn scene_classes(payload: &[u8]) -> Vec<(u32, String)> {
         if !matches!(
             crate::classification::native_object_class(&class.name).tree_node(),
             Some(
-                cadmpeg_ir::features::tree::FeatureTreeNodeRole::AmbientLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::DirectionalLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::PointLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::SpotLight
+                crate::classification::TreeNodeRole::AmbientLight
+                    | crate::classification::TreeNodeRole::DirectionalLight
+                    | crate::classification::TreeNodeRole::PointLight
+                    | crate::classification::TreeNodeRole::SpotLight
             )
         ) {
             continue;
@@ -1335,6 +1335,7 @@ fn assign_unique_surface_owners_within(
         }
     }
 
+    let solves = crate::brep::replay_solves::ReplaySolves::default();
     let mut assigned = Vec::new();
     let mut capped = 0usize;
     for mesh in &mut ir.model.tessellations {
@@ -1375,7 +1376,13 @@ fn assign_unique_surface_owners_within(
                     fits = false;
                     break;
                 };
-                let Some(residual) = surface_residual(ctx, surface, local, tolerance)? else {
+                let measure = || surface_residual(ctx, surface, local, tolerance);
+                let residual = if contains_nurbs_surface(surface) {
+                    solves.surface_residual(ctx, surface, local, tolerance, measure)?
+                } else {
+                    measure()?
+                };
+                let Some(residual) = residual else {
                     fits = false;
                     break;
                 };

@@ -3,6 +3,7 @@
 use crate::design::selection::{OccurrencePath, PathStep, StepRef};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::products::{ExternalDocument, InstanceBodies, Occurrence, ProductDefinition, Storage};
+use crate::report::Severity;
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, body, document, id,
 };
@@ -44,6 +45,24 @@ fn an_unproduced_body_has_a_spanned_owner() {
         ..ProductDefinition::new(id("definition", "other"), Storage::Embedded)
     });
     assert_finding(&ir, "must be owned by a definition the scope spans");
+}
+
+#[test]
+fn a_current_body_requires_a_spanned_owner() {
+    const RULE: &str = "design.current-body-must-owned-definition-scope";
+    let mut ir = document();
+    assert!(!crate::validate::design::fixture::design_findings(&ir)
+        .iter()
+        .any(|finding| finding.rule.as_str() == RULE));
+    let body = body(&ir);
+    ir.model.product_definitions[0].bodies.clear();
+    ir.model.product_definitions.push(ProductDefinition {
+        bodies: vec![body],
+        ..ProductDefinition::new(id("definition", "other"), Storage::Embedded)
+    });
+    assert!(crate::validate::design::fixture::design_findings(&ir)
+        .iter()
+        .any(|finding| finding.rule.as_str() == RULE && finding.severity == Severity::Error));
 }
 
 #[test]

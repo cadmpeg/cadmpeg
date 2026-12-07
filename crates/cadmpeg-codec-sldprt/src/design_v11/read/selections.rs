@@ -102,6 +102,8 @@ pub(in crate::design_v11) struct Stored<'a> {
     pub(in crate::design_v11) path: String,
     /// The history record whose result holds it.
     pub(in crate::design_v11) owner: Option<&'a str>,
+    /// The records named along the native component path.
+    pub(in crate::design_v11) producers: &'a [String],
 }
 
 impl Read<'_> {
@@ -174,6 +176,7 @@ impl Read<'_> {
                     hops: self.hops(&vector.id),
                     path: compact_edge_path_value(vector),
                     owner: vector.terminal_feature_ref.as_deref(),
+                    producers: &vector.producer_feature_refs,
                 })
                 .collect(),
         })
@@ -193,6 +196,7 @@ impl Read<'_> {
                     hops: &[],
                     path: compact_surface_selection_value(path),
                     owner: owner.and_then(|owner| Some(self.records.get(&owner)?.id.as_str())),
+                    producers: &[],
                 }
             })
             .collect()
@@ -210,6 +214,7 @@ impl Read<'_> {
             hops: self.hops(&vector.id),
             path: compact_surface_selection_value(&vector.components),
             owner: vector.terminal_feature_ref.as_deref(),
+            producers: &vector.producer_feature_refs,
         }
     }
 

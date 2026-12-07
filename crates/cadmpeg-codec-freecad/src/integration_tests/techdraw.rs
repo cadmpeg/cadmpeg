@@ -18,15 +18,11 @@ const SHAPE_BOUNDS_TOLERANCE: f64 = 1.0e-6;
 const WIRE_LENGTH_TOLERANCE: f64 = 1.0e-6;
 
 fn assert_authored_box_measures(ir: &cadmpeg_ir::document::CadIr, label: &str) {
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Box"))
-        .unwrap();
-    let [body_id] = feature.evaluation.outputs().as_slice() else {
-        panic!("Box feature must produce one body")
+    let state = crate::test_support::state_of(ir, "Box", false).expect("Box state");
+    let [body] = state.geometry.bodies.as_slice() else {
+        panic!("Box must produce one body")
     };
+    let body_id = &body.id;
     let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
     let body = report
         .bodies()
@@ -80,15 +76,11 @@ fn assert_authored_triangle_measure(
     report: &cadmpeg_measure::report::MeasureReport,
     label: &str,
 ) {
-    let feature = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Triangle"))
-        .unwrap_or_else(|| panic!("{label}: missing Triangle feature"));
-    let [body_id] = feature.evaluation.outputs().as_slice() else {
-        panic!("{label}: Triangle feature must produce one body")
+    let state = crate::test_support::state_of(ir, "Triangle", false).expect("Triangle state");
+    let [body] = state.geometry.bodies.as_slice() else {
+        panic!("Triangle must produce one body")
     };
+    let body_id = &body.id;
     let triangle = report
         .bodies()
         .iter()
@@ -132,15 +124,11 @@ fn assert_authored_fixture_shape_measures(
 ) {
     let report = cadmpeg_measure::test_support::round_trip::measured(label, ir).unwrap();
     let body_for_feature = |name: &str| {
-        let feature = ir
-            .model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap_or_else(|| panic!("{label}: missing {name} feature"));
-        let [body_id] = feature.evaluation.outputs().as_slice() else {
-            panic!("{label}: {name} feature must produce one body")
+        let state = crate::test_support::state_of(ir, name, false).expect("feature state");
+        let [body] = state.geometry.bodies.as_slice() else {
+            panic!("{name} must produce one body")
         };
+        let body_id = &body.id;
         report
             .bodies()
             .iter()
@@ -275,7 +263,7 @@ fn shown(ir: &cadmpeg_ir::CadIr, name: &str) -> Vec<String> {
         .iter()
         .map(|shown| match &shown.entity {
             cadmpeg_ir::pmi::PmiTarget::Feature { feature } => ir
-                .model
+                .design
                 .features
                 .iter()
                 .find(|record| &record.id == feature)
@@ -462,6 +450,74 @@ fn physical_page_template_and_saved_dimension_are_exact() {
             .count(),
         2
     );
+}
+
+#[test]
+fn a_page_written_to_step_reads_back() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::{Codec, DecodeOptions};
+
+    let source =
+        decode(include_bytes!("../../../../corpus/freecad_fcstd/fixtures/techdraw.FCStd").to_vec());
+    let codec = cadmpeg_codec_step::StepCodec::default();
+    let target = TargetRequest::Explicit("ap242e3");
+    let plan = codec
+        .plan(EncodeInput::new(source.ir(), None).with_target(target))
+        .unwrap();
+    let mut step = Vec::new();
+    plan.write_to(&mut step).unwrap();
+    let result = codec
+        .decode(&mut std::io::Cursor::new(step), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let labelled = |label: &str| {
+        let mut drawings = ir.model.drawings.iter();
+        drawings
+            .find(|drawing| drawing.name.as_deref() == Some(label))
+            .unwrap_or_else(|| panic!("{label}: {:#?}", ir.model.drawings))
+    };
+    let of_source = |name: &str| labelled(drawing(source.ir(), name).name.as_deref().unwrap());
+    let page = of_source("Page");
+    let DrawingDefinition::Sheet(sheet) = &page.definition else {
+        panic!("{page:?}")
+    };
+    let size = sheet.size.unwrap();
+    assert_eq!((size.width.get(), size.height.get()), (210.0, 297.0));
+    for (name, position, scale, direction) in [
+        ("Front", [65.0, 180.0], 2.0, [0.0, -1.0, 0.0]),
+        ("Top", [65.0, 230.0], 1.0, [0.0, 0.0, 1.0]),
+    ] {
+        let drawing = of_source(name);
+        let mut items = sheet.items.iter();
+        let placed = items.find(|placed| placed.drawing == drawing.id).unwrap();
+        assert_eq!(placed.position.unwrap().get(), position);
+        let DrawingDefinition::View(view) = &drawing.definition else {
+            panic!("{drawing:?}")
+        };
+        assert!((view.scale.unwrap().get() - scale).abs() < 1.0e-9);
+        assert_eq!(view.direction.unwrap().as_raw(), &direction);
+        assert_eq!(view.shows.len(), 1);
+        // The file states no model point at the origin.
+        assert_eq!(view.origin, None);
+    }
+    let text = presentation(source.ir(), "Note").1.text.clone();
+    let mut notes = ir.model.pmi.iter().filter_map(|annotation| {
+        let cadmpeg_ir::pmi::PmiDefinition::Presentation(note) = &annotation.definition else {
+            return None;
+        };
+        (note.text == text).then_some(note)
+    });
+    let note = notes.next().unwrap();
+    let Some(Placement::Drawing {
+        on, at: Some(at), ..
+    }) = &note.placement
+    else {
+        panic!("{note:?}")
+    };
+    assert_eq!(*on, page.id);
+    assert_eq!(at.as_raw(), &[120.0, 100.0]);
+    assert!(note.anchor.is_some());
 }
 
 #[test]

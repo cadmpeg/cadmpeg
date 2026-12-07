@@ -15,7 +15,6 @@ mod declared;
 mod empty_scope;
 mod extrusion;
 mod findings;
-mod history_bodies;
 mod mass;
 mod nurbs;
 mod occurrences;

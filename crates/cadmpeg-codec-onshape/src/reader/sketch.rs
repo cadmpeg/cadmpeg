@@ -7,25 +7,27 @@ const EPS_FRAME_ROUNDOFF: f64 = 64.0 * f64::EPSILON;
 use std::collections::BTreeMap;
 
 use cadmpeg_core::json;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
+use cadmpeg_ir::design::ops::sketch::EllipseAxes;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use serde_json::Value;
 
 use super::expression::Dimension;
 use super::history::{History, Staged};
+use super::operation::Operation;
 use super::parameter::{self as quantities, Kind, Parameter, Row};
 use super::refusal::{Reading, Refusal};
 use super::Report;
 use super::{
-    coordinate, definition,
+    coordinate,
     features::{parameter, quantity, queries},
     id, number, optional_rows, query as compressed, rows, text, topology, Mapping,
 };
 
 mod record;
 pub(in crate::reader) use record::{
-    find, find_entity, Locus, LocusKind, Operand, Relation, SketchFrame, SolvedEntity,
-    SolvedGeometry, SolvedRelation, SolvedSketch,
+    find, find_entity, spline, Aligned, Locus, LocusKind, Operand, Relation, SketchFrame,
+    SolvedEntity, SolvedGeometry, SolvedRelation, SolvedSketch,
 };
 const ORIGIN_ID: &str = "IB";
 pub(super) fn frame(
@@ -306,15 +308,24 @@ pub(super) fn geometry(entity: &Value) -> Mapping<SolvedGeometry> {
                 }
                 bounds = Some([start, end]);
             }
+            let axes = EllipseAxes {
+                angle: y.atan2(x),
+                radii: [
+                    number(geometry, "radius")? * 1000.0,
+                    number(geometry, "minorRadius")? * 1000.0,
+                ],
+                range: bounds,
+            }
+            .major_first();
             Ok(SolvedGeometry::Ellipse {
                 center: point(
                     coordinate(geometry, "xCenter")? * 1000.0,
                     coordinate(geometry, "yCenter")? * 1000.0,
                 ),
-                major_angle: y.atan2(x),
-                major_radius: number(geometry, "radius")? * 1000.0,
-                minor_radius: number(geometry, "minorRadius")? * 1000.0,
-                bounds,
+                major_angle: axes.angle,
+                major_radius: axes.radii[0],
+                minor_radius: axes.radii[1],
+                bounds: axes.range,
             })
         }
         "BTCurveGeometrySpline-118" | "BTCurveGeometryControlPointSpline-2197" => {
@@ -375,7 +386,7 @@ pub(super) fn map(
     history: &History,
     staged: &mut Staged,
     report: &mut Report,
-) -> Reading<Value> {
+) -> Reading<Operation> {
     if feature.get("btType").and_then(Value::as_str) != Some("BTMSketch-151") {
         return Err("only planar sketches are supported yet".into());
     }
@@ -486,7 +497,7 @@ pub(super) fn map(
             }
         }
         let geometry = match geometry(entity) {
-            Ok(geometry) => match geometry.arena().and_then(|_| geometry.design().map(|_| ())) {
+            Ok(geometry) => match geometry.admit() {
                 Ok(()) => geometry,
                 Err(reason) => {
                     report.push_coded(
@@ -579,12 +590,8 @@ pub(super) fn map(
             }
         }
     }
-    sketch.arena()?;
     staged.sketch = Some(sketch);
-    Ok(definition(
-        "sketch",
-        json!({"sketch": {"kind": "planar", "sketch": sketch_id.as_str()}}),
-    ))
+    Ok(Operation::Sketch)
 }
 
 struct StatedConstraint {
@@ -744,9 +751,8 @@ fn dimension_record(
     let value = quantity(dimension, angular, history).ok();
     let id = quantities::mint(&format!("{}/{constraint}", scope.native))
         .map_err(|_| "the sketch dimension id is not an id")?;
-    let parameter = Parameter {
+    Ok(Parameter {
         id,
-        ordinal: staged.owned(history, &owner),
         owner: Some(owner),
         name: format!(
             "dimension{}",
@@ -757,9 +763,7 @@ fn dimension_record(
         definition: super::expression::definition(dimension, kind, history)?,
         kind: Kind::SketchDimension,
         row: Row::new(dimension, kind, scope.ordinal, index),
-    };
-    parameter.arena()?;
-    Ok(parameter)
+    })
 }
 
 fn constraint_row(
@@ -790,17 +794,41 @@ fn constraint_row(
         }
         Ok(locus.entity)
     };
+    // A Horizontal or Vertical constraint states one line, or its first point
+    // and a second point: a sketch point (`localSecond`) or the model origin
+    // (`externalSecond`), which Onshape stores for a point snapped to it.
+    let aligned = || -> Mapping<(Locus, Option<Aligned>)> {
+        let first = locus("localFirst")?;
+        if parameter(constraint, "localSecond").is_ok() {
+            return Ok((first, Some(Aligned::Locus(locus("localSecond")?))));
+        }
+        if parameter(constraint, "externalSecond").is_ok() {
+            let [query] = queries(constraint, "externalSecond")? else {
+                return Err("multiple external constraint references are not supported yet".into());
+            };
+            if !names_origin(query) {
+                return Err("the external point of a horizontal or vertical constraint does not identify the sketch origin".into());
+            }
+            return Ok((first, Some(Aligned::Origin)));
+        }
+        if first.kind != LocusKind::Entity {
+            return Err("an endpoint constraint needs explicit loci".into());
+        }
+        Ok((first, None))
+    };
     let mut carrier = None;
     let mut relations = Vec::new();
     let mut parameter_record = None;
     let mut dimension_row = None;
     let relation = match kind {
-        "HORIZONTAL" => Relation::Horizontal {
-            of: entity("localFirst")?,
-        },
-        "VERTICAL" => Relation::Vertical {
-            of: entity("localFirst")?,
-        },
+        "HORIZONTAL" => {
+            let (of, with) = aligned()?;
+            Relation::Horizontal { of, with }
+        }
+        "VERTICAL" => {
+            let (of, with) = aligned()?;
+            Relation::Vertical { of, with }
+        }
         "FIX" => Relation::Fixed {
             of: entity("localFirst")?,
         },
@@ -971,9 +999,6 @@ fn constraint_row(
         relation,
         operands: operands(constraint, loci, dimension_row.as_ref())?,
     });
-    for relation in &relations {
-        relation.arena(&record::mint_sketch(native)?)?;
-    }
     Ok(StatedConstraint {
         carrier,
         relations,

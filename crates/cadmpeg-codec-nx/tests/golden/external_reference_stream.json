@@ -181,7 +181,6 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -567,26 +566,6 @@
             "offset": 120,
             "stream": "nx:container",
             "tag": "partition"
-          },
-          "nx:derived:point-body#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-region#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-shell#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-vertex#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
           },
           "nx:external-reference:/Root/ExternalReferences#0": {
             "offset": 445,

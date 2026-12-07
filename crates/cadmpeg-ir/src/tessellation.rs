@@ -8,13 +8,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetId;
 use crate::design::refs::StateRef;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::ids::{BodyId, FaceId, PmiId, ProductDefinitionId};
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::NonNegativeReal;
 use crate::topology::Color;
 use crate::units::FinitePoint2;
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::text::NonBlankString;
 
 crate::ids::id_type!(
@@ -291,6 +291,7 @@ fn strip_triangles<V>(strips: &Strips<V>) -> Vec<[u32; 3]> {
 
 /// A source's tessellation lanes do not pair.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum TessellationLaneError {
     /// A stated per-vertex normal lane does not cover the vertex lane.
     #[error("{vertices} vertex/vertices against {normals} vertex normal(s)")]
