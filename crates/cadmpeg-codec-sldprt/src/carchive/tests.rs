@@ -81,8 +81,12 @@ fn a_folder_of_a_file_from_10000_walks_to_the_end_of_the_stream() {
 }
 
 #[test]
-fn a_folder_without_a_header_string_walks_to_the_end_from_10000() {
-    let walk = walk_version(&folder_stream(true), 10000);
+fn a_folder_without_a_header_string_selects_a_60_byte_tail_before_a_name_object() {
+    let mut bytes = folder_stream(true);
+    bytes.truncate(bytes.len() - 2);
+    bytes.extend([0x01, 0x80]);
+    bytes.extend(name_body());
+    let walk = walk_version(&bytes, 10000);
     assert_eq!(walk.status, Status::End);
     assert_eq!(walk.tops, 2);
 }

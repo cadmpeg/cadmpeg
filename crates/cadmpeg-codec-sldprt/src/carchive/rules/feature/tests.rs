@@ -514,17 +514,16 @@ fn a_named_object_from_10000_has_a_header_string_and_a_64_byte_tail() {
 }
 
 #[test]
-fn a_named_object_from_10000_reads_without_a_header_string() {
-    let bytes = named_feature_object(false, true);
+fn a_named_object_without_a_header_string_selects_a_64_byte_tail_before_a_name_object() {
+    let mut bytes = named_feature_object(false, true);
+    bytes.truncate(bytes.len() - AFTER_NAMED_OBJECT.len());
+    let end = bytes.len();
+    bytes.extend([0x01, 0x80, 0xff, 0xfe, 0xff, 0x01, b'B', 0x00]);
     for version in [Some(10000), Some(11000), None] {
-        assert_eq!(
-            read_named_feature(&bytes, version),
-            Ok(("A".to_owned(), bytes.len() - AFTER_NAMED_OBJECT.len())),
-            "{version:?}"
-        );
+        let result = read_named_feature(&bytes, version);
+        assert_eq!(result, Ok(("A".into(), end)), "{version:?}");
     }
 }
-
 /// Reads the object at the start of `bytes` with `read` as a file of
 /// `version`, with `moNodeName_c` at class index 1; returns the result and
 /// the offset the read ended at.
