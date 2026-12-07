@@ -163,6 +163,9 @@ pub(crate) enum InventorLossCode {
     /// Separate bends retain unresolved attachment and scalar controls.
     FeatureSheetMetalBendControlsNative,
     /// Corner topology transitions and construction operands remain native.
+    FeatureCornerSeamNative,
+    FeatureCornerSeamControlsAssumed,
+    FeatureCornerSeamGapMeasureAssumed,
     FeatureSheetMetalCornerEffectNative,
     /// Sheet-metal corner rounds retain unresolved fillet operands.
     FeatureSheetMetalCornerRoundOperandsNative,
@@ -450,6 +453,9 @@ impl InventorLossCode {
                 "feature.sheet-metal-attachment-controls-native"
             }
             Self::FeatureSheetMetalBendControlsNative => "feature.sheet-metal-bend-controls-native",
+            Self::FeatureCornerSeamNative => "feature.corner-seam-native",
+            Self::FeatureCornerSeamGapMeasureAssumed => "feature.corner-seam-gap-measure-assumed",
+            Self::FeatureCornerSeamControlsAssumed => "feature.corner-seam-controls-assumed",
             Self::FeatureSheetMetalCornerEffectNative => "feature.sheet-metal-corner-effect-native",
             Self::FeatureSheetMetalCornerRoundOperandsNative => {
                 "feature.sheet-metal-corner-round-operands-native"
@@ -633,6 +639,9 @@ impl InventorLossCode {
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureSheetMetalAttachmentControlsNative
             | Self::FeatureSheetMetalBendControlsNative
+            | Self::FeatureCornerSeamNative
+            | Self::FeatureCornerSeamGapMeasureAssumed
+            | Self::FeatureCornerSeamControlsAssumed
             | Self::FeatureSheetMetalCornerEffectNative
             | Self::FeatureSheetMetalCornerRoundOperandsNative
             | Self::FeatureSheetMetalCornerControlsRetained
@@ -851,6 +860,9 @@ mod tests {
                 "feature.shell-definition-partial",
                 "feature.sheet-metal-attachment-controls-native",
                 "feature.sheet-metal-bend-controls-native",
+                "feature.corner-seam-native",
+                "feature.corner-seam-controls-assumed",
+                "feature.corner-seam-gap-measure-assumed",
                 "feature.sheet-metal-corner-effect-native",
                 "feature.sheet-metal-corner-round-operands-native",
                 "feature.sheet-metal-corner-controls-retained",

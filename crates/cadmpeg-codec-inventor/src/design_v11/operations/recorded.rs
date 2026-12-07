@@ -391,6 +391,7 @@ fn project(
         | Operation::Wall { .. }
         | Operation::AttachedPlate { .. }
         | Operation::Bend(_)
+        | Operation::CornerSeam { .. }
         | Operation::Corner { .. }
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
@@ -400,6 +401,17 @@ fn project(
         })),
         Operation::Stored { bodies, .. } => stored(bodies),
     };
+    let mut value = value;
+    if let (Operation::CornerSeam { edges }, FeatureOperation::SheetMetal(sheet)) =
+        (operation, &mut value)
+    {
+        if let Ok(selection) = selections::edges(edges) {
+            sheet.native_options.insert(
+                cadmpeg_ir::codec_name!("inventor:seam_edges"),
+                cadmpeg_ir::design::options::NativeOption::OrderedSelection(selection),
+            );
+        }
+    }
     Ok((value, Vec::new()))
 }
 

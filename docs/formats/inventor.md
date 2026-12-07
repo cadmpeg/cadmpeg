@@ -1047,6 +1047,27 @@ The version-19 component ends after `terminal`. In segment major versions 23, 25
 
 ### 13.5 Attached plates and bend properties
 
+A Corner Seam feature has a 20-slot property list. Its native sheet-metal form retains the source kind and the selected edges. The Corner Seam slots are:
+
+| Slot | Operand |
+| ---: | --- |
+| 0 | Seam and gap-measure enumeration, type 8 |
+| 1 | Reverse overlap Boolean |
+| 2 | Thickness parameter |
+| 3 | Gap length parameter |
+| 4 | Auxiliary length parameter |
+| 5 | Edge collection |
+| 12 | Relief size length parameter |
+| 13 | Relief shape enumeration |
+| 18 | Overlap ratio parameter |
+| 19 | Result body collection |
+
+The slot-0 enumeration combines seam option and gap measurement. Its readings are no overlap with maximum gap, no overlap with face/edge distance, and overlap. Slot 1 reverses the overlap side. Slot 18 stores the overlap ratio as a scalar parameter. Slot 13 selects round, square, tear, trim to bend, linear weld, or arc weld relief. Slot 12 stores the relief size independently of the selected shape.
+
+The native sheet-metal options retain seam option, overlap side and ratio, gap and gap measurement, relief shape and size, and the selected edges. Length and ratio operands retain their parameter bindings. The auxiliary length and the remaining Boolean controls retain their source slot roles.
+
+The flange corner control below configures a child corner. A separate Corner Seam stores its controls in its own property slots.
+
 The 17-property attached-plate form has these slots:
 
 | Slot | Operand |

@@ -2165,3 +2165,23 @@ Parsed by:
 | # | Slot | Type | Endian | Src | Meaning |
 | -: | ---- | ---- | ------ | --- | ------- |
 | 0 | `result_collection` | `u32` | little | spec | a result object collection in slot 19 |
+
+## `pm_dc_sheet_metal_seam_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_metal/corner.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `slot_0` | `u32` | little | spec | The Corner Seam slots are: |
+| 1 | `slot_1` | `u32` | little | spec | The Corner Seam slots are: |
+| 2 | `slot_2` | `u32` | little | spec | The Corner Seam slots are: |
+| 3 | `slot_3` | `u32` | little | spec | The Corner Seam slots are: |
+| 4 | `slot_4` | `u32` | little | spec | The Corner Seam slots are: |
+| 5 | `slot_5` | `u32` | little | spec | The Corner Seam slots are: |
+| 6 | `slot_12` | `u32` | little | spec | The Corner Seam slots are: |
+| 7 | `slot_13` | `u32` | little | spec | The Corner Seam slots are: |
+| 8 | `slot_18` | `u32` | little | spec | The Corner Seam slots are: |
+| 9 | `slot_19` | `u32` | little | spec | The Corner Seam slots are: |

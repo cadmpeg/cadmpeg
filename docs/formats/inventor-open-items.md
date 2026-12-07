@@ -368,7 +368,9 @@ Tagging slot 0 requires its input and result body revisions, its topology-naming
 
 **Known.** Section 13.5 defines the corner control layout: `control`, `gap`, `size`, `relief_form`, `corner_form`, `secondary_form`, `jacobi_radius`, `value`, and `option`. `gap`, `size`, and `jacobi_radius` reference length parameters. `relief_form` and `secondary_form` reference enumeration type 304 or 501. `corner_form` references enumeration type 8. The record has no ratio or percentage operand. `corner_form` is `(8, 3)` or `(8, 5)`, `value` is 0, `option` is true, and `secondary_form` has value 303. `relief_form` has value 103 in type 304, and value 100, 101, 102, 103, or 106 in type 501. A corner whose source index occurs in generated names changes the body. The other corners leave the body unchanged.
 
-**Need.** Controlled parts that change one option at a time: each seam option, each overlap side, each relief shape, and two relief sizes. Each part needs its stored body, so that the gap or overlap distance and the relief shape can be measured on the faces.
+**Need.** Corner designs that admit laser weld, no replacement, intersection, full round, and round with radius relief. Compare the separate seam properties with the flange child corner control. Change the auxiliary length and the controls outside slots 0, 1, 3, 12, 13, and 18 independently.
+
+**Note.** The separate Corner Seam retains its operation as native sheet metal with `feature.corner-seam-native`. Unresolved controls carry `feature.corner-seam-controls-assumed`. The overlap reading uses maximum-gap measurement with `feature.corner-seam-gap-measure-assumed`. The 2016 builder cannot create laser weld relief or a separate gap seam type. No replacement, intersection, full round, and round with radius relief require a corner where those controls are reachable.
 
 ### DE-24. Feature class `55dbdf16d3118c9b6000f2b21d6eefb0`
 

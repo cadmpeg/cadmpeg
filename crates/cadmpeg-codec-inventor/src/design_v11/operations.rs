@@ -164,6 +164,33 @@ pub(super) fn project(
                     }
                 }
             }
+            if matches!(recorded, Operation::CornerSeam { .. }) {
+                if let FeatureOperation::SheetMetal(sheet) = &mut definition.operation {
+                    for (key, slot) in [
+                        (cadmpeg_ir::codec_name!("inventor:gap"), 3),
+                        (cadmpeg_ir::codec_name!("inventor:thickness"), 2),
+                        (cadmpeg_ir::codec_name!("inventor:auxiliary_length"), 4),
+                        (cadmpeg_ir::codec_name!("inventor:relief_size"), 12),
+                    ] {
+                        if let Some(id) = binding(slot) {
+                            sheet.native_options.insert(
+                                key,
+                                cadmpeg_ir::design::options::NativeOption::Length(
+                                    Dimension::Parameter(id),
+                                ),
+                            );
+                        }
+                    }
+                    if let Some(id) = binding(18) {
+                        sheet.native_options.insert(
+                            cadmpeg_ir::codec_name!("inventor:overlap_ratio"),
+                            cadmpeg_ir::design::options::NativeOption::Real(Dimension::Parameter(
+                                id,
+                            )),
+                        );
+                    }
+                }
+            }
             bind_operands(&mut definition.operation, recorded, &binding);
             let controls = crate::feature::source_options::controls(recorded, record, |ordinal| {
                 properties

@@ -6151,3 +6151,70 @@ name = "result_collection"
 type = "u32"
 source = "spec"
 anchor = "a result object collection in slot 19"
+
+[[record]]
+name = "pm_dc_sheet_metal_seam_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "The Corner Seam slots are:"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_metal/corner.rs"
+
+[[record.field]]
+name = "slot_0"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_1"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_2"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_3"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_4"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_5"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_12"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_13"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_18"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
+
+[[record.field]]
+name = "slot_19"
+type = "u32"
+source = "spec"
+anchor = "The Corner Seam slots are:"
