@@ -43,6 +43,7 @@ pub(super) mod records;
 mod references;
 pub(crate) mod resolved;
 pub(super) mod selections;
+mod sheet_metal;
 mod sheets;
 pub(super) mod states;
 mod target_states;
@@ -161,6 +162,7 @@ pub(super) fn check_design<'a>(
     caches::check_caches(&index.records, &held, findings);
     dimensions::check_bound_dimensions(&index.records, &held, findings);
     index.add_dependencies(&held);
+    sheet_metal::check(&index, findings);
     selections::check_dependency_cycles(&index, findings);
     let states = matchers.states();
     membership::check(&index, states, findings);
