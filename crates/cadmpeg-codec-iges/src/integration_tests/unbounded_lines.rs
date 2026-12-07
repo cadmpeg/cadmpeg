@@ -15,28 +15,62 @@ use cadmpeg_ir::CadIr;
 
 use crate::loss::IgesLossCode;
 use crate::test_support::plan_at;
+use crate::test_support::test_curves_and_surfaces::line_file;
 use crate::{IgesCodec, IgesVersion};
 
 /// Bound on the error of a coordinate or direction component that crosses
 /// an IGES real and back, per unit of the larger of its magnitude and 1.
 const ROUND_TRIP: f64 = 1.0e-12;
 
-/// A document whose one record is the free line through `(10, -20, 30)`
-/// along `(1, 2, 2) / 3`, with no parameter range.
-fn free_line() -> CadIr {
+/// A document whose one record is the free line through `origin` along
+/// `direction`, with no parameter range.
+fn free_line_at(origin: Point3, direction: Vector3) -> CadIr {
     let mut ir = CadIr::empty();
     ir.geometry.curves.push(Curve {
         id: CurveId::try_from("test:model:curve#line").expect("identity grammar"),
-        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(
-            LineCurve::new(
-                FinitePoint3::new(Point3::new(10.0, -20.0, 30.0)).expect("a finite origin"),
-                UnitVector3::normalized(Vector3::new(1.0, 2.0, 2.0)).expect("a direction"),
-            ),
-        )),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Line(LineCurve::new(
+            FinitePoint3::new(origin).expect("a finite origin"),
+            UnitVector3::normalized(direction).expect("a direction"),
+        ))),
         parameter_range: None,
         source_object: None,
     });
     ir
+}
+
+/// The free line through `(10, -20, 30)` along `(1, 2, 2) / 3`.
+fn free_line() -> CadIr {
+    free_line_at(Point3::new(10.0, -20.0, 30.0), Vector3::new(1.0, 2.0, 2.0))
+}
+
+/// The one line that `output` decodes to, with no parameter range and no
+/// edge.
+fn read_line(output: Vec<u8>) -> (Point3, Vector3, CadIr) {
+    let decoded = IgesCodec
+        .decode(&mut Cursor::new(output), &DecodeOptions::default())
+        .expect("decode the written line");
+    let ir = decoded.ir().clone();
+    let [curve] = ir.geometry.curves.as_slice() else {
+        panic!("one curve: {:?}", decoded.report().losses);
+    };
+    assert_eq!(curve.parameter_range, None);
+    assert!(ir.geometry.edges.is_empty());
+    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &curve.geometry else {
+        panic!("a line: {curve:?}");
+    };
+    (line.origin().get(), *line.direction().as_raw(), ir)
+}
+
+/// The form of the one Type 110 entity that `ir` read.
+fn line_form(ir: &CadIr) -> i64 {
+    let records = &ir.native.namespace("iges").expect("IGES records").arenas()["entities"];
+    let [record] = records.as_slice() else {
+        panic!("one entity: {records:?}");
+    };
+    record
+        .field("form")
+        .and_then(|value| value.as_i64())
+        .expect("a form")
 }
 
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<LossNote>) {
@@ -50,50 +84,72 @@ fn close(left: f64, right: f64) -> bool {
     (left - right).abs() <= ROUND_TRIP * left.abs().max(right.abs()).max(1.0)
 }
 
+/// IGES 5.1 to 5.3 write the line as the unbounded Type 110 Form 2, which
+/// reads back as the same line.
 #[test]
 fn a_free_line_without_a_range_reads_back_unbounded() {
-    let (output, losses) = write(&free_line(), IgesVersion::V5_3);
-    assert!(
-        !losses
-            .iter()
-            .any(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()),
-        "{losses:?}"
+    for version in [IgesVersion::V5_1, IgesVersion::V5_2, IgesVersion::V5_3] {
+        let (output, losses) = write(&free_line(), version);
+        assert!(
+            !losses
+                .iter()
+                .any(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()),
+            "{version:?}: {losses:?}"
+        );
+        let (origin, direction, ir) = read_line(output);
+        assert_eq!(line_form(&ir), 2);
+        assert!(close(origin.x, 10.0) && close(origin.y, -20.0) && close(origin.z, 30.0));
+        assert!(
+            close(direction.x, 1.0 / 3.0)
+                && close(direction.y, 2.0 / 3.0)
+                && close(direction.z, 2.0 / 3.0),
+            "{version:?}: {direction:?}"
+        );
+    }
+}
+
+/// A line far from the origin keeps its direction: the second point lies a
+/// step at least as long as the origin's coordinates away.
+#[test]
+fn a_free_line_far_from_the_origin_keeps_its_direction() {
+    let (output, _) = write(
+        &free_line_at(Point3::new(1.0e15, 0.0, 0.0), Vector3::new(0.6, 0.8, 0.0)),
+        IgesVersion::V5_3,
     );
-    let decoded = IgesCodec
-        .decode(&mut Cursor::new(output), &DecodeOptions::default())
-        .expect("decode the written line");
-    let [curve] = decoded.ir().geometry.curves.as_slice() else {
-        panic!("one curve: {:?}", decoded.ir().geometry.curves);
-    };
-    assert_eq!(curve.parameter_range, None);
-    assert!(decoded.ir().geometry.edges.is_empty());
-    let CurveGeometry::Solved(SolvedCurveGeometry::Line(line)) = &curve.geometry else {
-        panic!("a line: {curve:?}");
-    };
-    let origin = line.origin().get();
-    let direction = line.direction();
-    let direction = direction.as_raw();
-    assert!(close(origin.x, 10.0) && close(origin.y, -20.0) && close(origin.z, 30.0));
+    let (origin, direction, _) = read_line(output);
+    assert!(close(origin.x, 1.0e15) && close(origin.y, 0.0) && close(origin.z, 0.0));
     assert!(
-        close(direction.x, 1.0 / 3.0)
-            && close(direction.y, 2.0 / 3.0)
-            && close(direction.z, 2.0 / 3.0),
+        close(direction.x, 0.6) && close(direction.y, 0.8) && close(direction.z, 0.0),
         "{direction:?}"
     );
 }
 
-/// IGES 4.0 defines Type 110 Form 0 only, so the line stays out and is named.
+/// A semi-bounded (Form 1) or unbounded (Form 2) IGES line is written back in
+/// its own form.
 #[test]
-fn iges_4_0_keeps_a_free_line_without_a_range_out() {
-    let (_, losses) = write(&free_line(), IgesVersion::V4_0);
-    let omitted: Vec<&str> = losses
-        .iter()
-        .filter(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind())
-        .map(|loss| loss.message.as_str())
-        .collect();
-    assert_eq!(omitted.len(), 1, "{losses:?}");
-    assert!(
-        omitted[0].contains("Type 110 Form 2"),
-        "{omitted:?}"
-    );
+fn an_iges_line_without_a_range_keeps_its_form() {
+    for form in [1, 2] {
+        let source = IgesCodec
+            .decode(&mut Cursor::new(line_file(form)), &DecodeOptions::default())
+            .expect("decode the source line");
+        let (output, _) = write(source.ir(), IgesVersion::V5_3);
+        let (_, _, ir) = read_line(output);
+        assert_eq!(line_form(&ir), form);
+    }
+}
+
+/// IGES 4.0 and 5.0 define Type 110 Form 0 only, so the line stays out and
+/// is named.
+#[test]
+fn iges_4_0_and_5_0_keep_a_free_line_without_a_range_out() {
+    for version in [IgesVersion::V4_0, IgesVersion::V5_0] {
+        let (_, losses) = write(&free_line(), version);
+        let omitted: Vec<&str> = losses
+            .iter()
+            .filter(|loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind())
+            .map(|loss| loss.message.as_str())
+            .collect();
+        assert_eq!(omitted.len(), 1, "{version:?}: {losses:?}");
+        assert!(omitted[0].contains("Type 110 Form 2"), "{omitted:?}");
+    }
 }
