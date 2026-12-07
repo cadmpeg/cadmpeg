@@ -24,7 +24,7 @@ native CAD or CADIR -> load + decode/parse -> CadIr
 - **`check`:** loads or decodes an input and checks neutral, fidelity, native, and bounded measurement invariants ([admissibility-routes.md](admissibility-routes.md)). Exits `1` on any error finding.
 - **`measure`:** loads or decodes at `geometry` depth and computes model-space or occurrence-space quantities with error bounds or unavailable reason codes ([measurement.md](measurement.md)). `diff --geometry` compares measured bodies without entity IDs.
 - **`diff`:** compares tolerances, up axis, scope, neutral arenas, native namespaces, source metadata, annotations, and retained records by globally unique entity ID.
-- **`convert`:** decodes at the target encoder's `Encoder::request` depth (`geometry` for STEP, IGES, Rhino; `design` otherwise; overridden by `--full-decode`, `--reject-lossy`, or `--container-only`), runs validation, plans, and writes. Validation errors in arenas covered by the plan's `ArenaCoverage` (`Complete` or `Declared`) charge `export:record.invalid`, which `--reject-errors` refuses (also refusing halted checks with `resource_limit` at stage `check`).
+- **`convert`:** decodes at the target encoder's `Encoder::request` depth (`geometry` for STEP, IGES, Rhino; `design` otherwise; overridden by `--full-decode`, `--reject-lossy`, or `--container-only`), runs validation (the declared-quantity measurement findings only, and every measurement finding under `--geometry-findings`), plans, and writes. Validation errors in arenas covered by the plan's `ArenaCoverage` (`Complete` or `Declared`) charge `export:record.invalid`, which `--reject-errors` refuses (also refusing halted checks with `resource_limit` at stage `check`).
 
 CADIR JSON loads through `CadIr::read`, accepting exact `ir_version` `"11"`, applying defined repairs, and reporting losses.
 
@@ -108,7 +108,7 @@ Replaying or patching retained records marked `untyped` charges `export:source.c
 | `cadmpeg-protein` | Schema-driven decoder for Autodesk Protein appearance/material packages. |
 | `cadmpeg-layout-tables` | Typed access to generated binary layout tables. |
 | `cadmpeg-test-support` | Shared fixtures, admissibility builders, depth checks, and golden helpers. |
-| `cadmpeg-codec-alibre` | Alibre Design `.AD_PRT`/`.AD_SMP` compound, ACIS body, and `STEP_DATA` history decode. |
+| `cadmpeg-codec-alibre` | Alibre Design `.AD_PRT`/`.AD_SMP` compound, ACIS body, and `STEP_DATA` history decode; `.AD_ASM` assembly expansion. |
 | `cadmpeg-codec-catia` | CATIA V5 `.CATPart` `V5_CFV2` inspection and decode. |
 | `cadmpeg-codec-creo` | PTC Creo `.prt` PSB inspection and decode. |
 | `cadmpeg-codec-edrawings` | SolidWorks eDrawings `.eprt`/`.easm` ZIP/HSF inspection and faceted B-rep decode. |

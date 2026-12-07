@@ -577,6 +577,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 
 **Conflict.** For an unresolved solid sweep, the compact binder still projects Join when every owned lane supplies word `15`. An owned unknown, malformed or ambiguous lane prevents that consensus, but agreement on word `15` does not supply the independent Merge Boolean carrier required here.
 
+### DI-94. Loft section order, guide curves, object extent, and Boolean operation
+
+**Question.** How are the intermediate sections of a `moBlend_c` loft with three or more sections ordered, which sketch entities form each guide curve, which field bounds a `moBlend_c` object in its stream, and which carrier stores the loft's Boolean operation?
+
+**Known.** `sldprt.md` §2 defines the section count, the section operands and their tail, and the guide curves. A `moCompEntGroup_c` guide child stores, after its ten-byte child prefix, a u16 count of `moGeneralCurveRef_w` component-profile operands that name the guide's sketch, followed by sketch-entity handles of the form class token `ce 80` and a u16 entity identifier. A sketch feature that a loft record holds in place has a name record between the loft's name record and its section count, and a smaller object identifier than the loft. The decoder finds the loft's name record by its object identifier, or by its display name when that record states no other object identifier. It bounds the loft at the first later name record that states no object identifier or names an object other than a sketch feature of the loft's history with a smaller object identifier. Before that bound, it takes the first section-shaped operand that a non-zero u32 and an equal u16 precede as the first section, and ends the loft object at the first name record after it; when that run of sections does not read, the sections stay unread. It takes a class back-reference token where a section or guide structure starts as the class that the structure needs. It reads a guide curve only with a `moCompEntGroup_c` child that holds no complete component source record at a cross-section placement; other guide forms leave the guides unread. It requires a component-reference suffix directly before each guide curve after the first, and one after the start of the last. It reads three or more sections in stored order and states `feature.loft-section-order-assumed`. A section whose source names no unique preceding sketch of the history, or whose sketch is not in the design, stays unread, and the other sections keep their sketches; `feature.loft-sections-unresolved` names each such section and the reason. When the section records do not read, or the lanes disagree on them, or the loft record has no object identifier, the loft states two unread sections and no guides, with `feature.loft-sections-unresolved` and `feature.loft-guides-unresolved`. It states one guide for each stored guide curve, with its curve unread (`design.operand-unread`). A loft whose guide curves do not read, or whose lanes disagree on them, states no guides and `feature.loft-guides-unresolved`. It reads the sections of `moBlend_c` records only.
+
+**Need.** Save a part with a loft through three sketches picked in an order other than their position along the loft, the same loft with a centerline instead of guide curves, a loft that adds material to an existing body, a loft cut, and a surface loft. Compare the section operands, the records after the guide-curve count, and the words before the section count.
+
 ### DI-31. Native neutral-plane Draft direction reversal and outward flag
 
 **Question.** Which native fields identify direction reversal and an independent outward flag of a neutral-plane Draft when Keywords omits them?
@@ -1195,7 +1203,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** What do the endpoint and centre indices of a sketch curve record select when bit 0 of its selector (+37) is set, and when bit 0 is clear and its locus (+23) is `05 00 01 00`?
 
-**Known.** The selector takes the values `4`, `5`, `12`, `13`, `68`, `69`, `132` and `133`. Selectors `68` and `132` mark the compact legacy link-bearing forms of `sldprt.md` §2. With bit 0 clear and a locus other than `05 00 01 00`, the indices select point records of the same `sgSketch` object (`sldprt.md` §2.3 "In a curve record whose selector (+37) has bit 0 clear"). With bit 0 clear and locus `05 00 01 00`, the current-prefix 92-byte selector-4 line that `sldprt.md` §2 reads takes each endpoint value plus one as the object index of a point marker. The decoder reads the indices of the other such records as point-record positions and charges `sketch.point-record-index-basis-assumed`. With bit 0 set, the centre index of a full circle can select the centre of a cylindrical face of the stored solid while its endpoint index selects a point record that is not on that face. In a rectangular profile, a 92-byte line record with an identity trailer at +88 reads as the bottom line under the one-based ordinal rule and as the top line under zero-based endpoint indices; the stored solid has a top face and the decoded profile has none.
+**Known.** The selector takes the values `4`, `5`, `12`, `13`, `68`, `69`, `132` and `133`. Selectors `68` and `132` mark the compact legacy link-bearing forms of `sldprt.md` §2. With bit 0 clear and a locus other than `05 00 01 00`, the indices select point records of the same `sgSketch` object (`sldprt.md` §2.3 "In a curve record whose selector (+37) has bit 0 clear"). With bit 0 clear and locus `05 00 01 00`, the current-prefix 92-byte selector-4 line of a framed `sgSketch` object selects point records by zero-based position: in corner-rectangle profiles with no, one and four filleted corners, positions close the profile on the corners of the stored solid. The decoder reads the indices of every such record as point-record positions and charges `sketch.point-record-index-basis-assumed`. With bit 0 set, the centre index of a full circle can select the centre of a cylindrical face of the stored solid while its endpoint index selects a point record that is not on that face.
 
 **Need.** The field or list that gives such a record's curve, checked against the faces its feature produces.
 
@@ -1277,7 +1285,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Which profile line sweeps a side face whose local identifier no `+84` value of the profile names, and what do the entries of a blend edge's component path name for a producer other than an extrusion?
 
-**Known.** `sldprt.md` §5 gives the join from the local identifier of an extrusion side face to its profile line, and the order of a component path's entries for an extrusion. A line record whose u32 at marker +80 is nonzero stores zero at +84 in two profiles. A side identifier of 1 cannot be told from the §2 direct-form selector, which stores u32 `1` at +84 with a nonzero identity at +88; the join states no face from such a record. In a seven-line profile, the closing line record has `00 00 02 00` at +80 and stores `1` at +84. In a rectangular profile, two of the four line records are line handles whose geometry is not read (EV-27), so the join states no sketch entity for their faces.
+**Known.** `sldprt.md` §5 gives the join from the local identifier of an extrusion side face to its profile line, and the order of a component path's entries for an extrusion. A line record whose u32 at marker +80 is nonzero stores zero at +84 in two profiles. A u32 `1` at +84 with a nonzero identity at +88 is both the §2 direct-form selector of the current-prefix direct profile line and the local identifier of side face 1: where the feature has side identifier 1 and no other +84 value of the profile is `1`, the join states side face 1 from such a record, and otherwise it states no face from it. A fillet path that lists faces 1 and 4 of a centre rectangle whose second record stores `1` this way rounds the corner of the third and fourth lines, which settles the reading, so the join charges no loss on the assignment. In a seven-line profile, the closing line record has `00 00 02 00` at +80 and stores `1` at +84. In a rectangular profile, the four line records are current-prefix selector-4 lines on locus `05 00 01 00`, whose endpoint indices the decoder reads as point-record positions (EV-27), so the join gives each record's face its line as the sketch entity that generates it, and the decoder charges `sketch.point-record-index-basis-assumed` on each of those records.
 
 **Need.** The identifier that a record with nonzero `+80` gives the next line; whether the closing record's `+84` names the first line's face where it is nonzero; and the entry order and entities of a component path for producers other than an extrusion.
 
@@ -1320,6 +1328,46 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
 
 **Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
+
+### EV-48. The chain count of a region below 11000
+
+**Question.** Which fields make the six bytes that a `moSketchRegion_c` object of a part below `swVersion` 11000 writes after its 30 zero bytes when it has no chain, and what does the region write when it has chains?
+
+**Known.** From `swVersion` 11000 the region writes two little-endian u32 after the 30 zero bytes (§2). A region of `swVersion` 10000 without chains ends six bytes after them, and the sketch tail's marker follows. The six bytes are zero in every region read. The reader skips them only when they are zero and the marker follows; a region with chains in these parts reads two u32 and is not verified.
+
+**Need.** Save a sketch with one closed profile in a part of `swVersion` 10000 and read the region. Save a second sketch with a chain that the profile does not close.
+
+### EV-49. The two zero bytes after a contour chooser below 11000
+
+**Question.** What do the two zero bytes write that a plane trailer or a face geometry writes after its `moContourChooser_c` hops, and why do parts of `swVersion` 10000 omit them before an object?
+
+**Known.** The reader takes the two bytes when they are zero and ends the list without them when an object follows at once.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face and a sketch on a plane, each followed by an extrusion, and compare the trailer bytes.
+
+### EV-50. The block of a vertex projected into a sketch below 11000
+
+**Question.** Which field of the 54-byte handle block of a projected vertex in a part of `swVersion` 10000 holds the four bytes that a 58-byte block writes?
+
+**Known.** The block has two i32 `-12345`, u32 `0`, the version and 18 zero bytes, and the name follows. The 58-byte block of later files writes 22 zero bytes after the version. The reader takes 18 zero bytes only when the name follows.
+
+**Need.** Save a sketch with one projected vertex in a part of `swVersion` 10000 and again in 11000, then compare the bytes after the version.
+
+### EV-51. The zero bytes before an offset chain list below 11000
+
+**Question.** What do the 14 zero bytes write that stand before the first chain of a sketch's chain list in a part of `swVersion` 10000, when the in-context block holds no group and a non-zero size?
+
+**Known.** In `swVersion` 10000 parts with offset entities, the block's zero u32, u16 group count `0` and u16 size (`2` or `3`) are followed by 14 zero bytes, then a `moSketchChain_c`-style chain whose u32 count is at most 64 and whose offset profile data follow it. The reader skips the 14 bytes when they are zero and that count follows them.
+
+**Need.** Save one sketch with an offset of a closed profile in a part of `swVersion` 10000, then add a second offset, and compare the block.
+
+### EV-52. The second word of a sketch head
+
+**Question.** What does the u16 after a sketch's point count write when it is `1`?
+
+**Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
+
+**Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
 
 ### EV-55. The shortened face support block of a part of swVersion 10000
 
@@ -1607,6 +1655,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-210. Intersection chart with null chordal bound
+
+**Question.** Which record bounds the positional error of a chart whose `chordal_error` is null?
+
+**Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
+
+**Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
 
 ### EV-240. Hole placement support selection roles
 
