@@ -321,9 +321,10 @@ fn edges<O: MemberOrder>(
         } => {
             let numbers = numbers.as_ref();
             let picks = named_edges(base, numbers.map(|(_, numbers)| &numbers[..]), stating);
-            let entities = resolved.iter().cloned().map(EntityRef::Edge).collect();
+            let entities: Vec<EntityRef> = resolved.iter().cloned().map(EntityRef::Edge).collect();
             let held = picks.and_then(|mut picks| {
-                let held = stating.resolve(base, &mut picks, entities);
+                let held = stating.resolve(base, &mut picks, entities.clone())
+                    || stating.resolve_input(base, &mut picks, entities);
                 Some((Members::new(picks).ok()?, held))
             });
             let Some((picks, held)) = held else {

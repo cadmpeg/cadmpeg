@@ -499,6 +499,27 @@ impl Stating<'_> {
         true
     }
 
+    /// Gives each of `picks`, the named edges of a dress-up anchored in its
+    /// input state, its edge of `resolved`: a record of the shape that the
+    /// `Base` of the dress-up links. [`super::states::state`] keeps them only
+    /// where they are records of the stored input state. Whether the picks
+    /// hold them.
+    fn resolve_input(
+        &self,
+        selection: &ReadSelection,
+        picks: &mut [Picked],
+        resolved: Vec<EntityRef>,
+    ) -> bool {
+        if self.place_of(&self.anchor, selection) != Anchor::Input || picks.len() != resolved.len()
+        {
+            return false;
+        }
+        for (pick, entity) in picks.iter_mut().zip(resolved) {
+            pick.resolved = Some(vec![entity]);
+        }
+        true
+    }
+
     /// The path that `read` names.
     fn path(&self, read: &ReadPath) -> OrderedSelection {
         let picks = self.curves(&read.selection).and_then(|mut picks| {

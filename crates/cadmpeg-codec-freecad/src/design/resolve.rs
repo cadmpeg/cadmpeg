@@ -13,9 +13,12 @@ use super::PropertyRecord;
 use crate::topology_transfer::TopologyOccurrence;
 
 /// Resolves the face, edge, and path selections of `read` into the current
-/// model. A selection resolves only into the current model: the records of an
-/// intermediate payload belong to a state of its Body or to the object's
-/// native record, not to the geometry (§5.4, §5.5).
+/// model. The records of an intermediate payload belong to a state of its
+/// Body or to the native record of the object (§5.4, §5.5). The named edges
+/// of a dress-up are indexes into the shape that its `Base` links, so they
+/// also resolve into the records of that shape.
+/// [`super::v11::states::state`] keeps them only where they are records of
+/// the anchored state of the dress-up.
 pub(crate) fn resolve_operation_selections(
     ir: &CadIr,
     read: &mut [ReadFeature],
@@ -78,6 +81,12 @@ pub(crate) fn resolve_operation_selections(
         .filter(|id| current(id.as_str()))
         .map(|id| (id.as_str(), id))
         .collect::<HashMap<_, _>>();
+    let stored_edges = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| (edge.id.as_str(), &edge.id))
+        .collect::<HashMap<_, _>>();
     let body_ids = ir
         .geometry
         .bodies
@@ -98,6 +107,7 @@ pub(crate) fn resolve_operation_selections(
         precedes: &precedes,
         faces,
         edges,
+        stored_edges,
         outputs: &outputs,
     };
     for feature in read {
@@ -115,6 +125,8 @@ struct Resolver<'a> {
     precedes: &'a dyn Fn(&str, &str) -> bool,
     faces: HashMap<&'a str, &'a FaceId>,
     edges: HashMap<&'a str, &'a EdgeId>,
+    /// Every edge of the decoded shapes, intermediate payloads included.
+    stored_edges: HashMap<&'a str, &'a EdgeId>,
     /// The bodies of an object's shape, where each is in the current model.
     outputs: &'a dyn Fn(&str) -> Option<Vec<BodyId>>,
 }
@@ -139,10 +151,12 @@ impl Resolver<'_> {
                 numbers,
                 resolved,
             }) => {
-                let numbered = || self.numbered(&base.property, &numbers.as_ref()?.1);
+                let numbered = |edges| self.numbered(&base.property, &numbers.as_ref()?.1, edges);
                 if let Some(edges) = self
                     .named(&base.property, "Edge", &self.edges)
-                    .or_else(numbered)
+                    .or_else(|| numbered(&self.edges))
+                    .or_else(|| self.named(&base.property, "Edge", &self.stored_edges))
+                    .or_else(|| numbered(&self.stored_edges))
                 {
                     *resolved = edges;
                 }
@@ -219,7 +233,12 @@ impl Resolver<'_> {
     }
 
     /// The edges a Part treatment numbers on the object its `Base` links.
-    fn numbered(&self, base: &str, numbers: &[i32]) -> Option<Vec<EdgeId>> {
+    fn numbered(
+        &self,
+        base: &str,
+        numbers: &[i32],
+        entities: &HashMap<&str, &EdgeId>,
+    ) -> Option<Vec<EdgeId>> {
         let distinct = numbers.iter().collect::<BTreeSet<_>>();
         if numbers.is_empty()
             || distinct.len() != numbers.len()
@@ -257,7 +276,7 @@ impl Resolver<'_> {
         .flatten()?;
         numbers
             .iter()
-            .map(|number| self.entity(shape, "Edge", usize::try_from(*number).ok()?, &self.edges))
+            .map(|number| self.entity(shape, "Edge", usize::try_from(*number).ok()?, entities))
             .collect()
     }
 

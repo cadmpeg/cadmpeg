@@ -33,7 +33,7 @@ use cadmpeg_ir::design::evaluation::{Evaluation, StateBase, StateContent, StateD
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::FeatureId;
-use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
+use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::document::{CadIr, Topology};
 use cadmpeg_ir::geometry::pcurve::Pcurve;
 use cadmpeg_ir::geometry::{
@@ -41,7 +41,7 @@ use cadmpeg_ir::geometry::{
     SolvedSurfaceGeometry, Surface, SurfaceGeometry,
 };
 use cadmpeg_ir::ids::{
-    BodyId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
+    BodyId, EdgeId, ProceduralCurveId, ProceduralSurfaceId, ProductDefinitionId, ShellId,
 };
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -202,8 +202,29 @@ pub(crate) fn state(
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let states = stated(ctx, ir, intermediate, objects, properties, losses)?;
+    restate_dress_up_edges(ir, &states);
+    Ok(())
+}
+
+/// Each payload stated as a Body state, by its key: the state's evaluation,
+/// and each record's id in the state where it differs from its id in the
+/// payload.
+type PayloadStates = HashMap<String, (EvaluationId, HashMap<String, String>)>;
+
+/// Does the work of [`state`] before the dress-up edges are restated, and
+/// gives the states it makes.
+fn stated(
+    ctx: &DecodeContext<'_>,
+    ir: &mut CadIr,
+    intermediate: &[IntermediatePayload<'_>],
+    objects: &[ObjectRecord],
+    properties: &[PropertyRecord],
+    losses: &mut Vec<LossNote>,
+) -> Result<PayloadStates, CodecError> {
+    let mut states_of = PayloadStates::new();
     if intermediate.is_empty() {
-        return Ok(());
+        return Ok(states_of);
     }
     let source = Source::of(objects, properties);
     let types = objects
@@ -273,7 +294,7 @@ pub(crate) fn state(
         .map(|(key, _)| key.as_str())
         .collect::<HashSet<_>>();
     if moving.is_empty() {
-        return Ok(());
+        return Ok(states_of);
     }
     let mut drained = drain(&mut ir.geometry, &moving);
 
@@ -330,6 +351,7 @@ pub(crate) fn state(
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
+                states_of.insert((*key).to_owned(), (id.clone(), snapshot.ids.clone()));
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
@@ -404,7 +426,133 @@ pub(crate) fn state(
         design.as_ref(),
         &homes,
         losses,
-    )
+    )?;
+    Ok(states_of)
+}
+
+/// Gives a dress-up's edge picks the records of its input state.
+/// [`crate::design::resolve`] resolves each `EdgeN` into the shape that the
+/// `Base` of the dress-up links. Each resolved edge is kept under its id in
+/// the stored state of that shape: an evaluation, or the current state at
+/// the Body tip. A pick with an edge outside that state states no
+/// `resolved` (§5.8). Members that change no solid (a sketch, a datum, a
+/// binder) can come between that state and the dress-up. The document then
+/// stores no state that enters the dress-up, and the picks are pinned to
+/// the state after the member that the shape is of.
+fn restate_dress_up_edges(ir: &mut CadIr, states: &PayloadStates) {
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    use cadmpeg_ir::design::selection::Anchor;
+    let Some(design) = Design::of(ir) else {
+        return;
+    };
+    let mut restated = Vec::new();
+    for (index, feature) in ir.design.features.iter().enumerate() {
+        if !matches!(
+            feature.definition.operation,
+            FeatureOperation::Fillet(_) | FeatureOperation::Chamfer(_)
+        ) {
+            continue;
+        }
+        let Some(&(body, member)) = design.member_of.get(&feature.id) else {
+            continue;
+        };
+        let body = &design.bodies[body];
+        let input = (0..member).rev().find_map(|earlier| {
+            let previous = body.members.get(earlier)?;
+            let of = Evaluated::State(Position::After(Member::Feature(previous.clone())));
+            let evaluation = ir
+                .design
+                .evaluations
+                .iter()
+                .find(|evaluation| evaluation.of == of);
+            (evaluation.is_some() || body.tip == Some(earlier))
+                .then_some((earlier, previous, evaluation))
+        });
+        let Some((previous, previous_id, evaluation)) = input else {
+            continue;
+        };
+        let stored = match evaluation {
+            Some(evaluation) => states.iter().find(|(_, (id, _))| *id == evaluation.id),
+            None => None,
+        };
+        if evaluation.is_some() && stored.is_none() {
+            continue;
+        }
+        let anchor = (previous + 1 != member)
+            .then(|| Anchor::Pinned(Position::After(Member::Feature(previous_id.clone()))));
+        restated.push((index, stored, anchor));
+    }
+    let current = ir
+        .geometry
+        .edges
+        .iter()
+        .map(|edge| edge.id.as_str())
+        .collect::<HashSet<_>>();
+    for (index, stored, anchor) in restated {
+        let in_state = |edge: &str| match stored {
+            Some((key, (_, ids))) => {
+                payload_of(edge, |payload| payload == key)?;
+                Some(ids.get(edge).cloned().unwrap_or_else(|| edge.to_owned()))
+            }
+            None => current.contains(edge).then(|| edge.to_owned()),
+        };
+        let Some(feature) = ir.design.features.get_mut(index) else {
+            continue;
+        };
+        match &mut feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => {
+                for set in &mut fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        restate_picks(edges, &in_state, anchor.as_ref());
+                    }
+                }
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                for set in &mut chamfer.sets {
+                    restate_picks(&mut set.edges, &in_state, anchor.as_ref());
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Puts each resolved edge of an `Input` selection under its id that
+/// `in_state` gives, and anchors the selection at `anchor` where a pick
+/// keeps its edges.
+fn restate_picks<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    in_state: &dyn Fn(&str) -> Option<String>,
+    anchor: Option<&cadmpeg_ir::design::selection::Anchor>,
+) {
+    use cadmpeg_ir::design::selection::{Anchor, Members, Picks};
+    let Picks::Named(members) = &selection.picks else {
+        return;
+    };
+    if selection.at != Anchor::Input {
+        return;
+    }
+    let mut picks = members.as_slice().to_vec();
+    for pick in &mut picks {
+        pick.resolved = pick.resolved.take().and_then(|resolved| {
+            resolved
+                .iter()
+                .map(|entity| match entity {
+                    EntityRef::Edge(edge) => EdgeId::mint(in_state(edge.as_str())?)
+                        .ok()
+                        .map(EntityRef::Edge),
+                    _ => None,
+                })
+                .collect()
+        });
+    }
+    let kept = picks.iter().any(|pick| pick.resolved.is_some());
+    if let Ok(members) = Members::new(picks) {
+        selection.picks = Picks::Named(members);
+        if let (true, Some(anchor)) = (kept, anchor) {
+            selection.at = anchor.clone();
+        }
+    }
 }
 
 /// Where the specification states intermediate payload `payload`, which no
@@ -745,6 +893,9 @@ struct Snapshot {
     /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
     resolved: Resolved,
+    /// Each record's id in the state, by its id in the payload, where they
+    /// differ.
+    ids: HashMap<String, String>,
 }
 
 /// The state whose stored shape is `topology`, as a delta on `base` (`None`
@@ -799,6 +950,7 @@ fn snapshot(
     close(ctx, &state, &mut stated)?;
     let bodies = renamed.iter().map(|(_, id)| id.clone()).collect();
     Ok(Snapshot {
+        ids: map.clone(),
         records: stated,
         removed,
         renamed,
