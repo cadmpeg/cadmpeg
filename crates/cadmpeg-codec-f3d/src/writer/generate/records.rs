@@ -736,6 +736,12 @@ fn encode_sketch_curve_identity(
             *subtype_record_index,
             geometry,
         )?,
+        Some(SketchCurveGeometry::Ellipse { .. }) => {
+            return Err(CodecError::NotImplemented(format!(
+                "sketch ellipse {} has no writable geometry",
+                curve.id
+            )));
+        }
         None => {
             return Err(CodecError::NotImplemented(format!(
                 "source-less sketch curve {} has no writable geometry",

@@ -376,22 +376,27 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         );
     }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
-        let chained = sets.iter().any(|bevel| {
-            bevel.chain.is_some()
-                && bevel
-                    .group
-                    .is_some_and(|group| group.record_index == set.group_record_index)
-        });
-        match (set.tangent_chain, chained) {
-            (true, true) => source.assume(
+        let members = sets
+            .iter()
+            .filter_map(|bevel| bevel.group)
+            .find(|group| group.record_index == set.group_record_index)
+            .map(|group| group.members().len());
+        if !treatment_sets::tangent_chain_byte(set) {
+            source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(
-                    "the group of set {} is read as the start of the edges that its tangent-chain flag adds (DR-460)",
+                    "the flag byte of set {} is read as its tangent-chain flag and its group as the edges that it treats (DR-460)",
                     set.record_index
                 ),
-            ),
-            (true, false) => source.unstated("the tangent-chain flag of a set"),
-            (false, _) => {}
+            );
+        } else if members.is_some_and(|members| u32::try_from(members) != Ok(set.entry_count)) {
+            source.assume(
+                F3dLossCode::ChamferTangentChainAssumed,
+                format_args!(
+                    "the group of set {} has a member count other than its entry count and is read as the edges that the set treats (DR-460)",
+                    set.record_index
+                ),
+            );
         }
     }
 }
