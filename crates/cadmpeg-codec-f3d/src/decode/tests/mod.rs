@@ -4,11 +4,10 @@
 mod body_kinds;
 mod bodyless;
 mod codec;
-mod completeness;
 mod container;
 mod curves;
 mod depth;
-mod extrude_assumptions;
+mod design_attach;
 mod face_materials;
 mod header_recovery;
 mod pcurves;
@@ -25,3 +24,4 @@ mod xref;
 mod identities_and_reports;
 mod projection_gaps;
 mod related_headers;
+mod sketch_provenance;

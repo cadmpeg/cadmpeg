@@ -4,6 +4,7 @@
 use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
@@ -209,6 +210,82 @@ fn direction(view: &mut View<'_>) -> Option<UnitVector3> {
 
 fn interval(view: &mut View<'_>) -> Option<[f64; 2]> {
     Some(IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?.endpoints())
+}
+
+pub(super) struct DirectExtrusion {
+    pub(super) directrix: AllocationReference,
+    direction: UnitVector3,
+    v_range: [f64; 2],
+}
+
+impl DirectExtrusion {
+    pub(super) fn read(bytes: &[u8]) -> Option<Self> {
+        let mut at = 0;
+        let directrix = allocation_reference(bytes, &mut at)?;
+        let mut view = View::over_retained(bytes.get(at..)?);
+        let direction = direction(&mut view)?;
+        let v_range = interval(&mut view)?;
+        if view.f64_le()? != 1.0 || view.f64_le()? != 0.0 {
+            return None;
+        }
+        let u_lo = view.f64_le()?;
+        let u_hi = view.f64_le()?;
+        let first_arc = view.u32_le()?;
+        let last_arc = view.u32_le()?;
+        if !u_lo.is_finite()
+            || !u_hi.is_finite()
+            || u_lo < 0.0
+            || u_hi < u_lo
+            || first_arc != 1
+            || last_arc == 0
+            || !view.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            directrix,
+            direction,
+            v_range,
+        })
+    }
+
+    pub(super) fn wrapper_curve(bytes: &[u8]) -> Option<(AllocationReference, [f64; 2])> {
+        if bytes.first() != Some(&0x81) {
+            return None;
+        }
+        let mut at = 1;
+        let pcurve = allocation_reference(bytes, &mut at)?;
+        let mut view = View::over_retained(bytes.get(at..)?);
+        if view.u8()? != 0x0f {
+            return None;
+        }
+        let range = interval(&mut view)?;
+        view.is_empty().then_some((pcurve, range))
+    }
+
+    pub(super) fn planar_nurbs_surface(
+        &self,
+        nurbs: &PcurveNurbs,
+        evaluate_plane: impl Fn([f64; 2]) -> Option<Point3>,
+    ) -> Option<NurbsSurface> {
+        let axis = *self.direction.as_raw();
+        let [v0, v1] = self.v_range;
+        let rows = nurbs
+            .control_points()
+            .iter()
+            .map(|p| {
+                let pt = evaluate_plane([p.get().u, p.get().v])?;
+                Some(vec![pt.translated(axis, v0), pt.translated(axis, v1)])
+            })
+            .collect::<Option<Vec<_>>>()?;
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(nurbs.degree(), nurbs.knots().clone(), false),
+            NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
+            NurbsPoleGrid::Polynomial { rows },
+            false,
+        )
+        .ok()
+    }
 }
 
 #[cfg(test)]

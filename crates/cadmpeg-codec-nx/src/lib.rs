@@ -1,24 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Read Siemens NX `.prt` files into [`cadmpeg_ir::document::CadIr`].
+//! Read-only decoder for Siemens NX `.prt` files (`SPLMSSTR` containers) into
+//! [`cadmpeg_ir::document::CadIr`].
 //!
-//! [`NxCodec`] is the normal public decode API. A hidden `fuzz` module
-//! exposes `()`-returning parser wrappers. The codec recognizes the `SPLMSSTR`
-//! container signature, extracts compressed Parasolid neutral-binary streams
-//! from the canonical part payload, and decodes supported geometry and
-//! topology. Detection uses file content because NX and Creo share the `.prt`
-//! extension.
+//! [`NxCodec`] detects the `SPLMSSTR` signature (distinguishing NX `.prt` files
+//! from PTC Creo `.prt` files), extracts compressed Parasolid neutral-binary
+//! streams, and decodes supported B-rep geometry, JT tessellation, object-model
+//! records, and part metadata.
 //!
 //! <!-- generated: capability nx -->
-//! Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#siemens-nx-prt)).
+//! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#siemens-nx-prt)).
 //! <!-- /generated: capability nx -->
 //!
-//! Connected B-rep on selected or terminal-lineage-resolved body images
-//! shows as extras. `RMFastLoad` body selection retains every body
-//! whose complete nonempty topology node-ID set is covered by the active
-//! object-ID set; when no body has that complete membership, it declines and
-//! falls back to terminal lineage when complete.
-//!
-//! # Decode a part
+//! # Decode
 //!
 //! ```no_run
 //! use std::fs::File;
@@ -38,44 +31,25 @@
 //! # }
 //! ```
 //!
-//! [`Codec::inspect`](cadmpeg_ir::codec::Codec::inspect) returns the SPLMSSTR directory and embedded-stream
-//! classifications without decoding entities. `DecodeOptions::container_only`
-//! produces metadata IR and skips entity decode.
+//! [`Codec::inspect`](cadmpeg_ir::codec::Codec::inspect) returns the `SPLMSSTR`
+//! directory and stream classifications without decoding entities. Setting
+//! `DecodeOptions::depth` to `DecodeDepth::Container` emits metadata IR only.
 //!
-//! # Model and loss boundaries
+//! # Format and transfer
 //!
-//! NX stores part geometry in zlib-compressed Parasolid partition, deltas, or
-//! plain streams. The decoder converts Parasolid metre values to millimetres and
-//! emits points; analytic curves and surfaces; NURBS curves and surfaces;
-//! selected trimmed curves; and resolvable body, region, shell, face, loop,
-//! coedge, edge, and vertex topology. Each inflated Parasolid stream is also
-//! retained as an unknown record.
+//! Parasolid metre coordinates convert to millimetres in `CadIr`, and each
+//! inflated Parasolid stream stays attached as an unknown record. `RMFastLoad`
+//! body selection retains bodies whose full nonempty topology node-ID set lies
+//! inside the active object-ID set, falling back to terminal partition lineage
+//! when complete. Paired and unpaired Deltas streams retain physical events
+//! without applying aggregate semantic bytes.
 //!
-//! Read [`cadmpeg_ir::report::decode::DecodeReport`] before using the model as a complete
-//! representation. Deltas streams pair with the preceding equal-schema partition
-//! in validated `UG_PART` segment order for source namespace attribution.
-//! Aggregate Deltas selection remains unresolved: paired and unpaired Deltas
-//! streams contribute no semantic bytes, and partitions retain their own input.
-//! One sequential owner retains complete supported physical events and the exact
-//! suffix at its first unsupported boundary. Segment body aliases, primary-body
-//! writers, and Boolean tool operands select terminal partition images when the
-//! complete body lineage is unambiguous. Assembly files may contain only
-//! references to external child parts.
-//!
-//! Ordered feature-operation records, body-write GROUP ownership, body
-//! dependencies, Boolean operations, sketch record lanes, and numeric
-//! expressions transfer from the NX object model. Current-body writers and
-//! their complete earlier dependency closure transfer as active; other
-//! operation suppression remains unresolved. Embedded
-//! JT coordinates and triangle connectivity transfer as canonical tessellations.
-//! Native assembly placement frames retain exact bytes and decoded matrices.
-//! Complete design history, binding placements to external child occurrences,
-//! material and appearance assignment and `.prt` writing are not supported.
-//! Part attributes transfer as document attributes. The object-model extraction
-//! and attachment tier (record families, feature semantics, and IR writing) is
-//! crate-internal and reached only through the decode entry point.
-
-#![cfg_attr(test, allow(clippy::unwrap_used))]
+//! Decode transfers analytic and NURBS carriers, connected B-rep topology where
+//! references close, embedded JT display meshes, JPEG previews, TIFF textures,
+//! ordered feature-operation records, body dependencies, Boolean operations,
+//! sketch record lanes, numeric expressions, part attributes, and raw native
+//! assembly placement frames. Inspect
+//! [`cadmpeg_ir::report::decode::DecodeReport`] before consuming decoded data.
 
 macro_rules! propagate_resource {
     ($result:expr) => {
@@ -90,7 +64,6 @@ mod canonical_uuid;
 mod container;
 mod decode;
 mod dialect;
-mod evaluation;
 mod framing;
 mod geometry;
 mod grouping;
@@ -116,11 +89,6 @@ const RETAINED_PARASOLID_STREAM_ID_PREFIX: &str = "nx:container:parasolid#";
 #[doc(hidden)]
 pub mod fuzz;
 
-#[doc(hidden)]
-pub use evaluation::{
-    saved_body_census_evidence, BodyCensusEvaluation, FeatureBoundary, UnsupportedBodyCensusReason,
-};
-
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
@@ -131,7 +99,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct NxCodec;
 
 impl CodecBackend for NxCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,

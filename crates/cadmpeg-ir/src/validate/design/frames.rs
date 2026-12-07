@@ -13,10 +13,10 @@
 
 use crate::design::construction::FrameValue;
 use crate::design::container::Container;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::topology::Body;
 use crate::transform::Transform;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 use super::records::{DesignRecords, MemberKey};
 
@@ -47,7 +47,8 @@ pub(super) fn held_by<'b>(bodies: impl IntoIterator<Item = &'b Body>) -> Option<
 /// The map from the frame that `feature` states its values in into its
 /// definition's frame (§5.2). `configuration` names the configuration whose
 /// value is read; `None` is `resolved`. `None` where the placement holds no
-/// value for the configuration, or its value is not rigid.
+/// value for the configuration, its value is not rigid, or a container above
+/// the feature does not state whether it has one.
 pub(super) fn values_frame(
     records: &DesignRecords<'_>,
     feature: &str,
@@ -67,6 +68,7 @@ pub(super) fn values_frame(
                 placement = Some(held.as_deref());
                 break;
             }
+            Container::Unstated { .. } => return None,
             Container::Unordered { .. } => {
                 above = records
                     .parents
@@ -101,26 +103,16 @@ pub(super) fn values_frame(
 /// a transform: the container's object is a definition of its own, and its
 /// `placement` is the occurrence's transform (§5.2).
 fn linked(records: &DesignRecords<'_>, definition: &str) -> bool {
-    let model = &records.ir.model;
-    let placed = model
-        .occurrences
-        .iter()
-        .any(|occurrence| occurrence.prototype.as_str() == definition);
-    let Some(record) = model
-        .product_definitions
-        .iter()
-        .find(|record| record.id.as_str() == definition)
-    else {
+    if !records.is_placed(definition) {
+        return false;
+    }
+    let Some(record) = records.definitions.get(definition).copied() else {
         return false;
     };
-    placed
-        && records
-            .ir
-            .geometry
-            .bodies
-            .iter()
-            .filter(|body| record.bodies.contains(&body.id))
-            .all(|body| body.transform.is_none())
+    !record
+        .bodies
+        .iter()
+        .any(|body| records.has_transformed_body(body.as_str()))
 }
 
 /// `placement` read from the frame that `frame` maps into the same target:

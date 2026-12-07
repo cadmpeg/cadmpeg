@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
-
 mod nurbs;
 
 use crate::directory::UseFlag;
@@ -70,8 +68,7 @@ fn composite_index_admits_added_entity_nodes_and_identity_keys() {
     let curve = CurveId::mint("test:model:curve#added").unwrap();
     let start = VertexId::mint("test:model:vertex#start").unwrap();
     let end = VertexId::mint("test:model:vertex#end").unwrap();
-    let position =
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
+    let position = cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap();
     let mut index = CompositeIndex::default();
     index.add_model_entity(
         &curve,
@@ -261,7 +258,7 @@ fn decode_rejects_a_nonzero_v4_composite_entity_use_flag() {
         .iter()
         .any(|curve| curve.id.as_str() == "iges:model:curve#D5"));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss
                 .message
                 .contains("Type 102 Entity Use Flag must be 00 in IGES 4.0")
@@ -304,7 +301,7 @@ fn decode_rejects_a_v5_logical_connector_without_entity_use_flag_04() {
         .unwrap();
 
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains(
                 "Type 102 logical connectors made of exactly two Type 132 Connect Points require Entity Use Flag 04",
             )
@@ -378,9 +375,72 @@ fn decode_rejects_a_single_v4_composite_constituent() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind())
+            .filter(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected))
             .count(),
         1
+    );
+}
+
+#[test]
+fn degraded_composite_transitions_describe_the_next_joint() {
+    let entities = [
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "FIRST".into(),
+            status: "00010000",
+            parameters: "110,0,0,0,1,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "SECOND".into(),
+            status: "00010000",
+            parameters: "110,1,0,0,1,1,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 110,
+            form: 0,
+            label: "THIRD".into(),
+            status: "00010000",
+            parameters: "110,2,1,0,0,0,0;".into(),
+        },
+        OwnedTestEntity {
+            entity_type: 102,
+            form: 0,
+            label: "COMPOSIT".into(),
+            status: "00000000",
+            parameters: "102,3,1,3,5;".into(),
+        },
+    ];
+    let decoded = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file(&entities)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let transitions = decoded
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find_map(|curve| match &curve.geometry {
+            CurveGeometry::Solved(SolvedCurveGeometry::Composite { segments, .. }) => Some(
+                segments
+                    .iter()
+                    .map(|segment| segment.transition)
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+        .expect("degraded composite carrier");
+    assert_eq!(
+        transitions,
+        [
+            CompositeCurveTransition::Continuous,
+            CompositeCurveTransition::Discontinuous,
+            CompositeCurveTransition::Continuous
+        ]
     );
 }
 
@@ -645,18 +705,17 @@ fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("test:model:point#start-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.001, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.001, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("test:model:point#end-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -666,13 +725,11 @@ fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
                 id: VertexId::mint("test:model:vertex#start").expect("identity grammar"),
                 point: PointId::mint("test:model:point#start-point").expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("test:model:vertex#end").expect("identity grammar"),
                 point: PointId::mint("test:model:point#end-point").expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -687,7 +744,6 @@ fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
                 VertexId::mint("test:model:vertex#end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         assert!(bounded_nurbs_for_curve_with_tolerance(
@@ -701,7 +757,7 @@ fn bounded_line_carrier_excludes_an_endpoint_at_the_resolution_boundary() {
         .is_none());
 
         ir.geometry.points[0].set_position(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.000_999, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.000_999, 0.0, 0.0))
                 .expect("a finite position is a point"),
         );
         assert!(bounded_nurbs_for_curve_with_tolerance(
@@ -733,7 +789,7 @@ fn decode_skips_a_composite_child_count_over_its_projection_limit() {
 
     assert!(decoded.ir().geometry.curves.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("child count is outside")
             && loss.message.contains("..=100000")
     }));
@@ -753,18 +809,17 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
             None,
         ))),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.points.extend([
         Point::new(
             PointId::mint("test:model:point#base-start-point").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
         Point::new(
             PointId::mint("test:model:point#base-end-point").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         ),
@@ -774,13 +829,11 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
             id: VertexId::mint("test:model:vertex#base-start").expect("identity grammar"),
             point: PointId::mint("test:model:point#base-start-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
         Vertex {
             id: VertexId::mint("test:model:vertex#base-end").expect("identity grammar"),
             point: PointId::mint("test:model:point#base-end-point").expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         },
     ]);
     ir.geometry.edges.push(Edge {
@@ -792,7 +845,6 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
             VertexId::mint("test:model:vertex#base-end").expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
 
     let mut child_id = base_id;
@@ -814,7 +866,6 @@ fn composite_flattening_over_its_depth_limit_is_refused_without_fusing_the_sessi
                 self_intersect: None,
             }),
             source_object: None,
-            native_ref: None,
         });
         child_id = composite_id;
     }
@@ -848,30 +899,29 @@ fn bounded_line_carrier_selects_a_curve_valid_edge_occurrence() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("test:model:point#wrong-start-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(10.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(11.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("test:model:point#matching-start-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("test:model:point#matching-end-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -882,27 +932,23 @@ fn bounded_line_carrier_selects_a_curve_valid_edge_occurrence() {
                 point: PointId::mint("test:model:point#wrong-start-point")
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
                 point: PointId::mint("test:model:point#wrong-end-point").expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("test:model:vertex#matching-start").expect("identity grammar"),
                 point: PointId::mint("test:model:point#matching-start-point")
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
                 point: PointId::mint("test:model:point#matching-end-point")
                     .expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.extend([
@@ -918,7 +964,6 @@ fn bounded_line_carrier_selects_a_curve_valid_edge_occurrence() {
                     VertexId::mint("test:model:vertex#wrong-end").expect("identity grammar"),
                 )),
                 tolerance: None,
-                native_ref: None,
             },
             Edge {
                 id: EdgeId::mint("test:model:edge#matching-occurrence").expect("identity grammar"),
@@ -929,7 +974,6 @@ fn bounded_line_carrier_selects_a_curve_valid_edge_occurrence() {
                     VertexId::mint("test:model:vertex#matching-end").expect("identity grammar"),
                 )),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
 
@@ -963,7 +1007,6 @@ fn bounded_line_carrier_rejects_conflicting_valid_edge_ranges() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         for (index, end) in [(0, 1.0), (1, 2.0)] {
             let start_point = PointId::mint(format!("test:model:point#start-point-{index}"))
@@ -977,7 +1020,7 @@ fn bounded_line_carrier_rejects_conflicting_valid_edge_ranges() {
             ir.geometry.points.extend([
                 Point::new(
                     start_point.clone(),
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                         cadmpeg_core::convert::f64_from_index(index).expect("test index is exact"),
                         0.0,
                         0.0,
@@ -987,7 +1030,7 @@ fn bounded_line_carrier_rejects_conflicting_valid_edge_ranges() {
                 ),
                 Point::new(
                     end_point.clone(),
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(end, 0.0, 0.0))
+                    cadmpeg_ir::units::FinitePoint3::new(Point3::new(end, 0.0, 0.0))
                         .expect("a finite position is a point"),
                     None,
                 ),
@@ -997,13 +1040,11 @@ fn bounded_line_carrier_rejects_conflicting_valid_edge_ranges() {
                     id: start_vertex.clone(),
                     point: start_point,
                     tolerance: None,
-                    native_ref: None,
                 },
                 Vertex {
                     id: end_vertex.clone(),
                     point: end_point,
                     tolerance: None,
-                    native_ref: None,
                 },
             ]);
             ir.geometry.edges.push(Edge {
@@ -1022,7 +1063,6 @@ fn bounded_line_carrier_rejects_conflicting_valid_edge_ranges() {
                     end_vertex,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
         }
 
@@ -1051,19 +1091,18 @@ fn composite_index_lookups_match_the_unindexed_scan() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         ir.geometry.points.extend([
             Point::new(
                 PointId::mint("test:model:point#start-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 PointId::mint("test:model:point#end-point").expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -1073,13 +1112,11 @@ fn composite_index_lookups_match_the_unindexed_scan() {
                 id: VertexId::mint("test:model:vertex#start").expect("identity grammar"),
                 point: PointId::mint("test:model:point#start-point").expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: VertexId::mint("test:model:vertex#end").expect("identity grammar"),
                 point: PointId::mint("test:model:point#end-point").expect("identity grammar"),
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -1094,7 +1131,6 @@ fn composite_index_lookups_match_the_unindexed_scan() {
                 VertexId::mint("test:model:vertex#end").expect("identity grammar"),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -1107,7 +1143,6 @@ fn composite_index_lookups_match_the_unindexed_scan() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
 
         let index = CompositeIndex::from_ir(&ir);

@@ -176,3 +176,46 @@ fn contained_result_retains_the_existing_source_gauge() {
         assert!(p.distance(Point3::new(u, -0.25, 1.0)) < 1e-9);
     }
 }
+
+use cadmpeg_ir::math::Point2;
+
+#[test]
+fn direct_extrusion_reads_record_wrapper_and_builds_planar_nurbs() {
+    let mut bytes = vec![0x05];
+    for value in [0.0_f64, 0.0, 1.0, -10.0, 20.0, 1.0, 0.0, 0.0, 1.0] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend(1_u32.to_le_bytes());
+    bytes.extend(1_u32.to_le_bytes());
+    let extrusion = DirectExtrusion::read(&bytes).expect("direct extrusion");
+
+    let mut wrapper = vec![0x81, 0x09, 0x0f];
+    wrapper.extend(0.0_f64.to_le_bytes());
+    wrapper.extend(5.0_f64.to_le_bytes());
+    let (pcurve_ref, range) = DirectExtrusion::wrapper_curve(&wrapper).expect("wrapper");
+    assert_eq!(pcurve_ref.value, 2);
+    assert_eq!(range, [0.0, 5.0]);
+
+    let pcurve = PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 5.0, 5.0],
+        vec![Point2::new(0.0, 0.0), Point2::new(5.0, 0.0)],
+        None,
+        false,
+    )
+    .expect("linear pcurve");
+    let surface = extrusion
+        .planar_nurbs_surface(&pcurve, |[u, v]| Some(Point3::new(u, v, 0.0)))
+        .expect("extruded surface");
+    let mid = cadmpeg_ir::eval::decode::surface_point(
+        cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+        &cadmpeg_ir::geometry::SurfaceGeometry::Solved(
+            cadmpeg_ir::geometry::SolvedSurfaceGeometry::Nurbs(surface),
+        ),
+        2.5,
+        5.0,
+    )
+    .expect("evaluated extruded point")
+    .get();
+    assert!(mid.distance(Point3::new(2.5, 0.0, 5.0)) < 1e-12);
+}

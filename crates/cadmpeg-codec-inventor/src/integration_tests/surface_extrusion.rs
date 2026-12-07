@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::feature::FeatureOperation;
 
 use crate::loss::InventorLossCode;
 use crate::InventorCodec;
@@ -13,15 +13,14 @@ fn surface_extrusion_keeps_its_native_definition_and_pinned_loss() {
         .decode(&mut std::io::Cursor::new(&bytes), &DecodeOptions::default())
         .expect("synthetic surface extrusion");
     let (ir, report, _) = decoded.into_parts();
-    assert_eq!(ir.model.features.len(), 1);
-    let feature = &ir.model.features[0];
+    assert_eq!(ir.design.features.len(), 1);
+    let feature = &ir.design.features[0];
     assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { kind, .. })
-            if kind.as_str() == "ExtrudeSurface"
+        &feature.definition.operation,
+        FeatureOperation::Native { kind, .. }
+            if kind.as_str() == "inventor:ExtrudeSurface"
     ));
     assert!(feature.native_ref.is_some());
-    assert!(ir.model.feature_result_topologies.is_empty());
     let code = InventorLossCode::FeatureOperationGraphOpen
         .note("expected")
         .code;

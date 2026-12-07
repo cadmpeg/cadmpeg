@@ -15,13 +15,6 @@ pub(super) fn check_bindings(
     walked: &[Walked<'_>],
     findings: &mut Vec<Finding>,
 ) {
-    let ir = records.ir;
-    let v10_parameters: BTreeSet<&str> = ir
-        .model
-        .parameters
-        .iter()
-        .map(|parameter| parameter.id.as_str())
-        .collect();
     let mut graph: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for record in walked {
         let id = record.id;
@@ -80,8 +73,7 @@ pub(super) fn check_bindings(
                     target: RefTarget::Parameter(parameter),
                     ..
                 }) => {
-                    let exists = records.design.parameters.contains_key(parameter.as_str())
-                        || v10_parameters.contains(parameter.as_str());
+                    let exists = records.design.parameters.contains_key(parameter.as_str());
                     if !exists {
                         super::error(
                             findings,

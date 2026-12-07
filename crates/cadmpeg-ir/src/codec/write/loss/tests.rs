@@ -61,12 +61,11 @@ fn no_export_code_pins_a_strict_floor() {
         Code::DefinitionPlaced,
         Code::FitRestated,
         Code::FitDropped,
-        Code::GeneralToleranceRestated,
         Code::GeneralToleranceDropped,
         Code::FeatureLowered,
         Code::DependencyCycleBroken,
     ];
-    for kind in EntityKind::ALL {
+    for &kind in EntityKind::ALL {
         codes.extend([
             Code::ArenaOmitted(kind),
             Code::EditDropped(kind),

@@ -85,8 +85,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("nx").is_some());
 }
@@ -514,20 +513,10 @@ fn display_jt_pipeline_decodes_mesh_scene_lod_and_property_streams() {
 
 #[test]
 fn object_model_pipeline_projects_composed_feature_history_and_inputs() {
+    use cadmpeg_ir::codec::write::{CadirEncoder, EncodeInput, Encoder};
+
     let result = decode(composed_feature_history_prt());
-    assert!(!result.ir().model.features.is_empty());
-    let mut ordinals = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .map(|feature| feature.ordinal)
-        .collect::<Vec<_>>();
-    ordinals.sort_unstable();
-    assert_eq!(
-        ordinals,
-        (0..cadmpeg_core::decode::u64_from_index(ordinals.len())).collect::<Vec<_>>()
-    );
+    assert!(!result.ir().design.features.is_empty());
     let namespace = result.ir().native.namespace("nx").unwrap();
     assert!(!namespace.arenas()["feature_operation_records"].is_empty());
     assert!(!namespace.arenas()["feature_input_blocks"].is_empty());
@@ -546,194 +535,167 @@ fn object_model_pipeline_projects_composed_feature_history_and_inputs() {
             .expect("operation label");
         result
             .ir()
-            .model
+            .design
             .features
             .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(label.id()))
+            .find(|feature| {
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(label.id())
+            })
             .expect("neutral feature")
     };
-    let assert_native_links =
-        |feature: &cadmpeg_ir::features::Feature, arena: &str, property_prefix: &str| {
-            let operation_label = feature.native_ref.as_deref().expect("native feature label");
-            let records = namespace.arenas()[arena]
-                .iter()
-                .filter(|record| {
-                    record
-                        .field("operation_label")
-                        .is_some_and(|value| value.as_str() == Some(operation_label))
-                })
-                .collect::<Vec<_>>();
-            assert!(
-                !records.is_empty(),
-                "{arena} has no records for {operation_label}"
-            );
-            for (ordinal, record) in records.iter().enumerate() {
-                assert_eq!(
-                    feature
-                        .source_properties
-                        .get(format!("{property_prefix}.{ordinal}").as_str())
-                        .map(String::as_str),
-                    Some(record.id())
-                );
-            }
-        };
+    let assert_native_links = |feature: &cadmpeg_ir::design::feature::Feature, arena: &str| {
+        let operation_label = feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            .expect("native feature label");
+        let records = namespace.arenas()[arena]
+            .iter()
+            .filter(|record| {
+                record
+                    .field("operation_label")
+                    .is_some_and(|value| value.as_str() == Some(operation_label))
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            !records.is_empty(),
+            "{arena} has no records for {operation_label}"
+        );
+    };
     let csys = find_feature("DATUM_CSYS");
-    assert_native_links(
-        csys,
+    assert_eq!(csys.name.as_deref(), Some("DATUM_CSYS"));
+    let export = CadirEncoder
+        .plan(EncodeInput::new(result.ir(), None))
+        .expect("CADIR write plan");
+    let mut bytes = Vec::new();
+    export.write_to(&mut bytes).unwrap();
+    let read = cadmpeg_ir::CadIr::from_json(std::str::from_utf8(&bytes).unwrap()).unwrap();
+    assert!(read
+        .design
+        .features
+        .iter()
+        .any(|feature| feature.id == csys.id));
+    for arena in [
         "feature_datum_csys_payload_scalar_pairs",
-        "datum_csys_payload_scalar_pair",
-    );
-    assert_native_links(
-        csys,
         "feature_datum_csys_payload_fixed_pairs",
-        "datum_csys_payload_fixed_pair",
-    );
-    assert_native_links(
-        csys,
         "feature_datum_csys_payload_scalars",
-        "datum_csys_payload_scalar",
-    );
-    assert_native_links(
-        csys,
         "feature_datum_csys_descriptors",
-        "datum_csys_descriptor",
-    );
+    ] {
+        assert_native_links(csys, arena);
+    }
     let plane = find_feature("DATUM_PLANE");
-    assert_native_links(
-        plane,
+    for arena in [
         "feature_datum_plane_payload_scalar_pairs",
-        "datum_plane_payload_scalar_pair",
-    );
-    assert_native_links(
-        plane,
         "feature_datum_plane_descriptors",
-        "datum_plane_descriptor",
-    );
+    ] {
+        assert_native_links(plane, arena);
+    }
+    for (arena, owner_field) in [
+        ("feature_datum_csys_block_uses", "input_operation_label"),
+        ("feature_datum_plane_block_uses", "input_operation_label"),
+        (
+            "feature_datum_plane_csys_identity_uses",
+            "datum_plane_operation_label",
+        ),
+    ] {
+        let mut matched = 0;
+        for record in &namespace.arenas()[arena] {
+            let owner = record.field(owner_field).unwrap();
+            let owner = owner.as_str().unwrap();
+            assert!(labels.iter().any(|label| label.id() == owner));
+            matched += 1;
+        }
+        assert!(matched > 0, "{arena} has no synthetic records");
+    }
     assert_valid(&result);
 }
 
 #[test]
 fn object_model_pipeline_projects_extract_body_source_from_offset_store() {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::selection::Picks;
+
     let result = decode(extract_body_feature_history_prt());
     let feature = result
         .ir()
-        .model
+        .design
         .features
         .iter()
         .find(|feature| feature.name.as_deref() == Some("EXTRACT_BODY"))
         .expect("EXTRACT_BODY feature");
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::ExtractBody {
-            source: cadmpeg_ir::features::selections::BodySelection::Local { bodies, native },
-        }) if bodies.len() == 1
-            && bodies[0].ends_with(":block#1")
-            && native == "nx:om-object-index#1"
-    ));
-    assert!(feature.evaluation.outputs().is_empty());
+    let FeatureOperation::Extract(extract) = &feature.definition.operation else {
+        panic!("extract");
+    };
+    let Picks::Named(picks) = &extract.source.picks else {
+        panic!("named body");
+    };
+    let [pick] = picks.as_slice() else {
+        panic!("one body");
+    };
+    assert!(
+        matches!(&pick.native.as_ref().unwrap().value, NativeNameValue::Text(name) if name.as_str().ends_with(":block#1"))
+    );
+    assert_eq!(
+        extract.source.native.as_deref(),
+        Some(["nx:om-object-index#1".to_owned()].as_slice())
+    );
     assert_valid(&result);
+}
+
+fn feature_of_label<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    suffix: &str,
+) -> &'a cadmpeg_ir::design::feature::Feature {
+    ir.design
+        .features
+        .iter()
+        .find(|feature| {
+            feature
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(format!("nx:feature-history:operation-label#{suffix}").as_str())
+        })
+        .expect("feature of operation label")
+}
+
+fn assert_parent(
+    feature: &cadmpeg_ir::design::feature::Feature,
+    parent: &cadmpeg_ir::design::feature::Feature,
+) {
+    let operation = json::to_value(&feature.definition.operation).unwrap();
+    let picks = &operation["value"]["native_options"]["nx:parents"]["value"]["picks"]["value"];
+    assert!(
+        picks.as_array().is_some_and(|picks| picks
+            .iter()
+            .any(|pick| pick["target"]["kind"] == "feature"
+                && pick["target"]["value"] == parent.id.as_str())),
+        "{operation}"
+    );
 }
 
 #[test]
 fn offset_store_primary_body_history_attaches_exact_writer_dependencies() {
     let result = decode(offset_store_primary_body_lineage_prt());
-    let older = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| {
-            feature.native_ref.as_deref()
-                == Some("nx:feature-history:operation-label#0000000000-0000000001")
-        })
-        .expect("older offset-store writer");
-    let newer = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| {
-            feature.native_ref.as_deref()
-                == Some("nx:feature-history:operation-label#0000000000-0000000000")
-        })
-        .expect("newer offset-store writer");
-
-    assert!(older.dependencies.is_empty());
-    assert_eq!(
-        newer.dependencies.as_slice(),
-        std::slice::from_ref(&older.id)
-    );
-    assert_eq!(
-        older.source_properties.get("primary_body_reference"),
-        Some(&String::from(
-            "nx:feature-history:body-reference#0000000000-0000000001",
-        )),
-    );
-    assert_eq!(
-        older.source_properties.get("body_reference_occurrence.0"),
-        Some(&String::from(
-            "nx:feature-history:body-reference-occurrence#0000000000-0000000001-0000000000",
-        )),
-    );
-    assert_eq!(
-        newer.source_properties.get("primary_body_reference"),
-        Some(&String::from(
-            "nx:feature-history:body-reference#0000000000-0000000000",
-        )),
-    );
-    assert_eq!(
-        newer.source_properties.get("body_reference_occurrence.0"),
-        Some(&String::from(
-            "nx:feature-history:body-reference-occurrence#0000000000-0000000000-0000000000",
-        )),
-    );
-    assert_eq!(result.ir().model.feature_result_topologies.len(), 2);
+    let older = feature_of_label(result.ir(), "0000000000-0000000001");
+    let newer = feature_of_label(result.ir(), "0000000000-0000000000");
+    assert_parent(newer, older);
     assert_valid(&result);
 }
 
 #[test]
 fn boolean_target_history_attaches_the_target_writer_dependency() {
     let result = decode(boolean_target_body_lineage_prt());
-    let older = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| {
-            feature.native_ref.as_deref()
-                == Some("nx:feature-history:operation-label#0000000000-0000000001")
-        })
-        .expect("Boolean target writer");
-    let oldest = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| {
-            feature.native_ref.as_deref()
-                == Some("nx:feature-history:operation-label#0000000000-0000000002")
-        })
-        .expect("oldest native body writer");
-    let followup = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| {
-            feature.native_ref.as_deref()
-                == Some("nx:feature-history:operation-label#0000000000-0000000000")
-        })
-        .expect("follow-up native body writer");
-    assert!(oldest.dependencies.is_empty());
-    assert_eq!(
-        older.dependencies.as_slice(),
-        std::slice::from_ref(&oldest.id)
-    );
-    assert_eq!(
-        followup.dependencies.as_slice(),
-        std::slice::from_ref(&older.id)
-    );
-    assert_eq!(result.ir().model.feature_result_topologies.len(), 3);
+    let oldest = feature_of_label(result.ir(), "0000000000-0000000002");
+    let older = feature_of_label(result.ir(), "0000000000-0000000001");
+    let followup = feature_of_label(result.ir(), "0000000000-0000000000");
+    assert_parent(older, oldest);
+    assert_parent(followup, older);
     assert_valid(&result);
 }
 
@@ -741,7 +703,60 @@ fn boolean_target_history_attaches_the_target_writer_dependency() {
 fn document_pipeline_retains_configurations_attributes_external_links_and_opaque_assets() {
     let document = decode(prt_with_arrangements());
     assert_eq!(document.ir().model.attributes.len(), 1);
-    assert_eq!(document.ir().model.configurations.len(), 2);
+    assert_eq!(document.ir().design.arrangements.len(), 2);
+    let namespace = document.ir().native.namespace("nx").unwrap();
+    let native = &namespace.arenas()["configurations"];
+    let uses = &namespace.arenas()["configuration_attribute_uses"];
+    for (name, index, active) in [("Model", 0, true), ("Exploded", 1, false)] {
+        let arrangement = document
+            .ir()
+            .design
+            .arrangements
+            .iter()
+            .find(|arrangement| {
+                arrangement
+                    .name
+                    .as_ref()
+                    .map(cadmpeg_core::text::NonBlankString::as_str)
+                    == Some(name)
+            })
+            .unwrap();
+        let record = native
+            .iter()
+            .find(|record| {
+                Some(record.id())
+                    == arrangement
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+            })
+            .unwrap();
+        assert_eq!(
+            record.field("source_index"),
+            Some(cadmpeg_core::json!(index))
+        );
+        let active_use = record.field("active_attribute_use");
+        assert_eq!(active_use.is_some(), active);
+        if let Some(active_use) = active_use {
+            let relation = uses
+                .iter()
+                .find(|relation| Some(relation.id()) == active_use.as_str())
+                .unwrap();
+            assert_eq!(
+                relation
+                    .field("configuration")
+                    .and_then(|value| value.as_str().map(str::to_owned))
+                    .as_deref(),
+                Some(record.id())
+            );
+        }
+    }
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
+        document.ir(),
+        document.source_fidelity(),
+    )
+    .unwrap();
+    assert!(validation.is_ok(), "{validation:#?}");
     assert_valid(&document);
 
     let opaque = decode(prt_with_named_payloads(&[

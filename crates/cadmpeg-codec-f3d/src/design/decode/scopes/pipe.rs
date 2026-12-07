@@ -5,7 +5,7 @@ use super::point_data::exact_point_data_construction;
 use super::shared_frames::{exact_fixed_scalar, extrude_operation_at, marked_record_reference};
 use crate::container::ContainerScan;
 use crate::design::decode::meta::{
-    design_primary_frames, metadata_for_bulk_stream, DesignPrimaryFrame,
+    metadata_for_bulk_stream, scan_design_primary_frames, DesignPrimaryFrame,
 };
 use crate::design::decode::sketch::IndexedRecordOffsets;
 use crate::ids::design_segment;
@@ -38,67 +38,14 @@ pub(crate) struct PipeSources<'a> {
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
 }
 
-#[derive(Debug, serde::Serialize)]
-pub(crate) struct PipeObservation {
+#[derive(Debug)]
+struct PipeObservation {
     pub(crate) prefix: Option<PipePrefix>,
     pub(crate) owners: [Vec<u32>; 4],
     pub(crate) points: Vec<DesignWorkPointConstruction>,
     pub(crate) point_records: Vec<u32>,
     pub(crate) prefix_references: Vec<(u32, u64)>,
     pub(crate) section: Option<DesignPipeSection>,
-}
-
-pub(crate) fn observe_sources(
-    scan: &ContainerScan,
-    sources: &PipeSources<'_>,
-    scopes: &[&DesignParameterScope],
-) -> Result<HashMap<String, Option<PipeObservation>>, CodecError> {
-    let mut observations = HashMap::new();
-    if scopes.is_empty() {
-        return Ok(observations);
-    }
-    let index = PipeIndex::new(
-        sources.types,
-        sources.headers,
-        sources.owners,
-        sources.groups,
-    );
-    for entry in scan.entries.iter().filter(|entry| {
-        scan.is_design_stream(entry, ContainerRole::Bulkstream)
-            && scopes.iter().any(|scope| {
-                crate::ids::native_stream(&scope.id)
-                    == Some(crate::ids::native_scope(&entry.name).as_str())
-            })
-    }) {
-        let stream = crate::ids::native_scope(&entry.name);
-        let Some(meta) = metadata_for_bulk_stream(scan, &entry.name)? else {
-            continue;
-        };
-        let bytes = scan.entry_bytes(&entry.name)?;
-        let Ok(frames) = design_primary_frames(bytes, &meta) else {
-            continue;
-        };
-        let mut indexed = HashMap::new();
-        for frame in &frames {
-            indexed
-                .entry(frame.entity_id)
-                .and_modify(|slot| *slot = None)
-                .or_insert(Some(frame));
-        }
-        let records = IndexedRecordOffsets::build(bytes);
-        for scope in scopes
-            .iter()
-            .copied()
-            .filter(|scope| crate::ids::native_stream(&scope.id) == Some(stream.as_str()))
-        {
-            let observation = observe_scope(bytes, scope, &indexed, &records, &index);
-            observations
-                .entry(scope.id.clone())
-                .and_modify(|slot| *slot = None)
-                .or_insert(observation);
-        }
-    }
-    Ok(observations)
 }
 
 fn observe_scope(
@@ -271,6 +218,7 @@ pub(crate) fn bind_constructions(
     scan: &ContainerScan,
     sources: &PipeSources<'_>,
     scopes: &mut [DesignParameterScope],
+    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Result<(), CodecError> {
     if !scopes
         .iter()
@@ -295,7 +243,7 @@ pub(crate) fn bind_constructions(
             continue;
         };
         let bytes = scan.entry_bytes(&entry.name)?;
-        let Ok(frames) = design_primary_frames(bytes, &meta) else {
+        let Ok(frames) = scan_design_primary_frames(scan, &entry.name, &meta) else {
             continue;
         };
         // A record repeated in the primary index has no unique frame.
@@ -306,7 +254,7 @@ pub(crate) fn bind_constructions(
                 .and_modify(|slot| *slot = None)
                 .or_insert(Some(frame));
         }
-        let records = IndexedRecordOffsets::build(bytes);
+        let records = scan.design_record_offsets(&entry.name)?;
         for (ordinal, scope) in scopes.iter().enumerate().filter(|(_, scope)| {
             scope.kind() == DesignFeatureKind::Pipe
                 && crate::ids::native_stream(&scope.id) == Some(stream.as_str())
@@ -314,6 +262,36 @@ pub(crate) fn bind_constructions(
             if let Some(construction) = read_construction(bytes, scope, &indexed, &records, &index)
             {
                 bindings.push((ordinal, construction));
+            } else if let Some(observation) =
+                observe_scope(bytes, scope, &indexed, &records, &index)
+            {
+                let mut omitted = Vec::new();
+                if let Some(prefix) = observation.prefix {
+                    if prefix.operation_value.is_some() {
+                        omitted.push("the operation control");
+                    }
+                    if prefix.is_hollow_value.is_some() {
+                        omitted.push("the hollow control");
+                    }
+                    if prefix.opaque_post_operation.is_some() {
+                        omitted.push("the opaque prefix bytes");
+                    }
+                }
+                if !observation.prefix_references.is_empty() {
+                    omitted.push("the prefix references");
+                }
+                if !observation.points.is_empty() {
+                    omitted.push("the point constructions");
+                }
+                if observation.section.is_some() {
+                    omitted.push("the section frame");
+                }
+                if !omitted.is_empty() {
+                    losses.push(crate::loss::F3dLossCode::FeatureNativeValueOmitted.note(format!(
+                        "scope {}: the incomplete Pipe has {} that the design and native records do not state.",
+                        scope.id, omitted.join(", "),
+                    )));
+                }
             }
         }
     }
@@ -325,7 +303,7 @@ pub(crate) fn bind_constructions(
     Ok(())
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone)]
 pub(crate) struct PipePrefix {
     pub(crate) operation: Option<crate::records::feature::extrude::DesignExtrudeOperation>,
     pub(crate) operation_value: Option<u32>,

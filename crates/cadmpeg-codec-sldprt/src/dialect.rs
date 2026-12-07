@@ -74,7 +74,11 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
-include!("dialect/registry_ids.rs");
+#[path = "dialect/registry_ids.rs"]
+pub(crate) mod registry_ids;
+use self::registry_ids::{
+    FORMAT, SLDPRT_SW_VERSION_12000_PLUS, SLDPRT_SW_VERSION_PRE_12000, SLDPRT_UNKNOWN,
+};
 
 #[cfg(test)]
 const PARASOLID_FORMAT: &str = "parasolid";
@@ -191,13 +195,6 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
 }
 
 impl SldprtDialect {
-    /// Every dialect identity this enum can name.
-    const ALL: [Self; 3] = [
-        Self::SwVersionPre12000,
-        Self::SwVersion12000Plus,
-        Self::Unknown,
-    ];
-
     /// The registry-generated id for this variant.
     pub(crate) const fn id(self) -> DialectId {
         match self {
@@ -229,12 +226,6 @@ impl SldprtDialect {
             Self::SwVersion12000Plus => Some(8),
             Self::Unknown => None,
         }
-    }
-
-    /// The typed row carried by an existing classification.
-    pub(crate) fn from_match(matched: &DialectMatch) -> Option<Self> {
-        let id = matched.dialect();
-        Self::ALL.into_iter().find(|dialect| dialect.id() == *id)
     }
 
     /// Classifies one document from its `swVersion` declaration. The single

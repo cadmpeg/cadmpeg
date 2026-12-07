@@ -73,7 +73,7 @@ mod tests {
             let encoder = build_encoder(format);
             let expected = match encoder.id().as_str() {
                 "step" | "iges" | "rhino" => DecodeDepth::Geometry,
-                "cadir" | "f3d" | "sldprt" | "fcstd" | "usd" => DecodeDepth::Full,
+                "cadir" | "f3d" | "sldprt" | "fcstd" | "usd" => DecodeDepth::Design,
                 other => panic!("{other}: no pinned decode request"),
             };
             assert_eq!(encoder.request(), expected, "{}", encoder.id());
@@ -95,8 +95,8 @@ mod tests {
             let requested = format!("{}:nonesuch", encoder.id());
             let error = encoder
                 .plan(
-                    cadmpeg_ir::codec::write::EncodeInput::new(&ir, None),
-                    TargetRequest::Explicit(&requested),
+                    cadmpeg_ir::codec::write::EncodeInput::new(&ir, None)
+                        .with_target(TargetRequest::Explicit(&requested)),
                 )
                 .expect_err("an id outside the catalog is refused");
             let cadmpeg_ir::codec::write::EncodeError::UnsupportedTarget(refusal) = &error else {

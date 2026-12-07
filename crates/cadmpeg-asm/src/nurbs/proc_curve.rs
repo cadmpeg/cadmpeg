@@ -25,7 +25,6 @@ use crate::nurbs::subtypes::{
 use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder, SupportChart};
 use crate::nurbs::toks::{Cur, SubtypeTable};
 use crate::sab::Token;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{
     ConeSurface, CylinderSurface, PlaneSurface, SphereSurface, TorusSurface,
 };
@@ -36,6 +35,7 @@ use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     Angle, NonNegativeLength, NonZeroLength, PositiveI64, PositiveLength, PositiveReal,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 const EPS_PARAMETER_AGREEMENT: f64 = 1.0e-12;
@@ -61,6 +61,7 @@ pub type VectorOffsetDefinition = (
 pub type SubsetDefinition = (NurbsCurve, [f64; 2]);
 
 /// Parameter arrays and child curves decoded from a `comp_int_cur` construction.
+#[derive(Clone)]
 pub struct CompoundDefinition {
     /// Leading native parameter array.
     pub parameters: Vec<f64>,
@@ -69,6 +70,7 @@ pub struct CompoundDefinition {
 }
 
 /// Embedded freeform support carriers and tail fields of an `off_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedTwoSidedOffset {
     /// Two ordered embedded support surfaces.
     pub surfaces: [Option<SurfaceGeometry>; 2],
@@ -85,6 +87,7 @@ pub struct EmbeddedTwoSidedOffset {
 }
 
 /// Native support presence and its optional standalone geometry cache.
+#[derive(Clone)]
 pub enum SupportSlot {
     /// The native slot has no support.
     Absent,
@@ -104,6 +107,7 @@ impl SupportSlot {
 }
 
 /// Embedded support carriers and shared fields of an `int_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedIntersection {
     /// Two ordered native support slots.
     pub surfaces: [SupportSlot; 2],
@@ -116,6 +120,7 @@ pub struct EmbeddedIntersection {
 }
 
 /// A surface-curve context selected by its native layout.
+#[derive(Clone)]
 pub enum EmbeddedSurfaceCurveLayout<F> {
     /// The explicit context-first fields.
     ContextFirst(EmbeddedIntersection),
@@ -152,6 +157,7 @@ impl<F> EmbeddedSurfaceCurveLayout<F> {
 }
 
 /// The family-selected surface curve construction.
+#[derive(Clone)]
 pub enum EmbeddedSurfaceCurve {
     /// The blend family.
     Blend(EmbeddedSurfaceCurveLayout<bool>),
@@ -199,6 +205,7 @@ fn required_support_pair(cur: &mut Cur<'_>) -> Option<RequiredSupportPair> {
 }
 
 /// Three ordered support carriers and selector of an `sss_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedThreeSurfaceIntersection {
     /// Three ordered embedded support surfaces.
     pub surfaces: [SurfaceGeometry; 3],
@@ -213,6 +220,7 @@ pub struct EmbeddedThreeSurfaceIntersection {
 }
 
 /// Embedded support context, source curve, and tail of a `proj_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedProjection {
     /// Two ordered embedded support surfaces.
     pub surfaces: [SurfaceGeometry; 2],
@@ -231,6 +239,7 @@ pub struct EmbeddedProjection {
 }
 
 /// Shared context and tail fields of a silhouette intcurve.
+#[derive(Clone)]
 pub struct EmbeddedSilhouette {
     /// Two ordered support surfaces.
     pub surfaces: [SurfaceGeometry; 2],
@@ -249,6 +258,7 @@ pub struct EmbeddedSilhouette {
 }
 
 /// Shared context and tail fields of an `off_surf_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedSurfaceOffset {
     /// The native field layout.
     pub layout: EmbeddedSurfaceOffsetLayout,
@@ -269,6 +279,7 @@ pub struct EmbeddedSurfaceOffset {
 }
 
 /// The mutually exclusive surface-offset curve layouts.
+#[derive(Clone)]
 pub enum EmbeddedSurfaceOffsetLayout {
     /// The support context precedes the cache.
     ContextFirst {
@@ -287,6 +298,7 @@ pub enum EmbeddedSurfaceOffsetLayout {
 }
 
 /// One context-first spring support slot.
+#[derive(Clone)]
 pub enum EmbeddedSpringSupport {
     /// Embedded support surface.
     Surface(SurfaceGeometry),
@@ -295,6 +307,7 @@ pub enum EmbeddedSpringSupport {
 }
 
 /// First context-first spring pcurve slot.
+#[derive(Clone)]
 pub enum EmbeddedSpringPcurve {
     /// Embedded pcurve.
     Pcurve(PcurveNurbs),
@@ -303,6 +316,7 @@ pub enum EmbeddedSpringPcurve {
 }
 
 /// Structurally selected spring layout.
+#[derive(Clone)]
 pub enum EmbeddedSpringLayout {
     /// Context-first form with inline replacement ranges.
     ContextFirst {
@@ -327,6 +341,7 @@ pub enum EmbeddedSpringLayout {
 }
 
 /// Spring construction and direction enum.
+#[derive(Clone)]
 pub struct EmbeddedSpring {
     /// Context-first or cache-first payload.
     pub layout: EmbeddedSpringLayout,
@@ -335,6 +350,7 @@ pub struct EmbeddedSpring {
 }
 
 /// Embedded support context and recursive formulas of a `law_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedLawCurve {
     /// The ordered support slots.
     pub surfaces: [SupportSlot; 2],
@@ -353,6 +369,7 @@ pub struct EmbeddedLawCurve {
 }
 
 /// The legacy and version-stamped law curve layouts.
+#[derive(Clone)]
 pub enum EmbeddedLawCurveLayout {
     /// The explicit legacy parameter interval.
     Legacy([f64; 2]),
@@ -368,6 +385,7 @@ pub enum EmbeddedLawCurveLayout {
 }
 
 /// Mode-discriminated payload of a `defm_int_cur` construction.
+#[derive(Clone)]
 pub enum EmbeddedDeformableData {
     /// The vector-field payload: four frame vectors and a parameter-pair list.
     VectorField {
@@ -404,6 +422,7 @@ pub enum EmbeddedDeformableData {
 }
 
 /// Embedded bend curve and discriminator payload of a `defm_int_cur`.
+#[derive(Clone)]
 pub struct EmbeddedDeformable {
     /// The cache-first source context.
     pub context: Box<CacheFirstCurveContext>,
@@ -416,6 +435,7 @@ pub struct EmbeddedDeformable {
 }
 
 /// The source a `defm_int_cur` deformation bends.
+#[derive(Clone)]
 pub enum EmbeddedDeformableSource {
     /// An embedded source curve.
     Curve(NurbsCurve),
@@ -429,6 +449,7 @@ pub enum EmbeddedDeformableSource {
 }
 
 /// Native helix construction without an approximation cache.
+#[derive(Clone)]
 pub struct HelixDefinition {
     /// Native angular interval.
     pub angle_range: [f64; 2],
@@ -471,6 +492,7 @@ impl HelixDefinition {
 }
 
 /// The single construction selected by a procedural curve's native subtype.
+#[derive(Clone)]
 pub enum ProceduralCurveConstruction {
     /// An exact curve cache.
     Exact,
@@ -507,6 +529,7 @@ pub enum ProceduralCurveConstruction {
 }
 
 /// A procedural curve cache and its selected native construction.
+#[derive(Clone)]
 pub struct DecodedProceduralCurve {
     /// The cached B-spline curve in document length units.
     pub curve: NurbsCurve,
@@ -1955,7 +1978,7 @@ pub fn decode_par_int_cur_isoline(
 
 /// Decode a form-2 `par_int_cur` scope into the curve it denotes. Token-space
 /// counterpart of [`decode_par_int_cur_isoline`].
-pub(super) fn par_int_cur_isoline(
+pub(crate) fn par_int_cur_isoline(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     scope: &[Token],
     reference_context: Option<&SubtypeTable>,
@@ -1964,9 +1987,20 @@ pub(super) fn par_int_cur_isoline(
         crate::nurbs::toks::find_owned_subtype_marker(scope, &["par_int_cur", "parcur"])?;
     let mut cur = Cur::at(scope, start + 2);
     (cur.take_long()? > 0).then_some(())?;
-    (cur.take_enum()? == 2).then_some(())?;
-    cur.take_range_value()?;
-    cur.take_range_value()?;
+    match cur.take_enum()? {
+        1 => {
+            cur.take_long()?;
+            cur.take_long()?;
+            cur.take_f64()?;
+            cur.take_f64()?;
+            cur.take_f64()?;
+        }
+        2 => {
+            cur.take_range_value()?;
+            cur.take_range_value()?;
+        }
+        _ => return None,
+    }
     cur.take_enum()?;
     let supports = [
         propagate_resource!(optional_rolling_ball_surface(
@@ -2070,6 +2104,7 @@ fn agree(left: f64, right: f64, scale: f64) -> bool {
 /// Shared cache-first intcurve context: revision, enum zero, solved cache and
 /// fit tolerance, two bounded supports, two nullable pcurves, two optional
 /// solved-interval endpoints, three discontinuity arrays, and one extension.
+#[derive(Clone)]
 pub struct CacheFirstCurveContext {
     pub(super) form: cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm,
     pub(super) surfaces: [SupportSlot; 2],
@@ -2393,6 +2428,7 @@ fn embedded_projection(toks: &[Token]) -> Option<EmbeddedProjection> {
 }
 
 /// A parsed five-byte projection role slot.
+#[derive(Clone)]
 pub struct ProjectionRoleSlot(usize);
 
 impl ProjectionRoleSlot {
@@ -2781,6 +2817,7 @@ pub(super) fn embedded_surface(cur: &mut Cur<'_>) -> Option<SurfaceGeometry> {
 
 /// An embedded support surface, the native chart of the pcurves on it, and
 /// its four trailing U/V range fields.
+#[derive(Clone)]
 pub(super) struct EmbeddedSupport {
     pub(super) surface: SurfaceGeometry,
     pub(super) chart: SupportChart,
@@ -2982,6 +3019,7 @@ fn decode_embedded_surface_fields(
 
 /// Native support presence, standalone geometry, the native chart of the
 /// pcurves on it, and four optional U/V bounds.
+#[derive(Clone)]
 pub(super) struct EmbeddedSurfaceWithBounds {
     pub(super) surface: SupportSlot,
     pub(super) chart: SupportChart,

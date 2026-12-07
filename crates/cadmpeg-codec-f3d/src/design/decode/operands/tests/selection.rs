@@ -339,7 +339,8 @@ fn sketch_profile_resolves_a_leading_zero_entity_suffix() {
 
 #[test]
 fn generated_base_flange_profile_frame_resolves() {
-    let (bytes, _) = crate::test_support::streams_test::generated_design_base_flange_bulkstream();
+    let (bytes, _) =
+        crate::test_support::streams_fixture::generated_design_base_flange_bulkstream();
     let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
     let profile_offset = records
         .offsets(1501)
@@ -1166,6 +1167,11 @@ fn sketch_profile_region_member_retains_its_secondary_curve_identity() {
 /// A nested entity-selection member 100 whose `N+3` identity record carries
 /// `identity` after its indexed header.
 fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
+    nested_selection_with_context(identity, "2b40eee7-408c-429b-9216-8b6f7e9a62c9")
+}
+
+/// `nested_selection_with_identity` with the LP-UTF16 context text `context`.
+fn nested_selection_with_context(identity: &[u8], context: &str) -> Vec<u8> {
     use crate::test_support::{indexed_header, lp_utf16};
     let record_index = 100;
     let mut bytes = Vec::new();
@@ -1176,7 +1182,7 @@ fn nested_selection_with_identity(identity: &[u8]) -> Vec<u8> {
     bytes.extend_from_slice(&[0; 6]);
     bytes.extend_from_slice(&1u32.to_le_bytes());
     lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
-    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
+    lp_utf16(&mut bytes, context);
     bytes.extend_from_slice(&2u32.to_le_bytes());
     bytes.extend_from_slice(&[0; 4]);
     indexed_header(&mut bytes, *b"257", record_index);
@@ -1193,6 +1199,46 @@ fn compact_sketch_point_identity(sketch: u64, point: u64) -> Vec<u8> {
     identity.extend_from_slice(&sketch.to_le_bytes());
     identity.extend_from_slice(&point.to_le_bytes());
     identity
+}
+
+#[test]
+fn a_braced_context_uuid_reads_as_its_unbraced_uuid() {
+    let mut compact = vec![0; 10];
+    compact.extend_from_slice(&600u64.to_le_bytes());
+    let plain = super::super::entity_selections::parse_entity_selection_frame(
+        &nested_selection_with_context(&compact, "2b40eee7-408c-429b-9216-8b6f7e9a62c9"),
+        100,
+        0,
+        "369",
+    )
+    .expect("unbraced context UUID");
+    let braced = super::super::entity_selections::parse_entity_selection_frame(
+        &nested_selection_with_context(&compact, "{2B40EEE7-408C-429B-9216-8B6F7E9A62C9}"),
+        100,
+        0,
+        "369",
+    )
+    .expect("braced context UUID");
+    assert_eq!(braced.context_id, "2B40EEE7-408C-429B-9216-8B6F7E9A62C9");
+    assert_eq!(braced.context_id_offset, plain.context_id_offset + 2);
+    assert_eq!(braced.primary_identity, 600);
+    assert!(braced.secondary.is_none());
+    for context in [
+        "{2b40eee7-408c-429b-9216-8b6f7e9a62c9",
+        "2b40eee7-408c-429b-9216-8b6f7e9a62c9}",
+        "{2b40eee7-408c-429b-9216-8b6f7e9a62}",
+    ] {
+        assert!(
+            super::super::entity_selections::parse_entity_selection_frame(
+                &nested_selection_with_context(&compact, context),
+                100,
+                0,
+                "369",
+            )
+            .is_none(),
+            "{context}"
+        );
+    }
 }
 
 #[test]
@@ -1361,6 +1407,7 @@ fn a_sketch_point_frame_matches_no_curve_and_names_no_topology_identity() {
         geometry: None,
         planar_z_noise: None,
         tail_marker: None,
+        construction: None,
     };
     assert!(!super::super::entity_selections::entity_selection_matches_curve(&point, &curve));
     assert!(super::super::entity_selections::entity_selection_matches_curve(&pair, &curve));
@@ -1424,4 +1471,63 @@ fn sketch_region_companion_closes_before_a_later_face_recipe() {
         )
         .is_none());
     });
+}
+
+/// A typed-reference nested selection 100: its `N+3` reference is the 51-byte
+/// typed spelling and `N+3` holds the 45-byte curve identity.
+fn typed_nested_selection(presence: u32) -> Vec<u8> {
+    use crate::test_support::{indexed_header, lp_utf16};
+    let record_index: u32 = 100;
+    let mut bytes = Vec::new();
+    indexed_header(&mut bytes, *b"396", record_index);
+    bytes.extend_from_slice(&[0; 10]);
+    bytes.push(1);
+    bytes.extend_from_slice(&u64::from(record_index + 3).to_le_bytes());
+    bytes.extend_from_slice(&36u32.to_le_bytes());
+    bytes.extend_from_slice(b"E2CEFD18-D755-4E09-8E7F-953A2F6D43F8");
+    bytes.extend_from_slice(&[0; 2]);
+    bytes.extend_from_slice(&presence.to_le_bytes());
+    lp_utf16(&mut bytes, "7b3dec6f-f69c-4bfa-a537-9274f341c66e");
+    lp_utf16(&mut bytes, "2b40eee7-408c-429b-9216-8b6f7e9a62c9");
+    bytes.extend_from_slice(&2u32.to_le_bytes());
+    bytes.extend_from_slice(&[0; 4]);
+    indexed_header(&mut bytes, *b"258", record_index);
+    indexed_header(&mut bytes, *b"267", record_index + 1);
+    indexed_header(&mut bytes, *b"266", record_index + 2);
+    indexed_header(&mut bytes, *b"276", record_index + 3);
+    bytes.extend_from_slice(&[0; 10]);
+    for value in [0u64, 165, 103] {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    indexed_header(&mut bytes, *b"378", record_index + 4);
+    bytes
+}
+
+#[test]
+fn a_typed_reference_selection_reads_its_prefix_and_curve_identity() {
+    let frame = super::super::entity_selections::parse_entity_selection_frame(
+        &typed_nested_selection(1),
+        100,
+        0,
+        "396",
+    )
+    .expect("typed-reference selection");
+    assert_eq!(frame.asset_id_offset, 80);
+    assert_eq!(frame.identity_record_index, 103);
+    assert_eq!(frame.primary_identity, 165);
+    assert_eq!(
+        frame.secondary.map(|secondary| secondary.identity.value),
+        Some(103)
+    );
+    assert_eq!(frame.next_record_index, 104);
+    // The asset presence value is one.
+    assert!(
+        super::super::entity_selections::parse_entity_selection_frame(
+            &typed_nested_selection(0),
+            100,
+            0,
+            "396",
+        )
+        .is_none()
+    );
 }

@@ -1,21 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
+use crate::design_v11::body::tests::{
+    entity, group, names, occurrence, reference, scope_at, Document,
+};
+use crate::loss::F3dLossCode;
 use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternDirection,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
+use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::geometry::FeatureDirection3;
-use cadmpeg_ir::features::patterns::{LinearPatternDirection, PatternKind};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::math::Vector3;
-use cadmpeg_ir::scalar::PositiveLength;
-
-fn project(operation: &LegacyOperation, scope: &DesignParameterScope) -> Option<FeatureOperation> {
-    super::project(operation, scope, &mut Vec::new())
-}
 
 fn scope(
     counts: [u32; 2],
@@ -83,76 +82,219 @@ fn scope(
     scope
 }
 
-fn operation(
-    direction: Option<Vector3>,
-    second: Option<LinearPatternDirection>,
-    symmetric: bool,
-) -> LegacyOperation {
-    operation_with_count(direction, 3, second, symmetric)
+fn document(scope: DesignParameterScope) -> Document {
+    let seed = {
+        let mut seed = scope_at(DesignFeatureKind::Extrude, 40);
+        seed.try_edit(|draft| draft.history_state_id = Some(3))
+            .unwrap();
+        seed
+    };
+    Document::new([scope, seed])
+        .groups([group(0, 100, &[101], DesignOperandRole::BODIES_A)])
+        .entities([entity(101, 40, None)])
 }
 
-fn operation_with_count(
-    direction: Option<Vector3>,
-    count: u32,
-    second: Option<LinearPatternDirection>,
-    symmetric: bool,
-) -> LegacyOperation {
-    LegacyOperation::Pattern {
-        seeds: vec![PatternSeed::Feature(
-            FeatureId::mint("f3d:model:feature#seed").unwrap(),
-        )],
-        pattern: PatternKind::new(PatternTransform::Linear {
-            direction: direction.map(|value| FeatureDirection3::new(value).unwrap()),
-            spacing: PositiveLength::new(5.0).unwrap(),
-            count,
-            second,
-            omitted_instances: Vec::new(),
-            symmetric,
-        })
-        .unwrap(),
-    }
-}
-
-fn linear(operation: FeatureOperation) -> (LinearRun, Option<LinearRun>) {
+fn linear(operation: &FeatureOperation) -> (&LinearRun, &LinearRun) {
     let FeatureOperation::Pattern(pattern) = operation else {
         panic!("typed pattern");
     };
-    let PatternSeeds::Features { features, .. } = pattern.seeds else {
+    let PatternSeeds::Features { features, method } = &pattern.seeds else {
         panic!("feature seeds");
     };
-    let Picks::Named(picks) = features.picks else {
-        panic!("named feature seeds");
-    };
-    assert_eq!(
-        picks.as_slice()[0].target,
-        PickTarget::FeatureResult(FeatureId::mint("f3d:model:feature#seed").unwrap())
-    );
+    assert_eq!(*method, Some(PatternMethod::Adjust { against: None }));
+    assert_eq!(names(features), [40]);
     let PatternLayout::Linear(LinearLayout {
         first,
-        second,
+        second: Some(second),
         seed_only,
-    }) = pattern.layout
+    }) = &pattern.layout
     else {
         panic!("linear layout");
     };
-    assert_eq!(seed_only.is_some(), second.is_some());
+    assert_eq!(*seed_only, Some(Dimension::Literal(false)));
     (first, second)
 }
 
 #[test]
-fn two_directions_keep_their_source_spans_and_resolved_axes() {
+fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
+    use cadmpeg_ir::scalar::FiniteReal;
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     let scope = scope([3, 2], [1.5, -1.0], 8, false);
-    let operation = operation(
-        Some(Vector3::new(1.0, 0.0, 0.0)),
-        Some(LinearPatternDirection {
-            direction: FeatureDirection3::new(Vector3::new(0.0, -1.0, 0.0)).unwrap(),
-            spacing: PositiveLength::new(10.0).unwrap(),
-            count: 2,
-            symmetric: false,
-        }),
-        false,
+    let feature = crate::ids::neutral_feature_id(&scope);
+    let stream = crate::ids::native_stream(&scope.id).unwrap();
+    let mut places = HashMap::new();
+    let mut legacy = Vec::new();
+    for (ordinal, value) in [3.0, 2.0, 15.0, -10.0].into_iter().enumerate() {
+        let key = format!("p{ordinal}");
+        let raw = if ordinal < 2 { value } else { value / 10.0 };
+        let unit = if ordinal < 2 { "" } else { "mm" };
+        let mut parameter = super::super::tests::parameter(
+            &key,
+            Some(feature.as_str()),
+            &value_string(ordinal),
+            unit,
+            raw,
+        );
+        parameter.record = format!("{stream}:design-parameter#{key}");
+        places.insert(
+            parameter.record.clone(),
+            OwnerPlace {
+                list: (stream.to_owned(), scope.record_index),
+                ordinal: u32::try_from(ordinal).unwrap(),
+                owner_index: 11 + u32::try_from(ordinal).unwrap(),
+                evaluated: FiniteReal::new(raw).unwrap(),
+            },
+        );
+        legacy.push(parameter);
+    }
+    let mut parameters = super::super::parameters::project(
+        &legacy,
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature.as_str()]),
+        &mut Vec::new(),
     );
-    let (first, second) = linear(project(&operation, &scope).unwrap());
+    let mut document = document(scope);
+    let feature = pattern_feature(feature);
+    type_counts(
+        &[feature],
+        &document.records.design_parameter_scopes,
+        &mut parameters,
+        &places,
+    );
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
+    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+    document.parameters.clone_from(&parameters);
+    document.places = places;
+    let stated = document.stated();
+    let (first, second) = linear(&stated.operation);
+    assert_eq!(
+        first.run.spacing,
+        Spacing::Span {
+            count: Some(Dimension::Parameter(parameters[0].id.clone())),
+            span: Some(Dimension::Parameter(parameters[2].id.clone()))
+        }
+    );
+    assert_eq!(
+        second.run.spacing,
+        Spacing::Span {
+            count: Some(Dimension::Parameter(parameters[1].id.clone())),
+            span: Some(Dimension::Negated(parameters[3].id.clone()))
+        }
+    );
+    // Two parameters of one owner record bind neither.
+    let mut duplicate = parameters[0].clone();
+    duplicate.id =
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
+    document.parameters.push(duplicate);
+    let stated = document.stated();
+    let (first, _) = linear(&stated.operation);
+    assert!(matches!(
+        first.run.spacing,
+        Spacing::Span {
+            count: Some(Dimension::Literal(3)),
+            ..
+        }
+    ));
+}
+
+fn pattern_feature(id: FeatureId) -> Feature {
+    use cadmpeg_ir::design::feature::{FeatureDefinition, OperationFamily};
+    Feature {
+        unstated: None,
+        id,
+        name: None,
+        suppressed: None,
+        definition: FeatureDefinition {
+            operation: FeatureOperation::unresolved(OperationFamily::Pattern),
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: cadmpeg_ir::native::native_record_id(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        ),
+    }
+}
+
+fn value_string(ordinal: usize) -> String {
+    ["3", "2", "15 mm", "-10 mm"][ordinal].to_owned()
+}
+
+#[test]
+fn circular_pattern_count_keeps_its_integer_kind() {
+    use crate::records::feature::patterns::{
+        DesignCircularPatternAxis, DesignCircularPatternConstruction,
+    };
+    use cadmpeg_ir::scalar::{FiniteReal, PositiveAngle};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
+    let mut scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        DesignFeatureKind::CPattern,
+        10,
+    );
+    let DesignScopePayloadMut::CPattern(slot) = scope.payload_mut() else {
+        panic!("circular pattern")
+    };
+    *slot = Some(DesignCircularPatternConstruction {
+        count: std::num::NonZeroU32::new(3).unwrap(),
+        count_record_index: 11,
+        count_offset: 0,
+        angle: PositiveAngle::new(std::f64::consts::TAU).unwrap(),
+        angle_record_index: 12,
+        angle_offset: 0,
+        axis: DesignCircularPatternAxis::Inline {
+            origin: crate::test_support::reals([0.0; 3]),
+            origin_offset: 0,
+            direction: UnitVector3::normalized(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
+            direction_offset: 0,
+        },
+        axis_record_index: 13,
+        selection_record_index: 14,
+        axis_separator_flag_offset: None,
+        symmetric: None,
+        suppressed: None,
+    });
+    let feature_id = FeatureId::mint("f3d:model:feature#circular").unwrap();
+    let stream = crate::ids::native_stream(&scope.id).unwrap();
+    let mut row = super::super::tests::parameter("count", Some(feature_id.as_str()), "3", "", 3.0);
+    row.record = format!("{stream}:design-parameter#count");
+    let places = HashMap::from([(
+        row.record.clone(),
+        OwnerPlace {
+            list: (stream.to_owned(), 10),
+            ordinal: 0,
+            owner_index: 11,
+            evaluated: FiniteReal::new(3.0).unwrap(),
+        },
+    )]);
+    let mut parameters = super::super::parameters::project(
+        &[row],
+        &places,
+        &BTreeMap::from([(String::new(), crate::tree::file_root_id())]),
+        &BTreeSet::new(),
+        &BTreeSet::from([feature_id.as_str()]),
+        &mut Vec::new(),
+    );
+    type_counts(
+        &[pattern_feature(feature_id)],
+        &[scope],
+        &mut parameters,
+        &places,
+    );
+    assert_eq!(parameters[0].kind, Some(ValueKind::Integer));
+    assert_eq!(parameters[0].value, Some(ParameterValue::Integer(3)));
+}
+
+#[test]
+fn two_directions_keep_their_source_spans_and_resolved_axes() {
+    let stated = document(scope([3, 2], [1.5, -1.0], 8, false)).stated();
+    assert!(stated.complete());
+    let (first, second) = linear(&stated.operation);
     assert_eq!(
         first.direction.resolved,
         UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
@@ -160,11 +302,10 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(3),
-            span: Dimension::Literal(Length::new(15.0).unwrap())
+            count: Some(Dimension::Literal(3)),
+            span: Some(Dimension::Literal(Length::new(15.0).unwrap()))
         }
     );
-    let second = second.unwrap();
     assert_eq!(
         second.direction.resolved,
         UnitVector3::new(Vector3::new(0.0, -1.0, 0.0))
@@ -172,28 +313,27 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(
         second.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(2),
-            span: Dimension::Literal(Length::new(10.0).unwrap())
+            count: Some(Dimension::Literal(2)),
+            span: Some(Dimension::Literal(Length::new(10.0).unwrap()))
         }
     );
-    assert_eq!(first.direction.inputs.len(), 1);
-    assert_eq!(second.direction.inputs.len(), 1);
+    assert_eq!(names(reference(&first.direction.inputs[0])), [23]);
+    assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
 }
 
 #[test]
 fn an_inactive_u_direction_keeps_its_run_before_v() {
-    let scope = scope([1, 3], [1.0, 2.0], 7, false);
-    let operation = operation(Some(Vector3::new(0.0, 1.0, 0.0)), None, false);
-    let (first, second) = linear(project(&operation, &scope).unwrap());
+    let stated = document(scope([1, 3], [1.0, 2.0], 7, false)).stated();
+    assert!(!stated.marked && !stated.lost("a direction"));
+    let (first, second) = linear(&stated.operation);
     assert_eq!(first.direction.resolved, None);
     assert!(matches!(
         first.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(1),
+            count: Some(Dimension::Literal(1)),
             ..
         }
     ));
-    let second = second.unwrap();
     assert_eq!(
         second.direction.resolved,
         UnitVector3::new(Vector3::new(0.0, 1.0, 0.0))
@@ -201,30 +341,28 @@ fn an_inactive_u_direction_keeps_its_run_before_v() {
     assert_eq!(
         second.run.spacing,
         Spacing::Pitch {
-            count: Dimension::Literal(3),
-            pitch: Dimension::Literal(Length::new(20.0).unwrap())
+            count: Some(Dimension::Literal(3)),
+            pitch: Some(Dimension::Literal(Length::new(20.0).unwrap()))
         }
     );
 }
 
 #[test]
 fn a_one_sided_distribution_states_one_side() {
-    let scope = scope([3, 1], [2.0, 0.0], 8, false);
-    let operation = operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, false);
-    let (first, _) = linear(project(&operation, &scope).unwrap());
+    let stated = document(scope([3, 1], [2.0, 0.0], 8, false)).stated();
+    let (first, _) = linear(&stated.operation);
     assert_eq!(first.run.sides, Some(RunSides::One));
 }
 
 #[test]
 fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
-    let scope = scope([3, 1], [2.0, 0.0], 8, true);
-    let operation = operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, true);
-    let (first, _) = linear(project(&operation, &scope).unwrap());
+    let stated = document(scope([3, 1], [2.0, 0.0], 8, true)).stated();
+    let (first, _) = linear(&stated.operation);
     assert_eq!(
         first.run.spacing,
         Spacing::Span {
-            count: Dimension::Literal(3),
-            span: Dimension::Literal(Length::new(20.0).unwrap())
+            count: Some(Dimension::Literal(3)),
+            span: Some(Dimension::Literal(Length::new(20.0).unwrap()))
         }
     );
     assert_eq!(
@@ -237,122 +375,9 @@ fn a_symmetric_extent_keeps_the_total_count_and_per_side_span() {
 }
 
 #[test]
-fn an_unresolved_direction_keeps_the_native_operation() {
-    let scope = scope([3, 1], [1.0, 0.0], 8, false);
-    assert!(project(&operation(None, None, false), &scope).is_none());
-}
-
-#[test]
-fn a_count_mismatch_keeps_the_native_operation() {
-    let scope = scope([4, 1], [1.0, 0.0], 8, false);
-    assert!(project(
-        &operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, false),
-        &scope
-    )
-    .is_none());
-}
-
-#[test]
-fn an_unread_distribution_keeps_the_known_run_and_charges_a_pinned_loss() {
-    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
-    let DesignScopePayloadMut::RPattern(Some(construction)) = scope.payload_mut() else {
-        panic!("rectangular pattern");
-    };
-    construction.set_distribution(None);
-    let mut losses = Vec::new();
-    let (first, _) = linear(
-        super::project(
-            &operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, false),
-            &scope,
-            &mut losses,
-        )
-        .unwrap(),
-    );
-    assert_eq!(first.run.sides, None);
-    assert_eq!(
-        first.run.spacing,
-        Spacing::Span {
-            count: Dimension::Literal(3),
-            span: Dimension::Literal(Length::new(10.0).unwrap()),
-        }
-    );
-    assert!(losses
-        .iter()
-        .any(|loss| loss.code == F3dLossCode::FeatureRectangularPatternDesignNative.kind()));
-}
-
-#[test]
-fn an_unread_inactive_direction_charges_a_pinned_loss_and_keeps_both_runs() {
-    let scope = scope([3, 1], [1.0, 0.0], 8, false);
-    let mut losses = Vec::new();
-    let projected = super::project(
-        &operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, false),
-        &scope,
-        &mut losses,
-    )
-    .unwrap();
-    let (_, second) = linear(projected);
-    let second = second.unwrap();
-    assert_eq!(second.direction.resolved, None);
-    assert_eq!(
-        second.run.spacing,
-        Spacing::Span {
-            count: Dimension::Literal(1),
-            span: Dimension::Literal(Length::new(0.0).unwrap()),
-        }
-    );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        F3dLossCode::FeatureRectangularPatternDesignNative.kind()
-    );
-}
-
-#[test]
-fn face_and_body_seed_groups_keep_their_native_selections_beside_the_typed_layout() {
-    use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-    let scope = scope([3, 1], [1.0, 0.0], 8, false);
-    for seed in [
-        PatternSeed::Faces(FaceSelection::Native("f3d:seed-group#1".into())),
-        PatternSeed::Bodies(BodySelection::Native("f3d:seed-group#1".into())),
-    ] {
-        let mut operation = operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, false);
-        let LegacyOperation::Pattern { seeds, .. } = &mut operation else {
-            panic!("legacy pattern");
-        };
-        *seeds = vec![seed];
-        let mut losses = Vec::new();
-        let FeatureOperation::Pattern(pattern) =
-            super::project(&operation, &scope, &mut losses).unwrap()
-        else {
-            panic!("typed pattern");
-        };
-        let selection = match &pattern.seeds {
-            PatternSeeds::Faces(faces) => faces,
-            PatternSeeds::Bodies { bodies, join } => {
-                assert_eq!(*join, None);
-                bodies
-            }
-            PatternSeeds::Features { .. } => panic!("geometric seeds"),
-        };
-        let Picks::Named(picks) = &selection.picks else {
-            panic!("native selection");
-        };
-        assert_eq!(
-            picks.as_slice()[0].native.as_ref().unwrap().value,
-            NativeNameValue::Text(cadmpeg_core::nonblank_literal!("f3d:seed-group#1"))
-        );
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::FeatureRectangularPatternDesignNative.kind()));
-    }
-}
-
-#[test]
 fn a_pitch_run_states_no_symmetric_extent() {
-    let scope = scope([3, 1], [2.0, 0.0], 7, true);
-    let operation = operation(Some(Vector3::new(1.0, 0.0, 0.0)), None, true);
-    let (first, _) = linear(project(&operation, &scope).unwrap());
+    let stated = document(scope([3, 1], [2.0, 0.0], 7, true)).stated();
+    let (first, _) = linear(&stated.operation);
     assert!(matches!(first.run.spacing, Spacing::Pitch { .. }));
     assert_eq!(
         first.run.sides,
@@ -363,34 +388,264 @@ fn a_pitch_run_states_no_symmetric_extent() {
     );
 }
 
-#[test]
-fn a_direction_two_only_pattern_projects_from_the_two_run_definition() {
-    let scope = scope([1, 3], [1.0, 2.0], 7, false);
-    let second = LinearPatternDirection {
-        direction: FeatureDirection3::new(Vector3::new(0.0, 1.0, 0.0)).unwrap(),
-        spacing: PositiveLength::new(5.0).unwrap(),
-        count: 3,
-        symmetric: false,
+fn stored(scope: &mut DesignParameterScope) -> &mut DesignRectangularPatternConstruction {
+    let DesignScopePayloadMut::RPattern(Some(construction)) = scope.payload_mut() else {
+        panic!("rectangular pattern");
     };
-    let operation = operation_with_count(Some(Vector3::new(1.0, 0.0, 0.0)), 1, Some(second), false);
-    let (first, second) = linear(project(&operation, &scope).unwrap());
-    assert!(matches!(
-        first.run.spacing,
-        Spacing::Pitch {
-            count: Dimension::Literal(1),
-            ..
-        }
-    ));
-    let second = second.unwrap();
+    construction
+}
+
+#[test]
+fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
+    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+    stored(&mut scope).set_distribution(None);
+    let stated = document(scope).stated();
+    assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
+    assert!(stated.marked && stated.lost("the sides of the runs"));
+    let FeatureOperation::Pattern(pattern) = &stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternLayout::Linear(layout) = &pattern.layout else {
+        panic!("linear layout");
+    };
+    assert_eq!(layout.first.run.sides, None);
     assert_eq!(
-        second.direction.resolved,
-        UnitVector3::new(Vector3::new(0.0, 1.0, 0.0))
-    );
-    assert!(matches!(
-        second.run.spacing,
-        Spacing::Pitch {
-            count: Dimension::Literal(3),
-            ..
+        layout.first.run.spacing,
+        Spacing::Span {
+            count: Some(Dimension::Literal(3)),
+            span: Some(Dimension::Literal(Length::new(10.0).unwrap())),
         }
-    ));
+    );
+}
+
+#[test]
+fn type_ten_without_distribution_is_charged_once_for_both_runs() {
+    let mut scope = scope([3, 3], [1.0, 1.0], 10, false);
+    stored(&mut scope).set_distribution(None);
+    let stated = document(scope).stated();
+    assert_eq!(
+        stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code
+                == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_inactive_direction_without_a_record_is_not_reported_unread() {
+    let stated = document(scope([3, 1], [1.0, 0.0], 8, false)).stated();
+    assert!(!stated.lost("a direction"));
+}
+
+#[test]
+fn an_unread_direction_keeps_its_run() {
+    let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+    stored(&mut scope).try_set_directions(Vec::new()).unwrap();
+    let stated = document(scope).stated();
+    assert!(!stated.marked && stated.lost("a direction"));
+    let (first, _) = linear(&stated.operation);
+    assert_eq!(first.direction.resolved, None);
+}
+
+#[test]
+fn a_coincident_run_keeps_its_count_at_distance_zero() {
+    let stated = document(scope([3, 2], [1.0, 0.0], 8, false)).stated();
+    assert!(!stated.marked && !stated.lost("a direction"));
+    let (_, second) = linear(&stated.operation);
+    assert_eq!(second.direction.resolved, None);
+    assert_eq!(
+        second.run.spacing,
+        Spacing::Span {
+            count: Some(Dimension::Literal(2)),
+            span: Some(Dimension::Literal(Length::ZERO)),
+        }
+    );
+}
+
+/// The skipped instances of a pattern that stores the suppressed `keys`.
+fn skipped(counts: [u32; 2], symmetric: bool, keys: Vec<u32>) -> Vec<Vec<i32>> {
+    let mut scope = scope(counts, [1.0, 1.0], 8, symmetric);
+    let construction = stored(&mut scope);
+    let mut distribution = construction.distribution().unwrap().clone();
+    distribution.suppressed.value = keys;
+    construction.set_distribution(Some(distribution));
+    let stated = document(scope).stated();
+    assert!(stated.complete());
+    let FeatureOperation::Pattern(pattern) = stated.operation else {
+        panic!("typed pattern");
+    };
+    let PatternInstances::Implicit(instances) = pattern.instances else {
+        panic!("implicit instances");
+    };
+    instances
+        .into_iter()
+        .map(|instance| {
+            assert_eq!(instance.change, InstanceChange::Skipped);
+            instance.index.0
+        })
+        .collect()
+}
+
+#[test]
+fn a_suppressed_instance_is_skipped_at_its_steps_from_the_seed() {
+    // Keys 5 and 13 are the positions [1, 1] and [2, 2].
+    assert_eq!(skipped([3, 3], false, vec![5, 13]), [[1, 1], [2, 2]]);
+    // Position 2 of a symmetric direction is one step against it.
+    assert_eq!(skipped([3, 3], true, vec![5, 13]), [[1, 1], [-1, 2]]);
+}
+
+#[test]
+fn face_and_body_seed_groups_name_their_operand_records() {
+    for role in [DesignOperandRole::BODIES_A, DesignOperandRole::BODIES_B] {
+        let stated = Document::new([scope([3, 1], [1.0, 0.0], 8, false)])
+            .groups([group(0, 100, &[101, 102], role)])
+            .stated();
+        assert!(stated.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
+        assert!(!stated.marked);
+        let FeatureOperation::Pattern(pattern) = stated.operation else {
+            panic!("typed pattern");
+        };
+        assert_eq!(
+            pattern.native_options[&cadmpeg_ir::codec_name!("f3d:compute_option")],
+            NativeOption::Integer(Dimension::Literal(2))
+        );
+        match &pattern.seeds {
+            PatternSeeds::Faces(faces) => assert_eq!(names(faces), [101, 102]),
+            PatternSeeds::Bodies { bodies, join } => {
+                assert_eq!(*join, None);
+                assert_eq!(names(bodies), [101, 102]);
+            }
+            PatternSeeds::Features { .. } => panic!("geometric seeds"),
+        }
+    }
+}
+
+/// Three component instances on the x axis.
+fn component_instances(offsets: [f64; 3]) -> DesignRectangularPatternInstances {
+    let x = |offset: f64| {
+        cadmpeg_core::json!([
+            [1.0, 0.0, 0.0, offset],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0]
+        ])
+    };
+    json::from_value(cadmpeg_core::json!({
+        "record_indices": [41, 42, 43],
+        "transforms": offsets.map(x),
+        "transform_offsets": [0, 128, 256],
+        "component_occurrences": {
+            "component_guid": "11111111-2222-4333-8444-555555555555",
+            "seed_occurrence_guid": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee0",
+            "generated_occurrence_guids": [
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee1",
+                "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeee2"
+            ]
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn the_frames_of_a_component_pattern_show_the_sides_of_its_run() {
+    for (last, sided, second) in [
+        (1.0, RunSides::One, 2),
+        (
+            -0.5,
+            RunSides::Symmetric {
+                count: Some(SymmetricMeasure::Total),
+                extent: Some(SymmetricMeasure::PerSide),
+            },
+            -1,
+        ),
+    ] {
+        let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
+        let construction = stored(&mut scope);
+        construction.set_distribution(None);
+        construction
+            .try_set_instances(Some(component_instances([0.0, 0.5, last])))
+            .unwrap();
+        scope.placed_occurrences = Some(
+            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+                occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
+                unjoined: Vec::new(),
+            },
+        );
+        let stated = document(scope).occurrences(&["seed", "a", "b"]).stated();
+        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+            panic!("component pattern");
+        };
+        assert_eq!(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| instance.index.0.clone())
+                .collect::<Vec<_>>(),
+            [vec![1, 0], vec![second, 0]]
+        );
+        let PatternLayout::Linear(layout) = &pattern.layout else {
+            panic!("linear layout");
+        };
+        assert_eq!(layout.first.run.sides, Some(sided));
+        assert_eq!(
+            layout.first.direction.resolved,
+            UnitVector3::new(Vector3::new(1.0, 0.0, 0.0))
+        );
+    }
+}
+
+#[test]
+fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
+    use super::super::body::tests::picks;
+    use cadmpeg_ir::design::selection::{PickContext, PickTarget, StepRef};
+    for symmetric in [false, true] {
+        let mut scope = scope([3, 1], [1.0, 0.0], 8, symmetric);
+        stored(&mut scope)
+            .try_set_instances(Some(component_instances([0.0, 0.5, 1.0])))
+            .unwrap();
+        scope.placed_occurrences = Some(
+            crate::records::feature::assembly_features::DesignPlacedOccurrences {
+                occurrences: ["seed", "a", "b"].map(occurrence).to_vec(),
+                unjoined: Vec::new(),
+            },
+        );
+        let stated = document(scope.clone())
+            .occurrences(&["seed", "a", "b"])
+            .stated();
+        // The second direction has count one and stores no record.
+        assert!(!stated.marked && !stated.lost("a direction"));
+        let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
+            panic!("component pattern");
+        };
+        let [seed] = picks(&pattern.seeds) else {
+            panic!("one seed");
+        };
+        assert_eq!(seed.target, PickTarget::Component);
+        let Some(PickContext::Occurrence(path)) = &seed.context else {
+            panic!("an occurrence path");
+        };
+        assert_eq!(
+            path.0[0].occurrence,
+            StepRef::Occurrence(occurrence("seed"))
+        );
+        // The second position of a symmetric run lies against the direction.
+        let second = if symmetric { -1 } else { 2 };
+        assert_eq!(
+            pattern
+                .instances
+                .iter()
+                .map(|instance| (instance.index.0.clone(), instance.occurrences.clone()))
+                .collect::<Vec<_>>(),
+            [
+                (vec![1, 0], vec![occurrence("a")]),
+                (vec![second, 0], vec![occurrence("b")])
+            ]
+        );
+        scope.placed_occurrences = None;
+        let stated = document(scope).stated();
+        assert!(stated.marked && stated.lost("the seed component, an instance of the pattern"));
+    }
 }

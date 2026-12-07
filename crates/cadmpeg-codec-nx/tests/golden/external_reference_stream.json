@@ -163,7 +163,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -175,7 +174,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -183,10 +181,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -380,7 +376,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {
@@ -499,7 +495,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -571,25 +567,25 @@
             "stream": "nx:container",
             "tag": "partition"
           },
-          "nx:derived:point-body#0": {
-            "offset": 0,
+          "nx:external-reference:/Root/ExternalReferences#0": {
+            "offset": 445,
             "stream": "nx:container",
-            "tag": "derived_point_topology"
+            "tag": "EXTREFSTREAM_STRING"
           },
-          "nx:derived:point-region#0": {
-            "offset": 0,
+          "nx:external-reference:/Root/ExternalReferences#1": {
+            "offset": 456,
             "stream": "nx:container",
-            "tag": "derived_point_topology"
+            "tag": "EXTREFSTREAM_STRING"
           },
-          "nx:derived:point-shell#0": {
-            "offset": 0,
+          "nx:external-reference:/Root/ExternalReferences#2": {
+            "offset": 462,
             "stream": "nx:container",
-            "tag": "derived_point_topology"
+            "tag": "EXTREFSTREAM_STRING"
           },
-          "nx:derived:point-vertex#0": {
-            "offset": 0,
+          "nx:external-reference:/Root/ExternalReferences#3": {
+            "offset": 468,
             "stream": "nx:container",
-            "tag": "derived_point_topology"
+            "tag": "EXTREFSTREAM_STRING"
           },
           "nx:s0:crv#0": {
             "offset": 319,

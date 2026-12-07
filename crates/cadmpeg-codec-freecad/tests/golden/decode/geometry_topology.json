@@ -3,14 +3,517 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "fcstd:design:container#document:group",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Compound"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#CurveCarriers"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Degenerate"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#FreeformSurface"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#MultiShell"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Revolved"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Seam"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Sheet"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Solid"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Swept"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Void"
+              },
+              {
+                "kind": "feature",
+                "value": "fcstd:design:feature#Wire"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Compound:Shape:Compound.Shape.brp:17%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Compound",
+          "name": "Compound",
+          "native_ref": "fcstd:native:object#Compound"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#CurveCarriers:Shape:CurveCarriers.Shape.brp:14%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#CurveCarriers",
+          "name": "CurveCarriers",
+          "native_ref": "fcstd:native:object#CurveCarriers"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Degenerate:Shape:Degenerate.Shape.brp:11%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Degenerate",
+          "name": "Degenerate",
+          "native_ref": "fcstd:native:object#Degenerate"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#FreeformSurface:Shape:FreeformSurface.Shape.brp:10%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#FreeformSurface",
+          "name": "FreeformSurface",
+          "native_ref": "fcstd:native:object#FreeformSurface"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#MultiShell:Shape:MultiShell.Shape.brp:67%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#MultiShell",
+          "name": "MultiShell",
+          "native_ref": "fcstd:native:object#MultiShell"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Revolved:Shape:Revolved.Shape.brp:24%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Revolved",
+          "name": "Revolved",
+          "native_ref": "fcstd:native:object#Revolved"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Seam:Shape:Seam.Shape.brp:13%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Seam",
+          "name": "Seam",
+          "native_ref": "fcstd:native:object#Seam"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Sheet:Shape:Sheet.Shape.brp:10%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Sheet",
+          "name": "Sheet",
+          "native_ref": "fcstd:native:object#Sheet"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Solid:Shape:Solid.Shape.brp:34%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Solid",
+          "name": "Solid",
+          "native_ref": "fcstd:native:object#Solid"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Swept:Shape:Swept.Shape.brp:13%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Swept",
+          "name": "Swept",
+          "native_ref": "fcstd:native:object#Swept"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Void:Shape:Void.Shape.brp:68%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Void",
+          "name": "Void",
+          "native_ref": "fcstd:native:object#Void"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "stored",
+              "value": {
+                "bodies": [
+                  "fcstd:model:body#Wire:Shape:Wire.Shape.brp:6%40location1"
+                ],
+                "native_options": {},
+                "origin": {
+                  "kind": "base"
+                },
+                "source_settings": {},
+                "tessellations": []
+              }
+            }
+          },
+          "id": "fcstd:design:feature#Wire",
+          "name": "Wire",
+          "native_ref": "fcstd:native:object#Wire"
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Compound"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Compound:Shape:Compound.Shape.brp:17%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Compound",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#CurveCarriers"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#CurveCarriers:Shape:CurveCarriers.Shape.brp:14%40location1"
+              ],
+              "native_ref": "fcstd:native:object#CurveCarriers",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Degenerate"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Degenerate:Shape:Degenerate.Shape.brp:11%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Degenerate",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#FreeformSurface"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#FreeformSurface:Shape:FreeformSurface.Shape.brp:10%40location1"
+              ],
+              "native_ref": "fcstd:native:object#FreeformSurface",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#MultiShell"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#MultiShell:Shape:MultiShell.Shape.brp:67%40location1"
+              ],
+              "native_ref": "fcstd:native:object#MultiShell",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Revolved"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Revolved:Shape:Revolved.Shape.brp:24%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Revolved",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Seam"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Seam:Shape:Seam.Shape.brp:13%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Seam",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Sheet"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Sheet:Shape:Sheet.Shape.brp:10%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Sheet",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Solid"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Solid:Shape:Solid.Shape.brp:34%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Solid",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Swept"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Swept:Shape:Swept.Shape.brp:13%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Swept",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Void"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Void:Shape:Void.Shape.brp:68%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Void",
+              "poses": [],
+              "status": "current"
+            },
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "fcstd:design:feature#Wire"
+                }
+              },
+              "bodies": [
+                "fcstd:model:body#Wire:Shape:Wire.Shape.brp:6%40location1"
+              ],
+              "native_ref": "fcstd:native:object#Wire",
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "fcstd:model:product_definition#document:root",
+          "occurrences": {},
+          "roots": [
+            "fcstd:design:container#document:group"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -15550,7 +16053,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -15572,7 +16074,6 @@
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -15580,10 +16081,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -15593,7 +16092,6 @@
           "attachments": 12,
           "byte_coverage": 1,
           "carrier_census": 12,
-          "design_census": 12,
           "document": 1,
           "drawings": 0,
           "element_maps": 3,
@@ -15618,7 +16116,6 @@
           "applications": "ff94401371b406f4587c966935d2b0faf05c4b900836a31cffa877f1a9ada586",
           "byte_coverage": "c029dd5ffebf01210a8504a876b364c6df3dba79fbb7aa6a13a929fea11aaa00",
           "carrier_census": "30d11195b2580283e7481e2b088c4606fbeff056b8a8090bd79a0d156a8d92f0",
-          "design_census": "843e19e611efa5fc40137d1739d56347458223b55119af9064f5d357e0ebeef8",
           "document": "7fe6b8a614ceec3727c2ab06b2ab383e54e6607b6c6fcb47957cc9320769862b",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "d0ae1b5a5381cdb551277816e1b8b158c8180d98c26723d0aaaae8149819a879",
@@ -16369,7 +16866,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -16438,7 +16935,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

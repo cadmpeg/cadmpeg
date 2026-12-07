@@ -8,11 +8,11 @@ use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{SolvedCurveGeometry, SolvedSurfaceGeometry};
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
 
 use crate::container::{self, ContainerScan};
 use crate::loss::CreoLossCode;
 
+use super::super::section::{Section, SectionGeometry};
 use super::super::surfaces::brep::BrepTransferDiagnostics;
 use super::report_coverage::push_coverage_drop_losses;
 use super::report_losses::{
@@ -21,8 +21,7 @@ use super::report_losses::{
 };
 use cadmpeg_ir::codec::DecodeBody;
 
-pub(in super::super) fn has_transferred_geometry(ir: &CadIr) -> bool {
-    let model = &ir.model;
+pub(in super::super) fn has_transferred_geometry(ir: &CadIr, sections: &[Section]) -> bool {
     let geometry = &ir.geometry;
     !geometry.points.is_empty()
         || !geometry.vertices.is_empty()
@@ -59,13 +58,11 @@ pub(in super::super) fn has_transferred_geometry(ir: &CadIr) -> bool {
                 ProceduralCurveDefinition::Unknown { .. }
             )
         })
-        || model.sketch_entities.iter().any(|entity| {
-            !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Native { .. }
-            )
-        })
-        || !model.tessellations.is_empty()
+        || sections
+            .iter()
+            .flat_map(|section| &section.curves)
+            .any(|curve| !matches!(curve.stored.geometry, SectionGeometry::Native { .. }))
+        || !ir.model.tessellations.is_empty()
 }
 
 /// Build the decode body from the entry point's one dialect classification.
@@ -75,6 +72,7 @@ pub(in super::super) fn build_report(
     ir: &CadIr,
     coverage: cadmpeg_ir::report::decode::Coverage,
     brep_diagnostics: &BrepTransferDiagnostics,
+    transferred_geometry: bool,
     container_only: bool,
 ) -> Result<DecodeBody, cadmpeg_core::CodecError> {
     struct OptionalCount<T>(Option<T>);
@@ -94,9 +92,6 @@ pub(in super::super) fn build_report(
         .filter(|s| s.role() == SectionRole::PsbGeometry)
         .count();
     let mut losses = Vec::new();
-    for expansion in &scan.framing.expansion_losses {
-        losses.push(CreoLossCode::CompressedSectionUnexpanded.note(expansion.message.clone()));
-    }
     losses.extend(scan.framing.local_work_cap_losses.iter().cloned());
     for offset in &scan.framing.unowned_physical_geometry {
         push_report_loss(
@@ -173,10 +168,22 @@ pub(in super::super) fn build_report(
         }
     }
 
-    push_legacy_value_losses(&mut losses, &coverage);
+    let unresolved_string_array_rows = match scan.framing.layout.legacy_ascii() {
+        Some(legacy) => legacy
+            .persistence
+            .unresolved_string_value_count
+            .checked_sub(legacy.persistence.unread_string_scalars.len())
+            .ok_or_else(|| {
+                cadmpeg_core::CodecError::malformed(
+                    "the unread legacy type-10 scalar rows outnumber the unresolved type-10 rows",
+                )
+            })?,
+        None => 0,
+    };
+    push_legacy_value_losses(&mut losses, &coverage, unresolved_string_array_rows);
     push_unread_legacy_rows(&mut losses, scan)?;
 
-    push_brep_transfer_note(&mut losses, brep_diagnostics, geom_sections)?;
+    push_brep_transfer_note(&mut losses, brep_diagnostics, &ir.geometry, geom_sections)?;
 
     push_carrier_transfer_notes(&mut losses, scan, &coverage, container_only);
     push_structural_layer_notes(&mut losses, scan);
@@ -213,16 +220,19 @@ pub(in super::super) fn build_report(
         );
     }
 
-    Ok(DecodeBody {
-        transfer: if container_only {
+    Ok({
+        let mut body = DecodeBody::new(if container_only {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
         } else {
-            cadmpeg_ir::report::decode::DecodeTransfer::full(has_transferred_geometry(ir))
-        },
-        coverage,
-        losses,
-        notes: container::notes(scan),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+            cadmpeg_ir::report::decode::DecodeTransfer::at(
+                cadmpeg_core::decode::DecodeDepth::Design,
+                transferred_geometry,
+            )
+        });
+        body.coverage = coverage;
+        body.losses = losses;
+        body.notes = container::notes(scan);
+        body
     })
 }
 

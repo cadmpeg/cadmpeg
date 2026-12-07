@@ -2,30 +2,54 @@
 //! Evaluated mate connector projection.
 
 use super::{key, Structure};
+use super::{split_rows, Rows};
+use crate::archive::source_record;
 use crate::error::Error;
 use crate::loss::OnshapeLossCode;
 use crate::reader::{id, optional_rows, rows, text, Mapping};
-use cadmpeg_ir::products::{
-    AssemblyJoint, JointConnector, JointOperand, PairedJointKind, PlaneSense,
-};
+use cadmpeg_ir::design::construction::FrameAxis;
+use cadmpeg_ir::design::ops::shared::{Alignment, JointMotion};
+use cadmpeg_ir::ids::Identity;
+use cadmpeg_ir::products::JointId;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::unknown::part::dropped_with;
+use cadmpeg_ir::unknown::part::Cause;
 use serde_json::Value;
+use std::collections::BTreeMap;
+
+/// One evaluated mate, as the assembly record stores it.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct Mate {
+    pub(in crate::reader) id: JointId,
+    pub(in crate::reader) motion: JointMotion,
+    pub(in crate::reader) alignment: Option<Alignment>,
+    pub(in crate::reader) frames: [Transform; 2],
+    pub(in crate::reader) native_paths: [Vec<String>; 2],
+    pub(in crate::reader) listed: Vec<String>,
+    pub(in crate::reader) suppressed: bool,
+    pub(in crate::reader) nested: bool,
+    /// Whether the record stores a quantity of the mate that is not read.
+    pub(in crate::reader) unread: bool,
+}
 
 const MATE_AXIS_DOT_TOLERANCE: f64 = 1e-12;
 
+/// Projects the mates of the assembly `assembly`, the source record at
+/// `source`, at the occurrence path `path`.
 pub(super) fn project(
     structure: &mut Structure<'_, '_>,
     assembly: &Value,
     path: &[String],
     suppressed: bool,
+    source: &str,
 ) -> Result<(), Error> {
     let mut notes = 0;
     if structure.mate_exhausted {
         return Ok(());
     }
-    let features = match optional_rows(assembly, "features") {
-        Ok(features) => features,
-        Err(reason) => {
+    let features = match split_rows(assembly, "features") {
+        Rows::Read(features) => features,
+        Rows::Bounded(reason) => {
             structure.mate_loss(
                 &mut notes,
                 &key(path),
@@ -34,8 +58,18 @@ pub(super) fn project(
             )?;
             return Ok(());
         }
+        Rows::Malformed(reason) => {
+            structure.report.give_up_as(
+                &format!("{source}/features"),
+                &key(path),
+                (Cause::Unreadable, OnshapeLossCode::MateUnsupported),
+                reason,
+            );
+            return Ok(());
+        }
     };
-    for feature in features {
+    let mut kept = BTreeMap::<JointId, &Value>::new();
+    for (position, feature) in features.iter().enumerate() {
         if !structure.admit_mate_work()? {
             break;
         }
@@ -56,19 +90,35 @@ pub(super) fn project(
             )?;
             continue;
         }
+        if let Some((joint, needs)) = dropped_joint(structure, feature, path) {
+            structure
+                .report
+                .notes
+                .push(dropped_with(joint, source_record(&needs)));
+            continue;
+        }
         match mate(structure, feature, path, suppressed) {
-            Ok(mapped) => {
-                if !structure.joint_ids.insert(mapped.joint.id.clone()) {
-                    structure.mate_loss(
-                        &mut notes,
-                        native,
-                        OnshapeLossCode::MateUnsupported,
-                        "mate identity repeats; retained the first joint",
-                    )?;
+            Ok(mut mate) => {
+                if !structure.joint_ids.insert(mate.id.clone()) {
+                    if kept.get(&mate.id) == Some(&feature) {
+                        structure.mate_loss(
+                            &mut notes,
+                            native,
+                            OnshapeLossCode::MateUnsupported,
+                            "mate identity repeats with the same content; retained the first joint",
+                        )?;
+                    } else {
+                        structure.report.give_up_as(
+                            &format!("{source}/features/{position}"),
+                            native,
+                            (Cause::Unreadable, OnshapeLossCode::AssemblyRecordRepeated),
+                            "mate identity repeats with different content; retained the first joint",
+                        );
+                    }
                     continue;
                 }
-                structure.model.ir.model.assembly_joints.push(mapped.joint);
-                if mapped.nested {
+                kept.insert(mate.id.clone(), feature);
+                if mate.nested {
                     structure.mate_loss(
                         &mut notes,
                         native,
@@ -76,7 +126,7 @@ pub(super) fn project(
                         "nested matedCS is interpreted in the placed part coordinates; ONSHAPE-011",
                     )?;
                 }
-                if mapped.unresolved_sense {
+                if mate.alignment.is_none() {
                     structure.mate_loss(
                         &mut notes,
                         native,
@@ -84,10 +134,12 @@ pub(super) fn project(
                         "solved connector world frames leave the axis sense unstated",
                     )?;
                 }
-                let parameters = quantities(structure, assembly, feature, &mut notes)?;
-                if !parameters.is_empty() {
+                let unread = quantities(structure, assembly, feature, &mut notes)?;
+                mate.unread = unread.partial || !unread.ids.is_empty();
+                structure.mates.push(mate);
+                if !unread.ids.is_empty() {
                     structure.mate_loss(&mut notes, native, OnshapeLossCode::MateLimitsUnresolved,
-                        format!("enabled or unclassified mate parameters retain their native response; ids: {}", parameters.join(", ")))?;
+                        format!("enabled or unclassified mate parameters retain their native response; ids: {}", unread.ids.join(", ")))?;
                 }
             }
             Err((code, reason)) => structure.mate_loss(&mut notes, native, code, reason)?,
@@ -96,17 +148,64 @@ pub(super) fn project(
     Ok(())
 }
 
-struct MappedMate {
-    joint: AssemblyJoint,
-    nested: bool,
-    unresolved_sense: bool,
+/// The mate types that map to a paired joint.
+const PAIRED_MATE_TYPES: [&str; 6] = [
+    "FASTENED",
+    "REVOLUTE",
+    "SLIDER",
+    "CYLINDRICAL",
+    "PLANAR",
+    "BALL",
+];
+
+/// The joint that the mate `feature` at the occurrence path `path` maps to
+/// where the instance that one of its connectors names is given up, and
+/// the source address of that instance. A mate names such a joint where
+/// each of its two connectors states a valid occurrence path and frame, and
+/// each connector under no given-up instance resolves. A planar mate takes
+/// its sense from the placements of both connectors, so it names none.
+fn dropped_joint(
+    structure: &Structure<'_, '_>,
+    feature: &Value,
+    path: &[String],
+) -> Option<(Identity, String)> {
+    let data = feature.get("featureData")?;
+    if !text(data, "mateType")
+        .is_ok_and(|kind| kind != "PLANAR" && PAIRED_MATE_TYPES.contains(&kind))
+    {
+        return None;
+    }
+    let native = text(feature, "id").ok()?;
+    let [first, second] = rows(data, "matedEntities").ok()? else {
+        return None;
+    };
+    let mut needs = None;
+    for entity in [first, second] {
+        let occurrence = occurrence_path(entity, path).ok()?;
+        let given_up = (path.len() + 1..=occurrence.len())
+            .find_map(|end| structure.given_up.get(&occurrence[..end]));
+        match given_up {
+            Some(record) => {
+                mated_frame(entity).ok()?;
+                needs.get_or_insert_with(|| record.clone());
+            }
+            None => {
+                connector(structure, entity, path).ok()?;
+            }
+        }
+    }
+    let joint = Identity::try_from(id("joint", &format!("{}:{native}", key(path)))).ok()?;
+    Some((joint, needs?))
 }
+
 struct Connector {
-    joint: JointConnector,
+    frame: Transform,
     world: Option<Transform>,
     nested: bool,
+    /// The native path from the root to the mated occurrence.
+    steps: Vec<String>,
 }
-type MateResult = Result<MappedMate, (OnshapeLossCode, String)>;
+type MateResult = Result<Mate, (OnshapeLossCode, String)>;
 fn unsupported(reason: String) -> (OnshapeLossCode, String) {
     (OnshapeLossCode::MateUnsupported, reason)
 }
@@ -124,40 +223,23 @@ fn mate(
     };
     let first = connector(structure, first, path).map_err(unsupported)?;
     let second = connector(structure, second, path).map_err(unsupported)?;
-    let sense = sense(first.world, second.world);
-    let kind = match text(data, "mateType").map_err(unsupported)? {
-        "FASTENED" => PairedJointKind::Fixed {
-            angle: None,
-            translation_offset: None,
-            angular_limits: None,
-            linear_limits: None,
-        },
-        "REVOLUTE" => PairedJointKind::Revolute {
-            angle: None,
-            angular_limits: None,
-        },
-        "SLIDER" => PairedJointKind::Slider {
-            distance: None,
-            translation_offset: None,
-            linear_limits: None,
-        },
-        "CYLINDRICAL" => PairedJointKind::Cylindrical {
-            angle: None,
-            distance: None,
-            angular_limits: None,
-            linear_limits: None,
-        },
-        "PLANAR" => PairedJointKind::PlaneCoincidence {
-            sense: sense.ok_or_else(|| {
-                (
+    let alignment = alignment(first.world, second.world);
+    let motion = match text(data, "mateType").map_err(unsupported)? {
+        "FASTENED" => JointMotion::Rigid,
+        "REVOLUTE" => JointMotion::Revolute { axis: FrameAxis::Z },
+        "SLIDER" => JointMotion::Slider { axis: FrameAxis::Z },
+        "CYLINDRICAL" => JointMotion::Cylindrical { axis: FrameAxis::Z },
+        "PLANAR" => {
+            if alignment.is_none() {
+                return Err((
                     OnshapeLossCode::MateFrameUnresolved,
                     "planar mate requires a resolved axis sense; retained its native response"
                         .into(),
-                )
-            })?,
-            offset: None,
-        },
-        "BALL" => PairedJointKind::Ball {},
+                ));
+            }
+            JointMotion::Planar { axis: FrameAxis::Z }
+        }
+        "BALL" => JointMotion::Ball,
         other => {
             return Err(unsupported(format!(
                 "mate type {other} retains its native response"
@@ -165,28 +247,28 @@ fn mate(
         }
     };
     let native = text(feature, "id").map_err(unsupported)?;
-    let mut joint = AssemblyJoint::paired(
-        id("joint", &format!("{}:{native}", key(path)))
-            .try_into()
-            .map_err(|e| unsupported(format!("{e}")))?,
-        kind,
-        [first.joint, second.joint],
-        None,
-    );
-    // A paired joint always stores its frame sense.
-    joint.set_frame_sense(sense);
-    joint.suppressed = suppressed
+    let joint = id("joint", &format!("{}:{native}", key(path)))
+        .try_into()
+        .map_err(|e| unsupported(format!("{e}")))?;
+    let suppressed = suppressed
         || feature
             .get("suppressed")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-    Ok(MappedMate {
-        joint,
-        nested: first.nested || second.nested,
-        unresolved_sense: sense.is_none(),
+    let nested = first.nested || second.nested;
+    Ok(Mate {
+        id: joint,
+        motion,
+        alignment,
+        frames: [first.frame, second.frame],
+        native_paths: [first.steps, second.steps],
+        listed: path.to_vec(),
+        suppressed,
+        nested,
+        unread: false,
     })
 }
-fn sense(first: Option<Transform>, second: Option<Transform>) -> Option<PlaneSense> {
+fn alignment(first: Option<Transform>, second: Option<Transform>) -> Option<Alignment> {
     let first = first?.affine_rows();
     let second = second?.affine_rows();
     let dot = first
@@ -198,18 +280,15 @@ fn sense(first: Option<Transform>, second: Option<Transform>) -> Option<PlaneSen
         return None;
     }
     if dot > MATE_AXIS_DOT_TOLERANCE {
-        Some(PlaneSense::Aligned)
+        Some(Alignment::Aligned)
     } else if dot < -MATE_AXIS_DOT_TOLERANCE {
-        Some(PlaneSense::Opposed)
+        Some(Alignment::Opposed)
     } else {
         None
     }
 }
-fn connector(
-    structure: &Structure<'_, '_>,
-    entity: &Value,
-    parent: &[String],
-) -> Mapping<Connector> {
+/// The occurrence path that the mated `entity` of a mate at `parent` names.
+fn occurrence_path(entity: &Value, parent: &[String]) -> Mapping<Vec<String>> {
     let mut path = parent.to_vec();
     let components = rows(entity, "matedOccurrence")?;
     if parent.len() + components.len() > super::ASSEMBLY_DEPTH {
@@ -224,10 +303,35 @@ fn connector(
                 .to_owned(),
         );
     }
+    Ok(path)
+}
+
+fn connector(
+    structure: &Structure<'_, '_>,
+    entity: &Value,
+    parent: &[String],
+) -> Mapping<Connector> {
+    let path = occurrence_path(entity, parent)?;
     let placement = structure
         .placements
         .get(&path)
         .ok_or("mate occurrence path is unresolved")?;
+    let frame = mated_frame(entity)?;
+    let world = placement
+        .world
+        .map(|world| world.compose(frame))
+        .transpose()
+        .map_err(|reason| format!("solved connector world frame is invalid: {reason}"))?;
+    Ok(Connector {
+        frame,
+        world,
+        nested: path.len() - parent.len() > 1,
+        steps: path,
+    })
+}
+
+/// The frame that the mated `entity` states in its occurrence.
+fn mated_frame(entity: &Value) -> Mapping<Transform> {
     let cs = entity
         .get("matedCS")
         .ok_or("evaluated mate coordinate system is missing")?;
@@ -255,24 +359,15 @@ fn connector(
     if !frame.is_proper_rigid() {
         return Err("mate axes do not form a proper rigid frame".into());
     }
-    let world = placement
-        .world
-        .map(|world| world.compose(frame))
-        .transpose()
-        .map_err(|reason| format!("solved connector world frame is invalid: {reason}"))?;
-    Ok(Connector {
-        joint: JointConnector {
-            operand: JointOperand::occurrence(
-                placement.id.clone(),
-                path.last().cloned().unwrap_or_default(),
-                Vec::new(),
-            ),
-            frame,
-            detached: false,
-        },
-        world,
-        nested: components.len() > 1,
-    })
+    Ok(frame)
+}
+
+/// The stored quantities of a mate that are not read.
+#[derive(Default)]
+struct Unread {
+    ids: Vec<String>,
+    /// Whether a list of quantities is not read, or not read to its end.
+    partial: bool,
 }
 
 fn quantities(
@@ -280,7 +375,8 @@ fn quantities(
     assembly: &Value,
     feature: &Value,
     notes: &mut usize,
-) -> Result<Vec<String>, Error> {
+) -> Result<Unread, Error> {
+    let mut partial = false;
     let eid = assembly
         .get("elementId")
         .and_then(Value::as_str)
@@ -303,11 +399,15 @@ fn quantities(
                 OnshapeLossCode::AssemblyRecordUnsupported,
                 "mate parameters require an array; retained the native response",
             )?;
+            partial = true;
             continue;
         };
         for parameter in rows {
             if !structure.admit_mate_work()? {
-                return Ok(Vec::new());
+                return Ok(Unread {
+                    partial: true,
+                    ..Unread::default()
+                });
             }
             let native = parameter
                 .get("parameterId")
@@ -324,7 +424,10 @@ fn quantities(
         if let Some(fields) = owner.as_object() {
             for (name, value) in fields {
                 if !structure.admit_mate_work()? {
-                    return Ok(Vec::new());
+                    return Ok(Unread {
+                        partial: true,
+                        ..Unread::default()
+                    });
                 }
                 let lower = name.to_ascii_lowercase();
                 if lower.contains("limit") || lower.contains("offset") {
@@ -386,7 +489,10 @@ fn quantities(
         }
         ids.insert(name);
     }
-    Ok(ids.into_iter().collect())
+    Ok(Unread {
+        ids: ids.into_iter().collect(),
+        partial,
+    })
 }
 
 /// Lowercase words of a parameter name, split at separators and camel-case

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Record-decoder tests for the `e5` family over synthetic byte fixtures.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
 use std::io::Cursor;
@@ -46,9 +46,12 @@ fn e5_circle_parser_reads_framed_carrier() {
         }
         other => panic!("expected circle, got {other:?}"),
     }
-    let surfaces =
-        crate::families::e5::records::e5_surfaces(&stream, &mut crate::nurbs::LaneRefusals::new())
-            .expect("decode the E5 surfaces");
+    let surfaces = crate::families::e5::records::e5_surfaces(
+        &stream,
+        0,
+        &mut crate::nurbs::LaneRefusals::new(),
+    )
+    .expect("decode the E5 surfaces");
     assert!(
         matches!(surfaces[0].geometry, SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(cylinder_surface)) if { cylinder_surface.radius().get() == 2.5 })
     );
@@ -58,6 +61,7 @@ fn e5_circle_parser_reads_framed_carrier() {
     assert_eq!(crate::families::e5::records::e5_circles(&small).len(), 1);
     assert!(crate::families::e5::records::e5_surfaces(
         &small,
+        0,
         &mut crate::nurbs::LaneRefusals::new()
     )
     .expect("decode the E5 surfaces")
@@ -68,6 +72,7 @@ fn e5_circle_parser_reads_framed_carrier() {
     assert!(crate::families::e5::records::e5_circles(&zero).is_empty());
     assert!(crate::families::e5::records::e5_surfaces(
         &zero,
+        0,
         &mut crate::nurbs::LaneRefusals::new()
     )
     .expect("decode the E5 surfaces")
@@ -319,6 +324,7 @@ fn e5_topology_follows_face_loop_and_serialized_edge_members() {
 fn e5_surface_parser_reads_framed_torus() {
     let surfaces = crate::families::e5::records::e5_surfaces(
         &e5_torus_stream(),
+        0,
         &mut crate::nurbs::LaneRefusals::new(),
     )
     .expect("decode the E5 surfaces");
@@ -346,7 +352,7 @@ fn e5_surface_parser_reads_framed_torus() {
     large[118..126].copy_from_slice(&1_500_000.0_f64.to_le_bytes());
     assert!(matches!(
         crate::families::e5::records::e5_surfaces(
-            &large, &mut crate::nurbs::LaneRefusals::new()
+            &large, 0, &mut crate::nurbs::LaneRefusals::new()
         ).expect("decode the E5 surfaces")[0].geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(torus_surface))
     if {
@@ -359,6 +365,7 @@ fn e5_surface_parser_reads_framed_torus() {
     tiny[118..126].copy_from_slice(&f64::from_bits(1).to_le_bytes());
     assert!(crate::families::e5::records::e5_surfaces(
         &tiny,
+        0,
         &mut crate::nurbs::LaneRefusals::new()
     )
     .expect("decode the E5 surfaces")
@@ -466,8 +473,8 @@ fn decode_e5_stream_transfers_circle_carrier() {
         .links
         .iter()
         .any(|link| link.as_str() == "catia:e5:surf#0"));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -525,8 +532,8 @@ fn decode_e5_stream_transfers_standalone_d8_carrier() {
     assert!((point.y - expected).abs() < TEST_TOLERANCE);
     assert!(point.z.abs() < TEST_TOLERANCE);
 
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -621,6 +628,7 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         result.ir().geometry.procedural_curves[0].definition(),
         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
             family: cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { .. },
+            ..
         }
     ));
     assert!(result
@@ -639,8 +647,8 @@ fn decode_e5_stream_transfers_reference_closed_torus_topology() {
         .iter()
         .all(|loss| { loss.code.category() != cadmpeg_ir::report::loss::LossCategory::Topology }));
 
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 

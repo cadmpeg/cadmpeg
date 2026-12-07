@@ -4,8 +4,7 @@
 use std::cell::Cell;
 
 use cadmpeg_core::decode::{
-    u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceFailure, ResourceLimit,
-    WorkBudget,
+    u64_from_index, DecodeContext, DepthGuard, ResourceDimension, ResourceLimit, WorkBudget,
 };
 
 use super::EvaluationFailure;
@@ -17,6 +16,7 @@ const INDEPENDENT_EVALUATION_DEPTH: usize = 256;
 /// Model carriers may share a support below two readers, and the cycle check
 /// covers only the active path, so a carrier chain stated by a few records
 /// can request work exponential in its nesting depth.
+// resource-cap: MAX_MODEL_EVALUATION_WORK = 4
 const MAX_MODEL_EVALUATION_WORK: usize = 1 << 24;
 
 /// Local work cap for the model evaluations of one validation pass.
@@ -24,6 +24,7 @@ const MAX_MODEL_EVALUATION_WORK: usize = 1 << 24;
 /// Each evaluation of the pass runs under a slice of at most
 /// [`MAX_MODEL_EVALUATION_WORK`] drawn from this allowance, so many readers of
 /// one costly carrier do not multiply the per-evaluation cap.
+// resource-cap: MAX_MODEL_PASS_EVALUATION_WORK = 4
 const MAX_MODEL_PASS_EVALUATION_WORK: usize = 1 << 30;
 
 /// Why an evaluation work charge was not admitted.
@@ -67,6 +68,11 @@ impl EvaluationRefusal {
 pub enum EvaluationAdmission<'ctx, 'arena> {
     /// Count nesting against this live decode context.
     Decode(&'ctx DecodeContext<'arena>),
+    /// Take refusals, the cumulative ceilings, and model work slices from
+    /// this live write session, and count nesting against the independent
+    /// limits of [`Self::Standard`], so that a writer evaluates every
+    /// nesting the document admits.
+    Write(&'ctx DecodeContext<'arena>),
     /// Use an independent depth limit of 256 and, for a model evaluation, a
     /// fresh work slice.
     Standard,
@@ -90,7 +96,17 @@ enum WorkSlicePolicy<'ctx, 'arena> {
     Session {
         context: &'ctx DecodeContext<'arena>,
         work: &'ctx WorkBudget,
+        nesting: Nesting,
     },
+}
+
+/// Where a session slice counts nesting.
+#[derive(Clone, Copy)]
+enum Nesting {
+    /// Against the session's recursion limit.
+    Session,
+    /// Against the independent limits.
+    Independent,
 }
 
 impl<'ctx, 'arena> From<&'ctx DecodeContext<'arena>> for EvaluationAdmission<'ctx, 'arena> {
@@ -132,7 +148,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
             scratch.settle(result)
         };
         match self {
-            Self::Decode(_) => self.within_work_slice(work, evaluate),
+            Self::Decode(_) | Self::Write(_) => self.within_work_slice(work, evaluate),
             Self::Standard => evaluate(EvaluationAdmission::WorkSlice(EvaluationWorkSlice {
                 policy: WorkSlicePolicy::Standalone(work),
             })),
@@ -159,7 +175,7 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
                     | WorkSlicePolicy::Standalone(work)
                     | WorkSlicePolicy::Session { work, .. },
             }) => Some(work),
-            Self::Decode(_) | Self::Standard => None,
+            Self::Decode(_) | Self::Write(_) | Self::Standard => None,
         }
     }
 
@@ -191,10 +207,16 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
             Some(context) => {
                 session_refusal(context)?;
                 let child = WorkBudget::new(parent.remaining());
+                let nesting = if self.nesting_context().is_some() {
+                    Nesting::Session
+                } else {
+                    Nesting::Independent
+                };
                 let result = run(EvaluationAdmission::WorkSlice(EvaluationWorkSlice {
                     policy: WorkSlicePolicy::Session {
                         context,
                         work: &child,
+                        nesting,
                     },
                 }));
                 // A transfer that does not fit exhausts the parent; a child
@@ -221,13 +243,39 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
 
     pub(super) fn context(self) -> Option<&'ctx DecodeContext<'arena>> {
         match self {
-            Self::Decode(context) => Some(context),
+            Self::Decode(context) | Self::Write(context) => Some(context),
             Self::Standard => None,
             Self::WorkSlice(EvaluationWorkSlice {
                 policy: WorkSlicePolicy::Session { context, .. },
             }) => Some(context),
             Self::WorkSlice(EvaluationWorkSlice {
                 policy: WorkSlicePolicy::Independent(_) | WorkSlicePolicy::Standalone(_),
+            }) => None,
+        }
+    }
+
+    /// The session whose recursion limit counts this admission's nesting.
+    pub(super) fn nesting_context(self) -> Option<&'ctx DecodeContext<'arena>> {
+        match self {
+            Self::Decode(context)
+            | Self::WorkSlice(EvaluationWorkSlice {
+                policy:
+                    WorkSlicePolicy::Session {
+                        context,
+                        nesting: Nesting::Session,
+                        ..
+                    },
+            }) => Some(context),
+            Self::Write(_)
+            | Self::Standard
+            | Self::WorkSlice(EvaluationWorkSlice {
+                policy:
+                    WorkSlicePolicy::Independent(_)
+                    | WorkSlicePolicy::Standalone(_)
+                    | WorkSlicePolicy::Session {
+                        nesting: Nesting::Independent,
+                        ..
+                    },
             }) => None,
         }
     }
@@ -291,23 +339,19 @@ impl<'ctx, 'arena> EvaluationAdmission<'ctx, 'arena> {
     where
         'ctx: 'scratch,
     {
-        match self.context() {
+        match self.nesting_context() {
             Some(context) => context
                 .enter_nested_limit("geometry evaluation nesting")
                 .map(|guard| EvaluationDepthGuard::Decode { _guard: guard }),
             None => {
                 if depth.get() >= INDEPENDENT_EVALUATION_DEPTH {
-                    return Err(ResourceLimit {
-                        scope: cadmpeg_core::decode::LimitScope::for_dimension(
-                            ResourceDimension::RecursionDepth,
-                        ),
-                        dimension: ResourceDimension::RecursionDepth,
-                        reason: ResourceFailure::BudgetExceeded,
-                        limit: u64_from_index(INDEPENDENT_EVALUATION_DEPTH),
-                        used: u64_from_index(depth.get()),
-                        additional: 1,
-                        operation: "independent geometry evaluation nesting",
-                    });
+                    return Err(ResourceLimit::budget_exceeded(
+                        ResourceDimension::RecursionDepth,
+                        u64_from_index(INDEPENDENT_EVALUATION_DEPTH),
+                        u64_from_index(depth.get()),
+                        1,
+                        "independent geometry evaluation nesting",
+                    ));
                 }
                 depth.set(depth.get() + 1);
                 Ok(EvaluationDepthGuard::Standard { depth })
@@ -531,7 +575,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface.clone(),
@@ -544,7 +587,6 @@ mod tests {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let index = crate::index::ModelIndex::build(&ir);
         for route in 0..4 {
@@ -606,7 +648,6 @@ mod tests {
             id: id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -640,8 +681,7 @@ mod tests {
         admission: EvaluationAdmission<'_, '_>,
         levels: usize,
         work: &WorkBudget,
-    ) -> Result<crate::features::geometry::FinitePoint3, EvaluationFailure<crate::math::Point3>>
-    {
+    ) -> Result<crate::units::FinitePoint3, EvaluationFailure<crate::math::Point3>> {
         let (ir, curve) = doubling_model(levels);
         let index = crate::index::ModelIndex::build(&ir);
         admission.within_model_work(work, |admission| {
@@ -756,7 +796,7 @@ mod tests {
     #[test]
     fn validation_reports_a_capped_endpoint_evaluation_as_skipped() {
         let (ir, _) = doubling_model(16);
-        let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+        let report = crate::validate::validate_neutral(&ir).unwrap();
         assert!(report.findings.iter().any(|finding| {
             finding.severity == crate::report::Severity::Warning
                 && finding.message.contains("MAX_MODEL_EVALUATION_WORK")

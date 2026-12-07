@@ -8,8 +8,6 @@ use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::SourceProvenance;
-use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -69,14 +67,11 @@ pub(crate) fn render_field(bytes: &[u8]) -> Result<[u8; 8], cadmpeg_core::CodecE
 }
 
 /// Source status fields. Undefined numeric values remain available to native serialization.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceStatus {
-    #[serde(rename = "blank_status")]
     blank: u8,
-    #[serde(rename = "subordinate_status")]
     subordinate: u8,
     use_flag: u8,
-    #[serde(rename = "hierarchy_status")]
     hierarchy: u8,
 }
 
@@ -145,6 +140,11 @@ impl UseFlag {
 }
 
 impl SourceStatus {
+    /// The blank, subordinate, use flag, and hierarchy codes as read.
+    pub(crate) const fn codes(self) -> [u8; 4] {
+        [self.blank, self.subordinate, self.use_flag, self.hierarchy]
+    }
+
     /// Whether the source blank status is visible (00).
     pub(crate) fn is_visible(self) -> bool {
         self.blank == 0
@@ -335,21 +335,14 @@ impl QuarantinedDirectoryRecord {
         self.bytes.len() / crate::card::CARD_WIDTH
     }
 
-    pub(crate) fn loss_note(&self) -> LossNote {
-        let message = format!("IGES directory-entry record D{} is quarantined because {}; its {} raw card(s) are retained and no typed field was interpreted",
-        self.sequence,
-        self.defect,
-        self.cards());
-        let tag = format!("directory_entry:D{}", self.sequence);
-        let code = IgesLossCode::DirectoryRecordQuarantined;
-
-        code.note(message).with_provenance(
-            SourceProvenance::in_stream(
-                "iges",
-                cadmpeg_ir::stream_name!("iges"),
-                self.source_offset,
-            )
-            .with_tag(tag),
+    /// The error text of the record's give-up.
+    pub(crate) fn defect_message(&self) -> String {
+        format!(
+            "IGES directory-entry record D{} is quarantined because {}; its {} raw card(s) are \
+             retained and no typed field was interpreted",
+            self.sequence,
+            self.defect,
+            self.cards()
         )
     }
 }

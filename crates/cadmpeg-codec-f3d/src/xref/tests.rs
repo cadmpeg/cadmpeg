@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! XREF and BREP-less document tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -18,16 +17,18 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::{Cursor, Write};
 
+use crate::test_support::legacy_occurrence_record;
+
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use zip::CompressionMethod;
 
 use crate::loss::F3dLossCode;
-use crate::test_support::assembly_test::{
+use crate::test_support::assembly_fixture::{
     f3d_with_redirections_json, f3d_without_brep, redirections_json,
 };
-use crate::test_support::manifest_test::write_synthetic_manifests;
-use crate::test_support::native_test::f3d_native;
-use crate::test_support::streams_test::design_metastream_with_records;
+use crate::test_support::manifest_fixture::write_synthetic_manifests;
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::streams_fixture::design_metastream_with_records;
 use crate::test_support::{cross_document_reference, local_reference, lp_utf16};
 use crate::F3dCodec;
 
@@ -128,7 +129,7 @@ fn malformed_redirections_are_reported_by_complete_and_container_routes() {
             .report()
             .losses
             .iter()
-            .find(|loss| loss.code == F3dLossCode::XrefTableUndecoded.kind())
+            .find(|loss| crate::test_support::xref_table_given_up(loss))
             .expect("malformed Redirections loss");
         assert!(loss.message.contains("RedirectionsStream.dat"), "{loss:?}");
         assert!(loss.message.contains("properties"), "{loss:?}");
@@ -160,14 +161,14 @@ fn redirections_property_keys_are_not_collapsed_before_admission() {
         let json = format!(r#"{prefix},"references":[{{"from":"root.f3d","relativePath":"part.f3d","type":"XREF","properties":{properties}}}]}}"#);
         assert_eq!(super::parse(&cadmpeg_core::decode::test_support::service_decode_context(), json.as_bytes()).is_ok(), valid, "{label}");
         let document = f3d_with_redirections_json("assembly-design", json.as_bytes());
-        for depth in [cadmpeg_core::decode::DecodeDepth::Full, cadmpeg_core::decode::DecodeDepth::Container] {
+        for depth in [cadmpeg_core::decode::DecodeDepth::Design, cadmpeg_core::decode::DecodeDepth::Container] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
             let decoded = EditableDecodeResult::from(F3dCodec.decode(
                 &mut Cursor::new(&document),
                 &DecodeOptions { depth, ..DecodeOptions::default() },
             ).expect("property refusal preserves the source document"));
             let losses = decoded.report().losses.iter()
-                .filter(|loss| loss.code == F3dLossCode::XrefTableUndecoded.kind())
+                .filter(|loss| crate::test_support::xref_table_given_up(loss))
                 .collect::<Vec<_>>();
             assert_eq!(losses.len(), usize::from(!valid), "{label}, container_only={container_only}: {losses:?}");
             for loss in losses {
@@ -421,6 +422,22 @@ fn document_with_placement(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
     for record in &records {
         placement[record.offset + 4..record.offset + 7].copy_from_slice(b"256");
     }
+    let meta = design_metastream_with_records(
+        &[(
+            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
+            "",
+            2,
+            "Component",
+            &entities,
+        )],
+        &offsets,
+    );
+    document_with_streams(role, &meta, &placement)
+}
+
+/// A document whose table names `role` and whose Design segment stores
+/// `meta` and `bulk`.
+fn document_with_streams(role: &str, meta: &[u8], bulk: &[u8]) -> Vec<u8> {
     let properties =
         br#"{"docstruct":{"version":"1.0.0","type":"assembly-design","subtype":"synthetic","attributes":{}}}"#;
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -437,20 +454,10 @@ fn document_with_placement(role: &str, mut placement: Vec<u8>) -> Vec<u8> {
         .unwrap();
     zip.start_file("FusionAssetName[Active]/Design1/MetaStream.dat", stored)
         .unwrap();
-    zip.write_all(&design_metastream_with_records(
-        &[(
-            super::OCCURRENCE_PLACEMENT_TYPE_GUID,
-            "",
-            2,
-            "Component",
-            &entities,
-        )],
-        &offsets,
-    ))
-    .unwrap();
+    zip.write_all(meta).unwrap();
     zip.start_file("FusionAssetName[Active]/Design1/BulkStream.dat", stored)
         .unwrap();
-    zip.write_all(&placement).unwrap();
+    zip.write_all(bulk).unwrap();
     zip.finish().unwrap().into_inner()
 }
 
@@ -674,7 +681,8 @@ fn local_occurrence_paths_belong_to_the_local_component_decoder() {
         .collect();
     assert!(!local_records.is_empty());
     let (placements, failures) =
-        super::occurrence_placements_with_failures(&bulk, &local_records, None, None).unwrap();
+        super::occurrence_placements_with_failures(&bulk, &local_records, None, None, None)
+            .unwrap();
     assert!(placements.is_empty());
     assert!(failures.is_empty());
     let mut root = Vec::new();
@@ -689,7 +697,7 @@ fn local_occurrence_paths_belong_to_the_local_component_decoder() {
         end: root.len(),
     }];
     let (placements, failures) =
-        super::occurrence_placements_with_failures(&root, &records, None, None).unwrap();
+        super::occurrence_placements_with_failures(&root, &records, None, None, None).unwrap();
     assert!(placements.is_empty());
     assert!(failures.is_empty());
 }
@@ -868,63 +876,6 @@ fn grouped_identity_carriers_decode_as_identity_placements() {
     );
 }
 
-fn legacy_occurrence_reference(target: u64, identity: u64) -> Vec<u8> {
-    let mut bytes = vec![1];
-    bytes.extend_from_slice(&target.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&identity.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&36_u32.to_le_bytes());
-    bytes.extend_from_slice(b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
-    bytes.push(0);
-    bytes
-}
-
-/// One legacy typed placement envelope.
-fn legacy_occurrence_record(
-    role: &str,
-    entity_id: u64,
-    transform: Option<[[f64; 4]; 4]>,
-) -> Vec<u8> {
-    let mut bytes = Vec::new();
-    bytes.extend_from_slice(&3_u32.to_le_bytes());
-    bytes.extend_from_slice(b"380");
-    bytes.extend_from_slice(&entity_id.to_le_bytes());
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.push(1);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(legacy_occurrence_reference(3, 0x0102_0304_0506_0708));
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.push(0);
-    bytes.extend_from_slice(&1_u32.to_le_bytes());
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes("11111111-2222-3333-4444-555555555555")
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes("66666666-7777-8888-9999-aaaaaaaaaaaa")
-            .expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.push(0);
-    bytes.extend(legacy_occurrence_reference(3, 0x0102_0304_0506_0708));
-    match transform {
-        Some(transform) => {
-            bytes.push(0);
-            for value in transform.into_iter().flatten() {
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        None => bytes.push(1),
-    }
-    bytes.extend_from_slice(&0_u32.to_le_bytes());
-    bytes.extend(
-        crate::bytes::lp_utf16_bytes(role).expect("fixture UTF-16 code-unit count fits u32"),
-    );
-    bytes.extend_from_slice(&[0, 1, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    bytes
-}
-
 #[test]
 fn legacy_typed_placements_decode_identity_and_matrix_forms() {
     let matrix = [
@@ -947,6 +898,75 @@ fn legacy_typed_placements_decode_identity_and_matrix_forms() {
         super::occurrence_transforms(&placements, role),
         vec![None, Some(matrix)]
     );
+}
+
+/// `frame` with each legacy target typed as the referenced design's root
+/// component.
+fn root_component_targets(frame: Vec<u8>) -> Vec<u8> {
+    let placeholder = b"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+    let root = b"E03784ED-5E19-4E14-B9F2-3B07017018CD";
+    let mut out = Vec::with_capacity(frame.len());
+    let mut at = 0;
+    while at < frame.len() {
+        if frame[at..].starts_with(placeholder) {
+            out.extend_from_slice(root);
+            at += placeholder.len();
+        } else {
+            out.push(frame[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+#[test]
+fn legacy_typed_placement_source_keeps_its_frame_and_source_occurrence_identity() {
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let matrix = [
+        [0.0, -1.0, 0.0, 2.0],
+        [1.0, 0.0, 0.0, 3.0],
+        [0.0, 0.0, 1.0, 4.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let other = [
+        [1.0, 0.0, 0.0, 5.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for transform in [None, Some(matrix)] {
+        let frame = root_component_targets(legacy_occurrence_record(role, 10, transform));
+        assert!(super::compact_legacy_placement_details(&frame).is_some());
+        assert!(super::legacy_external_placement_details(&frame).is_none());
+        let decoded = F3dCodec
+            .decode(
+                &mut Cursor::new(document_with_placement(role, frame.clone())),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+        let native = f3d_native(decoded.ir());
+        let reference = &native.xref_references[0];
+        let source = reference.placement_source.as_ref().unwrap();
+        let mut expected_frame = frame;
+        expected_frame[4..7].copy_from_slice(b"256");
+        assert_eq!(source.frame_bytes, expected_frame);
+        assert_eq!(source.carrier_record_index, 10);
+        assert_eq!(
+            super::legacy_source_occurrence_identity(&source.frame_bytes),
+            Some(0x0102_0304_0506_0708)
+        );
+        assert!(super::placement_source_matches(reference).unwrap());
+        let mut renamed = reference.clone();
+        renamed.neutron_role = "aaaabbbb-cccc-dddd-eeee-ffff00002222"
+            .to_owned()
+            .try_into()
+            .unwrap();
+        assert!(!super::placement_source_matches(&renamed).unwrap());
+        let mut moved = reference.clone();
+        moved.transform =
+            Some(crate::records::xref::XrefPlacementTransform::try_from(other).unwrap());
+        assert!(!super::placement_source_matches(&moved).unwrap());
+    }
 }
 
 #[test]
@@ -1000,7 +1020,9 @@ fn attributed_legacy_external_placements_keep_the_transform_owner_and_source() {
             .model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+            .find(|occurrence| {
+                occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+            })
             .unwrap();
         let expected = if transform.is_some() {
             [
@@ -1171,6 +1193,7 @@ fn malformed_legacy_typed_placement_reports_its_role() {
         &super::indexed_records(&bytes),
         None,
         None,
+        None,
     )
     .unwrap();
 
@@ -1223,7 +1246,7 @@ fn malformed_role_placement_is_retained_as_a_decode_failure() {
     let records = super::indexed_records(&bytes);
 
     let (placements, failures) =
-        super::occurrence_placements_with_failures(&bytes, &records, None, None).unwrap();
+        super::occurrence_placements_with_failures(&bytes, &records, None, None, None).unwrap();
 
     assert!(placements.is_empty());
     assert_eq!(failures.len(), 1);
@@ -1505,164 +1528,6 @@ fn a_role_that_no_path_element_names_places_nothing() {
 }
 
 #[test]
-fn exact_component_insert_carriers_precede_structured_placements() {
-    let direct = [
-        [1.0, 0.0, 0.0, 7.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let structured = OccurrencePlacement {
-        frame_bytes: {
-            let mut frame = repeated_target_occurrence_record("role", 23, 27, None);
-            let owner = local_reference(8);
-            let start = frame.len() - owner.len();
-            frame[start..].copy_from_slice(&owner);
-            frame
-        },
-        occurrence_guid: Some(
-            "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
-                .to_owned()
-                .try_into()
-                .unwrap(),
-        ),
-        carrier_record_index: 23,
-        owner: Some(crate::records::xref::XrefLocalOwner {
-            target: 8,
-            type_guid: None,
-        }),
-        link_names: vec!["role".into()],
-        transform: Some([
-            [1.0, 0.0, 0.0, -5.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0, 0.0],
-            [0.0, 0.0, 0.0, 1.0],
-        ]),
-    };
-
-    let other = OccurrencePlacement {
-        frame_bytes: Vec::new(),
-        carrier_record_index: 24,
-        transform: None,
-        ..structured.clone()
-    };
-    let selected = super::occurrence_transforms_with_precedence(
-        vec![(23, direct), (23, direct)],
-        &[structured.clone(), other.clone()],
-        "role",
-    );
-    assert_eq!(selected.len(), 2);
-    assert_eq!(selected[0].transform, Some(direct));
-    assert_eq!(selected[0].carrier_record_index, 23);
-    assert_eq!(selected[0].owner, structured.owner);
-    assert_eq!(selected[0].occurrence_guid, structured.occurrence_guid);
-    assert_eq!(selected[0].frame_bytes, structured.frame_bytes);
-    assert_eq!(selected[1], other);
-    assert_eq!(
-        super::superseded_placement_count(&[(23, direct)], &[structured, other], "role"),
-        1
-    );
-    assert_eq!(
-        super::occurrence_transforms_with_precedence(vec![(25, direct)], &selected, "role").len(),
-        3
-    );
-}
-
-#[test]
-fn component_insert_selection_uses_stream_and_role_not_class_tag() {
-    let selected = [
-        [1.0, 0.0, 0.0, 7.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let ignored = [
-        [1.0, 0.0, 0.0, 9.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-        [0.0, 0.0, 0.0, 1.0],
-    ];
-    let selected_construction =
-        crate::records::feature::assembly_features::DesignComponentInsertConstruction {
-            relation_record_index: 1,
-            carrier_record_index: 2,
-            occurrence_identity: None,
-            neutron_role: "role".into(),
-            neutron_role_offset: 0,
-            occurrence_key: None,
-            placement: Some(
-                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
-                    scope: crate::records::identity::Located {
-                        value: selected.try_into().unwrap(),
-                        offset: 0,
-                    },
-                    carrier_offset: Some(0),
-                },
-            ),
-        };
-    let ignored_construction =
-        crate::records::feature::assembly_features::DesignComponentInsertConstruction {
-            neutron_role: "other".into(),
-            placement: Some(
-                crate::records::feature::assembly_features::DesignComponentInsertMatrix {
-                    scope: crate::records::identity::Located {
-                        value: ignored.try_into().unwrap(),
-                        offset: 0,
-                    },
-                    carrier_offset: Some(0),
-                },
-            ),
-            ..selected_construction.clone()
-        };
-
-    assert_eq!(
-        super::select_component_insert_transforms(
-            [
-                ("stream", &selected_construction),
-                ("stream", &ignored_construction),
-                ("other-stream", &selected_construction),
-            ],
-            "stream",
-            "role"
-        ),
-        vec![(2, selected)]
-    );
-    let mut reference = super::parse(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        redirections_json("root.f3d", &[("part.f3d", "role")]).as_bytes(),
-    )
-    .unwrap()
-    .references
-    .remove(0);
-    reference.placement_source = Some(crate::records::xref::XrefPlacementSource {
-        frame_bytes: Vec::new().into(),
-        occurrence_guid: None,
-        stream: "stream".into(),
-        carrier_record_index: 2,
-        owner: None,
-    });
-    reference.transform = Some(selected.try_into().unwrap());
-    let mut other = reference.clone();
-    other.ordinal = 1;
-    other
-        .placement_source
-        .as_mut()
-        .unwrap()
-        .carrier_record_index = 3;
-    let references = [other, reference];
-    assert_eq!(
-        super::component_insert_reference(&references, "stream", &selected_construction)
-            .unwrap()
-            .ordinal,
-        0
-    );
-    assert!(
-        super::component_insert_reference(&references, "other-stream", &selected_construction)
-            .is_none()
-    );
-}
-
-#[test]
 fn redirections_leaf_form_parses_empty_object_references() {
     let table = crate::xref::parse(&cadmpeg_core::decode::test_support::service_decode_context(),
         br#"{"name":"RedirectionsStream","schema-version":0,"designs":[{"file-version":1,"targetFileName":"part.f3d","displayName":"part","lineageUrn":"urn:l","versionUrn":"urn:v"}],"references":{}}"#,
@@ -1680,7 +1545,7 @@ mod document_admission;
 #[test]
 fn identity_insert_carrier_requires_duplicate_targets_and_exact_closure() {
     let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
-    let mut body = crate::test_support::component_insert_test::identity_insert_carrier(role, 10);
+    let mut body = crate::test_support::component_insert_fixture::identity_insert_carrier(role, 10);
     let metadata_tail = 251;
     for flag in [0, 1] {
         for token in [1_u64, 2] {
@@ -1859,7 +1724,9 @@ fn a_component_path_carrier_supplies_the_current_root_pose() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some(reference.id.as_str()))
+        .find(|occurrence| {
+            occurrence.native_ref == cadmpeg_ir::native::native_record_id(&reference.id)
+        })
         .expect("root occurrence");
     assert!((occurrence.transform.unwrap().rows()[0][3] - 120.0).abs() < EPS_PLACEMENT_TRANSLATION);
     assert!(decoded
@@ -1967,3 +1834,8 @@ mod legacy_path_pose;
 mod reference_rows;
 
 mod compact_generation;
+mod compact_legacy_placement;
+mod local_path_closure;
+mod partial_tables;
+
+mod component_insert_selection;

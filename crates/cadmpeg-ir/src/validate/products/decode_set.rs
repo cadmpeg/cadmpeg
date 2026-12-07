@@ -71,7 +71,11 @@ pub(in crate::validate) fn check_qualified_scope(
 /// that file's definition key and `@` (§2.2, §3.1): the records of the
 /// file's design scope, and the bodies and records its definition owns. The
 /// `File` definition is a record of the placing file.
-pub(in crate::validate) fn check_component_records(ir: &CadIr, findings: &mut Vec<Finding>) {
+pub(in crate::validate) fn check_component_records(
+    records: &crate::validate::design::records::DesignRecords<'_>,
+    findings: &mut Vec<Finding>,
+) {
+    let ir = records.ir;
     let files = ir
         .model
         .product_definitions
@@ -82,11 +86,14 @@ pub(in crate::validate) fn check_component_records(ir: &CadIr, findings: &mut Ve
     if files.is_empty() {
         return;
     }
-    let records = crate::validate::design::records::DesignRecords::new(ir);
     let topology = TopologyOwners::new(ir);
     for (file, key) in files {
         let mut owned = ComponentRecords::default();
-        for spanned in records.spanned_definitions(file.id.as_str()) {
+        for spanned in records
+            .spanned_definitions(file.id.as_str())
+            .iter()
+            .copied()
+        {
             let Some(&definition) = records.definitions.get(spanned) else {
                 continue;
             };
@@ -99,7 +106,7 @@ pub(in crate::validate) fn check_component_records(ir: &CadIr, findings: &mut Ve
             }
             owned.definition(definition);
         }
-        owned.design_scope(ir, &records, file);
+        owned.design_scope(ir, records, file);
         topology.extend(&mut owned);
         for id in owned.ids {
             if qualifier(id) != Some(key) {
@@ -130,14 +137,11 @@ impl<'a> ComponentRecords<'a> {
         self.ids.insert(id);
     }
 
-    /// The bodies, sketches, and occurrences a definition of the file owns.
+    /// The bodies and occurrences a definition of the file owns.
     fn definition(&mut self, definition: &'a ProductDefinition) {
         for body in &definition.bodies {
             self.push(body.as_str());
             self.bodies.insert(body.as_str());
-        }
-        for sketch in &definition.sketches {
-            self.push(sketch.as_str());
         }
         for occurrence in &definition.occurrences {
             self.push(occurrence.as_str());
@@ -174,7 +178,9 @@ impl<'a> ComponentRecords<'a> {
             let members: Box<dyn Iterator<Item = &Member>> =
                 match records.containers.get(container).copied() {
                     Some(Container::Ordered { members, .. }) => Box::new(members.iter()),
-                    Some(Container::Unordered { members, .. }) => Box::new(members.iter()),
+                    Some(
+                        Container::Unordered { members, .. } | Container::Unstated { members, .. },
+                    ) => Box::new(members.iter()),
                     None => continue,
                 };
             for member in members {

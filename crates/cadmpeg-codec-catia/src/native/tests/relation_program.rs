@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
@@ -9,9 +9,8 @@ use cadmpeg_test_support::wire;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::Annotations;
 
+use crate::formula::record::Value;
 use crate::test_support::test_formula::{
     standard_catpart_with_formula_relation, standard_catpart_with_lead54_relation_program_instance,
     standard_catpart_with_lead54_relation_program_instance_class,
@@ -247,6 +246,29 @@ fn relation_program_output_entity_serializes_its_class_name() {
 }
 
 #[test]
+fn relation_program_wire_requires_nullable_reference_keys() {
+    let native = crate::native::CatiaNative::decode(
+        &standard_catpart_with_relation_program_instance(1, 1, 1, 2),
+    );
+    let instance = native.entity_records[1]
+        .relation_program_instance()
+        .expect("complete instance frame")
+        .clone();
+    let wire = json::to_value(super::super::CatiaRelationProgramInstanceWire::from(
+        instance,
+    ))
+    .expect("serialize relation-program wire");
+    for key in ["program_entity", "repeated_entity"] {
+        let mut malformed = wire.clone();
+        malformed.as_object_mut().unwrap().remove(key);
+        assert!(
+            json::from_value::<super::super::CatiaRelationProgramInstanceWire>(malformed).is_err(),
+            "{key}"
+        );
+    }
+}
+
+#[test]
 fn relation_program_inputs_require_complete_unique_signature_bindings() {
     let resolve =
         |signature: &crate::native::CatiaRelationTypeSignature,
@@ -385,7 +407,6 @@ fn relation_input_index_matches_parameter_with_optional_ordinal() {
 
 #[test]
 fn complete_relation_program_inputs_transfer_typed_parameters() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
     let mut native =
@@ -417,19 +438,15 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
         ),
     );
 
-    let mut ir = CadIr::empty();
-    let mut annotations = Annotations::default();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut ir,
             &native,
-            &mut annotations,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
-    let [parameter] = ir.model.parameters.as_slice() else {
+    let [parameter] = transfer.parameters.as_slice() else {
         panic!("one relation-program input parameter")
     };
     assert_eq!(transfer.relation_program_parameter_count, 1);
@@ -437,7 +454,7 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
     assert_eq!(parameter.expression, "35 mm");
     assert_eq!(
         parameter.value,
-        Some(ParameterValue::Length(Length::new(35.0).unwrap()))
+        Some(Value::Length(Length::new(35.0).unwrap()))
     );
     assert_eq!(
         parameter.properties.get("value_type").map(String::as_str),
@@ -459,18 +476,15 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
         .binding
         .value
         .clear();
-    let mut empty_binding_ir = CadIr::empty();
     let empty_binding_transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut empty_binding_ir,
             &empty_binding_native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
-    let [empty_binding_parameter] = empty_binding_ir.model.parameters.as_slice() else {
+    let [empty_binding_parameter] = empty_binding_transfer.parameters.as_slice() else {
         panic!("one empty-binding input parameter")
     };
     assert_eq!(empty_binding_transfer.relation_program_parameter_count, 1);
@@ -497,24 +511,20 @@ fn complete_relation_program_inputs_transfer_typed_parameters() {
             conflicting_instance,
         ),
     );
-    let mut conflicting_ir = CadIr::empty();
     let conflicting_transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut conflicting_ir,
             &conflicting_native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
     assert_eq!(conflicting_transfer.relation_program_parameter_count, 0);
-    assert!(conflicting_ir.model.parameters.is_empty());
+    assert!(conflicting_transfer.parameters.is_empty());
 }
 
 #[test]
 fn complete_relation_program_output_transfers_a_typed_result() {
-    use cadmpeg_ir::features::parameters::ParameterValue;
     use cadmpeg_ir::scalar::Length;
 
     let mut native =
@@ -550,33 +560,26 @@ fn complete_relation_program_output_transfers_a_typed_result() {
         ),
     );
 
-    let mut ir = CadIr::empty();
-    let mut annotations = Annotations::default();
     let transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut ir,
             &native,
-            &mut annotations,
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
-    let [input, output] = ir.model.parameters.as_slice() else {
+    let [input, output] = transfer.parameters.as_slice() else {
         panic!("typed relation-program input and output")
     };
     assert_eq!(transfer.relation_program_parameter_count, 1);
     assert_eq!(input.name, "Thickness");
     assert_eq!(input.expression, "35 mm");
-    assert_eq!(
-        input.value,
-        Some(ParameterValue::Length(Length::new(35.0).unwrap()))
-    );
+    assert_eq!(input.value, Some(Value::Length(Length::new(35.0).unwrap())));
     assert_eq!(output.name, "Result");
     assert_eq!(output.expression, "#1_ /2-2mm");
     assert_eq!(
         output.value,
-        Some(ParameterValue::Length(Length::new(33.0).unwrap()))
+        Some(Value::Length(Length::new(33.0).unwrap()))
     );
     assert_eq!(output.properties["value_type"], "LENGTH");
     assert_eq!(output.properties["catia_binding"], "#result_ /1");
@@ -596,18 +599,15 @@ fn complete_relation_program_output_transfers_a_typed_result() {
             duplicate_program,
         ),
     );
-    let mut ambiguous_ir = CadIr::empty();
     let ambiguous_transfer = crate::test_support::with_service_context(|ctx| {
         crate::formula::transfer_parameters(
             ctx,
-            &mut ambiguous_ir,
             &ambiguous_native,
-            &mut Annotations::default(),
             &crate::decode::ModelingGraphScope::Unscoped,
         )
     })
     .expect("valid exactness fields");
-    let [ambiguous_input] = ambiguous_ir.model.parameters.as_slice() else {
+    let [ambiguous_input] = ambiguous_transfer.parameters.as_slice() else {
         panic!("ambiguous compound output keeps its typed input")
     };
     assert_eq!(ambiguous_transfer.relation_program_parameter_count, 1);
@@ -1103,7 +1103,7 @@ fn decode_reports_exact_relation_program_instances() {
             ),
             0
         );
-        assert!(decoded.ir().model.parameters.is_empty());
+        assert!(decoded.ir().design.parameters.is_empty());
     }
 }
 

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Part 21 lexer tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 #[test]
@@ -234,5 +233,29 @@ fn real_lexeme_preserves_finite_bits() {
             panic!("real token required")
         };
         assert_eq!(real.get().to_bits(), number.to_bits());
+    }
+}
+
+#[test]
+fn plain_and_control_split_lexemes_read_the_same_values() {
+    let kinds = |source: &[u8]| {
+        crate::test_support::with_service_context(source, crate::test_support::lex)
+            .expect("lexes")
+            .into_iter()
+            .map(|token| token.kind)
+            .collect::<Vec<_>>()
+    };
+    for (plain, split) in [
+        (&b"1.5E3"[..], &b"1.\n5E3"[..]),
+        (b"1.5e3", b"1.5\re3"),
+        (b"1.5E3", b"1.5D3"),
+        (b"1.5e-3", b"1.5d-\n3"),
+        (b"-2.", b"-\n2."),
+        (b"+42", b"+4\n2"),
+        (b"#12", b"#1\n2"),
+        (b".T.", b".\nT."),
+        (b"CARTESIAN_POINT", b"CARTESIAN_\nPOINT"),
+    ] {
+        assert_eq!(kinds(plain), kinds(split), "{plain:?} and {split:?}");
     }
 }

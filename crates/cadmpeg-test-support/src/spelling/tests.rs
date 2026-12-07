@@ -1,4 +1,4 @@
-use super::{write_repeating, SpellingSweep, Step};
+use super::{states_another_value, write_repeating, SpellingSweep, Step};
 use cadmpeg_core::serde_erase::json;
 
 #[test]
@@ -8,11 +8,12 @@ fn the_repeated_key_is_the_first_key_of_the_named_object_only() {
     write_repeating(
         &value,
         &[Step::Key("a".to_owned()), Step::Index(1)],
+        "b",
         &mut text,
     );
     assert_eq!(text, r#"{"a":[{"b":1,"c":2},{"b":3,"b":3}],"d":{"e":4}}"#);
     let mut text = String::new();
-    write_repeating(&value, &[], &mut text);
+    write_repeating(&value, &[], "a", &mut text);
     assert_eq!(
         text,
         r#"{"a":[{"b":1,"c":2},{"b":3}],"a":[{"b":1,"c":2},{"b":3}],"d":{"e":4}}"#
@@ -24,7 +25,6 @@ fn every_example_document_has_one_spelling() {
     let documents = [
         cadmpeg_ir::CadIr::empty(),
         cadmpeg_ir::examples::unit_cube().expect("the unit cube builds"),
-        cadmpeg_ir::examples::unit_cube_with_history_body().expect("the history cube builds"),
         cadmpeg_ir::examples::directed_subd_sum().expect("the subd sum builds"),
     ];
     let values = documents
@@ -49,4 +49,32 @@ fn every_example_document_has_one_spelling() {
         accepting.len(),
         accepting.into_iter().collect::<Vec<_>>().join("\n")
     );
+}
+
+#[test]
+fn an_optional_record_that_states_no_field_is_no_empty_map() {
+    let document = |shape: serde_json::Value| {
+        let mut document = json::to_value(cadmpeg_ir::CadIr::empty()).expect("a CadIr serializes");
+        document["design"]["features"] = cadmpeg_core::json!([{
+            "id": "test:history:feature#hole",
+            "definition": {"operation": {"kind": "hole", "value": {
+                "positions": {"kind": "points", "value": {
+                    "points": {"at": {"kind": "input"}, "picks": {"kind": "unread"}},
+                }},
+                "shape": shape,
+                "series": [],
+                "native_options": {},
+                "source_settings": {},
+            }}},
+        }]);
+        document
+    };
+    let chamfered = document(cadmpeg_core::json!({"kind": "bore", "near_chamfer": {}}));
+    let plain = document(cadmpeg_core::json!({"kind": "bore"}));
+    assert!(states_another_value(&chamfered, &plain));
+    assert!(!states_another_value(&chamfered, &chamfered));
+    let found = SpellingSweep::default()
+        .sweep(&chamfered)
+        .expect("the hole reads back");
+    assert!(found.is_empty(), "{found:?}");
 }

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
@@ -13,6 +12,28 @@ fn decode(bytes: &[u8]) -> (Vec<DisplayPose>, Vec<LossNote>) {
     let mut losses = Vec::new();
     let rows = read(&ctx, view, "world", &mut losses).unwrap();
     (rows, losses)
+}
+
+#[test]
+fn visibility_names_charge_native_loss_beside_complete_transform_rows() {
+    let mut bytes = encoded(&[3, 17]);
+    for name in [
+        "VisibilityAttribute",
+        "OverrideInActivatedVisibilityAttribute",
+    ] {
+        crate::test_support::lp_utf16(&mut bytes, name);
+        bytes.extend_from_slice(&[0; 6]);
+    }
+    let (rows, losses) = decode(&bytes);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code, F3dLossCode::SceneVisibilityNative.kind());
+    assert!(losses[0]
+        .message
+        .contains("2 saved scene visibility name(s)"));
+    let (rows, losses) = decode(b"VisibilityAttribute");
+    assert!(rows.is_empty());
+    assert!(losses.is_empty());
 }
 
 #[test]
@@ -112,13 +133,20 @@ fn scene_counted_name_and_complete_following_grammar_gate_admission() {
     assert!(losses.is_empty());
 }
 
+/// The id of the native record `name`.
+fn record(name: &str) -> String {
+    format!("f3d:test:record#{name}")
+}
+
 fn occurrence(id: &str, reference: Option<&str>) -> cadmpeg_ir::products::Occurrence {
     let mut occurrence = cadmpeg_ir::products::Occurrence::new(
         cadmpeg_ir::ids::OccurrenceId::mint(id).unwrap(),
         cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:test:definition#1").unwrap(),
         Some(cadmpeg_ir::transform::Transform::identity()),
     );
-    occurrence.native_ref = reference.map(str::to_owned);
+    occurrence.native_ref = reference
+        .map(record)
+        .and_then(cadmpeg_ir::native::native_record_id);
     occurrence
 }
 
@@ -141,7 +169,7 @@ fn scene_binding_is_exact_and_preserves_all_three_states() {
         occurrence("f3d:test:occurrence#duplicate", Some("a")),
     ];
     place(&mut ir, &[None, Some(0), Some(1), Some(0)]);
-    let sources = Sources::from([("a".to_owned(), [3, 17]), ("child".to_owned(), [23, 29])]);
+    let sources = Sources::from([(record("a"), [3, 17]), (record("child"), [23, 29])]);
     let mut losses = Vec::new();
     let mut rows = Vec::new();
     for (ordinal, path) in [
@@ -206,8 +234,8 @@ fn scene_binding_is_exact_and_preserves_all_three_states() {
 
 #[test]
 fn scene_absence_and_empty_scene_produce_empty_arena_without_loss() {
-    let absent = crate::test_support::zip_test::f3d_with_smbh(
-        &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+    let absent = crate::test_support::zip_fixture::f3d_with_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
     );
     let empty = crate::test_support::scene::archive(b"WorldSerializerEndMark");
     for bytes in [absent, empty] {
@@ -309,10 +337,7 @@ fn scene_inserted_synthetic_root_leaves_placement_path_to_holder_and_child_uses_
         occurrence("f3d:test:occurrence#child", Some("carrier")),
     ];
     place(&mut ir, &[None, Some(0), Some(1)]);
-    let sources = Sources::from([
-        ("xref".to_owned(), [3, 4533]),
-        ("carrier".to_owned(), [5, 991]),
-    ]);
+    let sources = Sources::from([(record("xref"), [3, 4533]), (record("carrier"), [5, 991])]);
     let mut world = encoded(&[3, 4533]);
     world.extend(encoded(&[3, 4533, 5, 991]));
     let (rows, _) = decode(&world);
@@ -435,10 +460,7 @@ fn scene_fully_tagged_paths_bind_through_complete_occurrence_chains() {
         occurrence("f3d:test:occurrence#child", Some("child")),
     ];
     place(&mut ir, &[None, Some(0)]);
-    let sources = Sources::from([
-        ("parent".to_owned(), [3, 17]),
-        ("child".to_owned(), [23, 29]),
-    ]);
+    let sources = Sources::from([(record("parent"), [3, 17]), (record("child"), [23, 29])]);
     let mut world = crate::test_support::scene::override_row_tagged(&[3, 17], 0);
     world.extend(crate::test_support::scene::override_row_tagged(
         &[3, 17, 23, 29],
@@ -496,9 +518,9 @@ fn scene_shared_definition_paths_keep_each_insertion_and_original_occurrence() {
         let unchanged = ir.model.occurrences.clone();
         let definitions = ir.model.product_definitions.clone();
         let sources = Sources::from([
-            ("first".to_owned(), [3, 17]),
-            ("second".to_owned(), [3, 19]),
-            ("child".to_owned(), [23, 29]),
+            (record("first"), [3, 17]),
+            (record("second"), [3, 19]),
+            (record("child"), [23, 29]),
         ]);
         let mut world =
             crate::test_support::scene::override_row_tagged(&[3, 17, 23, 29], tagged_from);
@@ -555,9 +577,9 @@ fn scene_carrierless_children_leave_their_insertion_path_to_the_insertion() {
     place(&mut ir, &[None, None, Some(0), Some(0)]);
     ir.model.occurrences[1].prototype = ir.model.occurrences[0].prototype.clone();
     let sources = Sources::from([
-        ("first".to_owned(), [3, 17]),
-        ("second".to_owned(), [3, 19]),
-        ("child".to_owned(), [23, 29]),
+        (record("first"), [3, 17]),
+        (record("second"), [3, 19]),
+        (record("child"), [23, 29]),
     ]);
     let mut world = crate::test_support::scene::override_row_tagged(&[3, 17], 0);
     world.extend(crate::test_support::scene::override_row_tagged(&[3, 19], 0));
@@ -612,11 +634,11 @@ fn scene_expansion_refusal_binds_on_the_unexpanded_tree() {
         Err(CodecError::Malformed(_))
     ));
     let sources = Sources::from([
-        ("unique".to_owned(), [3, 11]),
-        ("leaf".to_owned(), [13, 15]),
-        ("first".to_owned(), [3, 17]),
-        ("second".to_owned(), [3, 19]),
-        ("child".to_owned(), [23, 29]),
+        (record("unique"), [3, 11]),
+        (record("leaf"), [13, 15]),
+        (record("first"), [3, 17]),
+        (record("second"), [3, 19]),
+        (record("child"), [23, 29]),
     ]);
     let mut world = encoded(&[3, 11]);
     world.extend(encoded(&[3, 11, 13, 15]));
@@ -695,10 +717,10 @@ fn scene_expansion_refusal_binds_children_listed_per_placement() {
     )
     .is_err());
     let sources = Sources::from([
-        ("first".to_owned(), [3, 17]),
-        ("second".to_owned(), [3, 19]),
-        ("first-child".to_owned(), [23, 29]),
-        ("second-child".to_owned(), [23, 31]),
+        (record("first"), [3, 17]),
+        (record("second"), [3, 19]),
+        (record("first-child"), [23, 29]),
+        (record("second-child"), [23, 31]),
     ]);
     let mut world = encoded(&[3, 17, 23, 29]);
     world.extend(encoded(&[3, 19, 23, 31]));
@@ -743,8 +765,8 @@ fn children_per_placement(placements: usize) -> (cadmpeg_ir::CadIr, Sources, Vec
         ));
         parents.extend([None, Some(2 * index)]);
         let carrier = u64::try_from(index).unwrap();
-        sources.insert(top, [3, carrier]);
-        sources.insert(child, [23, carrier]);
+        sources.insert(record(&top), [3, carrier]);
+        sources.insert(record(&child), [23, carrier]);
         world.extend(encoded(&[3, carrier]));
         world.extend(encoded(&[3, carrier, 23, carrier]));
     }
