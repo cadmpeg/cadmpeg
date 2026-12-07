@@ -5,6 +5,7 @@
 //! that the operand names, and its witness is the geometry of the entity that
 //! the operand resolves to in the state before the feature.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
@@ -113,6 +114,7 @@ pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
     scope: Scope<'a>,
+    assumed_faces: RefCell<BTreeSet<(String, i64)>>,
     model_faces: HashMap<String, Vec<cadmpeg_ir::ids::FaceId>>,
     pub(super) unordered_sketches: BTreeSet<SketchId>,
     pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
@@ -467,6 +469,7 @@ impl<'a> Read<'a> {
             index,
             features,
             scope,
+            assumed_faces: RefCell::default(),
             model_faces: HashMap::new(),
             unordered_sketches: BTreeSet::new(),
             unordered_profile_entities: BTreeSet::new(),
@@ -808,6 +811,26 @@ impl<'a> Read<'a> {
         );
     }
 
+    fn model_face(
+        &self,
+        scope: &DesignParameterScope,
+        slot: i64,
+    ) -> Option<cadmpeg_ir::ids::FaceId> {
+        let face = unique_model_face(self.model_faces.get(&scope.id)?, slot)?;
+        self.assumed_faces
+            .borrow_mut()
+            .insert((scope.id.clone(), slot));
+        Some(face)
+    }
+
+    pub(super) fn report_face_assumptions(&self, losses: &mut Vec<LossNote>) {
+        for (scope, slot) in self.assumed_faces.take() {
+            losses.push(crate::loss::F3dLossCode::HistoricalFaceSlotIdentityAssumed.note(
+                format!("Scope {scope}: historical face slot {slot} is assumed to select the unique model face in the bound BREP source"),
+            ));
+        }
+    }
+
     /// The picks of the members of `group`.
     pub(super) fn members(
         &self,
@@ -851,7 +874,7 @@ impl<'a> Read<'a> {
             DesignGroupEntity::Face,
             *slot,
         )?;
-        unique_model_face(self.model_faces.get(&scope.id)?, *slot)
+        self.model_face(scope, *slot)
     }
 
     /// The selection of the members of `group`. Where the members select more
@@ -917,7 +940,7 @@ impl<'a> Read<'a> {
                                 operand.recipe_kind == crate::records::recipes::ConstructionRecipeKind::BoundedFace
                             })
                         }))
-                    .then(|| unique_model_face(self.model_faces.get(&scope.id)?, *slot))
+                    .then(|| self.model_face(scope, *slot))
                     .flatten()
                     .map(|face| vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]),
                     witness: Some(held.witness.clone()),
@@ -1619,12 +1642,9 @@ mod start_face_tests {
             usage: DesignExtrudeFaceRole::Termination,
         };
         assert!(read.members(scope, &start)[0].resolved.is_none());
-        // A document with one BREP entry leaves its face ids unqualified, so
-        // the model faces of the scope's bound source are the unqualified
-        // ones. A qualified face of another source is not one of them: were it
-        // kept, the slot would have two model identities and stay native.
         let unqualified = "f3d:brep:entity#7";
         let foreign = "f3d:brep/b/brep:entity#7";
+        read.assumed_faces.take();
         read.bind_model_faces(
             &[
                 crate::test_support::bare_face(unqualified, "test:model:shell#1"),
@@ -1639,5 +1659,16 @@ mod start_face_tests {
             read.start_face(scope, 121),
             Some(FaceId::mint(unqualified).unwrap())
         );
+        let mut losses = Vec::new();
+        read.report_face_assumptions(&mut losses);
+        assert_eq!(losses.len(), 1);
+        assert_eq!(
+            losses[0].code,
+            crate::loss::F3dLossCode::HistoricalFaceSlotIdentityAssumed
+                .note("")
+                .code
+        );
+        read.report_face_assumptions(&mut losses);
+        assert_eq!(losses.len(), 1);
     }
 }

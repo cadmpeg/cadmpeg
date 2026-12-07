@@ -524,6 +524,7 @@ pub(crate) fn project(
             },
             losses,
         )?;
+        read.report_face_assumptions(losses);
         marks.extend(body_marks);
         incomplete.extend(body_incomplete);
         sketches.append(scope_sketches);
