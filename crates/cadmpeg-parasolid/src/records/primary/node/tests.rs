@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::super::PrimaryRecords;
-use crate::test_support::with_decode_context;
+use crate::test_support::{owned_deltas, with_decode_context};
 
 fn header() -> Vec<u8> {
     let description = b": TRANSMIT FILE (partition) node contract";
@@ -200,6 +200,80 @@ fn base_layout_admits_only_the_body_owner_class_edit() {
             assert_eq!(nodes[1].pointer("body"), Some(3));
             assert_eq!(nodes[0].has_base_layout(), owner_class == 1040);
             assert_eq!(nodes[1].has_base_layout(), body_class == 12);
+        }
+    });
+}
+
+/// A BODY whose first use declares the field list of edit-program `form`,
+/// with null pointers except `child`.
+fn declared_body(declaration: Vec<u8>, form: u8, index: u16, child: u16) -> Vec<u8> {
+    let mut bytes = declaration;
+    bytes.extend_from_slice(&index.to_be_bytes());
+    for (name, _) in owned_deltas::body(form).2 {
+        match name {
+            "highest_node_id" | "index_map_offset" | "lowest_node_id" => {
+                bytes.extend_from_slice(&0u32.to_be_bytes());
+            }
+            "res_size" => bytes.extend_from_slice(&1.0e3f64.to_be_bytes()),
+            "res_linear" => bytes.extend_from_slice(&1.0e-8f64.to_be_bytes()),
+            "state" | "body_type" | "nom_geom_state" => bytes.push(1),
+            "child" => bytes.extend_from_slice(&child.to_be_bytes()),
+            _ => bytes.extend_from_slice(&1u16.to_be_bytes()),
+        }
+    }
+    bytes
+}
+
+/// `bytes` with the first occurrence of `from` replaced by `to`.
+fn replaced(mut bytes: Vec<u8>, from: &[u8], to: &[u8]) -> Vec<u8> {
+    let at = bytes
+        .windows(from.len())
+        .position(|window| window == from)
+        .unwrap();
+    bytes.splice(at..at + from.len(), to.iter().copied());
+    bytes
+}
+
+fn single_body(body: Vec<u8>) -> Vec<u8> {
+    let mut bytes = header();
+    bytes.extend(body);
+    bytes.extend_from_slice(&[0, 1, 0, 1]);
+    bytes
+}
+
+#[test]
+fn mesh_body_layout_is_the_34_35_or_36_field_list() {
+    with_decode_context(|_ctx| {
+        for form in [27, 29, 34, 35, 36] {
+            let declaration = owned_deltas::body(form).0;
+            let bytes = single_body(declared_body(declaration, form, 3, 12));
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            assert!(records.is_terminated());
+            let node = records.nodes().next().unwrap();
+            assert_eq!(node.kind(), 12);
+            assert_eq!(node.pointer("child"), (form >= 29).then_some(12));
+            assert_eq!(node.real("res_linear"), Some(1.0e-8));
+            assert_eq!(node.has_base_layout(), form <= 29);
+            assert_eq!(node.has_mesh_body_layout(), form >= 34);
+        }
+    });
+}
+
+#[test]
+fn mesh_body_layout_needs_each_field_name_of_its_list() {
+    with_decode_context(|_ctx| {
+        for (form, from, to) in [
+            (34, &b"polyline"[..], &b"polylind"[..]),
+            (35, b"lattice", b"latticf"),
+            (36, b"lattice", b"latticf"),
+            (36, b"owner", b"ownes"),
+        ] {
+            let declaration = replaced(owned_deltas::body(form).0, from, to);
+            let bytes = single_body(declared_body(declaration, form, 3, 1));
+            let records = PrimaryRecords::read(&bytes).unwrap().unwrap();
+            let node = records.nodes().next().unwrap();
+            assert_eq!(node.kind(), 12);
+            assert!(!node.has_mesh_body_layout());
         }
     });
 }

@@ -670,3 +670,72 @@ fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
         );
     });
 }
+
+#[test]
+fn terminated_declared_body_of_each_form_is_admitted_with_its_unprojected_fields() {
+    use crate::test_support::test_streams::declared_body;
+    for form in [27, 29, 34, 35, 36] {
+        for (set, unprojected) in [
+            (&[][..], &[][..]),
+            (&[("child", 12)][..], &["child"][..]),
+            (
+                &[("mesh", 7), ("lowest_node_id", 5)][..],
+                &["mesh", "lowest_node_id"][..],
+            ),
+        ] {
+            if set
+                .iter()
+                .any(|(name, _)| (form < 34 && *name == "mesh") || (form < 29 && *name == "child"))
+            {
+                continue;
+            }
+            let mut bytes = header(13006, true);
+            bytes.extend(declared_body(form, 3, set));
+            bytes.extend(END);
+            with_decode_context(|_ctx| {
+                let graph = parse(&bytes);
+                assert!(graph.primary_node_refusals().is_empty(), "{form} {set:?}");
+                assert!(graph.get(NodeKind::Body, 3).is_some(), "{form} {set:?}");
+                assert_eq!(
+                    graph.body_unprojected_fields(3),
+                    unprojected,
+                    "{form} {set:?}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn terminated_declared_body_with_another_field_name_is_refused() {
+    use crate::test_support::test_streams::declared_body;
+    for (form, from, to) in [
+        (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
+        (35, b"\x07lattice", b"\x07latticf"),
+        (36, b"\x07lattice", b"\x07latticf"),
+    ] {
+        let mut bytes = header(13006, true);
+        let start = bytes.len();
+        let mut body = declared_body(form, 3, &[]);
+        let at = body
+            .windows(from.len())
+            .position(|window| window == from)
+            .unwrap();
+        body.splice(at..at + from.len(), to.iter().copied());
+        bytes.extend(body);
+        bytes.extend(END);
+        with_decode_context(|_ctx| {
+            let graph = parse(&bytes);
+            assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");
+            assert_eq!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .map(|(kind, _, range)| (*kind, range.start))
+                    .collect::<Vec<_>>(),
+                [(NodeKind::Body, start)],
+                "{form}"
+            );
+        });
+    }
+}

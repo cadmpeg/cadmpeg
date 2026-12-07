@@ -126,6 +126,10 @@ cadmpeg_ir::loss_codes! {
     /// A BODY that a SHELL names, that has no emitted SHELL, and that the
     /// stream graph does not hold as a node is withheld.
     TopologyShellWithheld => ("topology.shell-withheld", Warning, TopologyNotTransferred),
+    /// A BODY holds a non-null `child` or lattice, mesh, or polyline link,
+    /// or a nonzero `lowest_node_id`, which has no projected role: the value
+    /// is not transferred.
+    TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
@@ -256,6 +260,7 @@ mod tests {
                 "topology.vertex-loop-unresolved",
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
+                "topology.body-fields-unprojected",
                 "topology.record-unresolved",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
