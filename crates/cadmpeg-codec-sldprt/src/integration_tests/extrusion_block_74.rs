@@ -4,8 +4,8 @@ use crate::loss::SldprtLossCode;
 
 use super::decode;
 
-/// Corpus parts of `swVersion` 14000 whose 76-byte extrusion block starts
-/// two zero bytes before the archive reader's position.
+/// Corpus parts of `swVersion` 14000 whose extrusion block is the 74-byte
+/// form: the 76-byte block without its first two zero bytes.
 const PARTS: [&str; 4] = [
     "corpus/sldprt/cut_blind_default.SLDPRT",
     "corpus/sldprt/cut_blind_flip.SLDPRT",
@@ -16,7 +16,7 @@ const PARTS: [&str; 4] = [
 /// The archive walk reads the extrusion block of each part instead of
 /// stopping on it.
 #[test]
-fn a_76_byte_extrusion_block_with_a_two_byte_lead_does_not_stop_the_walk() {
+fn a_74_byte_extrusion_block_does_not_stop_the_walk() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../");
     let code = SldprtLossCode::FeatureInputArchiveWalkStopped.kind();
     for part in PARTS {

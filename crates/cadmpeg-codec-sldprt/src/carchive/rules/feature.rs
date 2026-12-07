@@ -2567,7 +2567,7 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
         if reader.eq(reader.p + 4, &[0, 0]) && is76_bytes(&joined) && objat(reader, reader.p + 78) {
             reader.skip(78);
-        } else if drafted_block_behind(reader)? || short_block_behind(reader) || block76_behind(reader) {
+        } else if drafted_block_behind(reader)? || short_block_behind(reader) || block74_at(reader) {
             // The reader stands inside the block's first bytes.
         } else {
             return Err(bad("extrusion 76-byte block"));
@@ -2591,8 +2591,8 @@ const SHORT_BLOCK: usize = 72;
 /// Bytes that a drafted extrusion's block leads with before the reader's position, in files that
 /// write two zero bytes more than the favourite handle's tail accounts for.
 const DRAFTED_BLOCK_LEAD: usize = 2;
-/// Zero bytes that a 76-byte extrusion block leads with before the reader's position.
-const BLOCK76_LEAD: usize = 2;
+/// Length of the extrusion block that lacks the 76-byte block's first two zero bytes.
+const BLOCK74: usize = 74;
 /// Bytes that a short extrusion block leads with before the reader's position.
 const SHORT_BLOCK_LEAD: usize = 4;
 /// The distances from the reader back to the start of a short extrusion block: the lead of the
@@ -2693,14 +2693,13 @@ fn short_block_behind(reader: &mut Reader<'_>) -> bool {
     false
 }
 
-/// A 76-byte extrusion block that starts [`BLOCK76_LEAD`] zero bytes behind the reader and ends
-/// at an object. Moves the reader behind it and returns whether it was there.
-fn block76_behind(reader: &mut Reader<'_>) -> bool {
-    let Some(start) = reader.p.checked_sub(BLOCK76_LEAD) else {
-        return false;
-    };
-    if reader.zeros(start, BLOCK76_LEAD) && is76(reader, start) && objat(reader, start + 76) {
-        reader.p = start + 76;
+/// A 74-byte extrusion block at the reader that ends at an object: the 76-byte block without its
+/// first two zero bytes. Moves the reader behind it and returns whether it was there.
+fn block74_at(reader: &mut Reader<'_>) -> bool {
+    let mut joined = vec![0, 0];
+    joined.extend_from_slice(reader.slice(reader.p, BLOCK74));
+    if is76_bytes(&joined) && objat(reader, reader.p + BLOCK74) {
+        reader.p += BLOCK74;
         return true;
     }
     false
