@@ -514,11 +514,12 @@ fn a_named_object_from_10000_has_a_header_string_and_a_64_byte_tail() {
 }
 
 #[test]
-fn a_named_object_from_10000_without_a_header_string_stops() {
+fn a_named_object_from_10000_reads_without_a_header_string() {
     let bytes = named_feature_object(false, true);
     for version in [Some(10000), Some(11000), None] {
-        assert!(
-            matches!(read_named_feature(&bytes, version), Err(Stop::Bad(_))),
+        assert_eq!(
+            read_named_feature(&bytes, version),
+            Ok(("A".to_owned(), bytes.len() - AFTER_NAMED_OBJECT.len())),
             "{version:?}"
         );
     }
@@ -1015,13 +1016,14 @@ fn a_detail_cabinet_from_10000_ends_in_two_zero_bytes_and_the_next_object() {
 }
 
 #[test]
-fn a_detail_cabinet_from_11000_does_not_read_a_link_word() {
+fn a_detail_cabinet_from_11000_reads_a_link_word() {
     let mut fields = cabinet_scalars();
     fields.extend([0, 0, 0x98, 0]);
     let mut bytes = detail_cabinet(11000, &fields);
     bytes.extend(next_object());
-    let (result, _) = read_object(&bytes, Some(11000), detailcabinet);
-    assert!(matches!(result, Err(Stop::Bad(_))));
+    let (result, end) = read_object(&bytes, Some(11000), detailcabinet);
+    assert!(result.is_ok());
+    assert_eq!(end, bytes.len() - next_object().len());
 }
 
 /// A `moFromEndSpec_c` body that starts on the sketch plane: the start type `0`, `stamp`, the u32 flag when `flag`,

@@ -116,15 +116,21 @@ fn read_sketch(bytes: &[u8]) -> Result<(), Stop> {
 }
 
 #[test]
-fn the_first_two_words_after_a_sketchs_record_count_are_free() {
+fn the_first_word_after_a_sketchs_record_count_is_zero_or_one() {
     // The head is accepted and the read goes on to the bytes after the records, which end the input.
-    for (first, second) in [(0, 0), (1, 0), (0, 2), (3, 5)] {
+    for (first, second) in [(0, 0), (1, 0), (0, 2), (1, 5)] {
         let result = read_sketch(&sketch_head(0, first, second, 0));
         assert!(
             matches!(result, Err(Stop::End(_))),
             "{first} {second}: {result:?}"
         );
     }
+}
+
+#[test]
+fn a_first_word_above_one_after_a_sketchs_record_count_stops() {
+    let result = read_sketch(&sketch_head(0, 3, 5, 0));
+    assert!(matches!(result, Err(Stop::Bad(_))), "{result:?}");
 }
 
 #[test]

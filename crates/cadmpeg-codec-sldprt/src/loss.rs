@@ -1692,6 +1692,7 @@ mod tests {
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
                 "feature.bounding-box-body-list-native",
+                "feature.archive-layout-assumed",
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",

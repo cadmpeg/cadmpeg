@@ -81,9 +81,10 @@ fn a_folder_of_a_file_from_10000_walks_to_the_end_of_the_stream() {
 }
 
 #[test]
-fn a_folder_without_a_header_string_stops_the_walk_from_10000() {
+fn a_folder_without_a_header_string_walks_to_the_end_from_10000() {
     let walk = walk_version(&folder_stream(true), 10000);
-    assert!(matches!(walk.status, Status::Stop(Stop::Bad(_))));
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
 }
 
 #[test]
@@ -148,13 +149,19 @@ fn an_unknown_inline_class_stops_the_walk() {
 
 #[test]
 fn a_refused_body_names_the_innermost_object_and_the_check() {
-    let walk = walk_version(&folder_stream(true), 10000);
+    let mut bytes = folder_stream(true);
+    let name_tag = 6 + 6 + "moDocsFolder_c".len();
+    bytes[name_tag..name_tag + 2].copy_from_slice(&0x8009_u16.to_le_bytes());
+    let walk = walk_version(&bytes, 10000);
     let description = walk.stop_description().expect("the walk stopped");
     assert!(
         description.starts_with("an object of class moDocsFolder_c at offset 6: a rule refused it"),
         "{description}"
     );
-    assert!(description.contains("no CString"), "{description}");
+    assert!(
+        description.contains("unknown class index 9"),
+        "{description}"
+    );
 }
 
 #[test]
