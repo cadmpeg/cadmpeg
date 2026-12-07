@@ -727,9 +727,10 @@ pub(super) fn validate_parameter_scopes(
                              records::feature::assembly::DesignAssemblyOperandQualifier::OccurrencePath { path: second }) => {
                                 let paths = [first, second];
 
-                            let class_363_carriers = paths
-                                .iter()
-                                .all(|path| path.link().locator_class_tag.as_str() == "363");
+                            let class_363_carriers = !rigid_as_built
+                                && paths
+                                    .iter()
+                                    .all(|path| path.link().locator_class_tag.as_str() == "363");
                             if class_363_carriers {
                                 !axial_frames
                                     && paths[0].link().locator_record_index
@@ -786,7 +787,8 @@ pub(super) fn validate_parameter_scopes(
                                     && paths.iter().all(|path| {
                                         (path.admitted_by_type()
                                             || matches!(path.class_tag().as_str(), "294" | "299" | "307" | "329" | "330" | "386" | "390"))
-                                            && !matches!(path.link().locator_class_tag.as_str(), "363" | "378")
+                                            && (rigid_as_built
+                                                || !matches!(path.link().locator_class_tag.as_str(), "363" | "378"))
                                             && (path.admitted_by_type()
                                                 || matches!(
                                                 path.class_tag().as_str(),

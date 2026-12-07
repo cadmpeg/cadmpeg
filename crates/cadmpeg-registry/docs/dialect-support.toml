@@ -144,7 +144,7 @@ scored = ["nx:splmsstr", "nx:legacy-cfb"]
 
 [format.alibre]
 level = 4
-scored = ["alibre:cfb-acis-binary"]
+scored = ["alibre:cfb-acis-binary", "alibre:cfb-assembly"]
 
 [format.sat]
 level = 3
@@ -915,6 +915,15 @@ specimens; the format has no recorded evaluation, so the row stays at the
 snapshot-domain floor"""
 
 [[support]]
+dialect = "alibre:cfb-assembly"
+read = "detected"
+write = "none"
+reason = """
+decoded and pinned by the golden snapshots over the committed `.AD_ASM`
+specimens and their part files; the format has no recorded evaluation, so the
+row stays at the snapshot-domain floor"""
+
+[[support]]
 dialect = "alibre:unknown"
 read = "refused"
 refusal = "no-framing-grammar"
@@ -1258,9 +1267,9 @@ dialect = "parasolid:format-13006"
 read = "detected"
 write = "none"
 reason = """
-the sldprt and nx readers emit this layer when a framed Parasolid stream's
-schema token ends in `_13006`; the same suffix selects the mesh stream
-grammar"""
+the sldprt, nx, and ironcad readers emit this layer when a framed Parasolid
+stream's schema token ends in `_13006`; the same suffix selects the mesh
+stream grammar. The sldprt and ironcad readers verify it"""
 
 [[support]]
 dialect = "parasolid:unknown"
