@@ -39,7 +39,6 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
             .expect("a polygonal surface"),
         )),
         source_object: None,
-        native_ref: None,
     });
     geometry.faces.push(Face {
         id: FaceId::try_from(id("face")).expect("identity grammar"),
@@ -50,7 +49,6 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     geometry.shells.push(Shell::new(
         ShellId::try_from(id("shell")).expect("identity grammar"),
@@ -68,7 +66,6 @@ fn polygonal_sheet(transform: Option<Transform>) -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();
@@ -90,7 +87,8 @@ fn a_polygonal_surface_maps_its_vertices_and_scales_its_deflection_by_the_larges
         [0.0, 0.0, 1.0, 0.5],
     ];
     let source = polygonal_sheet(Transform::affine(rows));
-    let (placed, _) = placed_bodies(&source).expect("the body is placed");
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    let (placed, _) = placed_bodies(&ctx, &source).expect("the body is placed");
     let placed = polygonal(placed.as_ref());
     let expected = polygonal(&source)
         .vertices()
@@ -114,9 +112,12 @@ fn a_polygonal_surface_maps_its_vertices_and_scales_its_deflection_by_the_larges
         );
     }
     assert_eq!(placed.triangles(), polygonal(&source).triangles());
+    let deflection = placed
+        .chordal_deflection()
+        .expect("the source records a deflection")
+        .get();
     assert!(
-        (placed.chordal_deflection().get() - DEFLECTION * SHEAR_STRETCH).abs() <= PLACED,
-        "the deflection {} is not scaled by the largest stretch",
-        placed.chordal_deflection().get()
+        (deflection - DEFLECTION * SHEAR_STRETCH).abs() <= PLACED,
+        "the deflection {deflection} is not scaled by the largest stretch"
     );
 }

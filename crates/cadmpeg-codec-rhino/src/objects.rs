@@ -28,6 +28,11 @@ const CLASS_DATA: u32 = 0x0002_fffc;
 const CLASS_END: u32 = 0x8002_7fff;
 const ANONYMOUS: u32 = 0x4000_8000;
 const LEGACY_OBJECT_ATTRIBUTES_CUTOFF: i64 = 200_712_190;
+/// The display material a version-1 attributes record names where it states
+/// the page of a page-space object.
+const PAGE_SPACE_OBJECT: Uuid = Uuid::from_canonical([
+    0x9b, 0xbb, 0x37, 0xe9, 0x21, 0x31, 0x4f, 0xb8, 0xb9, 0xc6, 0x55, 0x24, 0x85, 0x9b, 0x98, 0xb8,
+]);
 pub(crate) const USER_STRING_LIST: Uuid = Uuid::from_canonical([
     0xce, 0x28, 0xde, 0x29, 0xf4, 0xc5, 0x4f, 0xaa, 0xa5, 0x0a, 0xc3, 0xa6, 0x84, 0x9b, 0x63, 0x29,
 ]);
@@ -231,6 +236,7 @@ pub(crate) struct ObjectAttributes {
     pub(crate) display_materials: Vec<(Uuid, Uuid)>,
     /// Active space selector.
     pub(crate) active_space: u8,
+    pub(crate) model_space: bool,
     /// Viewport selector.
     pub(crate) viewport_id: Uuid,
     /// Display order.
@@ -322,6 +328,13 @@ pub(crate) struct SourceIdentity {
     pub(crate) object_frame: Option<Xform>,
     /// Complete source range.
     pub(crate) source: SourceRange,
+}
+
+impl SourceIdentity {
+    /// Whether the object is shown, where its attributes state it.
+    pub(crate) fn shown(&self) -> Option<bool> {
+        self.own_visible.map(|_| self.effective_visible)
+    }
 }
 
 /// Resolved layer identity from one document lookup.
@@ -729,7 +742,7 @@ pub(crate) fn parse_user_string_list(
     let major = reader.i32()?;
     let minor = reader.i32()?;
     if major != 1 || minor < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             list.body().start,
             "user-string list version is unsupported",
         ));
@@ -744,7 +757,7 @@ pub(crate) fn parse_user_string_list(
         let entry_major = entry_reader.i32()?;
         let entry_minor = entry_reader.i32()?;
         if entry_major != 1 || entry_minor < 0 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 entry.body().start,
                 "user-string entry version is unsupported",
             ));
@@ -964,7 +977,7 @@ pub(crate) fn parse_attributes(
             && writer_version.is_some_and(|version| version >= LEGACY_OBJECT_ATTRIBUTES_CUTOFF))
             || version.1 > 8
         {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 body_range.start,
                 "unsupported fixed object-attributes version",
             ));
@@ -1026,15 +1039,21 @@ pub(crate) fn parse_attributes(
                 (0, 0, [0; 4], 0, FiniteReal::ZERO)
             };
         let linetype_index = if version.1 >= 5 { reader.i32()? } else { -1 };
-        let (active_space, viewport_id, explicit_display_materials) = if version.1 >= 6 {
+        let (active_space, page_viewport_id, explicit_display_materials) = if version.1 >= 6 {
             let active_space = reader.u8()?;
             let count = reader.i32()?;
             let bytes = bounded_count(&reader, count, 32)?;
+            let mut viewport_id = Uuid::nil();
             let mut values = Vec::new();
             for _ in 0..bytes / 32 {
-                values.push((uuid(&mut reader)?, uuid(&mut reader)?));
+                let (viewport, material) = (uuid(&mut reader)?, uuid(&mut reader)?);
+                if material == PAGE_SPACE_OBJECT {
+                    viewport_id = viewport;
+                } else {
+                    values.push((viewport, material));
+                }
             }
-            (active_space, Uuid::nil(), values)
+            (active_space, viewport_id, values)
         } else {
             (0, Uuid::nil(), Vec::new())
         };
@@ -1091,7 +1110,8 @@ pub(crate) fn parse_attributes(
                 explicit_display_materials
             },
             active_space,
-            viewport_id,
+            model_space: active_space != 1,
+            viewport_id: page_viewport_id,
             display_order: 0,
             clip_participation_source: 0,
             clipping: ObjectClippingFlags {
@@ -1123,7 +1143,7 @@ pub(crate) fn parse_attributes(
         });
     }
     if version.0 != 2 || archive.value() < 50 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             body_range.start,
             "unsupported tagged object-attributes version",
         ));
@@ -1161,6 +1181,7 @@ pub(crate) fn parse_attributes(
         groups: Vec::new(),
         display_materials: Vec::new(),
         active_space: 0,
+        model_space: true,
         viewport_id: Uuid::nil(),
         display_order: 0,
         clip_participation_source: 0,
@@ -1263,7 +1284,10 @@ pub(crate) fn parse_attributes(
                     attributes.groups.push(reader.i32()?);
                 }
             }
-            AttributeItem::ActiveSpace => attributes.active_space = reader.u8()?,
+            AttributeItem::ActiveSpace => {
+                attributes.active_space = reader.u8()?;
+                attributes.model_space = attributes.active_space == 1;
+            }
             AttributeItem::ViewportId => attributes.viewport_id = uuid(&mut reader)?,
             AttributeItem::DisplayMaterials => {
                 let count = reader.i32()?;
@@ -1368,7 +1392,7 @@ pub(crate) fn read_uuid_list(
         BoundedReader::new(reader.backing_bytes(), chunk.body().start, chunk.body().end)?;
     let version = (payload.i32()?, payload.i32()?);
     if version.0 != 1 || version.1 < 0 {
-        return Err(FramingError::structural(
+        return Err(FramingError::unsupported(
             payload.position(),
             "UUID list version is unsupported",
         ));
@@ -1550,7 +1574,7 @@ fn parse_per_object_mesh_userdata(
         let major = outer_reader.i32()?;
         let _minor = outer_reader.i32()?;
         if major != 1 {
-            return Err(FramingError::structural(
+            return Err(FramingError::unsupported(
                 outer.body().start,
                 "per-object mesh userdata version is unsupported",
             ));

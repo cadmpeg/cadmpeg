@@ -182,8 +182,8 @@ use super::parasolid::{
     parasolid_attribute_field_names, parasolid_attribute_field_uses, parasolid_blend_bound_records,
     parasolid_chart_records, parasolid_deltas_events_from_records,
     parasolid_entity_51_numeric_uses, parasolid_entity_51_records, parasolid_entity_51_string_uses,
-    parasolid_entity_51_structured_uses, parasolid_entity_value_records,
-    parasolid_field_names_records, parasolid_groups, parasolid_omitted_entity_51_xmts,
+    parasolid_entity_51_structured_uses, parasolid_entity_value_records_with_parsed,
+    parasolid_field_names_records, parasolid_groups_with_parsed, parasolid_omitted_entity_51_xmts,
     parasolid_support_uv_records, parasolid_term_use_records,
     parasolid_topology_attribute_class_uses,
     parasolid_topology_attribute_fields_have_untransferred_values,
@@ -514,6 +514,103 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_block_dimensions: Vec<FeatureBlockDimensions>,
 }
 
+impl FeatureRecords {
+    pub(super) fn visit_operation_records<'a>(
+        &'a self,
+        mut visit: impl FnMut(&'a str, &'static str, &'a str),
+    ) {
+        macro_rules! named_by {
+            ($($field:ident)*) => {
+                $(for record in &self.$field {
+                    visit(record.operation_label.as_str(), stringify!($field), record.id.as_str());
+                })*
+            };
+        }
+        named_by!(
+        feature_datum_csys_constructions
+        feature_datum_csys_column_row_uses
+        feature_datum_csys_payloads
+        feature_datum_csys_payload_scalar_pairs
+        feature_datum_csys_payload_fixed_pairs
+        feature_datum_csys_payload_scalars
+        feature_datum_csys_descriptors
+        feature_datum_plane_headers
+        feature_datum_plane_payloads
+        feature_datum_plane_payload_scalar_pairs
+        feature_datum_plane_descriptors
+        feature_body_references
+        feature_input_blocks
+        feature_input_column_row_uses
+        feature_input_column_targets
+        feature_sketch_references
+        feature_projected_curve_references
+        feature_projected_curve_construction_payloads
+        feature_projected_curve_construction_strings
+        feature_fset_reference_graphs
+        feature_fset_construction_payloads
+        feature_delete_reference_fields
+        feature_delete_construction_payloads
+        feature_pattern_references
+        feature_pattern_construction_payloads
+        feature_pattern_counted_reference_lanes
+        feature_pattern_construction_strings
+        feature_pattern_construction_binary64_lanes
+        feature_pattern_transform_lanes
+        feature_multi_instance_output_lanes
+        feature_identical_instance_output_lanes
+        feature_point_construction_headers
+        feature_point_construction_scalar_lanes
+        feature_draft_construction_references
+        feature_draft_construction_index_lanes
+        feature_draft_construction_payloads
+        feature_draft_construction_graph_payloads
+        feature_draft_construction_binary64_lanes
+        feature_draft_construction_binary32_lanes
+        feature_draft_construction_graph_strings
+        feature_draft_construction_identity_frames
+        feature_draft_construction_terminal_lanes
+        feature_surface_construction_references
+        feature_surface_construction_payloads
+        feature_surface_construction_scalar_pairs
+        feature_surface_construction_strings
+        feature_surface_construction_branches
+        feature_sketch_named_point_block_uses
+        feature_sketch_preceding_named_point_uses
+        feature_sketch_point_uses
+        feature_sketch_point_groups
+        feature_sketch_construction_inputs
+        feature_sketch_records
+        feature_sketch_construction_payloads
+        feature_sketch_payload_coordinate_pairs
+        feature_sketch_payload_fixed_pairs
+        feature_sketch_payload_mixed_pairs
+        feature_sketch_payload_scalar_lanes
+        feature_sketch_fixed_points
+        feature_block_constructions
+        feature_block_construction_payloads
+        feature_block_dimensions
+        feature_block_payload_points
+        feature_block_payload_point_groups
+        feature_extrude_profile_references
+        feature_extrude_construction_profiles
+        feature_extrude_32_constructions
+        feature_extrude_payload_headers
+        feature_extrude_payload_32_branches
+        feature_operation_body_scalar_triples
+        feature_operation_body_members
+        feature_operation_body_11_continuations
+        feature_operation_body_reference_lanes
+        feature_simple_hole_templates
+        feature_simple_hole_repeated_scalar_lanes
+        feature_simple_hole_repeated_scalar_lane_block_references
+        feature_hole_package_construction_group_lanes
+        feature_hole_package_construction_group_uses
+        feature_parameter_bindings
+        feature_parameter_uses
+        );
+    }
+}
+
 /// Records extracted from the `om` domain.
 pub(in crate::native) struct OmRecords {
     pub(super) assembly_placements: Vec<AssemblyPlacement>,
@@ -746,7 +843,7 @@ impl NativeModel {
         );
         let deltas_events = parasolid_deltas_events_from_records(streams, parsed.take_deltas())?;
         let (parasolid_group_records, mut parasolid_group_members) =
-            parasolid_groups(streams, &delta_pairs, &deltas_events)?;
+            parasolid_groups_with_parsed(streams, Some(parsed), &delta_pairs, &deltas_events)?;
         resolve_group_members(&mut parasolid_group_members, parsed);
         let parasolid_blend_surface_records =
             per_parasolid_stream::<ParasolidBlendSurfaceRecord>(parsed)?;
@@ -759,12 +856,12 @@ impl NativeModel {
             per_parasolid_stream::<ParasolidSurfaceCurveRecord>(parsed)?;
         let parasolid_intersection_records =
             per_parasolid_stream::<ParasolidIntersectionRecord>(parsed)?;
-        let parasolid_term_use_records = parasolid_term_use_records(streams)?;
+        let parasolid_term_use_records = parasolid_term_use_records(streams, parsed)?;
         let parasolid_support_uv_records = parasolid_support_uv_records(streams)?;
         let parasolid_chart_records = parasolid_chart_records(streams)?;
-        let parasolid_attribute_definitions = parasolid_attribute_definitions(streams)?;
-        let parasolid_entity_51_records = parasolid_entity_51_records(streams)?;
-        let value_records = parasolid_entity_value_records(streams)?;
+        let parasolid_attribute_definitions = parasolid_attribute_definitions(streams, parsed)?;
+        let parasolid_entity_51_records = parasolid_entity_51_records(streams, parsed)?;
+        let value_records = parasolid_entity_value_records_with_parsed(streams, Some(parsed))?;
         let parasolid_entity_52_integer_records = value_records.integers;
         let parasolid_entity_53_double_records = value_records.doubles;
         let parasolid_entity_54_string_records = value_records.strings;
@@ -772,7 +869,7 @@ impl NativeModel {
         let parasolid_entity_57_axis_records = value_records.axes;
         let parasolid_entity_58_tag_records = value_records.tags;
         let parasolid_entity_62_unicode_records = value_records.unicode;
-        let parasolid_field_names_records = parasolid_field_names_records(streams)?;
+        let parasolid_field_names_records = parasolid_field_names_records(streams, parsed)?;
         let parasolid_attribute_field_names = parasolid_attribute_field_names(
             &parasolid_attribute_definitions,
             &parasolid_field_names_records,
@@ -818,7 +915,7 @@ impl NativeModel {
                 &parasolid_topology_attribute_list_references,
                 &parasolid_entity_51_records,
                 &parasolid_attribute_class_uses,
-                &parasolid_omitted_entity_51_xmts(streams)?,
+                &parasolid_omitted_entity_51_xmts(streams, parsed)?,
             );
         let om_record_areas = om_record_areas(container)?;
         let audit_trail_rows = audit_trail_rows(container)?;

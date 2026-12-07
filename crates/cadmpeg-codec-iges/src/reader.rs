@@ -11,11 +11,11 @@ use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::report::{
-    decode::{TransferLedger, TransferOutcome},
+    decode::{TransferLedger, TransferOutcome, TransferRecord},
     loss::LossNote,
     Severity,
 };
-use cadmpeg_ir::unknown::part::Part;
+use cadmpeg_ir::unknown::part::{Cause, Part};
 use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{CadIr, RetainedSourceRecord, SourceFidelity, SourceMeta};
 use std::collections::{BTreeMap, BTreeSet};
@@ -279,6 +279,35 @@ fn record_retained_transfer(
     );
 }
 
+/// The first ledger entry whose target names no record of the IGES native
+/// namespace, which holds every directory record and given-up part.
+fn unresolved_transfer_target<'a>(
+    ledger: &'a TransferLedger,
+    ir: &CadIr,
+) -> Option<&'a TransferRecord> {
+    let mut unresolved = ledger
+        .entries
+        .iter()
+        .filter_map(TransferRecord::target)
+        .collect::<std::collections::HashSet<_>>();
+    let records = ir
+        .native
+        .namespace("iges")
+        .into_iter()
+        .flat_map(|namespace| namespace.arenas().values().flatten());
+    for record in records {
+        if unresolved.is_empty() {
+            return None;
+        }
+        unresolved.remove(record.id());
+    }
+    ledger.entries.iter().find(|entry| {
+        entry
+            .target()
+            .is_some_and(|target| unresolved.contains(target))
+    })
+}
+
 fn annotate_representation(
     summary: &mut ContainerSummary,
     representation: Representation,
@@ -326,7 +355,7 @@ struct PhysicalParse<'a> {
     directory: Vec<directory::DirectoryEntry>,
     quarantined_directory: Vec<directory::QuarantinedDirectoryRecord>,
     parameters: Vec<parameter::ParameterRecord>,
-    trailing_pointer_analysis: BTreeMap<u32, parameter::TrailingPointerAnalysis>,
+    trailing: parameter::TrailingPointers,
     quarantined_parameters: Vec<parameter::QuarantinedParameterRecord>,
     framing_recoveries: card::FramingRecoveries,
     references: BTreeMap<u32, Vec<graph::ReferenceEdge>>,
@@ -343,7 +372,7 @@ impl<'a> PhysicalParse<'a> {
             directory: Vec::new(),
             quarantined_directory: Vec::new(),
             parameters: Vec::new(),
-            trailing_pointer_analysis: BTreeMap::new(),
+            trailing: parameter::TrailingPointers::default(),
             quarantined_parameters: Vec::new(),
             framing_recoveries,
             references: BTreeMap::new(),
@@ -366,7 +395,7 @@ impl<'a> PhysicalParse<'a> {
         global_losses.extend(directory::metadata_losses(&directory));
         let parameter::ParameterAssembly {
             records: parameters,
-            trailing_pointer_analysis,
+            trailing,
             quarantined: quarantined_parameters,
             recoveries: parameter_recoveries,
         } = parameter::assemble(&scan, &directory, &quarantined_directory, &global)?;
@@ -385,7 +414,7 @@ impl<'a> PhysicalParse<'a> {
             directory,
             quarantined_directory,
             parameters,
-            trailing_pointer_analysis,
+            trailing,
             quarantined_parameters,
             framing_recoveries,
             references,
@@ -417,51 +446,63 @@ impl<'a> PhysicalParse<'a> {
     }
 
     /// The framing recoveries, the give-up by `give_up` of the part of each
-    /// quarantined record in `image`, and the notes of unreadable Parameter
-    /// Data literals.
+    /// quarantined record in `image` with its error text and the consequence
+    /// that `costing` states for its Directory sequence, and the notes of
+    /// unreadable Parameter Data literals.
     fn record_losses(
         &self,
         image: &entities::CardImage<'_>,
-        mut give_up: impl FnMut(Part<'_>, &LossNote) -> Result<LossNote, CodecError>,
+        mut costing: BTreeMap<u32, String>,
+        mut give_up: impl FnMut(Part<'_>, String) -> Result<LossNote, CodecError>,
     ) -> Result<Vec<LossNote>, CodecError> {
         let mut losses = self.framing_recoveries.notes();
         for record in &self.quarantined_directory {
-            let why = record.loss_note();
             let length = record.source_length.ok_or_else(|| {
                 CodecError::malformed(format_args!(
                     "IGES Directory Entry D{} has no card span",
                     record.sequence
                 ))
             })?;
-            let part = image.part(
+            let mut part = image.part(
                 entities::DIRECTORY_ENTRY_PART,
                 record.sequence,
                 record.source_offset,
                 length,
             )?;
-            let unreadable = give_up(part, &why)?;
-            losses.extend([why, unreadable]);
-        }
-        let mut parameter_parts = BTreeSet::new();
-        for record in &self.quarantined_parameters {
-            let why = record.loss_note()?;
-            // Records whose declared ranges conflict can start at one card.
-            // The first gives up the part that starts there, and that part
-            // keeps the cards of each.
-            if !parameter_parts.insert(record.source_offset()) {
-                losses.push(why);
-                continue;
+            if let Some(consequence) = costing.remove(&record.sequence) {
+                part = part.costing(consequence);
             }
+            losses.push(give_up(part, record.defect_message())?);
+        }
+        // Records whose declared ranges conflict can start at one card. The
+        // first gives up the part that starts there, which keeps the cards
+        // of each, and its give-up states the defect of each.
+        let mut claimants = BTreeMap::<u64, (Vec<String>, Vec<String>)>::new();
+        for record in &self.quarantined_parameters {
+            let (defects, consequences) = claimants.entry(record.source_offset()).or_default();
+            defects.push(record.loss_note()?.message);
+            consequences.extend(costing.remove(&record.sequence));
+        }
+        for record in &self.quarantined_parameters {
+            let Some((defects, consequences)) = claimants.remove(&record.source_offset()) else {
+                continue;
+            };
+            let why = record.loss_note()?;
             // A record that owns no card is a part of no bytes at the offset
             // of its Directory Entry.
-            let part = image.part(
+            let mut part = image.part(
                 entities::PARAMETER_DATA_PART,
                 record.sequence,
                 record.source_offset(),
                 record.source_length().unwrap_or(0),
             )?;
-            let unreadable = give_up(part, &why)?;
-            losses.extend([why, unreadable]);
+            if !consequences.is_empty() {
+                part = part.costing(consequences.join("; "));
+            }
+            losses.push(give_up(
+                part,
+                format!("{}: {}", why.code, defects.join("; ")),
+            )?);
         }
         let mut entries = BTreeMap::new();
         for record in &self.parameters {
@@ -501,8 +542,8 @@ pub(crate) fn inspect(
     let primary = crate::dialect::classify(representation, &parse.global);
     let mut losses = parse.admission_losses();
     let image = entities::CardImage::new(window, representation);
-    let record_losses = parse.record_losses(&image, |part, why| {
-        Ok(entities::give_up_part(ctx, part, why)?.loss())
+    let record_losses = parse.record_losses(&image, BTreeMap::new(), |part, error| {
+        Ok(entities::give_up_part(ctx, part, Cause::Unreadable, error)?.loss())
     })?;
 
     losses.extend(record_losses);
@@ -534,22 +575,44 @@ pub(crate) fn decode(
         .map_or(native::MAX_PRODUCT_OCCURRENCE_DEPTH, |policy| {
             policy.min(native::MAX_PRODUCT_OCCURRENCE_DEPTH)
         });
-    decode_with_occurrence_limits(
+    decode_with_limits(
         parse_bytes,
         source_bytes,
         representation,
-        output,
-        depth,
+        DecodeLimits {
+            occurrences: native::ProductOccurrenceLimits::new(output, depth),
+            projection: entities::geometry::ProjectionLimits::DEFAULT,
+        },
         ctx,
     )
 }
 
-fn decode_with_occurrence_limits(
+/// The caps one decode applies.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct DecodeLimits {
+    pub(crate) occurrences: native::ProductOccurrenceLimits,
+    pub(crate) projection: entities::geometry::ProjectionLimits,
+}
+
+#[cfg(test)]
+impl DecodeLimits {
+    /// The caps of a decode under the default policy, with `projection`.
+    pub(crate) const fn with_projection(projection: entities::geometry::ProjectionLimits) -> Self {
+        Self {
+            occurrences: native::ProductOccurrenceLimits::new(
+                native::MAX_PRODUCT_OCCURRENCES,
+                native::MAX_PRODUCT_OCCURRENCE_DEPTH,
+            ),
+            projection,
+        }
+    }
+}
+
+fn decode_with_limits(
     parse_bytes: &[u8],
     source_bytes: &[u8],
     representation: Representation,
-    product_occurrence_output_limit: usize,
-    product_occurrence_depth_limit: usize,
+    limits: DecodeLimits,
     ctx: &DecodeContext<'_>,
 ) -> Result<Decoded, CodecError> {
     let mut parse = PhysicalParse::run(parse_bytes, ctx)?;
@@ -582,8 +645,9 @@ fn decode_with_occurrence_limits(
             &mut ir,
             projected_directory,
             &parse.parameters,
-            &parse.trailing_pointer_analysis,
+            &parse.trailing,
             &context,
+            limits.projection,
             ctx,
         )?,
         None => entities::geometry::Projection::default(),
@@ -606,17 +670,14 @@ fn decode_with_occurrence_limits(
                 scan: &parse.scan,
                 directory: &parse.directory,
                 parameters: &parse.parameters,
-                trailing_pointer_analysis: &parse.trailing_pointer_analysis,
+                trailing: &parse.trailing,
                 structure_admitted: semantic_structure_admitted,
                 sequences: &projection.sequences,
                 boundary_vertex_derivations: &projection.boundary_vertex_derivations,
             },
             &mut parse.references,
             global,
-            native::ProductOccurrenceLimits::new(
-                product_occurrence_output_limit,
-                product_occurrence_depth_limit,
-            ),
+            limits.occurrences,
             ctx,
         )?,
         global::GlobalRecord::Unfinished => {
@@ -631,7 +692,7 @@ fn decode_with_occurrence_limits(
         ),
         cadmpeg_ir::products::ExternalDocument::default(),
     )?;
-    entities::give_up_entities(
+    let (mut given_up, unplaced) = entities::give_up_entities(
         &mut projection.losses,
         &parse.directory,
         &given_up_ids,
@@ -639,8 +700,30 @@ fn decode_with_occurrence_limits(
         &mut ir,
         &mut source_fidelity,
     )?;
-    let record_losses = parse.record_losses(&image, |part, why| {
-        entities::give_up_part(ctx, part, why)?.commit(ctx, &mut ir, &mut source_fidelity)
+    // An explicit B-rep input that no shell decodes is dropped with the
+    // given-up entity that reads it, so the give-up is its one loss.
+    loop {
+        let dropped = projection
+            .supports
+            .iter()
+            .filter(|&(input, readers)| {
+                !projection.decoded.contains(input)
+                    && !given_up.contains(input)
+                    && readers.iter().any(|reader| given_up.contains(reader))
+            })
+            .map(|(input, _)| *input)
+            .collect::<Vec<_>>();
+        if dropped.is_empty() {
+            break;
+        }
+        given_up.extend(dropped);
+    }
+    let record_losses = parse.record_losses(&image, unplaced, |part, error| {
+        entities::give_up_part(ctx, part, Cause::Unreadable, error)?.commit(
+            ctx,
+            &mut ir,
+            &mut source_fidelity,
+        )
     })?;
     // The transfer ledger is verified before DecodeResult construction, so its
     // identity checks require the same canonical arena order as the result.
@@ -649,13 +732,14 @@ fn decode_with_occurrence_limits(
     // The source image is the only home of a geometry entry that no typed
     // record carries.
     let untyped_geometry = parse.directory.iter().any(|entry| {
-        matches!(
+        (matches!(
             entry.entity_type,
             100 | 102 | 104 | 108 | 110 | 112 | 114 | 116 | 118 | 120 | 122 | 126 | 128 | 130 | 140
                 ..=144 | 186 | 190 | 192 | 194 | 196 | 198 | 502 | 504 | 508 | 510 | 514
-        ) && (ctx.container_only()
-            || (!projection.decoded.contains(&entry.sequence)
-                && !projection.consumed.contains(&entry.sequence)))
+        ) || (entry.entity_type == 106 && entities::copious::geometry_form(entry.form)))
+            && (ctx.container_only()
+                || (!projection.decoded.contains(&entry.sequence)
+                    && !projection.consumed.contains(&entry.sequence)))
     });
     if untyped_geometry {
         source_fidelity.mark_untyped(
@@ -667,7 +751,12 @@ fn decode_with_occurrence_limits(
     losses.extend(attribute_losses);
     if invalid_resolution
         && !losses.iter().any(|loss| {
-            loss.code.local_code() == IgesLossCode::GlobalSemanticContextSubstituted.code()
+            [
+                IgesLossCode::GlobalSemanticContextSubstituted,
+                IgesLossCode::GlobalSemanticContextInvalid,
+            ]
+            .iter()
+            .any(|code| loss.code.local_code() == code.code())
         })
     {
         let message =
@@ -772,7 +861,8 @@ fn decode_with_occurrence_limits(
     };
     if !ctx.container_only() {
         if let Some(table) = global_table {
-            let attributed_before_generic = attributed_sequences(&losses);
+            let mut attributed_before_generic = attributed_sequences(&losses);
+            attributed_before_generic.extend(&given_up);
             append_generic_losses(
                 &mut losses,
                 &parse.directory,
@@ -786,7 +876,9 @@ fn decode_with_occurrence_limits(
     let attributed = if ctx.container_only() {
         BTreeSet::new()
     } else {
-        attributed_sequences(&losses)
+        let mut attributed = attributed_sequences(&losses);
+        attributed.append(&mut given_up);
+        attributed
     };
     let mut transfer_ledger = TransferLedger::default();
     for entry in parse
@@ -841,22 +933,23 @@ fn decode_with_occurrence_limits(
             "quarantined parameter data given up; its part keeps the cards",
         );
     }
-    let verification_index = cadmpeg_ir::index::ModelIndex::build(&ir);
-    transfer_ledger
-        .verify(&verification_index)
-        .map_err(|message| {
-            CodecError::malformed(format_args!(
-                "IGES transfer ledger is inconsistent: {message}"
-            ))
-        })?;
+    if let Some(entry) = unresolved_transfer_target(&transfer_ledger, &ir) {
+        return Err(CodecError::malformed(format_args!(
+            "IGES transfer ledger is inconsistent: transfer source {:?} targets unresolved identity {:?}",
+            entry.source,
+            entry.target().unwrap_or_default()
+        )));
+    }
     let mut notes = directory::summary_notes(&parse.directory);
     notes.extend(parameter::summary_notes(&parse.parameters));
     notes.extend(graph::summary_notes(&parse.references));
-    drop(verification_index);
     let mut body = DecodeBody::new(if ctx.container_only() {
         cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
     } else {
-        cadmpeg_ir::report::decode::DecodeTransfer::full(geometry_transferred)
+        cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            geometry_transferred,
+        )
     });
     body.losses = losses;
     body.notes = notes;
@@ -872,7 +965,7 @@ fn decode_with_occurrence_limits(
 /// projected IR. The decode keeps the document; each loss names the record
 /// the finding is about.
 fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNote>, CodecError> {
-    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir, Vec::new())?;
+    let validation = cadmpeg_ir::validate::validate_neutral_for_decode(ctx, ir)?;
     Ok(validation
         .findings
         .iter()
@@ -891,21 +984,17 @@ fn invalid_semantic_ir(ctx: &DecodeContext<'_>, ir: &CadIr) -> Result<Vec<LossNo
 }
 
 #[cfg(test)]
-pub(crate) fn decode_with_test_occurrence_limits(
+pub(crate) fn decode_with_test_limits(
     bytes: &[u8],
     options: &DecodeOptions,
-    output_limit: usize,
-    depth_limit: usize,
+    limits: DecodeLimits,
 ) -> Result<cadmpeg_ir::codec::DecodeResult, cadmpeg_ir::codec::DecodeFailure> {
     use cadmpeg_ir::codec::{Codec, CodecBackend, Confidence, FormatId};
 
-    struct OccurrenceLimitCodec {
-        output_limit: usize,
-        depth_limit: usize,
-    }
+    struct LimitedCodec(DecodeLimits);
 
-    impl CodecBackend for OccurrenceLimitCodec {
-        const FORMAT: FormatId = FormatId::new(crate::dialect::FORMAT);
+    impl CodecBackend for LimitedCodec {
+        const FORMAT: FormatId = FormatId::new(crate::dialect::registry_ids::FORMAT);
 
         fn detect_impl(
             &self,
@@ -928,22 +1017,18 @@ pub(crate) fn decode_with_test_occurrence_limits(
             ctx: &DecodeContext<'_>,
             root: cadmpeg_core::decode::View<'_>,
         ) -> Result<Decoded, CodecError> {
-            decode_with_occurrence_limits(
+            decode_with_limits(
                 root.window(),
                 root.window(),
                 Representation::FixedAscii,
-                self.output_limit,
-                self.depth_limit,
+                self.0,
                 ctx,
             )
         }
     }
 
     Codec::decode(
-        &OccurrenceLimitCodec {
-            output_limit,
-            depth_limit,
-        },
+        &LimitedCodec(limits),
         &mut std::io::Cursor::new(bytes),
         options,
     )

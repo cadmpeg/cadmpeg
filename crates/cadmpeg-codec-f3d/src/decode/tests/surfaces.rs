@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -15,23 +14,22 @@ use cadmpeg_test_support::EditableDecodeResult;
 
 use cadmpeg_ir::geometry::CurveGeometry;
 
-use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::EncodeInput;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::write::Encoder;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
-use crate::test_support::native_test::{f3d_native, f3d_native_mut};
-use crate::test_support::smbh_geometry_test::synthetic_geometry_with_mesh_surface_smbh;
-use crate::test_support::smbh_surfaces_test::{
+use crate::test_support::native_fixture::{f3d_native, f3d_native_mut};
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_mesh_surface_smbh;
+use crate::test_support::smbh_surfaces_fixture::{
     synthetic_comp_spl_sur_smbh, synthetic_exact_spl_sur_smbh, synthetic_helix_surface_smbh,
     synthetic_loft_spl_sur_smbh, synthetic_net_spl_sur_smbh, synthetic_off_spl_sur_smbh,
     synthetic_profile_first_sweep_smbh, synthetic_rot_spl_sur_smbh, synthetic_ruled_spl_sur_smbh,
     synthetic_sum_spl_sur_smbh, synthetic_t_spl_sur_smbh, synthetic_taper_spl_sur_smbh,
 };
-use crate::test_support::tokens_test::{push_tagged_i64, t_dbl};
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::tokens_fixture::{push_tagged_i64, t_dbl};
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 
@@ -69,22 +67,19 @@ fn zero_payload_mesh_surface_is_typed_as_a_native_sentinel() {
 
     let mut replay = Vec::new();
     F3dCodec
-        .plan(
-            EncodeInput::new(result.ir(), Some(result.source_fidelity())),
-            TargetRequest::Unnamed,
-        )
+        .plan(EncodeInput::new(
+            result.ir(),
+            Some(result.source_fidelity()),
+        ))
         .and_then(|plan| plan.write_to(&mut replay))
         .expect("mesh-surface native replay");
     assert_eq!(replay, source);
 
     let mut edited = result.ir().clone();
     f3d_native_mut(&mut edited).mesh_surface_sentinels[0].record_index += 1;
-    crate::test_support::assert_written_with_loss(
+    crate::test_support::assert_patch_declined(
         &edited,
         Some(result.source_fidelity()),
-        &crate::loss::F3dLossCode::WriterPatchDeclined
-            .kind()
-            .to_string(),
         "edits beyond supported",
     );
 
@@ -180,14 +175,14 @@ fn generated_exact_spline_surfaces_decode_and_write_source_less() {
             procedural.definition(),
             &ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    ExactSpline::Legacy {
-                        ranges: [[-2.0, 3.0], [-4.0, 5.0]],
+                    Some([[-2.0, 3.0], [-4.0, 5.0]]),
+                    Some(ExactSpline::Legacy {
                         extension: 7,
                         cache: Some(
                             cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.015)
                                 .expect("fit tolerance")
-                        ),
-                    }
+                        )
+                    })
                 )
                 .unwrap()
             )
@@ -204,7 +199,7 @@ fn generated_exact_spline_surfaces_decode_and_write_source_less() {
             .unwrap();
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less exact spline surface encode");
         let round_trip = F3dCodec
@@ -214,14 +209,14 @@ fn generated_exact_spline_surfaces_decode_and_write_source_less() {
             round_trip.ir().geometry.procedural_surfaces[0].definition(),
             &ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    ExactSpline::Legacy {
-                        ranges: [[-2.0, 3.0], [-4.0, 5.0]],
+                    Some([[-2.0, 3.0], [-4.0, 5.0]]),
+                    Some(ExactSpline::Legacy {
                         extension: 7,
                         cache: Some(
                             cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.015)
                                 .expect("fit tolerance")
-                        ),
-                    }
+                        )
+                    })
                 )
                 .unwrap()
             )
@@ -297,7 +292,7 @@ fn generated_ruled_spline_surfaces_decode_and_write_source_less() {
         }
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less ruled surface encode");
         let round_trip = F3dCodec
@@ -392,7 +387,7 @@ fn generated_sum_spline_surfaces_decode_and_write_source_less() {
         }
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less sum surface encode");
         let round_trip = F3dCodec
@@ -459,7 +454,7 @@ fn generated_cacheless_ruled_and_sum_surfaces_are_exact_carriers() {
             .unwrap();
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("cacheless exact surface source-less encode");
         let round_trip = F3dCodec
@@ -552,7 +547,7 @@ fn generated_revolution_spline_surfaces_decode_and_write_source_less() {
         ));
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less revolution surface encode");
         let round_trip = F3dCodec
@@ -620,15 +615,17 @@ fn generated_offset_spline_surfaces_decode_and_write_source_less() {
         };
         let support = definition_payload.support();
         let distance = definition_payload.distance();
-        let u_sense = definition_payload.u_sense();
-        let v_sense = definition_payload.v_sense();
-        let _ = definition_payload.linear_support_extension();
-        let extension = definition_payload.extension();
         assert_eq!(distance.get(), -12.5);
-        assert_eq!((*u_sense, *v_sense), (Some(3), Some(-4)));
-        let cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. } = extension else {
-            panic!("expected legacy offset extension")
+        let Some(cadmpeg_ir::geometry::OffsetAsm::Legacy {
+            u_sense,
+            v_sense,
+            flags,
+            ..
+        }) = definition_payload.asm()
+        else {
+            panic!("expected legacy offset record")
         };
+        assert_eq!((*u_sense, *v_sense), (3, -4));
         assert_eq!(*flags, expected_flags);
         assert!(result
             .ir()
@@ -648,7 +645,7 @@ fn generated_offset_spline_surfaces_decode_and_write_source_less() {
             .unwrap();
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less offset surface encode");
         let round_trip = F3dCodec
@@ -660,17 +657,114 @@ fn generated_offset_spline_surfaces_decode_and_write_source_less() {
             panic!("expected round-trip offset surface")
         };
         let distance = definition_payload.distance();
-        let u_sense = definition_payload.u_sense();
-        let v_sense = definition_payload.v_sense();
-        let extension = definition_payload.extension();
-        assert_eq!(
-            (distance.get(), *u_sense, *v_sense),
-            (-12.5, Some(3), Some(-4))
-        );
-        let cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. } = extension else {
-            panic!("expected legacy offset extension")
+        assert_eq!(distance.get(), -12.5);
+        let Some(cadmpeg_ir::geometry::OffsetAsm::Legacy {
+            u_sense,
+            v_sense,
+            flags,
+            ..
+        }) = definition_payload.asm()
+        else {
+            panic!("expected legacy offset record")
         };
+        assert_eq!((*u_sense, *v_sense), (3, -4));
         assert_eq!(*flags, expected_flags);
+    }
+}
+
+#[test]
+fn an_offset_the_record_cannot_state_is_written_as_its_solved_cache() {
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction;
+    use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
+
+    for (normal_reversed, continues, written_as_offset) in [
+        (false, None, true),
+        (false, Some(false), true),
+        (true, None, false),
+        (false, Some(true), false),
+    ] {
+        let (mut ir, _, _) = F3dCodec
+            .decode(
+                &mut Cursor::new(f3d_with_smbh(&synthetic_off_spl_sur_smbh("offsur"))),
+                &DecodeOptions::default(),
+            )
+            .expect("offset spline surface decode")
+            .into_parts();
+        ir.source = None;
+        let ProceduralSurfaceDefinition::Offset(stated) =
+            ir.geometry.procedural_surfaces[0].definition()
+        else {
+            panic!("expected offset surface construction")
+        };
+        let support = stated.support().clone();
+        let mut neutral = OffsetSurfaceConstruction::neutral(support.clone(), stated.distance());
+        if let Some(continues) = continues {
+            neutral = neutral.with_linear_support_extension(continues);
+        }
+        let procedural = &mut ir.geometry.procedural_surfaces[0];
+        let construction = procedural.id.clone();
+        let tolerance = procedural.cache_fit_tolerance();
+        procedural.edit_definition(|definition| {
+            *definition = ProceduralSurfaceDefinition::Offset(neutral);
+        });
+        procedural
+            .set_cache_fit_tolerance(
+                tolerance.map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
+            )
+            .unwrap();
+        let cache = ir
+            .geometry
+            .surfaces
+            .iter()
+            .find_map(|surface| match &surface.geometry {
+                SurfaceGeometry::Procedural {
+                    construction: carried,
+                    cache: Some(SolvedSurfaceGeometry::Nurbs(nurbs)),
+                } if *carried == construction => Some(nurbs.clone()),
+                _ => None,
+            })
+            .expect("the solved cache");
+        let mut basis = cadmpeg_core::serde_erase::json::to_value(&cache).unwrap();
+        basis["normal_reversed"] = cadmpeg_core::json!(normal_reversed);
+        ir.geometry
+            .surfaces
+            .iter_mut()
+            .find(|surface| surface.id == support)
+            .expect("the offset support")
+            .geometry = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
+            cadmpeg_core::serde_erase::json::from_value(basis).unwrap(),
+        ));
+
+        let mut encoded = Vec::new();
+        let report = F3dCodec
+            .plan(EncodeInput::new(&ir, None))
+            .and_then(|plan| plan.write_to(&mut encoded))
+            .expect("source-less offset surface encode");
+        assert_eq!(
+            report.losses.iter().any(|loss| {
+                loss.code == crate::loss::F3dLossCode::WriterProceduralReduced.kind()
+                    && loss.message.contains(construction.as_str())
+            }),
+            !written_as_offset,
+            "{:#?}",
+            report.losses
+        );
+        let written = F3dCodec
+            .decode(&mut Cursor::new(encoded), &DecodeOptions::default())
+            .expect("the written file decodes");
+        let geometry = &written.ir().geometry;
+        assert_eq!(
+            geometry
+                .procedural_surfaces
+                .iter()
+                .any(|row| matches!(row.definition(), ProceduralSurfaceDefinition::Offset(_))),
+            written_as_offset
+        );
+        assert!(geometry.surfaces.iter().any(|surface| matches!(
+            surface.geometry.solved(),
+            Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.poles() == cache.poles()
+        )));
     }
 }
 
@@ -739,7 +833,7 @@ fn generated_compound_spline_surface_decodes_and_writes_source_less() {
         .unwrap();
     let mut encoded = Vec::new();
     F3dCodec
-        .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less compound surface encode");
     let round_trip = F3dCodec
@@ -841,7 +935,7 @@ fn generated_taper_surface_family_decodes_and_writes_source_less() {
         ));
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less taper encode");
         let round_trip = F3dCodec
@@ -875,8 +969,25 @@ fn generated_taper_surface_family_decodes_and_writes_source_less() {
 #[test]
 fn generated_loft_surface_decodes_full_nested_graph() {
     use cadmpeg_ir::geometry::lofts::LoftBridgeToken;
-    use cadmpeg_ir::geometry::procedural_surfaces::{
-        ProceduralSurfaceDefinition, SplineSurfaceParameters,
+    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
+    use cadmpeg_ir::geometry::surface_payloads::{LoftClosure, LoftLayout};
+
+    let expected_layout = LoftLayout::Legacy {
+        ranges: [[-1.0, 2.0], [-3.0, 4.0]],
+        closures: [
+            LoftClosure::Closed { interval: None },
+            LoftClosure::Periodic {},
+        ],
+        singularities: [3, 4],
+        mode: 2,
+        bridge: vec![
+            LoftBridgeToken::Boolean(true),
+            LoftBridgeToken::Integer(17),
+            LoftBridgeToken::Double(0.125),
+            LoftBridgeToken::Text("bridge".into()),
+            LoftBridgeToken::Enum(-7),
+        ],
+        cache: Some(cadmpeg_ir::geometry::legacy_cache::LegacyCache::try_new(0.085).unwrap()),
     };
 
     for name in ["loft_spl_sur", "loftsur"] {
@@ -891,42 +1002,12 @@ fn generated_loft_surface_decodes_full_nested_graph() {
         else {
             panic!("expected loft surface")
         };
-        let (sections, _, parameters, closures, singularities, mode, bridge) = (
-            &definition_payload
-                .sections()
-                .each_ref()
-                .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
-            definition_payload.revision_form(),
-            &definition_payload.parameters().to_raw(),
-            definition_payload.closures(),
-            definition_payload.singularities(),
-            definition_payload.mode(),
-            &definition_payload
-                .bridge()
-                .iter()
-                .map(LoftBridgeToken::to_raw)
-                .collect::<Vec<_>>(),
-        );
+        let sections = definition_payload
+            .sections()
+            .each_ref()
+            .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw);
+        assert_eq!(definition_payload.layout().to_raw(), expected_layout);
 
-        assert_eq!(
-            parameters,
-            &SplineSurfaceParameters::OrderedRanges {
-                ranges: [[-1.0, 2.0], [-3.0, 4.0]],
-            }
-        );
-        assert_eq!(*closures, [1, 2]);
-        assert_eq!(*singularities, [3, 4]);
-        assert_eq!(*mode, 2);
-        assert_eq!(
-            bridge,
-            &[
-                LoftBridgeToken::Boolean(true),
-                LoftBridgeToken::Integer(17),
-                LoftBridgeToken::Double(0.125),
-                LoftBridgeToken::Text("bridge".into()),
-                LoftBridgeToken::Enum(-7),
-            ]
-        );
         assert!(sections.iter().all(|section| section.entries.len() == 1));
         assert_eq!(
             sections[0].entries[0].profile[0].form.subdata().type_code(),
@@ -973,7 +1054,7 @@ fn generated_loft_surface_decodes_full_nested_graph() {
         ));
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less loft encode");
         let round_trip = F3dCodec
@@ -984,31 +1065,12 @@ fn generated_loft_surface_decodes_full_nested_graph() {
         else {
             panic!("expected round-trip loft surface")
         };
-        let (sections, _, parameters, closures, singularities, mode, bridge) = (
-            &definition_payload
-                .sections()
-                .each_ref()
-                .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
-            definition_payload.revision_form(),
-            &definition_payload.parameters().to_raw(),
-            definition_payload.closures(),
-            definition_payload.singularities(),
-            definition_payload.mode(),
-            &definition_payload
-                .bridge()
-                .iter()
-                .map(LoftBridgeToken::to_raw)
-                .collect::<Vec<_>>(),
-        );
+        let sections = definition_payload
+            .sections()
+            .each_ref()
+            .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw);
+        assert_eq!(definition_payload.layout().to_raw(), expected_layout);
 
-        assert_eq!(
-            parameters,
-            &SplineSurfaceParameters::OrderedRanges {
-                ranges: [[-1.0, 2.0], [-3.0, 4.0]],
-            }
-        );
-        assert_eq!((*closures, *singularities, *mode), ([1, 2], [3, 4], 2));
-        assert_eq!(bridge.len(), 5);
         assert!(sections.iter().all(|section| {
             section.entries.len() == 1
                 && section.entries[0].profile.len() == 1
@@ -1080,7 +1142,7 @@ fn generated_net_surface_decodes_and_writes_full_graph() {
         .unwrap();
     let mut encoded = Vec::new();
     F3dCodec
-        .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less net surface encode");
     let round_trip = F3dCodec
@@ -1147,7 +1209,7 @@ fn generated_profile_first_sweep_decodes_and_writes_full_graph() {
         .unwrap();
     let mut encoded = Vec::new();
     F3dCodec
-        .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less profile-first sweep encode");
     let round_trip = F3dCodec
@@ -1204,7 +1266,7 @@ fn generated_t_spline_surface_decodes_and_writes_inline_subtransform() {
         .unwrap();
     let mut encoded = Vec::new();
     F3dCodec
-        .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(&source_less, None))
         .and_then(|plan| plan.write_to(&mut encoded))
         .expect("source-less T-spline encode");
     let round_trip = F3dCodec
@@ -1276,7 +1338,7 @@ fn generated_helix_surfaces_decode_and_write_exact_constructions() {
         );
         let mut encoded = Vec::new();
         F3dCodec
-            .plan(EncodeInput::new(&source_less, None), TargetRequest::Unnamed)
+            .plan(EncodeInput::new(&source_less, None))
             .and_then(|plan| plan.write_to(&mut encoded))
             .expect("source-less helix surface encode");
         let round_trip = F3dCodec

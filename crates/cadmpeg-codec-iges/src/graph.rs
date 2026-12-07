@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::collections::{btree_map::Entry, BTreeMap, BTreeSet};
 
 /// The largest sequence address representable by an IGES pointer constant.
+// resource-cap: MAX_POINTER_SEQUENCE = 1
 const MAX_POINTER_SEQUENCE: i64 = 9_999_999;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -140,23 +141,24 @@ impl Serialize for TargetId {
 
 impl Serialize for ReferenceEdge {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
-            kind: ReferenceOrigin,
-            raw_pointer: i64,
-            target: Option<TargetId>,
-            resolution: Resolution,
             expected: &'a ReferenceExpectation,
+            kind: ReferenceOrigin,
             #[serde(skip_serializing_if = "Option::is_none")]
             parameter_index: Option<usize>,
+            raw_pointer: i64,
+            resolution: Resolution,
+            target: Option<TargetId>,
         }
         Wire {
-            kind: self.origin,
-            raw_pointer: self.raw_pointer,
-            target: self.resolution.target_sequence().map(TargetId),
-            resolution: self.resolution,
             expected: &self.expected,
+            kind: self.origin,
             parameter_index: self.origin.parameter_index(),
+            raw_pointer: self.raw_pointer,
+            resolution: self.resolution,
+            target: self.resolution.target_sequence().map(TargetId),
         }
         .serialize(serializer)
     }

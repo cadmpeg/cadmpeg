@@ -10,7 +10,6 @@
 use crate::wire::records::ConsolidatedPcurve;
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::ConeSurface;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, SolvedSurfaceGeometry, SurfaceGeometry};
 use cadmpeg_ir::math::{Point3, Vector3};
@@ -18,6 +17,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, NonNegativeLength, NonZeroLength, NonZeroReal, PositiveLength, PositiveReal,
 };
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -108,7 +108,7 @@ impl B2ParameterPoint {
 }
 
 /// Layout-specific scalar lane of a class-`0x18` parameter-space record.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum B2ParameterPointPayload {
     /// One retained scalar after two zero tuple fields are elided.
@@ -243,7 +243,7 @@ impl TryFrom<u8> for B2PlaneCarrierLayout {
 }
 
 /// Exact stored plane chart or an unclassified finite scalar lane.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum B2PlaneCarrierPayload {
     /// Point, unit U direction and increasing parameter bounds.
@@ -928,6 +928,27 @@ pub(crate) fn b2_reference_lists_from_records(
 fn b2_counted_owners(data: &[u8]) -> Vec<B2CountedOwner> {
     let records = consolidated_records(data);
     b2_counted_owners_from_records(data, &records)
+}
+
+pub(in crate::families) fn b2_counted_owner_payload(
+    payload: &[u8],
+) -> Option<Vec<(u32, AllocationReferenceEncoding)>> {
+    let count = payload.first().and_then(|lead| lead.checked_sub(0x80))?;
+    if count == 0 {
+        return None;
+    }
+    let mut at = 1;
+    let mut refs = Vec::with_capacity(usize::from(count));
+    for _ in 0..count {
+        let reference = allocation_reference(payload, &mut at)?;
+        refs.push((reference.value, reference.encoding));
+    }
+    let tail = payload.get(at..)?;
+    if tail.is_empty() {
+        return None;
+    }
+    super::counted_owner_tail::CountedOwnerTail::new(tail.to_vec())?;
+    Some(refs)
 }
 
 pub(crate) fn b2_counted_owners_from_records(
@@ -2369,10 +2390,11 @@ fn parse_b2_nurbs_curve(
         NurbsCurve::from_checked_lanes(degree, knots, control_points, Some(weights), false),
         refusal,
         format_args!("b2 NURBS curve record at byte {}", frame.pos),
-        cadmpeg_ir::ids::Identity::compose(
-            &cadmpeg_ir::identity_namespace!("catia", "cgm", "b2-nurbs-curve-frame"),
-            frame.pos,
-        ),
+        crate::nurbs::SourceFrame {
+            kind: B2_NURBS_CURVE_PART,
+            offset: frame.pos,
+            bytes: data.get(frame.pos..frame.end)?,
+        },
     )
     .map(|geometry| B2NurbsCurve {
         pos: frame.pos,
@@ -2380,6 +2402,10 @@ fn parse_b2_nurbs_curve(
         geometry,
     })
 }
+
+/// The part a refused `b2 03 16` record is given up as (`catia.md`, Partial
+/// decode).
+const B2_NURBS_CURVE_PART: &str = "b2-nurbs-curve";
 
 /// Analytic cylinder support stored in a `b2 03 28` record.
 #[derive(Debug, Clone)]

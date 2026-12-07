@@ -34,6 +34,29 @@ fn raw_visualization_table(mode: u8, triples: &[[f32; 3]]) -> Vec<u8> {
     bytes
 }
 
+fn compressed_visualization_table(entry_count: u32, codes: &[u8], scalars: &[f32]) -> Vec<u8> {
+    let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
+    bytes.extend_from_slice(&entry_count.to_le_bytes());
+    bytes.push(0xff);
+    bytes.extend_from_slice(&entry_count.to_le_bytes());
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    let packed_len = usize::try_from(entry_count)
+        .expect("entry count")
+        .div_ceil(4);
+    let mut control_bytes = vec![0u8; packed_len];
+    for (index, &code) in codes.iter().enumerate() {
+        control_bytes[index / 4] |= (code & 3) << (2 * (index % 4));
+    }
+    bytes.extend_from_slice(&control_bytes);
+    bytes.push(0xff);
+    let scalar_count = u32::try_from(scalars.len()).expect("scalar count");
+    bytes.extend_from_slice(&scalar_count.to_le_bytes());
+    for scalar in scalars {
+        bytes.extend_from_slice(&scalar.to_le_bytes());
+    }
+    bytes
+}
+
 #[test]
 fn raw_visualization_points_bind_terminal_handles_by_direct_index() {
     let points = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]];
@@ -49,16 +72,7 @@ fn raw_visualization_points_bind_terminal_handles_by_direct_index() {
 #[test]
 fn compressed_visualization_points_reuse_coordinate_prefixes() {
     let points = [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0], [1.0, 5.0, 6.0]];
-    let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    bytes.push(0xff);
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0xe4, 0xff]);
-    bytes.extend_from_slice(&6u32.to_le_bytes());
-    for scalar in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0] {
-        bytes.extend_from_slice(&scalar.to_le_bytes());
-    }
+    let bytes = compressed_visualization_table(4, &[0, 1, 2, 3], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     let rows = [row(&[0, 20, 2]), row(&[2, 21, 3])];
 
     assert_eq!(
@@ -68,19 +82,36 @@ fn compressed_visualization_points_reuse_coordinate_prefixes() {
 }
 
 #[test]
-fn compressed_visualization_points_require_initial_xyz_and_exact_scalar_count() {
+fn compressed_visualization_points_inherit_origin_for_leading_nonzero_codes() {
+    let rows = [row(&[0, 1])];
+
+    let leading_one_points = [[0.0, 0.0, 0.0], [0.0, 0.0, 4.0]];
+    let leading_one = compressed_visualization_table(2, &[1, 2], &[4.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&leading_one, &rows, &leading_one_points),
+        Some(vec![[0, 1]])
+    );
+
+    let leading_two_points = [[0.0, 0.0, 5.0], [0.0, 6.0, 7.0]];
+    let leading_two = compressed_visualization_table(2, &[2, 3], &[5.0, 6.0, 7.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&leading_two, &rows, &leading_two_points),
+        Some(vec![[0, 1]])
+    );
+
+    let leading_three_points = [[0.0, 2.0, 3.0], [0.0, 2.0, 4.0]];
+    let leading_three = compressed_visualization_table(2, &[3, 2], &[2.0, 3.0, 4.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&leading_three, &rows, &leading_three_points),
+        Some(vec![[0, 1]])
+    );
+}
+
+#[test]
+fn compressed_visualization_points_require_exact_scalar_count_and_delimiter() {
     let points = [[1.0, 2.0, 3.0], [1.0, 2.0, 4.0]];
     let rows = [row(&[0, 1])];
-    let mut bytes = INDEXED_VISUALIZATION_POINT_MARKER.to_vec();
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.push(0xff);
-    bytes.extend_from_slice(&2u32.to_le_bytes());
-    bytes.extend_from_slice(&[0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0x08, 0xff]);
-    bytes.extend_from_slice(&4u32.to_le_bytes());
-    for scalar in [1.0f32, 2.0, 3.0, 4.0] {
-        bytes.extend_from_slice(&scalar.to_le_bytes());
-    }
+    let bytes = compressed_visualization_table(2, &[0, 2], &[1.0, 2.0, 3.0, 4.0]);
 
     let scalar_count_at = INDEXED_VISUALIZATION_POINT_HEADER_LEN + 2;
     let mut missing_scalar = bytes.clone();
@@ -90,8 +121,17 @@ fn compressed_visualization_points_require_initial_xyz_and_exact_scalar_count() 
         None
     );
 
-    bytes[19] |= 1;
-    assert_eq!(visualization_endpoint_pairs(&bytes, &rows, &points), None);
+    let extra_scalar = compressed_visualization_table(2, &[1, 2], &[4.0, 99.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&extra_scalar, &rows, &[[0.0, 0.0, 0.0], [0.0, 0.0, 4.0]]),
+        None
+    );
+
+    let too_few_scalars = compressed_visualization_table(2, &[2, 3], &[5.0, 6.0]);
+    assert_eq!(
+        visualization_endpoint_pairs(&too_few_scalars, &rows, &[[0.0, 0.0, 5.0], [0.0, 6.0, 7.0]]),
+        None
+    );
 
     let mut missing_delimiter = bytes;
     missing_delimiter[20] = 0;

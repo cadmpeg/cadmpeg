@@ -6,12 +6,12 @@ use crate::geometry::curve_payloads::{
     OffsetCurveConstruction, ProjectionCurvePayload, SpringCurvePayload,
 };
 use crate::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-use crate::geometry::legacy_cache::{CacheContract, ProceduralGeometryError};
+use crate::geometry::legacy_cache::ProceduralGeometryError;
 use crate::geometry::pcurve::{LinePcurve, PcurveGeometry};
 use crate::geometry::procedural_curves::{
     CompoundComponent, DirectedParameterRange, SupportPcurve,
 };
-use crate::geometry::procedural_surfaces::{ExactSpline, TaperSurfaceKind};
+use crate::geometry::procedural_surfaces::TaperSurfaceKind;
 use crate::geometry::surface_curves::{
     ProjectionRole, ProjectionTail, SpringLayout, SpringPcurve, SpringSupport,
 };
@@ -43,15 +43,9 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
         cosine: 0.8,
         factor: 1.25,
     };
-    let admitted = TaperSurfaceConstruction::try_new(
-        surface(),
-        curve(),
-        None,
-        2.0,
-        taper.clone(),
-        CacheContract::legacy(),
-    )
-    .unwrap();
+    let admitted =
+        TaperSurfaceConstruction::try_new(surface(), curve(), None, 2.0, taper.clone(), None)
+            .unwrap();
     let TaperSurfaceKind::Ruled { factor, .. } = admitted.taper() else {
         panic!("ruled taper tail")
     };
@@ -73,40 +67,27 @@ fn procedural_surface_stores_hold_their_admitted_construction_records() {
                 cosine: 0.8,
                 factor: f64::INFINITY,
             },
-            CacheContract::legacy(),
+            None,
         )
         .unwrap_err(),
         refusal("taper surface parameter or subtype tail is invalid")
     );
     assert_eq!(
-        TaperSurfaceConstruction::try_new(
-            surface(),
-            curve(),
-            None,
-            f64::NAN,
-            taper,
-            CacheContract::legacy(),
-        )
-        .unwrap_err(),
+        TaperSurfaceConstruction::try_new(surface(), curve(), None, f64::NAN, taper, None,)
+            .unwrap_err(),
         refusal("Taper.parameter is not finite")
     );
 
     // Admission tests finiteness; the store tests the range order.
-    let spline = ExactSpline::Legacy {
-        ranges: [[0.0, 1.0], [-2.0, 2.0]],
-        extension: 0,
-        cache: None,
-    };
-    let exact = ExactSurfacePayload::try_new(spline.clone()).unwrap();
-    assert_eq!(exact.spline().to_raw(), spline);
+    let ranges = [[0.0, 1.0], [-2.0, 2.0]];
+    let exact = ExactSurfacePayload::try_new(Some(ranges), None).unwrap();
+    assert_eq!(
+        exact.parameter_ranges().map(FiniteReal::raw_grid),
+        Some(ranges)
+    );
     for ranges in [[[1.0, 0.0], [-2.0, 2.0]], [[0.0, f64::NAN], [-2.0, 2.0]]] {
         assert_eq!(
-            ExactSurfacePayload::try_new(ExactSpline::Legacy {
-                ranges,
-                extension: 0,
-                cache: None,
-            })
-            .unwrap_err(),
+            ExactSurfacePayload::try_new(Some(ranges), None).unwrap_err(),
             refusal("exact spline surface parameter fields are invalid")
         );
     }

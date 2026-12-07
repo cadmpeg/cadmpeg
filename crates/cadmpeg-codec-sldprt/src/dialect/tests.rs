@@ -9,9 +9,8 @@
 //! declaration table below carries the versioned-row coverage instead, over
 //! containers built by [`crate::test_support::container`].
 
-#![allow(clippy::unwrap_used)]
-
-use super::{dialect_loss, SldprtDialect, DECLARED_SW_VERSION, FORMAT, PARASOLID_FORMAT};
+use super::registry_ids::FORMAT;
+use super::{dialect_loss, SldprtDialect, DECLARED_SW_VERSION, PARASOLID_FORMAT};
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::add_solidworks_version;
 use crate::test_support::container::make_block;
@@ -33,7 +32,12 @@ fn classify_layers(scan: &crate::container::ContainerScan<'_>) -> super::LayerCl
 #[test]
 fn enum_and_registry_rows_are_closed_bidirectionally() -> Result<(), Box<dyn std::error::Error>> {
     cadmpeg_test_support::assert_dialect_rows_closed(
-        &SldprtDialect::ALL.map(SldprtDialect::id),
+        &[
+            SldprtDialect::SwVersionPre12000,
+            SldprtDialect::SwVersion12000Plus,
+            SldprtDialect::Unknown,
+        ]
+        .map(SldprtDialect::id),
         FORMAT,
     )?;
     Ok(())
@@ -51,9 +55,12 @@ fn first_solidworks_envelope_selects_the_written_dialect() {
             br#"<?xml version="1.0"?><swSolidWorks swVersion="34000"/>"#.as_slice(),
         ),
     ];
-    let declaration =
-        crate::container::first_solidworks_envelope(sections.iter().map(|(_, payload)| *payload))
-            .and_then(|envelope| envelope.sw_version);
+    let declaration = crate::container::first_solidworks_envelope(
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        sections.iter().map(|(_, payload)| *payload),
+    )
+    .unwrap()
+    .and_then(|envelope| envelope.sw_version);
     let dialect = crate::dialect::SldprtDialect::from_declaration(declaration.as_deref());
 
     assert_eq!(dialect, crate::dialect::SldprtDialect::SwVersionPre12000);

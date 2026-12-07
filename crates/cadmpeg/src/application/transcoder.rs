@@ -5,9 +5,10 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{anyhow, Result as AnyResult};
-use cadmpeg_core::decode::DecodeDepth;
+use cadmpeg_core::decode::{DecodeDepth, ResourceLimits};
 use cadmpeg_ir::codec::write::{
     target::TargetRequest, EncodeError, EncodeInput, Encoder, ExportPlan, MissingStateForm,
+    OutputNames, Outputs,
 };
 use cadmpeg_ir::codec::DecodeOptions;
 use cadmpeg_ir::report::{
@@ -18,7 +19,9 @@ use clap::ValueEnum;
 
 use cadmpeg_registry::{ForcedInput, Format, InputCatalog};
 
-use crate::application::artifact_store::{self, FileDestination, SidecarPersistOutcome};
+use crate::application::artifact_store::{
+    self, FileDestination, PayloadSpool, SidecarPersistOutcome,
+};
 use crate::application::document::{LoadOrigin, LoadedDocument};
 use crate::application::refusal::{ApplicationError, ConversionRefusal, RefusalStage};
 use crate::application::validators::validate_loaded;
@@ -34,6 +37,8 @@ pub(crate) struct SourceRequest<'a> {
     pub(crate) options: DecodeOptions,
     /// The work profile of the check's measurement findings.
     pub(crate) work: cadmpeg_measure::WorkProfile,
+    /// The measurement findings the check adds.
+    pub(crate) geometry: cadmpeg_registry::GeometryFindings,
 }
 
 /// Output format with an encoder already constructed at the CLI boundary.
@@ -80,7 +85,7 @@ impl TargetSelection {
         let extension_dialect = inferred
             .zip(extension(out))
             .and_then(|(format, extension)| format.dialect_for_extension(extension))
-            .map(str::to_owned);
+            .map(|id| id.as_str().to_owned());
         Ok(match to {
             None => Self::new(
                 inferred.ok_or_else(|| {
@@ -412,8 +417,12 @@ pub(crate) struct PreparedConversion {
     /// The files that external assets of the document name.
     assets: loader::companions::Directory,
     destination: ResolvedDestination,
+    /// The spool of a CADIR payload.
+    spool: Option<PayloadSpool>,
     write_strictness: Strictness,
     missing_states: MissingStateForm,
+    /// The session ceilings, which the write takes as the decode does.
+    limits: ResourceLimits,
 }
 
 /// The outcome of the conversion's check.
@@ -455,14 +464,30 @@ pub(crate) fn prepare(
         .resolve(source.path)
         .map_err(ApplicationError::from)?;
 
-    let loaded = loader::load_artifact(inputs, source.path, &source.options, source.forced)?;
+    let spool = destination
+        .path()
+        .filter(|_| format == Format::Cadir)
+        .and_then(PayloadSpool::beside);
+    let loaded = loader::load_artifact_spooled(
+        inputs,
+        source.path,
+        &source.options,
+        source.forced,
+        spool.as_ref(),
+    )?;
 
-    let validation = match validate_loaded(inputs, &loaded, &source.options.policy, source.work) {
+    let validation = match validate_loaded(
+        inputs,
+        &loaded,
+        &source.options.policy,
+        source.work,
+        source.geometry,
+    ) {
         Ok(report) => Validation::Complete(report),
         Err(error) if !policy.strictness.reject_errors && is_resource_limit(&error) => {
             Validation::Incomplete(error.to_string())
         }
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.with_load(&loaded)),
     };
     Ok(PreparedConversion {
         document: loaded,
@@ -471,8 +496,10 @@ pub(crate) fn prepare(
         selection: target.selection,
         assets: loader::companions::Directory::beside(source.path),
         destination,
+        spool,
         write_strictness: policy.strictness.write(),
         missing_states: policy.missing_states,
+        limits: source.options.policy.limits,
     })
 }
 
@@ -488,25 +515,35 @@ impl PreparedConversion {
     /// the encoder charges `export:record.invalid` for each check Error in
     /// what the output writes and refuses where the strictness refuses.
     pub(crate) fn plan(self) -> Result<PlannedConversion, ApplicationError> {
+        let names = self.output_names()?;
         // Resolution is the encoder's, and so is its refusal: the message
         // already names the requested id and the whole catalog, and it
         // reflects this build's feature set. Restating it here would be a
         // second vocabulary to keep in step with the first.
         let mut input = EncodeInput::new(&self.document.ir, self.document.fidelity())
             .with_assets(&self.assets)
+            .with_target(self.selection.request())
+            .with_limits(self.limits)
             .with_missing_states(self.missing_states)
             .with_strictness(&self.write_strictness);
         if let Some(report) = self.validation.report() {
             input = input.with_validation(report);
         }
-        let plan = match self.encoder.plan(input, self.selection.request()) {
+        if let Some(names) = &names {
+            input = input.with_outputs(Outputs::Named(names));
+        }
+        if let Some(spool) = &self.spool {
+            input = input.with_spool(spool, self.document.rendering.as_ref());
+        }
+        let plan = match self.encoder.plan(input) {
             Ok(plan) => plan,
             Err(error) => {
                 return Err(plan_refusal(
                     error,
-                    self.document.decode_report().cloned(),
+                    self.document.reported_decode().cloned(),
                     self.validation.report().cloned(),
-                ));
+                )
+                .with_load(&self.document));
             }
         };
         let carried = self.validation.report().map_or(0, |report| {
@@ -517,6 +554,45 @@ impl PreparedConversion {
             prepared: self,
             carried_errors: carried,
         })
+    }
+
+    /// The names of an encode that writes more than one file: the
+    /// destination's file name for the root definition's output, and
+    /// `<stem>-<n>.<extension>` beside it for the n-th other output. `None`
+    /// where the encode writes one file, which the destination names.
+    fn output_names(&self) -> Result<Option<OutputNames>, ApplicationError> {
+        let definitions = self.encoder.output_definitions(&self.document.ir);
+        if definitions.len() < 2 {
+            return Ok(None);
+        }
+        let ResolvedDestination::File(path) = &self.destination else {
+            return Err(ApplicationError::from(anyhow!(
+                "the {} encode writes {} files, and standard output takes one; name an output file",
+                self.selection.format.name(),
+                definitions.len()
+            ))
+            .at_stage(RefusalStage::Plan));
+        };
+        let text =
+            |part: Option<&std::ffi::OsStr>| part.map(|part| part.to_string_lossy().into_owned());
+        let file_name = text(path.file_name()).unwrap_or_default();
+        let stem = text(path.file_stem()).unwrap_or_default();
+        let extension = text(path.extension());
+        let mut names = OutputNames::new();
+        for (position, definition) in definitions.into_iter().enumerate() {
+            let Some(definition) = definition else {
+                continue;
+            };
+            let name = match (position, &extension) {
+                (0, _) => file_name.clone(),
+                (_, Some(extension)) => format!("{stem}-{position}.{extension}"),
+                (_, None) => format!("{stem}-{position}"),
+            };
+            if let Some(name) = cadmpeg_core::text::NonBlankString::new(name) {
+                names.insert(definition, name);
+            }
+        }
+        Ok(Some(names))
     }
 
     /// Returns the selected output format.
@@ -544,6 +620,17 @@ impl PlannedConversion {
         &self.prepared
     }
 
+    /// The path each output of the plan is written to; none for standard
+    /// output.
+    pub(crate) fn output_paths(&self) -> Vec<PathBuf> {
+        match &self.prepared.destination {
+            ResolvedDestination::File(path) => {
+                artifact_store::output_paths(path, self.plan.outputs())
+            }
+            ResolvedDestination::Stdout => Vec::new(),
+        }
+    }
+
     /// Writes the destination artifact and optional CADIR sidecar.
     pub(crate) fn write(self) -> AnyResult<ExportEmission> {
         emit_export_plan(
@@ -551,6 +638,7 @@ impl PlannedConversion {
             self.prepared.selection.format,
             &self.prepared.destination,
             &self.prepared.document.origin,
+            self.prepared.spool,
         )
     }
 }
@@ -563,9 +651,10 @@ pub(crate) struct ExportEmission {
 
 /// Destination-specific facts needed by the presentation layer.
 pub(crate) enum EmittedArtifact {
-    /// A file and its CADIR sidecar disposition.
+    /// The files written, in the plan's output order, and the CADIR sidecar
+    /// disposition.
     File {
-        path: PathBuf,
+        written: Vec<artifact_store::WrittenFile>,
         sidecar: SidecarPersistOutcome,
     },
     /// Standard output with no sidecar requirement.
@@ -574,8 +663,8 @@ pub(crate) enum EmittedArtifact {
     StdoutWithoutSidecar,
 }
 
-/// Restates an unsupported target and a strictness refusal as typed
-/// refusals.
+/// Restates an unsupported target, a strictness refusal, and a writer's
+/// failure as typed refusals.
 ///
 /// Resource failures retain their typed evidence; other plan failures stay
 /// operational.
@@ -597,11 +686,19 @@ fn plan_refusal(
             rejection: Box::new(rejection),
         }
         .into(),
+        EncodeError::Failed(failure) => ConversionRefusal::EncodeFailed {
+            failure,
+            decode_report,
+            validation,
+        }
+        .into(),
         error => ApplicationError::from(error).at_stage(RefusalStage::Plan),
     }
 }
 
 /// Emits one built plan to its destination and maintains CADIR sidecars.
+/// A plan that wrote its payload to `spool` ([`ExportPlan::spooled`]) emits
+/// the spool to its file; standard output takes no spool.
 ///
 /// This operation performs artifact I/O only. The returned outcome carries
 /// every fact the command layer needs for presentation.
@@ -610,6 +707,7 @@ pub(crate) fn emit_export_plan(
     format: Format,
     destination: &ResolvedDestination,
     origin: &LoadOrigin,
+    spool: Option<PayloadSpool>,
 ) -> AnyResult<ExportEmission> {
     let needs_sidecar = format == Format::Cadir
         && matches!(
@@ -618,20 +716,26 @@ pub(crate) fn emit_export_plan(
         );
     if let ResolvedDestination::File(path) = destination {
         let annotations = plan.annotations().cloned();
-        let (report, cadir_sha256) = artifact_store::write_plan_atomic(path, plan)?;
-        let sidecar = if format == Format::Cadir {
-            artifact_store::persist_decode_sidecar(path, &cadir_sha256, origin, annotations)?
-        } else {
-            SidecarPersistOutcome::Absent
+        let (report, written) = artifact_store::write_plan_atomic(path, plan, spool)?;
+        let sidecar = match written.iter().find(|file| &file.path == path) {
+            Some(file) if format == Format::Cadir => artifact_store::persist_decode_sidecar(
+                path,
+                &file.sha256,
+                origin,
+                annotations.as_ref(),
+            )?,
+            Some(_) | None => SidecarPersistOutcome::Absent,
         };
         Ok(ExportEmission {
             report,
-            artifact: EmittedArtifact::File {
-                path: path.to_owned(),
-                sidecar,
-            },
+            artifact: EmittedArtifact::File { written, sidecar },
         })
     } else {
+        if plan.spooled().is_some() {
+            return Err(anyhow!(
+                "the plan wrote its payload to a spool, which standard output does not take"
+            ));
+        }
         let stdout = io::stdout().lock();
         let mut writer = BufWriter::with_capacity(64 * 1024, stdout);
         let report = plan.write_to(&mut writer)?;

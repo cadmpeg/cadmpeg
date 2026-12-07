@@ -3,7 +3,7 @@
 
 use super::root_domains::MeshEndpointCandidates;
 #[cfg(test)]
-use super::root_domains::{MeshImplicitEdgeCandidateSource, MeshImplicitEdgeCandidates};
+use super::root_domains::{MeshImplicitEdgeCandidateSource, MeshImplicitEdgeCandidates, OneOrMany};
 #[cfg(test)]
 use crate::solve::missing_edge::MeshBoundaryEdgeCandidate;
 use crate::solve::missing_edge::{same_unordered_pair, MeshFaceBoundaryAssignment};
@@ -18,6 +18,7 @@ pub(in crate::solve) fn mesh_assignment_endpoint_cycles_viable_by<'a>(
     candidates: impl Fn(usize) -> Option<MeshEndpointCandidates<'a>>,
     allowed: impl Fn(usize, [usize; 2]) -> bool + Copy,
 ) -> Option<bool> {
+    // resource-cap: MAX_LOCAL_ENDPOINT_STATES = 4
     const MAX_LOCAL_ENDPOINT_STATES: usize = 65_536;
 
     fn endpoint_adjacency(
@@ -144,6 +145,7 @@ pub(in crate::solve) fn mesh_assignment_endpoint_cycle_support_by<'a>(
     candidates: impl Fn(usize) -> Option<MeshEndpointCandidates<'a>>,
     allowed: impl Fn(usize, [usize; 2]) -> bool + Copy,
 ) -> Option<MeshEndpointPairSupport> {
+    // resource-cap: MAX_LOCAL_ENDPOINT_STATES = 4
     const MAX_LOCAL_ENDPOINT_STATES: usize = 65_536;
 
     type EndpointRelation = BTreeMap<usize, BTreeSet<usize>>;
@@ -361,7 +363,10 @@ fn endpoint_cycle_adjacency_charges_implicit_candidate_enumeration() {
                 Some(MeshEndpointCandidates::Implicit(
                     MeshImplicitEdgeCandidates {
                         source: MeshImplicitEdgeCandidateSource::Cartesian {
-                            domains: Arc::new(vec![vec![0, 1], vec![2, 3]]),
+                            domains: Arc::new(vec![
+                                OneOrMany::Many(vec![0, 1]),
+                                OneOrMany::Many(vec![2, 3]),
+                            ]),
                             left_root: 0,
                             right_root: 1,
                             left_index: 0,

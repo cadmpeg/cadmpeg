@@ -1,118 +1,70 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Complete unresolved treatment members from historical recipe boundaries.
 
+use super::group_edges::{GroupEdges, Treatment};
 use super::{
     native_stream, resolved_edge_operand, DesignConstructionOperandGroup,
     DesignEdgeIdentityOperand, DesignEdgeOperand,
 };
 use crate::records::topology::historical_context::AsmFaceBoundary;
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureId, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
 use std::collections::HashMap;
 
-pub(crate) fn apply_features(
-    features: &mut [cadmpeg_ir::features::Feature],
-    groups: &[DesignConstructionOperandGroup],
-    operands: &[DesignEdgeOperand],
-    identities: &[DesignEdgeIdentityOperand],
-    boundaries: &[AsmFaceBoundary],
-    losses: &mut Vec<LossNote>,
-) {
-    for feature in features {
-        let id = &feature.id;
-        feature.evaluation.edit(|definition, _| {
-            apply(
-                definition, id, groups, operands, identities, boundaries, losses,
-            );
-        });
-    }
-}
-
 pub(crate) fn apply(
-    definition: &mut FeatureDefinition,
-    feature: &FeatureId,
-    groups: &[DesignConstructionOperandGroup],
+    treatments: &mut [Treatment<'_>],
     operands: &[DesignEdgeOperand],
     identities: &[DesignEdgeIdentityOperand],
     boundaries: &[AsmFaceBoundary],
     losses: &mut Vec<LossNote>,
 ) {
-    let operation = match definition {
-        FeatureDefinition::Operation(operation)
-        | FeatureDefinition::PostProcess { operation, .. } => operation,
-    };
-    let selections: Vec<&mut EdgeSelection> = match operation {
-        FeatureOperation::Fillet { groups } => groups.iter_mut().map(|g| &mut g.edges).collect(),
-        FeatureOperation::Chamfer { groups, .. } => {
-            groups.iter_mut().map(|g| &mut g.edges).collect()
-        }
-        _ => return,
-    };
-    if !selections.iter().any(|selection| {
-        matches!(
-            selection,
-            EdgeSelection::Native(_) | EdgeSelection::HistoricalPartial { .. }
-        )
-    }) {
-        return;
-    }
     let boundaries = boundaries.iter().map(|b| (b.id.as_str(), b)).collect();
-    for selection in selections {
-        let native = match selection {
-            EdgeSelection::Native(native) => native.as_str(),
-            EdgeSelection::HistoricalPartial { native, .. } => native.as_str(),
-            _ => continue,
-        };
-        let mut matches = groups.iter().filter(|g| g.id == native);
-        let Some(group) = matches.next().filter(|_| matches.next().is_none()) else {
-            continue;
-        };
-        apply_group(
-            selection,
-            group,
-            operands,
-            identities,
-            &boundaries,
-            feature,
-            losses,
-        );
+    for set in treatments
+        .iter_mut()
+        .flat_map(|treatment| &mut treatment.sets)
+    {
+        if let Some(group) = set.group {
+            apply_group(
+                &mut set.edges,
+                group,
+                operands,
+                identities,
+                &boundaries,
+                losses,
+            );
+        }
     }
 }
 
 pub(super) fn apply_group(
-    selection: &mut EdgeSelection,
+    edges: &mut GroupEdges,
     group: &DesignConstructionOperandGroup,
     operands: &[DesignEdgeOperand],
     identities: &[DesignEdgeIdentityOperand],
     boundaries: &HashMap<&str, &AsmFaceBoundary>,
-    feature: &FeatureId,
     losses: &mut Vec<LossNote>,
 ) {
-    if !matches!(
-        selection,
-        EdgeSelection::Native(_) | EdgeSelection::HistoricalPartial { .. }
-    ) || !group.lost_edge_references.is_empty()
-    {
+    let open = match edges {
+        GroupEdges::Unread => true,
+        GroupEdges::State { unresolved, .. } => !unresolved.is_empty(),
+        GroupEdges::Unresolved | GroupEdges::Current(_) => false,
+    };
+    if !open || !group.lost_edge_references.is_empty() {
         return;
     }
     let Some((state_id, members)) = group_members(group, operands) else {
         return;
     };
-    let state = crate::ids::feature_input_topology_id(feature, state_id);
-    let (mut edges, mut unresolved) = match selection {
-        EdgeSelection::Native(_) => (
+    let (mut slots, mut unresolved, mut inferred) = match edges {
+        GroupEdges::State {
+            state_id: stated,
+            slots,
+            unresolved,
+            inferred,
+        } if *stated == state_id => (slots.clone(), unresolved.clone(), *inferred),
+        GroupEdges::Unread => (
             Vec::new(),
             members.iter().map(|o| o.id.clone()).collect::<Vec<_>>(),
-        ),
-        EdgeSelection::HistoricalPartial {
-            state: original,
-            edges,
-            unresolved,
-            ..
-        } if *original == state => (
-            edges.iter().cloned().collect(),
-            unresolved.iter().map(|id| id.as_str().to_owned()).collect(),
+            false,
         ),
         _ => return,
     };
@@ -137,12 +89,8 @@ pub(super) fn apply_group(
         {
             continue;
         }
-        let id = crate::ids::history_input_edge_id(
-            &crate::ids::feature_input_prefix(feature, state_id),
-            edge.slot,
-        );
-        if !edges.contains(&id) {
-            edges.push(id);
+        if !slots.contains(&edge.slot) {
+            slots.push(edge.slot);
         }
         unresolved.retain(|id| id != &operand.id);
         if edge.inferred {
@@ -154,18 +102,16 @@ pub(super) fn apply_group(
                 ),
             );
         }
+        inferred |= edge.inferred;
         selected = true;
     }
-    if !selected {
-        return;
-    }
-    let result = if unresolved.is_empty() {
-        EdgeSelection::historical(state, edges, group.id.clone())
-    } else {
-        EdgeSelection::historical_partial(state, edges, unresolved, group.id.clone())
-    };
-    if let Ok(result) = result {
-        *selection = result;
+    if selected {
+        *edges = GroupEdges::State {
+            state_id,
+            slots,
+            unresolved,
+            inferred,
+        };
         losses.extend(notes);
     }
 }

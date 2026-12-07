@@ -13,7 +13,7 @@
 //! statements that no rule about their operands checks.
 
 mod caches;
-mod configurations;
+pub(in crate::validate) mod configurations;
 mod constructions;
 mod containers;
 mod dimensions;
@@ -40,12 +40,13 @@ mod parameters;
 mod picked;
 mod programs;
 pub(super) mod records;
+mod references;
 pub(crate) mod resolved;
 pub(super) mod selections;
 mod sheets;
 pub(super) mod states;
 mod target_states;
-mod tolerances;
+pub(in crate::validate) mod tolerances;
 mod walk;
 
 #[cfg(test)]
@@ -55,7 +56,8 @@ use crate::report::check::Ruled;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 
-use crate::design::feature::Feature;
+use crate::design::configuration::Overrides;
+use crate::design::feature::{Feature, FeatureDefinition};
 use crate::document::CadIr;
 use crate::ids::ProductDefinitionId;
 use crate::index::ModelIndex;
@@ -76,7 +78,8 @@ enum Holder<'a> {
     /// A feature's definition and placement.
     Definition(&'a Feature),
     /// A sketch, sketch entity, sketch constraint, or parameter that a feature
-    /// owns, by its identity.
+    /// owns, by its identity, or a configuration or arrangement that holds a
+    /// definition of the feature.
     Owned { feature: &'a str, record: &'a str },
     /// Any other design record, with the scope it names where it names one.
     Record {
@@ -110,7 +113,9 @@ struct Held<'a> {
     holder: Holder<'a>,
     selections: Vec<SelectionView<'a>>,
     constructions: Vec<ConstructionView<'a>>,
+    native_frames: Vec<&'a crate::design::construction::FrameValue>,
     dimensions: Vec<BoundDimension<'a>>,
+    unread: Vec<&'static str>,
 }
 
 /// Check the design layer of `ir` against part 10's scope-and-linkage,
@@ -119,15 +124,16 @@ struct Held<'a> {
 /// construction rules, and the rules of the feature vocabulary.
 pub(super) fn check_design<'a>(
     ctx: &DecodeContext<'_>,
-    ir: &'a CadIr,
+    records: std::rc::Rc<records::DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
     matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<DesignIndex<'a>, CodecError> {
-    let mut index = DesignIndex::new(ir);
+    let ir = records.ir;
+    let mut index = DesignIndex::with_records(records);
     if ir.design.is_empty() {
         linkage::check_scope(ir, findings);
-        linkage::check_identities(ir, findings);
+        linkage::check_identities(ir, ids, findings);
         tolerances::check_definition_general_tolerances(ir, findings);
         if !ir.process.parameters.is_empty() {
             expressions::check_process_parameters(&index.records, findings);
@@ -149,12 +155,13 @@ pub(super) fn check_design<'a>(
     expressions::check_expressions(ctx, records, findings)?;
     dimensions::check_dimensions(records, findings);
     tolerances::check_tolerances(records, findings);
-    caches::check_caches(records, findings);
 
     let _depth = ctx.enter_nested("IR design validation")?;
-    let held = collect(ctx, ir, &index)?;
+    let (held, dangling) = collect(ctx, ir, &index)?;
+    caches::check_caches(&index.records, &held, findings);
     dimensions::check_bound_dimensions(&index.records, &held, findings);
     index.add_dependencies(&held);
+    selections::check_dependency_cycles(&index, findings);
     let states = matchers.states();
     membership::check(&index, states, findings);
     joins::check(&index, states, findings);
@@ -162,50 +169,69 @@ pub(super) fn check_design<'a>(
     selections::check(ctx, &index, matchers, &held, ids.native_view(), findings)?;
     selections::check_template_inputs(&index.records, &held, findings);
     constructions::check(&index, &held, findings);
+    ops::check_unread(&index.records, &held, findings);
     folds::check(&index, matchers, &held, findings);
     picked::check(&index, matchers, findings);
     sheets::check(&index, findings);
     materials::check(&index, matchers, findings);
+    references::report(dangling, findings);
     Ok(index)
 }
 
-/// Walks every design record that can hold a selection, a construction, or a
-/// dimension.
+/// What the walk of the design records finds: what each record holds, and
+/// each reference that names no record, with the record that holds it.
+type Walked<'a> = (Vec<Held<'a>>, Vec<(&'a str, walk::Reference<'a>)>);
+
+/// Walks every design record that can hold a selection, a construction, a
+/// dimension, or a reference.
 fn collect<'a>(
     ctx: &DecodeContext<'_>,
     ir: &'a CadIr,
     index: &DesignIndex<'a>,
-) -> Result<Vec<Held<'a>>, CodecError> {
+) -> Result<Walked<'a>, CodecError> {
     let design = &ir.design;
     let mut held = Vec::new();
+    let resolver = references::Resolver::new(&index.records);
+    let mut dangling = Vec::new();
     let mut add = |holder: Holder<'a>, record: &'a dyn Walk| -> Result<(), CodecError> {
         let mut into = Collect::new(ctx);
         record.walk(&mut into)?;
+        dangling.extend(
+            resolver
+                .dangling(std::mem::take(&mut into.references))
+                .into_iter()
+                .map(|reference| (holder.record(), reference)),
+        );
         if !into.selections.is_empty()
             || !into.constructions.is_empty()
+            || !into.native_frames.is_empty()
             || !into.dimensions.is_empty()
+            || !into.unread.is_empty()
         {
             held.push(Held {
                 holder,
                 selections: into.selections,
                 constructions: into.constructions,
+                native_frames: into.native_frames,
                 dimensions: into.dimensions,
+                unread: into.unread,
             });
         }
         Ok(())
     };
-    let owned_by_sketch = |sketch: &'a str, record: &'a str| match index.sketches.get(sketch) {
-        Some(sketch) => Holder::Owned {
-            feature: sketch.owner.as_str(),
-            record,
-        },
-        None => Holder::Record {
-            record,
-            scope: None,
-        },
-    };
+    let owned_by_sketch =
+        |sketch: &'a str, record: &'a str| match index.records.sketches.get(sketch) {
+            Some(sketch) => Holder::Owned {
+                feature: sketch.owner.as_str(),
+                record,
+            },
+            None => Holder::Record {
+                record,
+                scope: None,
+            },
+        };
     let owned_by_spatial =
-        |sketch: &'a str, record: &'a str| match index.spatial_sketches.get(sketch) {
+        |sketch: &'a str, record: &'a str| match index.records.spatial_sketches.get(sketch) {
             Some(sketch) => Holder::Owned {
                 feature: sketch.owner.as_str(),
                 record,
@@ -289,6 +315,10 @@ fn collect<'a>(
             scope: Some(&configuration.scope),
         };
         add(holder, configuration)?;
+        for (feature, definition) in definitions(&configuration.overrides) {
+            let record = configuration.id.as_str();
+            add(Holder::Owned { feature, record }, definition)?;
+        }
     }
     for arrangement in &design.arrangements {
         let holder = Holder::Record {
@@ -296,6 +326,10 @@ fn collect<'a>(
             scope: Some(&arrangement.scope),
         };
         add(holder, arrangement)?;
+        for (feature, definition) in definitions(&arrangement.overrides) {
+            let record = arrangement.id.as_str();
+            add(Holder::Owned { feature, record }, definition)?;
+        }
     }
     for container in &design.containers {
         let id = container.id().as_str();
@@ -312,7 +346,23 @@ fn collect<'a>(
         };
         add(holder, scope)?;
     }
-    Ok(held)
+    for publication in &design.publications {
+        let mut into = Collect::new(ctx);
+        publication.walk(&mut into)?;
+        dangling.extend(
+            resolver
+                .dangling(into.references)
+                .into_iter()
+                .map(|reference| (publication.id.as_str(), reference)),
+        );
+    }
+    Ok((held, dangling))
+}
+
+/// The definition of each feature that `overrides` state one of.
+fn definitions(overrides: &Overrides) -> impl Iterator<Item = (&str, &FeatureDefinition)> {
+    let states = overrides.features.iter();
+    states.filter_map(|(feature, state)| Some((feature.as_str(), state.definition.as_ref()?)))
 }
 
 fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::test_support::native_test::f3d_native;
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::f3d_with_smbh_and_protein;
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh_and_protein;
 use crate::F3dCodec;
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::codec::Codec;
@@ -117,12 +117,6 @@ fn decode_transfers_generated_protein_appearance() {
             .source_entity_id
             .as_deref(),
         Some("0_985")
-    );
-    assert_eq!(
-        result.ir().model.appearance_bindings[0]
-            .object_type
-            .as_deref(),
-        Some("Body")
     );
     assert_eq!(f3d_native(result.ir()).construction_recipes.len(), 1);
     assert_eq!(

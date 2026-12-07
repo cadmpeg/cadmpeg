@@ -2,7 +2,6 @@
 //! Shared synthetic 3DM byte-fixture builders for `#[cfg(test)]` suites.
 //!
 //! Helpers hand-build archive bytes only; owner suites own the assertions.
-#![allow(clippy::unwrap_used)]
 
 pub(crate) mod test_archive;
 pub(crate) mod test_dump;
@@ -85,7 +84,7 @@ pub(crate) fn start_sharpness_cage(
                     edge.tag,
                     None,
                     edge.sector_coefficients()
-                        .map(cadmpeg_ir::scalar::FiniteReal::get),
+                        .map(|values| values.map(cadmpeg_ir::scalar::FiniteReal::get)),
                 )?;
             }
             Ok(())
@@ -146,8 +145,8 @@ pub(crate) fn plan_at(
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 
     crate::RhinoCodec.plan(
-        EncodeInput::new(ir, None),
-        TargetRequest::Explicit(version.descriptor().id.as_str()),
+        EncodeInput::new(ir, None)
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
     )
 }
 
@@ -216,4 +215,184 @@ pub(crate) fn loop_twice_area_about(
                 .dot(normal)
         })
         .sum()
+}
+
+/// The one native feature of `ir` whose kind is `rhino:<kind>`.
+pub(crate) fn native_feature<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    kind: &str,
+) -> &'a cadmpeg_ir::design::feature::Feature {
+    let mut features = native_features(ir, kind);
+    assert_eq!(features.len(), 1, "one {kind} feature");
+    features.remove(0)
+}
+
+/// The native features of `ir` whose kind is `rhino:<kind>`, in source order.
+pub(crate) fn native_features<'a>(
+    ir: &'a cadmpeg_ir::CadIr,
+    kind: &str,
+) -> Vec<&'a cadmpeg_ir::design::feature::Feature> {
+    ir.design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                &feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Native { kind: stated, .. }
+                    if stated.as_str() == format!("rhino:{kind}")
+            )
+        })
+        .collect()
+}
+
+/// The option `rhino:<key>` of a native feature.
+pub(crate) fn native_option<'a>(
+    feature: &'a cadmpeg_ir::design::feature::Feature,
+    key: &str,
+) -> Option<&'a cadmpeg_ir::design::options::NativeOption> {
+    let cadmpeg_ir::design::feature::FeatureOperation::Native { native_options, .. } =
+        &feature.definition.operation
+    else {
+        panic!("a native operation");
+    };
+    native_options
+        .iter()
+        .find(|(name, _)| name.as_str() == format!("rhino:{key}"))
+        .map(|(_, value)| value)
+}
+
+/// The values of a list option of points.
+pub(crate) fn option_points(
+    option: Option<&cadmpeg_ir::design::options::NativeOption>,
+) -> Vec<[f64; 3]> {
+    let Some(cadmpeg_ir::design::options::NativeOption::List(points)) = option else {
+        panic!("a list of points: {option:?}");
+    };
+    points
+        .iter()
+        .map(|point| {
+            let cadmpeg_ir::design::options::NativeOption::Point(point) = point else {
+                panic!("a point: {point:?}");
+            };
+            let point = point.get();
+            [point.x, point.y, point.z]
+        })
+        .collect()
+}
+
+/// The names a selection option picks.
+pub(crate) fn option_picks(
+    option: Option<&cadmpeg_ir::design::options::NativeOption>,
+) -> Vec<String> {
+    use cadmpeg_ir::design::selection::Picks;
+    let Some(cadmpeg_ir::design::options::NativeOption::Selection(selection)) = option else {
+        panic!("a selection: {option:?}");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named picks: {selection:?}");
+    };
+    picks
+        .as_slice()
+        .iter()
+        .map(
+            |pick| match pick.native.as_ref().map(|native| &native.value) {
+                Some(cadmpeg_ir::design::names::NativeNameValue::Text(text)) => text.to_string(),
+                name => panic!("a text name: {name:?}"),
+            },
+        )
+        .collect()
+}
+
+/// A text option.
+pub(crate) fn text_option(value: &str) -> cadmpeg_ir::design::options::NativeOption {
+    cadmpeg_ir::design::options::NativeOption::Text(
+        cadmpeg_ir::design::dimension::Dimension::Literal(
+            cadmpeg_core::text::NonBlankString::new(value.to_owned()).expect("fixture text"),
+        ),
+    )
+}
+
+/// An integer option.
+pub(crate) fn integer_option(value: i64) -> cadmpeg_ir::design::options::NativeOption {
+    cadmpeg_ir::design::options::NativeOption::Integer(
+        cadmpeg_ir::design::dimension::Dimension::Literal(value),
+    )
+}
+
+/// A dimensionless real option.
+pub(crate) fn real_option(value: f64) -> cadmpeg_ir::design::options::NativeOption {
+    cadmpeg_ir::design::options::NativeOption::Real(
+        cadmpeg_ir::design::dimension::Dimension::Literal(finite(value)),
+    )
+}
+
+/// A length option, in millimetres.
+pub(crate) fn length_option(value: f64) -> cadmpeg_ir::design::options::NativeOption {
+    cadmpeg_ir::design::options::NativeOption::Length(
+        cadmpeg_ir::design::dimension::Dimension::Literal(
+            cadmpeg_ir::scalar::Length::new(value).expect("fixture length"),
+        ),
+    )
+}
+
+/// The payload of a trivariate cage of degree one whose control point `n` is
+/// `(n, 0, 0)`.
+pub(crate) fn cage_payload() -> Vec<u8> {
+    let mut body = 1_i32.to_le_bytes().to_vec();
+    body.extend(0_i32.to_le_bytes());
+    body.extend(3_i32.to_le_bytes());
+    body.extend(0_i32.to_le_bytes());
+    for _ in 0..6 {
+        body.extend(2_i32.to_le_bytes());
+    }
+    for _ in 0..3 {
+        body.extend(0.0_f64.to_le_bytes());
+        body.extend(1.0_f64.to_le_bytes());
+    }
+    for index in 0..8 {
+        for coordinate in [f64::from(index), 0.0, 0.0] {
+            body.extend(coordinate.to_le_bytes());
+        }
+    }
+    test_dump::crc_chunk(crate::chunks::ArchiveVersion::V5, 0x4000_8000, &body)
+}
+
+/// The one dimension of `ir`.
+pub(crate) fn dimension(
+    ir: &cadmpeg_ir::CadIr,
+) -> (
+    &cadmpeg_ir::pmi::PmiAnnotation,
+    &cadmpeg_ir::pmi::PmiDimension,
+) {
+    let mut found = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Dimension(dimension) => Some((annotation, dimension)),
+            _ => None,
+        });
+    let dimension = found.next().expect("a dimension");
+    assert!(found.next().is_none(), "one dimension");
+    dimension
+}
+
+/// The one presentation of `ir`.
+pub(crate) fn presentation(
+    ir: &cadmpeg_ir::CadIr,
+) -> (
+    &cadmpeg_ir::pmi::PmiAnnotation,
+    &cadmpeg_ir::pmi::Presentation,
+) {
+    let mut found = ir
+        .model
+        .pmi
+        .iter()
+        .filter_map(|annotation| match &annotation.definition {
+            cadmpeg_ir::pmi::PmiDefinition::Presentation(shown) => Some((annotation, shown)),
+            _ => None,
+        });
+    let presentation = found.next().expect("a presentation");
+    assert!(found.next().is_none(), "one presentation");
+    presentation
 }

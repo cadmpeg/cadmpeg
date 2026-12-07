@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP B-rep, shell, face, and wire tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::ids::kind;
@@ -55,8 +54,8 @@ fn base_face_with_polygon_loop_gets_an_inferred_plane() {
     assert_eq!(*normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(*origin, Point3::new(10.0 / 3.0, 10.0 / 3.0, 0.0));
     assert_eq!(*u_axis, Vector3::new(1.0, 0.0, 0.0));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -134,7 +133,8 @@ fn implicit_face_plane_uses_poly_loop_orientation_and_rejects_non_planar_points(
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#implicit-face-8"));
     assert!(non_planar.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyRootRejected.kind()
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains(" rejected: ")
             && loss.message.contains("implicit face plane")
     }));
 }
@@ -201,8 +201,7 @@ fn complex_face_bound_partials_keep_attributes_when_reordered() {
             )
     }));
     let validation =
-        cadmpeg_ir::validate_neutral(reordered.ir(), reordered.report().losses.clone())
-            .expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(reordered.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -222,7 +221,8 @@ fn edge_loop_without_explicit_surface_rejects_implicit_plane() {
         .iter()
         .all(|surface| surface.id.as_str() != "step:data:surface#implicit-face-26"));
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyRootRejected.kind()
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains(" rejected: ")
             && loss.message.contains("implicit face plane")
     }));
 }
@@ -256,8 +256,8 @@ fn non_planar_base_face_is_rejected_without_an_inferred_surface() {
         .iter()
         .any(|surface| surface.id.as_str() == "step:data:surface#implicit-face-29"));
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyRootRejected.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains(" rejected: ")
     }));
 }
 
@@ -287,8 +287,8 @@ fn complex_outer_face_bound_uses_inherited_attributes() {
         surface.geometry,
         SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(_))
     ));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -322,8 +322,8 @@ fn implicit_face_plane_uses_all_coplanar_poly_loops() {
     let normal = *plane_surface.frame().axis().as_raw();
     assert_eq!(normal, Vector3::new(0.0, 0.0, 1.0));
     assert_eq!(origin, Point3::new(17.0 / 6.0, 17.0 / 6.0, 0.0));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -359,16 +359,12 @@ fn implicit_face_plane_is_independent_of_coplanar_bound_set_order() {
     assert_eq!(first_surface.geometry, reordered_surface.geometry);
     assert_eq!(first.ir().geometry.bodies.len(), 1);
     assert_eq!(reordered.ir().geometry.bodies.len(), 1);
-    assert!(
-        cadmpeg_ir::validate_neutral(first.ir(), first.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
-    assert!(
-        cadmpeg_ir::validate_neutral(reordered.ir(), reordered.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(first.ir())
+        .expect("validate the neutral model")
+        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(reordered.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -386,7 +382,8 @@ fn implicit_face_plane_rejects_non_coplanar_poly_loop_bounds_in_any_order() {
         assert!(decoded.ir().geometry.faces.is_empty());
         assert!(decoded.ir().geometry.surfaces.is_empty());
         assert!(decoded.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::TopologyRootRejected.kind()
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.message.contains(" rejected: ")
                 && loss.message.contains("implicit face plane")
         }));
         let (stubs, unknown_ids): (BTreeSet<_>, BTreeSet<_>) = decoded
@@ -433,7 +430,8 @@ fn nearly_collinear_implicit_face_is_rejected_without_a_fabricated_plane() {
     assert!(decoded.ir().geometry.bodies.is_empty());
     assert!(decoded.ir().geometry.surfaces.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::TopologyRootRejected.kind()
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains(" rejected: ")
             && loss.message.contains("implicit face plane")
     }));
 }
@@ -476,8 +474,8 @@ fn implicit_face_plane_keeps_base_orientation_across_oriented_face() {
         decoded.ir().geometry.faces[0].sense,
         cadmpeg_ir::topology::Sense::Forward
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -507,8 +505,8 @@ fn oriented_face_subtype_composes_face_orientation() {
         .coedges
         .iter()
         .all(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Forward));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -537,8 +535,8 @@ fn nested_oriented_faces_compose_back_to_the_base_orientation() {
         .coedges
         .iter()
         .all(|coedge| coedge.sense == cadmpeg_ir::topology::Sense::Reversed));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -558,8 +556,8 @@ fn subface_subtype_reuses_parent_surface_and_own_bounds() {
 
     assert_eq!(decoded.ir().geometry.bodies.len(), 1);
     assert_eq!(decoded.ir().geometry.faces.len(), 1);
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -585,8 +583,8 @@ fn complex_advanced_face_uses_its_explicit_surface_carrier() {
                 SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(_))
             )
     }));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -618,8 +616,8 @@ fn connected_face_sub_set_validates_and_uses_its_own_members() {
         .losses
         .iter()
         .any(|loss| loss.message.contains("CONNECTED_FACE_SUB_SET #34")));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -639,7 +637,6 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
             vertex,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     let outer = ir.geometry.faces[0].loops.stated().next().unwrap().clone();
     ir.geometry.faces[0].loops = cadmpeg_ir::topology::FaceLoops::classified(outer, vec![inner]);
@@ -668,8 +665,8 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
             let crate::parse::Value::Reference(second) = bounds[1] else {
                 return None;
             };
-            let first_record = exchange.records().get(&first)?.partials.first();
-            let second_record = exchange.records().get(&second)?.partials.first();
+            let first_record = exchange.records().get(first)?.partials.first();
+            let second_record = exchange.records().get(second)?.partials.first();
             let (outer, inner) = if first_record.name == "FACE_OUTER_BOUND" {
                 (first, second)
             } else if second_record.name == "FACE_OUTER_BOUND" {
@@ -678,7 +675,7 @@ pub(crate) fn face_outer_bound_is_canonicalized_ahead_of_inner_bounds() {
                 return None;
             };
             let crate::parse::Value::Reference(outer_loop) =
-                exchange.records().get(&outer)?.partials[0]
+                exchange.records().get(outer)?.partials[0]
                     .parameters
                     .get(1)?
             else {
@@ -739,14 +736,13 @@ fn duplicate_face_outer_bound_witnesses_recover_unspecified_loops_in_any_order()
                 && loss.message.contains("face #10")
                 && loss.message.contains("without outer/inner classification")
         }));
-        assert!(!decoded
-            .report()
-            .losses
-            .iter()
-            .any(|loss| loss.code == StepLossCode::TopologyRootRejected.kind()));
+        assert!(!decoded.report().losses.iter().any(|loss| {
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.message.contains(" rejected: ")
+        }));
         assert_eq!(decoded.ir().geometry.faces.len(), 1);
         assert_eq!(decoded.ir().geometry.loops.len(), 2);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir())
             .unwrap()
             .findings
             .iter()
@@ -916,8 +912,8 @@ fn unsupported_mandatory_carriers_preserve_topology_as_unknown() {
         .losses
         .iter()
         .all(|loss| !loss.message.contains("conflicts with decoded topology")));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -947,7 +943,7 @@ fn unsupported_surface_carrier_on_face_surface_preserves_topology_as_unknown() {
         Some(SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: Some(record) }))
             if record.as_str() == "step:data:unsupported_surface#28"
     ));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }

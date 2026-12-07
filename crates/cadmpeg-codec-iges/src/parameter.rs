@@ -55,15 +55,16 @@ pub(crate) struct Token {
 
 impl Serialize for Token {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        // Members in ascending key order need no reordering by the canonical writer.
         #[derive(Serialize)]
         struct Wire<'a> {
-            start: usize,
             end: usize,
+            start: usize,
             value: &'a TokenValue,
         }
         Wire {
-            start: self.span.start,
             end: self.span.end,
+            start: self.span.start,
             value: &self.value,
         }
         .serialize(serializer)
@@ -149,6 +150,37 @@ pub(crate) enum TrailingPointerAnalysis {
     Unambiguous(ResolvedGroups),
     SingleInvalid(TrailingPointerGroups),
     Ambiguous { candidates: usize, valid: usize },
+}
+
+/// Each Parameter Data record's trailing pointer analysis, keyed by Directory
+/// sequence, and the property attachments that analysis states.
+#[derive(Debug, Default)]
+pub(crate) struct TrailingPointers {
+    pub(crate) analysis: BTreeMap<u32, TrailingPointerAnalysis>,
+    /// For each property, the records whose unambiguous trailing property
+    /// group names it, in ascending record sequence.
+    pub(crate) property_owners: BTreeMap<u32, Vec<u32>>,
+}
+
+impl TrailingPointers {
+    fn new(analysis: BTreeMap<u32, TrailingPointerAnalysis>) -> Self {
+        let mut property_owners = BTreeMap::<u32, Vec<u32>>::new();
+        for (sequence, record) in &analysis {
+            let TrailingPointerAnalysis::Unambiguous(groups) = record else {
+                continue;
+            };
+            for property in groups.properties() {
+                let owners = property_owners.entry(*property).or_default();
+                if owners.last() != Some(sequence) {
+                    owners.push(*sequence);
+                }
+            }
+        }
+        Self {
+            analysis,
+            property_owners,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2756,13 +2788,35 @@ fn layout_hollerith(bytes: &[u8], start: usize) -> Result<Option<(usize, usize)>
     Ok(Some((cursor + 1, payload_end)))
 }
 
+fn push_card_slice(
+    card: &mut [u8; 64],
+    card_len: &mut usize,
+    mut rest: &[u8],
+    emit: &mut impl FnMut(&[u8]) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
+    while !rest.is_empty() {
+        if *card_len == 64 {
+            emit(card)?;
+            *card_len = 0;
+        }
+        let take = (64 - *card_len).min(rest.len());
+        card[*card_len..*card_len + take].copy_from_slice(&rest[..take]);
+        *card_len += take;
+        rest = &rest[take..];
+    }
+    Ok(())
+}
+
 /// Lay out an entity's logical Parameter Data into 64-column payloads.
 ///
 /// A Hollerith header is kept together while its counted payload may cross a
 /// card. Numeric fields are moved to the next card when their delimiter would
 /// otherwise cross the card boundary. Bytes after the record delimiter are
 /// comment payload and may use the remaining card space without token rules.
-pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
+pub(crate) fn for_each_parameter_card(
+    bytes: &[u8],
+    mut emit: impl FnMut(&[u8]) -> Result<(), CodecError>,
+) -> Result<(), CodecError> {
     let mut fields = Vec::new();
     let mut cursor = 0_usize;
     loop {
@@ -2785,8 +2839,9 @@ pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, Codec
         }
     }
 
-    let mut cards = Vec::new();
-    let mut card = Vec::new();
+    let mut card = [b' '; 64];
+    let mut card_len = 0_usize;
+
     for field in fields.iter().map(|range| &bytes[range.clone()]) {
         let leading = field
             .iter()
@@ -2803,34 +2858,35 @@ pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, Codec
                 "IGES generated Parameter Data field exceeds one card".into(),
             ));
         }
-        if card.len() + minimum > 64 {
-            card.extend(std::iter::repeat_with(|| b' ').take(64 - card.len()));
-            cards.push(std::mem::take(&mut card));
+        if card_len + minimum > 64 {
+            card[card_len..].fill(b' ');
+            emit(&card)?;
+            card_len = 0;
         }
-        for byte in field.iter().copied() {
-            if card.len() == 64 {
-                cards.push(std::mem::take(&mut card));
-            }
-            card.push(byte);
-        }
+        push_card_slice(&mut card, &mut card_len, field, &mut emit)?;
     }
 
-    for byte in bytes[cursor..].iter().copied() {
-        if card.len() == 64 {
-            cards.push(std::mem::take(&mut card));
-        }
-        card.push(byte);
+    push_card_slice(&mut card, &mut card_len, &bytes[cursor..], &mut emit)?;
+    if card_len > 0 {
+        emit(&card[..card_len])?;
     }
-    if !card.is_empty() {
-        cards.push(card);
-    }
+    Ok(())
+}
+
+/// Lay out an entity's logical Parameter Data into 64-column payloads.
+pub(crate) fn layout_parameter_cards(bytes: &[u8]) -> Result<Vec<Vec<u8>>, CodecError> {
+    let mut cards = Vec::with_capacity(bytes.len() / 64 + 1);
+    for_each_parameter_card(bytes, |card| {
+        cards.push(card.to_vec());
+        Ok(())
+    })?;
     Ok(cards)
 }
 
 /// Both parse results of the Parameter Data section.
 pub(crate) struct ParameterAssembly {
     pub(crate) records: Vec<ParameterRecord>,
-    pub(crate) trailing_pointer_analysis: BTreeMap<u32, TrailingPointerAnalysis>,
+    pub(crate) trailing: TrailingPointers,
     pub(crate) quarantined: Vec<QuarantinedParameterRecord>,
     pub(crate) recoveries: FramingRecoveries,
 }
@@ -3950,7 +4006,7 @@ pub(crate) fn assemble(
     }
     Ok(ParameterAssembly {
         records,
-        trailing_pointer_analysis,
+        trailing: TrailingPointers::new(trailing_pointer_analysis),
         quarantined,
         recoveries,
     })

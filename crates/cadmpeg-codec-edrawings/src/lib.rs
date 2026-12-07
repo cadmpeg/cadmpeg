@@ -1,25 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
-//! Inspect and decode eDrawings `.eprt` and `.easm` packages.
+//! Read-only decoder for `SolidWorks` `eDrawings` part (`.eprt`) and assembly
+//! (`.easm`) packages.
 //!
-//! A package is a ZIP archive. Its `eModel` member holds a HOOPS Stream
-//! Format model: a comment line, a few wrapper records, and one zlib stream.
-//! [`EdrawingsCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects a
-//! package by its `eModel` member, inspects every member with its role, and
-//! classifies the package dialect from the stream version in the comment
-//! line. Decode opens the package, expands the model stream under the decode
-//! caps, and walks its records. The stream holds display meshes only, so each
-//! body becomes a faceted B-rep (planar faces) and decode reports the loss
-//! `edrawings/geometry.reconstructed-from-mesh`. A part becomes one part
-//! definition; an assembly becomes part definitions, group definitions, and
-//! an occurrence tree with absolute placements in millimetres. The crate is
-//! read-only.
+//! An `eDrawings` package is a ZIP archive whose `eModel` member contains a
+//! HOOPS Stream Format (HSF) stream: a header comment line, wrapper records,
+//! and a zlib-compressed body. [`EdrawingsCodec`] implements
+//! [`cadmpeg_ir::codec::Codec`], detecting packages by `eModel` and classifying
+//! the dialect from the stream version in the header comment.
+//!
+//! Because HSF streams carry display meshes only, each body decodes into a
+//! faceted B-rep with planar faces and straight edges, reporting
+//! `edrawings/geometry.reconstructed-from-mesh`. Parts produce one part
+//! definition; assemblies produce shared part definitions, group definitions,
+//! and an occurrence tree with absolute placements in millimetres.
 //!
 //! <!-- generated: capability edrawings -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solidworks-edrawings-eprt-and-easm)).
 //! <!-- /generated: capability edrawings -->
 //!
-//! # Quick start
+//! # Inspect
 //!
 //! ```no_run
 //! use std::fs::File;
@@ -64,7 +63,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct EdrawingsCodec;
 
 impl CodecBackend for EdrawingsCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

@@ -935,7 +935,7 @@ pub(crate) struct OperationBodyReferenceLane {
 }
 
 /// Self-framed NX parameter name in one bounded expression declaration record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ExpressionDeclarationName<'a> {
     /// Byte offset of the `04` marker within the containing byte range.
     pub(crate) offset: usize,
@@ -943,6 +943,8 @@ pub(crate) struct ExpressionDeclarationName<'a> {
     pub(crate) name: ParameterName<&'a str, u32>,
     /// Independently framed numeric literal in the declaration record.
     pub(crate) literal: Option<&'a str>,
+    /// The first value of an admitted declaration scalar lane.
+    pub(crate) cached_value: Option<FiniteReal>,
 }
 
 /// Primary body-object reference carried by one bounded operation record.
@@ -1089,6 +1091,10 @@ impl<'a> FixedEntityRecord<'a> {
 }
 
 impl<'a> Section<'a> {
+    pub(crate) fn byte_len(&self) -> usize {
+        self.byte_len
+    }
+
     fn record_area_parts(&self) -> Option<(usize, &'a [u8])> {
         self.record_area.map(|area| (area.offset, area.bytes))
     }
@@ -2768,7 +2774,130 @@ pub(crate) fn expression_declaration_name(bytes: &[u8]) -> Option<ExpressionDecl
         offset,
         name,
         literal,
+        cached_value: expression_declaration_cache(bytes),
     })
+}
+
+fn expression_declaration_cache(bytes: &[u8]) -> Option<FiniteReal> {
+    let mut found = None;
+    for offset in 0..bytes.len() {
+        let candidate = expression_cache_lane(&bytes[offset..]);
+        if candidate.is_some() && found.replace(candidate?.0).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+fn expression_cache_lane(bytes: &[u8]) -> Option<(FiniteReal, usize)> {
+    let forms: &[(usize, usize)] = match bytes {
+        [0x02, 0x01 | 0x03, 0x82, 0xcc | 0xc8, 0x01, _, ..] => &[(6, 3), (5, 1)],
+        [0x02, 0x03, 0x01, 0x0c, ..] => &[(4, 1)],
+        [0x22, 0x01, 0x82, 0xc8, 0x01, ..] => &[(5, 1)],
+        _ => return None,
+    };
+    let mut found = None;
+    for &(mut at, count) in forms {
+        let parsed = (|| {
+            let mut first = None;
+            for index in 0..count {
+                let tail = bytes.get(at..)?;
+                let (value, width) = match tail.first()? {
+                    0 => (Some(FiniteReal::ZERO), 1),
+                    1 => (Some(FiniteReal::ONE), 1),
+                    2 => (FiniteReal::new(2.0), 1),
+                    _ => {
+                        let atom = pattern::PatternAtom::read(tail)?;
+                        (Some(atom.value()), atom.raw().len())
+                    }
+                };
+                if index == 0 {
+                    first = value;
+                }
+                at += width;
+            }
+            matches!(bytes.get(at..at + 2), Some([0xf0, 0x00 | 0x01])).then_some((first?, at + 2))
+        })();
+        if parsed.is_some() && found.replace(parsed?).is_some() {
+            return None;
+        }
+    }
+    found
+}
+
+pub(crate) struct UnindexedExpressionCache<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) formula: Option<&'a str>,
+    pub(crate) value: FiniteReal,
+}
+
+pub(crate) fn unindexed_expression_caches(bytes: &[u8]) -> Vec<UnindexedExpressionCache<'_>> {
+    let mut values = Vec::new();
+    for start in 0..bytes.len() {
+        let parsed = (|| {
+            (bytes.get(start) == Some(&0x04)).then_some(())?;
+            let name_end = start.checked_add(usize::from(*bytes.get(start + 1)?))?;
+            let name = std::str::from_utf8(bytes.get(start + 2..name_end)?).ok()?;
+            (!name.is_empty()
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
+            .then_some(())?;
+            (bytes.get(name_end) == Some(&0)).then_some(())?;
+            let field_start = name_end + 1;
+            let (formula, after_field) = match bytes.get(field_start)? {
+                0x04 => {
+                    let end = field_start.checked_add(usize::from(*bytes.get(field_start + 1)?))?;
+                    let text = std::str::from_utf8(bytes.get(field_start + 2..end)?).ok()?;
+                    (bytes.get(end) == Some(&0)).then_some(())?;
+                    (Some(text), end + 1)
+                }
+                0x06 => {
+                    let index = CompactIndexAtom::read(bytes.get(field_start + 1..)?)?;
+                    (None, field_start + 1 + usize::from(index.byte_len()))
+                }
+                _ => return None,
+            };
+            let mut header = after_field;
+            match bytes.get(header..)? {
+                [0xff, 0, ..] => header += 2,
+                [0xff, 1, 2, ..] => {
+                    header += 3;
+                    let index = state_index::StateIndexToken::read_at(bytes, header)?;
+                    header += usize::from(index.byte_len());
+                }
+                _ => return None,
+            }
+            matches!(bytes.get(header), Some(0x0a | 0x0b)).then_some(())?;
+            header += 1;
+            let zeroes = bytes.get(header..header + 10)?;
+            zeroes.iter().all(|byte| *byte == 0).then_some(())?;
+            let mut at = header + 10;
+            match bytes.get(at..)? {
+                [0x11, ..] => {
+                    at += 1;
+                    at += usize::from(state_index::StateIndexToken::read_at(bytes, at)?.byte_len());
+                }
+                [0x80, 0x90, _, _, ..] => at += 4,
+                _ => return None,
+            }
+            let (value, width) = expression_cache_lane(bytes.get(at..)?)?;
+            at += width;
+            let first = CompactIndexAtom::read(bytes.get(at..)?)?;
+            let next = at + usize::from(first.byte_len());
+            let second = CompactIndexAtom::read(bytes.get(next..)?)?;
+            (first.raw() == second.raw()).then_some(())?;
+            Some(UnindexedExpressionCache {
+                name,
+                formula,
+                value,
+            })
+        })();
+        if let Some(value) = parsed {
+            values.push(value);
+        }
+    }
+    values
 }
 
 /// Decode the unique direct primary-body field in one operation.
@@ -3878,6 +4007,7 @@ impl<'a> IndexedCandidate<'a> {
 /// and its entity index, and candidates of one payload share those bytes, so
 /// the total is quadratic in the payload without a bound. The sections NX
 /// writes scan each payload byte about once.
+// resource-cap: MAX_INDEXED_SECTION_REGISTRY_WORK = 4
 pub(crate) const MAX_INDEXED_SECTION_REGISTRY_WORK: usize = 1 << 28;
 
 fn product_record_range_at(bytes: &[u8], offset: usize) -> Option<ProductRecordRange> {
@@ -4009,163 +4139,167 @@ pub(crate) fn indexed_sections<'a>(
     let envelopes = section_envelopes(bytes);
     let mut seen_record_starts = BTreeSet::new();
     let mut product_record_ranges = Vec::new();
-    for offset in 0..bytes.len() {
+    for one_at in memchr::memchr_iter(0x01, bytes) {
+        let Some(offset) = one_at.checked_sub(1) else {
+            continue;
+        };
+        if !matches!(bytes[offset], 0x04 | 0x05) {
+            continue;
+        }
         if let Some(range) = product_record_range_at(bytes, offset) {
             product_record_ranges.push(range);
         }
     }
     let descending_u32_edges = DescendingU32Edges::new(bytes);
-    for table in bytes
-        .len()
-        .checked_sub(4)
-        .into_iter()
-        .flat_map(|last| 0..last)
-    {
-        let Some(count) = View::u32_le_at(bytes, table).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        if !(2..=100_000).contains(&count) {
-            continue;
-        }
-        let Some(index_len) = count.checked_add(1).and_then(|n| n.checked_mul(4)) else {
-            continue;
-        };
-        let Some(index_start) = table.checked_sub(index_len) else {
-            continue;
-        };
-        let Some(table_end) = count
-            .checked_mul(4)
-            .and_then(|length| table.checked_add(4 + length))
-        else {
-            continue;
-        };
-        let Some(product) = bytes
-            .get(table_end..)
-            .and_then(|suffix| ProductRecord::read(suffix, ProductRecordForm::IndexedRoot))
-        else {
-            continue;
-        };
-        if View::u32_le_at(bytes, index_start) != Some(0) {
-            continue;
-        }
-        let Some(first) =
-            View::u32_le_at(bytes, index_start + 4).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        let section_base = unique_candidate(envelopes.iter().filter_map(|(offset, end)| {
-            if index_start < offset.checked_add(16)? || table_end >= *end {
-                return None;
+    if let Some(last) = bytes.len().checked_sub(4) {
+        for table in 0..last {
+            let Some(count) =
+                View::u32_le_at(bytes, table).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            if !(2..=100_000).contains(&count) {
+                continue;
             }
-            let payload_len = cadmpeg_core::decode::index_from_u32(View::u32_be_at(
-                bytes,
-                offset.checked_add(8)?,
-            )?);
-            if offset.checked_add(16)?.checked_add(payload_len)? != *end {
-                return None;
+            let Some(index_len) = count.checked_add(1).and_then(|n| n.checked_mul(4)) else {
+                continue;
+            };
+            let Some(index_start) = table.checked_sub(index_len) else {
+                continue;
+            };
+            let Some(table_end) = count
+                .checked_mul(4)
+                .and_then(|length| table.checked_add(4 + length))
+            else {
+                continue;
+            };
+            let Some(product) = bytes
+                .get(table_end..)
+                .and_then(|suffix| ProductRecord::read(suffix, ProductRecordForm::IndexedRoot))
+            else {
+                continue;
+            };
+            if View::u32_le_at(bytes, index_start) != Some(0) {
+                continue;
             }
-            let base = offset.checked_add(14)?;
-            let first_boundary = base.checked_add(first)?;
-            let last_index = index_start.checked_add(count.checked_mul(4)?)?;
-            let last = cadmpeg_core::decode::index_from_u32(View::u32_le_at(bytes, last_index)?);
-            let last_boundary = base.checked_add(last)?;
-            (first_boundary >= table_end.checked_add(product.byte_len())? && last_boundary <= *end)
-                .then_some(base)
-        }));
-        if section_base.is_none() && bytes.get(table_end) == Some(&6) {
-            continue;
+            let Some(first) =
+                View::u32_le_at(bytes, index_start + 4).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            let section_base = unique_candidate(envelopes.iter().filter_map(|(offset, end)| {
+                if index_start < offset.checked_add(16)? || table_end >= *end {
+                    return None;
+                }
+                let payload_len = cadmpeg_core::decode::index_from_u32(View::u32_be_at(
+                    bytes,
+                    offset.checked_add(8)?,
+                )?);
+                if offset.checked_add(16)?.checked_add(payload_len)? != *end {
+                    return None;
+                }
+                let base = offset.checked_add(14)?;
+                let first_boundary = base.checked_add(first)?;
+                let last_index = index_start.checked_add(count.checked_mul(4)?)?;
+                let last =
+                    cadmpeg_core::decode::index_from_u32(View::u32_le_at(bytes, last_index)?);
+                let last_boundary = base.checked_add(last)?;
+                (first_boundary >= table_end.checked_add(product.byte_len())?
+                    && last_boundary <= *end)
+                    .then_some(base)
+            }));
+            if section_base.is_none() && bytes.get(table_end) == Some(&6) {
+                continue;
+            }
+            let Some(base) = section_base.or_else(|| table_end.checked_sub(first)) else {
+                continue;
+            };
+            let Some(index) =
+                FixedIndex::new(&descending_u32_edges, index_start, count, base, table)
+            else {
+                continue;
+            };
+            if !seen_record_starts.insert(table_end) {
+                continue;
+            }
+            candidates.push(IndexedCandidate {
+                discovery_order: candidates.len(),
+                kind: IndexedCandidateKind::Fixed(index),
+            });
         }
-        let Some(base) = section_base.or_else(|| table_end.checked_sub(first)) else {
-            continue;
-        };
-        let Some(index) = FixedIndex::new(&descending_u32_edges, index_start, count, base, table)
-        else {
-            continue;
-        };
-        if !seen_record_starts.insert(table_end) {
-            continue;
-        }
-        candidates.push(IndexedCandidate {
-            discovery_order: candidates.len(),
-            kind: IndexedCandidateKind::Fixed(index),
-        });
     }
-    for count_offset in bytes
-        .len()
-        .checked_sub(4)
-        .into_iter()
-        .flat_map(|last| 8..last)
-    {
-        let Some(record_count) =
-            View::u32_le_at(bytes, count_offset).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        if !(2..=100_000).contains(&record_count) {
-            continue;
+    if bytes.len() >= 12 {
+        for count_offset in 8..bytes.len() - 4 {
+            let Some(record_count) =
+                View::u32_le_at(bytes, count_offset).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            if !(2..=100_000).contains(&record_count) {
+                continue;
+            }
+            let offset_count = record_count + 2;
+            let Some(index_len) = offset_count.checked_mul(4) else {
+                continue;
+            };
+            let Some(index_start) = count_offset.checked_sub(index_len) else {
+                continue;
+            };
+            let Some(first) =
+                View::u32_le_at(bytes, index_start).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            let Some(second) =
+                View::u32_le_at(bytes, index_start + 4).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            let Some(third) =
+                View::u32_le_at(bytes, index_start + 8).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            let Some(last) =
+                View::u32_le_at(bytes, count_offset - 4).map(cadmpeg_core::decode::index_from_u32)
+            else {
+                continue;
+            };
+            if first < count_offset + 4
+                || first >= second
+                || second > third
+                || third > last
+                || last > bytes.len()
+            {
+                continue;
+            }
+            // The first two data ranges contain the sole product marker. Reject
+            // random count words before allocating and walking the full offset
+            // table; malformed payloads commonly satisfy the cheap monotonicity
+            // checks while carrying no self-framed NX record at all.
+            let product_record_count =
+                product_record_count_within(&product_record_ranges, first, second).checked_add(
+                    product_record_count_within(&product_record_ranges, second, third),
+                );
+            if product_record_count != Some(1) {
+                continue;
+            }
+            let Some(index) = OffsetIndex::new(
+                &descending_u32_edges,
+                index_start,
+                offset_count,
+                count_offset,
+            ) else {
+                continue;
+            };
+            if !seen_record_starts.insert(second) {
+                continue;
+            }
+            candidates.push(IndexedCandidate {
+                discovery_order: candidates.len(),
+                kind: IndexedCandidateKind::OffsetOnly(index),
+            });
         }
-        let offset_count = record_count + 2;
-        let Some(index_len) = offset_count.checked_mul(4) else {
-            continue;
-        };
-        let Some(index_start) = count_offset.checked_sub(index_len) else {
-            continue;
-        };
-        let Some(first) =
-            View::u32_le_at(bytes, index_start).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        let Some(second) =
-            View::u32_le_at(bytes, index_start + 4).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        let Some(third) =
-            View::u32_le_at(bytes, index_start + 8).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        let Some(last) =
-            View::u32_le_at(bytes, count_offset - 4).map(cadmpeg_core::decode::index_from_u32)
-        else {
-            continue;
-        };
-        if first < count_offset + 4
-            || first >= second
-            || second > third
-            || third > last
-            || last > bytes.len()
-        {
-            continue;
-        }
-        // The first two data ranges contain the sole product marker. Reject
-        // random count words before allocating and walking the full offset
-        // table; malformed payloads commonly satisfy the cheap monotonicity
-        // checks while carrying no self-framed NX record at all.
-        let product_record_count =
-            product_record_count_within(&product_record_ranges, first, second).checked_add(
-                product_record_count_within(&product_record_ranges, second, third),
-            );
-        if product_record_count != Some(1) {
-            continue;
-        }
-        let Some(index) = OffsetIndex::new(
-            &descending_u32_edges,
-            index_start,
-            offset_count,
-            count_offset,
-        ) else {
-            continue;
-        };
-        if !seen_record_starts.insert(second) {
-            continue;
-        }
-        candidates.push(IndexedCandidate {
-            discovery_order: candidates.len(),
-            kind: IndexedCandidateKind::OffsetOnly(index),
-        });
     }
     let mut sections = Vec::new();
     for candidate in select_outer_indexed_candidates(candidates) {

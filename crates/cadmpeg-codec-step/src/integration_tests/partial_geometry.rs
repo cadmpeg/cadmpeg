@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -130,7 +129,7 @@ fn a_mesh_only_export_is_not_reported_as_empty() {
 
 #[test]
 fn a_fitting_resource_limit_is_reported_by_the_encoder() {
-    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+    use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
     use cadmpeg_ir::geometry::pcurve::PlacedPcurve;
     use cadmpeg_ir::geometry::procedural_curves::{ProceduralCurveDefinition, SupportPcurve};
@@ -174,13 +173,15 @@ fn a_fitting_resource_limit_is_reported_by_the_encoder() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
         construction,
         cache: None,
     };
-    let result = StepCodec::default().plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed);
+    let result = StepCodec::default().plan(EncodeInput::new(&ir, None));
     assert!(matches!(
         result,
         Err(cadmpeg_ir::codec::write::EncodeError::ResourceLimit(limit))
@@ -298,7 +299,6 @@ fn a_pcurve_recovers_a_missing_cube_edge_in_both_directions() {
             id: pcurve_id.clone(),
             geometry,
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
             pcurve: pcurve_id,

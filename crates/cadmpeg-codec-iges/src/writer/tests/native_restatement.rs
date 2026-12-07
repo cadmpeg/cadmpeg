@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The semantic writer declares a native record Regenerated exactly when its
 //! output states the record again (§3.4, Rule W3).
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -40,18 +39,27 @@ fn decode(file: &[u8]) -> CadIr {
 
 /// What a semantic write of `ir` at `version` does with each native record.
 fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir).unwrap();
-    crate::writer::target::synthesis_and_dispositions(&recovered.document, version)
-        .unwrap()
-        .1
+    crate::test_support::with_policy_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
+        },
+        |ctx| {
+            let recovered =
+                cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
+            crate::writer::target::synthesis_and_dispositions(ctx, &recovered.document, version)
+                .unwrap()
+                .1
+        },
+    )
 }
 
 /// The bytes and the loss messages of a semantic write of `ir` at `version`.
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
     let plan = IgesCodec
         .plan(
-            EncodeInput::new(ir, None),
-            TargetRequest::Explicit(version.descriptor().id.as_str()),
+            EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
         )
         .unwrap();
     let messages = plan
@@ -446,26 +454,18 @@ fn a_global_value_the_output_version_rejects_is_replaced_and_named() {
 }
 
 /// A source Global that states no positive minimum resolution (field 19)
-/// leaves the decoder's default tolerance, and the writer writes its own
-/// resolution. The write charges the change with what the source states and
-/// the written value.
+/// leaves the document default. The writer does not read that equality as
+/// the source's value. It charges a minimum-resolution change only when the
+/// written value exceeds the document tolerance.
 #[test]
-fn an_unresolved_source_resolution_is_charged_with_the_written_value() {
-    for (global, stated) in [
-        (
-            b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,0.0,1000.0,,,11,0;".as_slice(),
-            "the invalid value 0",
-        ),
-        (
-            b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,-1.0,1000.0,,,11,0;",
-            "the invalid value -1.0000000000000000D0",
-        ),
-        (
-            b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,,1000.0,,,11,0;",
-            "no value: the source omits field 19",
-        ),
+fn an_unresolved_source_resolution_is_not_guessed_from_the_default() {
+    for global in [
+        b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,0.0,1000.0,,,11,0;".as_slice(),
+        b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,-1.0,1000.0,,,11,0;",
+        b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,,1000.0,,,11,0;",
     ] {
         let ir = decode(&point_file(global));
+        let declared = ir.tolerances.linear.get();
         let (bytes, messages) = write(&ir, IgesVersion::V5_3);
         let written = match &global_fields(&decode(&bytes))[18] {
             SourceField::Real(value) => value.get(),
@@ -474,13 +474,15 @@ fn an_unresolved_source_resolution_is_charged_with_the_written_value() {
         let charges = messages
             .iter()
             .filter(|message| message.starts_with("IGES Global minimum resolution "))
+            .cloned()
             .collect::<Vec<_>>();
-        assert_eq!(
-            charges,
-            [&format!(
-                "IGES Global minimum resolution changed from {stated} to {written:.17e} mm"
-            )]
-        );
+        let expected = (written > declared).then(|| {
+            format!(
+                "IGES Global minimum resolution changed from {declared:.17e} mm to {written:.17e} mm to cover the emitted geometry"
+            )
+        });
+        assert_eq!(charges.first().map(String::as_str), expected.as_deref());
+        assert!(charges.len() <= 1);
     }
 }
 

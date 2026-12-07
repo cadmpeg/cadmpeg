@@ -456,7 +456,7 @@ fn operand_list_combine_requires_its_own_offsets() {
         if let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
             slot.operation = Some(DesignCombineOperation {
                 form: DesignCombineForm::OperandLists,
-                operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+                operation: crate::records::feature::combine::BooleanKind::Join,
                 operation_offset,
                 keep_tools,
                 keep_tools_offset,
@@ -466,6 +466,7 @@ fn operand_list_combine_requires_its_own_offsets() {
                     first: DesignCombineBodySelection {
                         record_index: 302,
                         external_identity: None,
+                        legacy_external_identity: None,
                         body_node: None,
                     },
                     additional: Vec::new(),

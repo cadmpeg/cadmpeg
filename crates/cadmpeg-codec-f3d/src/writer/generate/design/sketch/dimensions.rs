@@ -4,15 +4,15 @@
 //! measurement of each on the written geometry, and the parameter each owns.
 
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchConstraintId;
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, AngleSector, DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint,
     SketchRelation,
 };
 use cadmpeg_ir::design::units::{Quantity, UnitSymbol};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchConstraintId;
 
 use super::{orientation, CurveGeometry, Entity, Frame, PlannedCurve, RelationKind};
 use crate::writer::generate::design::expression;
@@ -346,6 +346,9 @@ pub(super) struct Geometry<'p> {
     pub(super) curves: &'p [PlannedCurve],
     pub(super) frame: Frame,
     pub(super) angular: f64,
+    /// Whether the source sketch origin is the origin point of Fusion's
+    /// sketch.
+    pub(super) origin: bool,
 }
 
 /// The dimension `constraint` states, measured on `geometry`, with each
@@ -448,6 +451,7 @@ impl Geometry<'_> {
     fn point(&self, entity: Entity) -> Option<[f64; 2]> {
         match entity {
             Entity::Point(point) => self.points.get(point).copied(),
+            Entity::Origin => Some([0.0, 0.0]),
             Entity::Curve(_) => None,
         }
     }

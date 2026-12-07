@@ -727,9 +727,10 @@ pub(super) fn validate_parameter_scopes(
                              records::feature::assembly::DesignAssemblyOperandQualifier::OccurrencePath { path: second }) => {
                                 let paths = [first, second];
 
-                            let class_363_carriers = paths
-                                .iter()
-                                .all(|path| path.link().locator_class_tag.as_str() == "363");
+                            let class_363_carriers = !rigid_as_built
+                                && paths
+                                    .iter()
+                                    .all(|path| path.link().locator_class_tag.as_str() == "363");
                             if class_363_carriers {
                                 !axial_frames
                                     && paths[0].link().locator_record_index
@@ -786,7 +787,8 @@ pub(super) fn validate_parameter_scopes(
                                     && paths.iter().all(|path| {
                                         (path.admitted_by_type()
                                             || matches!(path.class_tag().as_str(), "294" | "299" | "307" | "329" | "330" | "386" | "390"))
-                                            && !matches!(path.link().locator_class_tag.as_str(), "363" | "378")
+                                            && (rigid_as_built
+                                                || !matches!(path.link().locator_class_tag.as_str(), "363" | "378"))
                                             && (path.admitted_by_type()
                                                 || matches!(
                                                 path.class_tag().as_str(),
@@ -1091,6 +1093,31 @@ pub(super) fn validate_parameter_scopes(
                                 .carrier_offset
                                 .is_some_and(|offset| offset < construction.neutron_role_offset)
                     }
+                    (393, _, Some(matrix)) => {
+                        scope.byte_offset().checked_add(54).is_some_and(|expected_offset| {
+                            matrix.scope.offset == expected_offset
+                        }) && matrix
+                            .carrier_offset
+                            .is_some_and(|offset| offset < construction.neutron_role_offset)
+                    }
+                    (399, _, Some(matrix))
+                        if matrix
+                            .carrier_offset
+                            .is_some_and(|offset| offset < construction.neutron_role_offset) =>
+                    {
+                        scope.byte_offset().checked_add(50).is_some_and(|expected_offset| {
+                            matrix.scope.offset == expected_offset
+                        })
+                    }
+                    (
+                        crate::records::feature::assembly_features::TYPED_COMPONENT_INSERT_FRAME_LENGTH,
+                        _,
+                        Some(matrix),
+                    ) if matrix.carrier_offset.is_none() => {
+                        scope.byte_offset().checked_add(u64_from_index(
+                            crate::layout::component_insert_typed_matrix_scope_584_prefix::TRANSFORM,
+                        )) == Some(matrix.scope.offset)
+                    }
                     (frame_length, paired, Some(matrix)) => {
                         let scope_delta = match (frame_length, paired) {
                             (399, _) => Some(50),
@@ -1263,15 +1290,20 @@ pub(super) fn validate_parameter_scopes(
                 let actual_selections = selections.iter().copied().collect::<HashSet<_>>();
                 let valid_external =
                     |selection: &records::feature::combine::DesignCombineBodySelection| {
-                        selection.external_identity.as_ref().is_none_or(|identity| {
-                            let Some(header) =
-                                records_by_index.get(&(native_stream, selection.record_index))
-                            else {
-                                return false;
-                            };
-                            header.byte_offset.checked_add(44)
-                                == Some(identity.selector_asset_id_offset())
-                        })
+                        let selector_asset_id_offset = match (
+                            &selection.external_identity,
+                            &selection.legacy_external_identity,
+                        ) {
+                            (None, None) => return true,
+                            (Some(identity), None) => identity.selector_asset_id_offset(),
+                            (None, Some(identity)) => identity.selector_asset_id_offset,
+                            (Some(_), Some(_)) => return false,
+                        };
+                        records_by_index
+                            .get(&(native_stream, selection.record_index))
+                            .is_some_and(|header| {
+                                header.byte_offset.checked_add(44) == Some(selector_asset_id_offset)
+                            })
                     };
                 let compact_scope = scope.class_tag.as_str() == "387"
                     && scope.paired_class_tag.as_str() == "258"

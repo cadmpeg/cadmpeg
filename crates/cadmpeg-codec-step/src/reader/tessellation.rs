@@ -4,21 +4,22 @@
 use crate::ids::kind;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use crate::reader::give_up_instance;
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
 use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
+use super::representation;
 use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
@@ -173,7 +174,7 @@ pub(super) fn decode(
         )));
     }
     for id in unresolved_containers {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"]) else {
@@ -222,21 +223,21 @@ pub(super) fn decode(
         let Some(coordinate_id) =
             inherited_parameter(record, base_kind, 0).and_then(ValueExt::reference)
         else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning
                     .note(format!("{kind} #{id} has no COORDINATES_LIST reference")),
-            ));
+            );
             continue;
         };
         let Some(vertices) = coordinates.get(&coordinate_id) else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning
                     .note(format!("{kind} #{id} has no resolved COORDINATES_LIST")),
-            ));
+            );
             continue;
         };
         let offset = entity.own_parameter_offset();
@@ -254,23 +255,23 @@ pub(super) fn decode(
             }
         };
         let Some(triangles) = triangles.filter(|triangles| !triangles.is_empty()) else {
-            losses.extend(give_up_instance(
-                exchange,
+            exchange.lost().give_up_for(
                 id,
-                StepLossCode::DecodeWarning.note(format!("{kind} #{id} has no triangle indices")),
-            ));
+                Cause::Unreadable,
+                &StepLossCode::DecodeWarning.note(format!("{kind} #{id} has no triangle indices")),
+            );
             continue;
         };
         let pnindex = match entity_parameter(record, kind, 0, offset) {
             None | Some(Value::Omitted) => Vec::new(),
             Some(value) => {
                 let Some(indices) = index_list(Some(value)) else {
-                    losses.extend(give_up_instance(
-                        exchange,
+                    exchange.lost().give_up_for(
                         id,
-                        StepLossCode::DecodeWarning
+                        Cause::Unreadable,
+                        &StepLossCode::DecodeWarning
                             .note(format!("{kind} #{id} has an invalid pnindex")),
-                    ));
+                    );
                     continue;
                 };
                 indices
@@ -280,13 +281,13 @@ pub(super) fn decode(
             if triangles.iter().flatten().any(|index| {
                 *index == 0 || cadmpeg_core::decode::index_from_u32(*index) > vertices.len()
             }) {
-                losses.extend(give_up_instance(
-                    exchange,
+                exchange.lost().give_up_for(
                     id,
-                    StepLossCode::DecodeWarning.note(format!(
+                    Cause::Unreadable,
+                    &StepLossCode::DecodeWarning.note(format!(
                         "{kind} #{id} has an out-of-range one-based coordinate index"
                     )),
-                ));
+                );
                 continue;
             }
             let coordinate_indices = triangles.iter().flatten().copied().collect::<BTreeSet<_>>();
@@ -318,13 +319,13 @@ pub(super) fn decode(
             }) || triangles.iter().flatten().any(|index| {
                 *index == 0 || cadmpeg_core::decode::index_from_u32(*index) > pnindex.len()
             }) {
-                losses.extend(give_up_instance(
-                    exchange,
+                exchange.lost().give_up_for(
                     id,
-                    StepLossCode::DecodeWarning.note(format!(
+                    Cause::Unreadable,
+                    &StepLossCode::DecodeWarning.note(format!(
                         "{kind} #{id} has an out-of-range one-based tessellation index"
                     )),
-                ));
+                );
                 continue;
             }
             (
@@ -436,11 +437,9 @@ pub(super) fn decode(
         ) {
             Ok(rows) => rows,
             Err(error) => {
-                losses.extend(give_up_instance(
-                    exchange,
-                    id,
-                    StepLossCode::TessellationInvalidPayload.note(format!("{kind} #{id}: {error}")),
-                ));
+                exchange
+                    .lost()
+                    .give_up(id, Cause::Unreadable, format!("{kind} #{id}: {error}"));
                 continue;
             }
         };
@@ -461,11 +460,9 @@ pub(super) fn decode(
         ) {
             Ok(mesh) => mesh,
             Err(error) => {
-                losses.extend(give_up_instance(
-                    exchange,
-                    id,
-                    StepLossCode::TessellationInvalidPayload.note(format!("{kind} #{id}: {error}")),
-                ));
+                exchange
+                    .lost()
+                    .give_up(id, Cause::Unreadable, format!("{kind} #{id}: {error}"));
                 continue;
             }
         };
@@ -577,6 +574,7 @@ enum AssociationMode {
 /// Distinct inherited placements that one association walk follows into a
 /// tessellated item. Past it, the item and the items it contains keep source
 /// coordinates.
+// resource-cap: MAX_ITEM_PLACEMENTS = 4
 const MAX_ITEM_PLACEMENTS: usize = 64;
 
 /// The state of one association walk.
@@ -624,7 +622,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return self.crowd(id);
         }
         followed.insert(key);
-        let Some(record) = self.exchange.records().get(&id) else {
+        let Some(record) = self.exchange.records().get(id) else {
             return Ok(());
         };
         self.walk.active.insert(id);
@@ -707,7 +705,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return Ok(());
         }
         self.crowded_placements.insert(id);
-        let Some(record) = self.exchange.records().get(&id) else {
+        let Some(record) = self.exchange.records().get(id) else {
             return Ok(());
         };
         let Some(kind) = entity_kind(
@@ -877,30 +875,7 @@ fn definition_items(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
 ) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
-    let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for record in exchange.records().values() {
-        if record
-            .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
-            .is_some()
-        {
-            continue;
-        }
-        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
-            continue;
-        };
-        let base = record
-            .partial("REPRESENTATION_RELATIONSHIP")
-            .unwrap_or(relationship);
-        let mut ends = relationship
-            .parameters
-            .iter()
-            .chain(&base.parameters)
-            .filter_map(ValueExt::reference);
-        if let (Some(left), Some(right)) = (ends.next(), ends.next()) {
-            related.entry(left).or_default().insert(right);
-            related.entry(right).or_default().insert(left);
-        }
-    }
+    let related = representation::related(exchange);
     let mut owners = BTreeMap::<u64, BTreeSet<ProductDefinitionId>>::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let Some(partial) = record.partial("SHAPE_DEFINITION_REPRESENTATION") else {
@@ -915,19 +890,11 @@ fn definition_items(
         let Some(definition) = definitions_by_shape.get(&shape) else {
             continue;
         };
-        let mut seen = BTreeSet::from([representation]);
-        let mut pending = vec![representation];
-        while let Some(current) = pending.pop() {
-            for &next in related.get(&current).into_iter().flatten() {
-                if seen.insert(next) {
-                    pending.push(next);
-                }
-            }
-        }
-        let mut items = product_representation_items(exchange, &seen);
+        let joined = representation::joined(representation, &related);
+        let mut items = product_representation_items(exchange, &joined);
         let containers = items.clone();
         for container in containers {
-            let Some(record) = exchange.records().get(&container) else {
+            let Some(record) = exchange.records().get(container) else {
                 continue;
             };
             let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"])
@@ -951,7 +918,7 @@ fn product_representation_items(
 ) -> BTreeSet<u64> {
     representations
         .iter()
-        .filter_map(|id| exchange.records().get(id))
+        .filter_map(|id| exchange.records().get(*id))
         .filter_map(representation_items)
         .flatten()
         .collect()

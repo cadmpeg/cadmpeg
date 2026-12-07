@@ -4,18 +4,18 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::codec::write::target::TargetRequest;
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_test_support::EditableDecodeResult;
 
 use super::generated_configuration_document;
 use crate::test_support::configuration_table::{
-    root_record, set_active_row, table_document, with_root_segment, ROOT_RECORD,
+    root_record, set_active_row, table_document, unsourced, with_root_segment, written_on,
+    ROOT_RECORD,
 };
-use crate::test_support::native_test::f3d_native;
-use crate::test_support::smbh_geometry_test::synthetic_geometry_smbh;
-use crate::test_support::zip_test::f3d_with_configuration;
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh;
+use crate::test_support::zip_fixture::{f3d_with_configuration, f3d_with_configurations};
 use crate::F3dCodec;
 
 const ENTRY: &str = "FusionAssetName[Active]/DesignConfigurationTable.123.dsgcfg";
@@ -27,15 +27,7 @@ fn source_less(archive: Vec<u8>) -> cadmpeg_ir::CadIr {
             .decode(&mut Cursor::new(archive), &DecodeOptions::default())
             .expect("configuration decode"),
     );
-    let (mut ir, _, _) = decoded.into_parts();
-    ir.source = None;
-    ir.set_native_unknowns(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        "f3d",
-        &[],
-    )
-    .unwrap();
-    ir
+    unsourced(decoded.ir())
 }
 
 /// An archive that holds the generated configuration document.
@@ -85,7 +77,7 @@ pub(super) fn write_and_decode(
 ) {
     let mut bytes = Vec::new();
     let report = F3dCodec
-        .plan(EncodeInput::new(ir, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(ir, None))
         .and_then(|plan| plan.write_to(&mut bytes))
         .expect("source-less write");
     let decoded = F3dCodec
@@ -135,10 +127,6 @@ pub(super) fn assert_active_row_written(
     let mut expected = f3d_native(written).design_configurations;
     expected[0].set_active_row(active).unwrap();
     assert_eq!(documents, expected);
-    assert_eq!(
-        round_trip.ir().model.configurations,
-        written.model.configurations
-    );
 }
 
 #[test]
@@ -172,7 +160,7 @@ fn the_generated_type_is_charged_again_on_a_rewrite() {
     set_active_row(&mut ir, "large");
     let mut first_bytes = Vec::new();
     let first = F3dCodec
-        .plan(EncodeInput::new(&ir, None), TargetRequest::Unnamed)
+        .plan(EncodeInput::new(&ir, None))
         .and_then(|plan| plan.write_to(&mut first_bytes))
         .unwrap();
     assert_eq!(generated_type_losses(&first), 1, "{:#?}", first.losses);
@@ -197,13 +185,21 @@ fn a_source_row_of_a_table_document_with_no_rows_is_written_as_stated() {
                 .map(|row| (row.table_id.as_str(), row.row_id.as_str())),
             Some((table_id, "2"))
         );
-        assert!(ir.model.configurations.is_empty());
+        assert!(listed(&ir, ROOT_RECORD));
         let (report, round_trip) = write_and_decode(&ir);
         assert!(
-            report.losses.iter().all(|loss| {
-                loss.code.to_string() != "export/value.unwritable"
-                    || !loss.message.contains(document.id().as_str())
-            }),
+            report
+                .losses
+                .iter()
+                .all(|loss| !loss.message.contains(document.id().as_str())),
+            "{table_id}: {:#?}",
+            report.losses
+        );
+        assert!(
+            report
+                .losses
+                .iter()
+                .all(|loss| !loss.message.contains("active table and row")),
             "{table_id}: {:#?}",
             report.losses
         );
@@ -217,7 +213,6 @@ fn a_source_row_of_a_table_document_with_no_rows_is_written_as_stated() {
         );
         assert_eq!(written.payload(), document.payload());
         assert!(listed(round_trip.ir(), active.record_index));
-        assert!(round_trip.ir().model.configurations.is_empty());
     }
 }
 
@@ -225,7 +220,7 @@ fn a_source_row_of_a_table_document_with_no_rows_is_written_as_stated() {
 fn a_table_id_another_document_holds_decodes_renamed() {
     const OTHER: &str = "FusionAssetName[Active]/DesignConfigurationTable.456.dsgcfg";
     let mut ir = source_less(rooted());
-    crate::test_support::native_test::update_f3d_native(&mut ir, |native| {
+    crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
         let empty = || {
             table_document("1", &[], &[], &[])
                 .as_object()
@@ -256,7 +251,6 @@ fn a_table_id_another_document_holds_decodes_renamed() {
         .unwrap();
         native.design_configurations.push(other);
     });
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     let (report, round_trip) = write_and_decode(&ir);
     assert!(
         report.losses.iter().any(|loss| {
@@ -290,19 +284,24 @@ fn a_table_id_another_document_holds_decodes_renamed() {
     assert_eq!(table_ids(ENTRY), ["1-1", "1"]);
     assert_eq!(table_ids(OTHER), ["1"]);
     assert!(document(OTHER).active_row().is_none());
-    assert!(round_trip
-        .ir()
-        .model
-        .configurations
-        .iter()
-        .any(|configuration| configuration.active));
+    assert!(
+        round_trip
+            .ir()
+            .design
+            .scopes
+            .iter()
+            .any(|scope| scope.active_configuration.is_some())
+            || documents
+                .iter()
+                .any(|document| document.active_row().is_some())
+    );
 }
 
 #[test]
 fn a_cleared_active_row_leaves_only_written_records_in_the_type_table() {
     let mut ir = source_less(rooted());
     assert!(listed(&ir, ROOT_RECORD));
-    crate::test_support::native_test::update_f3d_native(&mut ir, |native| {
+    crate::test_support::native_fixture::update_f3d_native(&mut ir, |native| {
         let document = &native.design_configurations[0];
         native.design_configurations[0] =
             crate::records::configuration::DesignConfiguration::try_new(
@@ -312,7 +311,6 @@ fn a_cleared_active_row_leaves_only_written_records_in_the_type_table() {
             )
             .unwrap();
     });
-    ir.model.configurations = crate::test_support::configuration_table::project(&ir);
     let (_, decoded) = write_and_decode(&ir);
     let round_trip = f3d_native(decoded.ir());
     assert!(round_trip.design_configurations[0].active_row().is_none());
@@ -393,4 +391,291 @@ fn a_wide_row_id_is_cut_in_the_root_record_and_its_table() {
         .map(|row| row.id.as_str())
         .collect::<Vec<_>>();
     assert_eq!(rows, [cut.as_str()]);
+}
+
+/// No `export:native.records-omitted` loss of `report` drops the Design
+/// stream.
+fn assert_design_stream_written(report: &cadmpeg_ir::report::export::ExportReport) {
+    assert!(
+        report.losses.iter().all(|loss| {
+            loss.code.to_string() != "export/native.records-omitted"
+                || !loss.message.contains("of the Design stream")
+        }),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn two_populated_tables_and_a_root_record_are_written_as_the_decoder_states_them() {
+    const OTHER: &str = "FusionAssetName[Active]/DesignConfigurationTable.456.dsgcfg";
+    let first = serde_json::to_vec(&generated_configuration_document()).unwrap();
+    let second = serde_json::to_vec(&table_document(
+        "2",
+        &[],
+        &[("x", "Row x", Vec::new())],
+        &["x"],
+    ))
+    .unwrap();
+    let ir = source_less(with_root_segment(
+        f3d_with_configurations(
+            &synthetic_geometry_smbh(),
+            &[(ENTRY, &first), (OTHER, &second)],
+        ),
+        root_record(*b"256", ROOT_RECORD, "1", "large"),
+    ));
+    let documents = f3d_native(&ir).design_configurations;
+    assert_eq!(documents.len(), 2);
+    assert!(documents[0].active_row().is_some());
+    let read = ir.clone();
+    for ir in [&ir, &read] {
+        let (report, round_trip) = write_and_decode(ir);
+        assert_design_stream_written(&report);
+        assert!(
+            report.losses.iter().all(|loss| documents
+                .iter()
+                .all(|document| !loss.message.contains(document.id().as_str()))),
+            "{:#?}",
+            report.losses
+        );
+        let written = f3d_native(round_trip.ir()).design_configurations;
+        assert_eq!(written.len(), 2);
+        let active = written[0]
+            .active_row()
+            .expect("the written root record names the stated row")
+            .clone();
+        assert_eq!(
+            (active.table_id.as_str(), active.row_id.as_str()),
+            ("1", "large")
+        );
+        assert!(listed(round_trip.ir(), active.record_index));
+        for (written, stated) in written.iter().zip(&documents) {
+            assert_eq!(written.payload(), stated.payload());
+        }
+    }
+}
+
+/// A CADIR document whose configuration tables state rows that no design
+/// configuration states: the write takes the tables of the document, with
+/// the sidecar as without it (cadir-v11.md W2).
+#[test]
+fn a_document_read_from_cadir_writes_its_tables_with_and_without_the_sidecar() {
+    let decoded = EditableDecodeResult::from(
+        F3dCodec
+            .decode(&mut Cursor::new(configured()), &DecodeOptions::default())
+            .expect("configuration decode"),
+    );
+    let mut read = decoded.ir().clone();
+    crate::test_support::native_fixture::update_f3d_native(&mut read, |native| {
+        let configuration = &mut native.design_configurations[0];
+        let mut payload = configuration.payload().clone();
+        payload["tables"][0]["rows"][2]["asset"]["attributes"]["pim:configuration:rowName"] =
+            "Huge".into();
+        *configuration = configuration.with_payload(payload).unwrap();
+    });
+    let expected = f3d_native(&read).design_configurations;
+    let mut bytes = Vec::new();
+    let path =
+        crate::test_support::plan_inherited_write(&read, decoded.source_fidelity(), &mut bytes)
+            .expect("patch of a CADIR read");
+    assert!(
+        matches!(path, cadmpeg_ir::report::export::WritePath::Patched { .. }),
+        "{path:?}"
+    );
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
+    assert_eq!(f3d_native(round_trip.ir()).design_configurations, expected);
+    let (_, generated) = write_and_decode(&unsourced(&read));
+    assert_eq!(
+        f3d_native(generated.ir()).design_configurations,
+        f3d_native(round_trip.ir()).design_configurations
+    );
+}
+
+#[test]
+fn a_document_read_from_cadir_writes_the_root_record_its_tables_state() {
+    let ir = source_less(rooted());
+    let (report, round_trip) = write_and_decode(&ir);
+    assert_design_stream_written(&report);
+    assert_eq!(generated_type_losses(&report), 0, "{:#?}", report.losses);
+    let documents = f3d_native(round_trip.ir()).design_configurations;
+    let active = documents[0]
+        .active_row()
+        .expect("the written root record names the stated row");
+    assert_eq!(
+        (active.table_id.as_str(), active.row_id.as_str()),
+        ("1", "large")
+    );
+}
+
+/// A design with features and parameter scopes.
+const DESIGN: &[u8] =
+    include_bytes!("../../../../tests/golden/fixtures/design_sketch_constraints.f3d");
+
+/// A design with features and a table document whose one column is a
+/// property, so that no column names a feature.
+fn designed() -> Vec<u8> {
+    use crate::test_support::configuration_table::{property_target, string_cell};
+    designed_with(&table_document(
+        "1",
+        &[("P", property_target("Part Number"))],
+        &[
+            ("a", "A", vec![("P", string_cell("A-1"))]),
+            ("b", "B", vec![("P", string_cell("B-1"))]),
+        ],
+        &["a", "b"],
+    ))
+}
+
+/// [`DESIGN`] with table document `document`.
+fn designed_with(document: &impl serde::Serialize) -> Vec<u8> {
+    use std::io::Write;
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(DESIGN.to_vec())).unwrap();
+    zip.start_file(
+        ENTRY,
+        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(&serde_json::to_vec(&document).unwrap())
+        .unwrap();
+    zip.finish().unwrap().into_inner()
+}
+
+#[test]
+fn an_active_configuration_row_is_kept_by_replay() {
+    let decoded = EditableDecodeResult::from(
+        F3dCodec
+            .decode(
+                &mut Cursor::new(with_root_segment(
+                    designed(),
+                    root_record(*b"256", ROOT_RECORD, "1", "a"),
+                )),
+                &DecodeOptions::default(),
+            )
+            .expect("design decode"),
+    );
+    let ir = decoded.ir().clone();
+    let stored = f3d_native(&ir).design_configurations.clone();
+    let configuration = crate::ids::neutral_configuration_id(ENTRY, "a");
+    let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["verbatim_replay"]);
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| !loss.message.contains(configuration.as_str())),
+        "{:#?}",
+        report.losses
+    );
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
+    assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
+}
+
+/// A configuration table with no feature column is retained by replay.
+#[test]
+fn a_configuration_without_a_feature_column_is_kept_by_replay() {
+    let decoded = EditableDecodeResult::from(
+        F3dCodec
+            .decode(&mut Cursor::new(designed()), &DecodeOptions::default())
+            .expect("design decode"),
+    );
+    let ir = decoded.ir().clone();
+    let stored = f3d_native(&ir).design_configurations.clone();
+    let id = crate::ids::neutral_configuration_id(ENTRY, "b");
+    let (report, bytes) = written_on(&ir, Some(decoded.source_fidelity()), &["verbatim_replay"]);
+    assert!(
+        report.losses.iter().all(|loss| {
+            loss.code.to_string() != "export/edit.dropped" || !loss.message.contains(id.as_str())
+        }),
+        "{:#?}",
+        report.losses
+    );
+    let round_trip = F3dCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .expect("patched round trip");
+    assert_eq!(f3d_native(round_trip.ir()).design_configurations, stored);
+}
+
+/// A table keeps its feature cells when the source-less Design stream omits
+/// the scope they name, and the omitted scope is charged.
+#[test]
+fn a_feature_column_keeps_its_cells_when_the_scope_is_omitted() {
+    use crate::test_support::configuration_table::{bool_cell, object_target};
+    let plain = F3dCodec
+        .decode(&mut Cursor::new(DESIGN), &DecodeOptions::default())
+        .expect("design decode");
+    let (scope, _feature) = f3d_native(plain.ir())
+        .design_parameter_scopes
+        .iter()
+        .find_map(|scope| {
+            let id = crate::ids::neutral_feature_id(scope);
+            plain
+                .ir()
+                .design
+                .features
+                .iter()
+                .any(|feature| feature.id == id)
+                .then_some((scope.record_index, id))
+        })
+        .expect("a parameter scope of a feature");
+    let ir = source_less(designed_with(&table_document(
+        "1",
+        &[("F", object_target(&scope.to_string(), "DcFeature"))],
+        &[
+            ("a", "A", vec![("F", bool_cell(false))]),
+            ("b", "B", vec![("F", bool_cell(true))]),
+        ],
+        &["a", "b"],
+    )));
+    let source = f3d_native(&ir).design_configurations;
+    let table = source
+        .iter()
+        .find(|document| document.entry_name().as_str() == ENTRY)
+        .unwrap();
+    let [table] = table.tables() else {
+        panic!("one table")
+    };
+    assert_eq!(table.rows.len(), 2);
+    assert!(table.columns.iter().any(|column| matches!(column.target, crate::records::configuration::table::ColumnTarget::Feature(record) if record == scope)));
+    let (report, round_trip) = write_and_decode(&ir);
+    assert!(
+        report
+            .losses
+            .iter()
+            .all(|loss| loss.code.to_string() != "f3d/writer.configuration-omitted"),
+        "{:#?}",
+        report.losses
+    );
+    let scope_id = f3d_native(&ir)
+        .design_parameter_scopes
+        .iter()
+        .find(|record| record.record_index == scope)
+        .unwrap()
+        .id
+        .clone();
+    assert!(
+        report.losses.iter().any(
+            |loss| loss.code.to_string() == "export/native.records-omitted"
+                && loss.message.contains(&scope_id)
+        ),
+        "{:#?}",
+        report.losses
+    );
+    let written = f3d_native(round_trip.ir()).design_configurations;
+    let table = written
+        .iter()
+        .find(|document| document.entry_name().as_str() == ENTRY)
+        .expect("table is retained");
+    assert_eq!(table.tables()[0].rows.len(), 2);
+    assert_eq!(
+        table.tables()[0].rows,
+        source
+            .iter()
+            .find(|document| document.entry_name().as_str() == ENTRY)
+            .unwrap()
+            .tables()[0]
+            .rows
+    );
 }

@@ -212,6 +212,30 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A saved part whose formula has an `and` or `or` with a left operand that decides the result and a right operand that fails at the saved inputs, for example a division by an input whose saved value is zero: compare the formula's stored result with the decided value. A stored result equal to the decided value confirms the reading of `catia.md` §7.3.
 
+### DI-34. Ordered and plain geometrical sets
+
+**Question.** Which stored field tells an ordered geometrical set from a geometrical set?
+
+**Known.** `catia.md` §7.3.2 defines the compact `GSMTool` record and its `_FtrList` member list. Its compact prefix has lead `00` and flags `08`, and its second field selects the catalog entry `Open_body`. A `GSMTool` payload stores one `_FtrList` segment or stores no segment. A `HybridBody` record that `MainTool` selects is the main body, and a `HybridBody` record whose `_FtrList` lists a solid feature is a body. Another `HybridBody` record has the same prefix form and second entry. The design layer states each `GSMTool` record and each other `HybridBody` record as an unordered geometrical set holding its members, and names it in the loss `design.set-kind-unread`.
+
+**Need.** Two saves of one part that differ in one control: a geometrical set saved as an ordered geometrical set, then saved as a plain geometrical set. Compare the compact prefix, the second-tag entry, and the payload segments of the two `GSMTool` records.
+
+### DI-35. Principal plane of each `_ReferencePlanes` entry
+
+**Question.** Which entry of the part root's `_ReferencePlanes` list is the xy plane, which the yz plane, and which the zx plane?
+
+**Known.** `catia.md` §7.3.2 defines the root's `_ReferencePlanes` segment: a list of three entities whose records have compact class `GSMPlane`, the same three records as the first three members of the root's `_FtrList`. The design objects of these records carry declaration classes that take field names as values, and none of them names a principal plane. The design layer states each of the three records as a datum feature whose construction is unread.
+
+**Need.** One saved part whose three principal planes each carry a sketch with a stored, resolved placement: a sketch on the xy plane, one on the yz plane, and one on the zx plane. Compare each sketch's support entity with the `_ReferencePlanes` list index, and the sketch normal with the plane each index selects.
+
+### DI-36. Field of a `UdfFeature` record that selects its `Assemble`
+
+**Question.** Which field of a `UdfFeature` record selects the `Assemble` record that combines the instance's body into the body that lists the instance?
+
+**Known.** A body lists a `UdfFeature` record whose payload uses wide fields and field-of values, including `UdfShapeIn` (`catia.md` §7.3.2). The same part has an `Assemble` record outside the body and set member lists. Its `_FtrList` gives its result record followed by its tool body. CADIR v11 §6 `TemplateInstance` holds the template body's features and an `Assemble` that unions that body into the body before the instance. The decoder states the `UdfFeature` as `Unresolved { TemplateInstance }` and places the tool body at the scope root, with `design.sets-unlisted` naming the `Assemble` that selects it.
+
+**Need.** Two saves of one part that differ in one control: a part with one user feature instance in its main body, then the same part with a second instance of the same template. Compare the segments of each `UdfFeature` payload with the entity token of each `Assemble` record whose tool is that instance's body.
+
 ## 3. Standard nested `V5_CFV2`
 
 ### SN-02. Rolling-ball scalar-jet semantics and tail control
@@ -285,7 +309,7 @@ terminal meaning remain unresolved. Exact framing does not supply those roles.
 
 **Known.** `catia.md` §6.3 "A B-family scalar class-`25` parameter map" defines the complete affine and sampled maps, allocation addressing forms, sites, fit tolerance, and adjacent class-`06` use-pair framing. The same section defines the target and source representation order and the width-coded allocation addresses. B-family class `25` and A8 class `25` have separate headers and payloads. Two-operand scalar maps retain exact sample pairing and source positions. The separate A8 sampled parameter map is defined in §6.7. An A-family scalar sampled map can carry more than twelve site pairs. Its operands select the same representations as its class-`62` owner occurrences.
 
-**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84` separately. Obtain a complete witness before admitting an unlisted scalar selector.
+**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84`, as well as the `82 <ref1> <ref2> 0a 05 00` dual-carrier extrusion directrix selector (`0x0005`) and field roles, separately. Obtain a complete witness before admitting an unlisted scalar selector.
 
 **Conflict.** A record-distance reading and a weighted-address reading can select different wrappers for a backward-distance operand. Their parameter ranges do not distinguish the alternatives when the selected wrappers have no evaluable domain.
 
@@ -556,20 +580,51 @@ different, independently constrained orientation route.
 
 **Note.** The legacy symmetric and flat-grid forms retain their established readings.
 
-### GS-01. Governing sheet support address origin
+### CT-01. Operand-only cylinder trim bounds
 
-**Question.** Which stored control selects allocation-start or allocation-end
-addressing for supports and loop operands of a governing forward sheet roster?
+**Question.** Which record supplies the V endpoints of a cylinder-side
+class-`18` line with operand-only control `1d`, and which relation assigns
+the lower transverse trim's V coordinate?
 
-**Known.** A flag-`13` class-`5b` group has forward references to class-`61`
-rosters. Those rosters select class-`5f` faces. A face stores its support
-reference after its count byte and then its loop references. Its support can
-precede the group in the complete contiguous allocation run. With unequal
-allocation widths, a backward distance measured from the frame start and the
-same distance measured from its end can select different targets. Uniform
-one-slot allocations give the same target under both origins.
+**Known.** A class-`18` control below `20` omits fields through bits
+`04`, `08`, and `10`. Control `1d` omits all three scalar fields and carries
+an empty scalar lane. Control `12` stores two U endpoints with V equal to
+zero. A cylinder support separately stores ordered V limits. These support
+limits do not establish the endpoint parameters of an operand-only side.
 
-**Need.** Save a part with shared plane and spline supports, separate sheet
-bodies, and unequal allocation widths. Reorder the bodies, save again, and
-compare the selected group, face support, loop references, and allocation
-headers to identify the address-origin control.
+**Need.** Save a trimmed cylinder with a nonzero lower V limit and axial
+sides. Change the lower trim, save again, and compare the side operands,
+endpoint selectors, support limits and ring records to identify the
+stored endpoint relation.
+
+### SN-42. `b2 03 2c` extrusion tail flags, `b2 03 27` extended bitmasks, and `a5 03 39` 48-byte tail
+
+**Question.** What roles do 8-byte or non-direct 2-byte tails on `b2 03 2c` extrusions carry, which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes, and what is the field layout of the 48-byte `a5 03 39` tail?
+
+**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`, and direct `b2 03 2c` extrusions with controls `05 05` or `[01|05, 29]`. Consolidated `b2 03 2c` carriers with other controls or 8-byte tails and `a5 03 39` guide-curve surfaces return `None` in journal carrier binding until settled.
+
+**Need.** Author extrusions with varied draft/extension limits and bitmask planes across tilted axes and compare the tail bytes and layout masks.
+
+### SN-43. Zero-thickness standard plane normal sign and antipodal semicircle fallback
+
+**Question.** Which stored record field resolves the normal sign of an axis-aligned zero-thickness standard plane lacking a trim frame or `b2 03 27` carrier, and which witness resolves antipodal semicircle pairs lacking differing opposite face centers?
+
+**Known.** The decoder assigns the zero-thickness plane normal sign relative to the part AABB center with `geometry.plane-normal-inferred` and assigns ambiguous antipodal semicircles from loop ordering with `geometry.antipodal-semicircle-inferred`.
+
+**Need.** Compare standard plane pocket floors and antipodal cylindrical bosses across opposing body orientations to establish any remaining unparsed orientation field.
+
+### CN-03. `BagRep` and `3DRep` header reserved bytes and ancestor visibility precedence
+
+**Question.** Which roles do the 21-byte (`+7..+28`) and 3-byte (`+35..+38`) regions in `mds_bagrep_header` and `mds_rep_allocation_header` carry, and how do conflicting ancestor `Show` and `NoShow` overrides combine?
+
+**Known.** `catia.md` §3.6 defines the 42-byte `BagRep` header (`04 FD FF`, `has_sphere` at `+3`, `entity_id` at `+28`, `kind` at `+32`, `vis_byte` at `+34`, `child_count` at `+38`) and 32-byte `3DRep` header (`cgm_allocation_end` at `+28`). The decoder skips both reserved regions and treats any ancestor `NoShow` or `vis_byte == 0` as hidden.
+
+**Need.** Save nested `PartBody`, `HybridBody`, and `Geometrical Set` containers with bounding spheres enabled and disabled, and toggle parent vs child Show/NoShow states to settle the reserved header fields and override precedence.
+
+### CN-04. `7C0B` per-entity property opcodes
+
+**Question.** Which visualization attributes correspond to `7C0B` per-entity value packets outside `VPGlobal` (`0x83..=0x86`, `0x87 E6..=E9`, `0x8C`/`0x8F`, `0x8E EE`, `0x8E E5`)?
+
+**Known.** `catia.md` §7.4 defines the per-entity property framing and `VPGlobal` inline visibility bits (`0x01` present, `0x08` `NoShow`). Other packets are skipped structurally while matching catalog keys.
+
+**Need.** Toggle color, transparency, line type, thickness, and rendering attributes on individual bodies and compare the resulting `7C0B` property key selectors and value packets.

@@ -1656,14 +1656,9 @@ fn validate_fixed_design_string(id: &str, before: &str, after: &str) -> Result<(
 }
 
 pub(super) fn validate_configuration_edits(
-    native: PatchNatives<'_>,
+    baseline: &[crate::records::configuration::DesignConfiguration],
+    target: &[crate::records::configuration::DesignConfiguration],
 ) -> Result<BTreeMap<String, Vec<u8>>, CodecError> {
-    let baseline = native
-        .baseline
-        .map_or(&[][..], |native| native.design_configurations.as_slice());
-    let target = native
-        .target
-        .map_or(&[][..], |native| native.design_configurations.as_slice());
     let baseline = baseline
         .iter()
         .map(|configuration| (configuration.entry_name().as_str(), configuration))
@@ -3567,13 +3562,9 @@ pub(super) fn validate_procedural_curve_edits(
             ) if (definition_payload_0.context()).sides()
                 == (definition_payload_1.context()).sides()
                 && (definition_payload_0.context())
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
+                    .discontinuity_lane_lengths().into_iter().flatten()
                     .eq((definition_payload_1.context())
-                        .discontinuities()
-                        .iter()
-                        .map(Vec::len))
+                        .discontinuity_lane_lengths().into_iter().flatten())
                 && before_definition != after_definition =>
             {
                 Some(after_definition.clone())
@@ -3588,13 +3579,9 @@ pub(super) fn validate_procedural_curve_edits(
             ) if (definition_payload_0.context()).sides()
                 == (definition_payload_1.context()).sides()
                 && (definition_payload_0.context())
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
+                    .discontinuity_lane_lengths().into_iter().flatten()
                     .eq((definition_payload_1.context())
-                        .discontinuities()
-                        .iter()
-                        .map(Vec::len))
+                        .discontinuity_lane_lengths().into_iter().flatten())
                 && (definition_payload_0.base()) == (definition_payload_1.base())
                 && before_definition != after_definition =>
             {
@@ -3614,14 +3601,10 @@ pub(super) fn validate_procedural_curve_edits(
             ) if before_payload.context().sides() == after_payload.context().sides()
                 && before_payload
                     .context()
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
+                    .discontinuity_lane_lengths().into_iter().flatten()
                     .eq(after_payload
                         .context()
-                        .discontinuities()
-                        .iter()
-                        .map(Vec::len))
+                        .discontinuity_lane_lengths().into_iter().flatten())
                 && before_payload.source() == after_payload.source()
                 && matches!(
                     (before_payload.tail(), after_payload.tail()),
@@ -3648,10 +3631,8 @@ pub(super) fn validate_procedural_curve_edits(
                 },
             ) if before_context.sides() == after_context.sides()
                 && before_context
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
-                    .eq(after_context.discontinuities().iter().map(Vec::len))
+                    .discontinuity_lane_lengths().into_iter().flatten()
+                    .eq(after_context.discontinuity_lane_lengths().into_iter().flatten())
                 && before_definition != after_definition =>
             {
                 Some(after_definition.clone())
@@ -3666,14 +3647,10 @@ pub(super) fn validate_procedural_curve_edits(
             ) if before_payload.context().sides() == after_payload.context().sides()
                 && before_payload
                     .context()
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
+                    .discontinuity_lane_lengths().into_iter().flatten()
                     .eq(after_payload
                         .context()
-                        .discontinuities()
-                        .iter()
-                        .map(Vec::len))
+                        .discontinuity_lane_lengths().into_iter().flatten())
                 && before_payload.third() == after_payload.third()
                 && before_definition != after_definition =>
             {
@@ -3682,22 +3659,18 @@ pub(super) fn validate_procedural_curve_edits(
             (
                 cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                     family: before_family,
-                },
+                 ..},
                 cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                     family: after_family,
-                },
+                 ..},
             ) if before_family.has_same_form(after_family)
                 && before_family.context().sides() == after_family.context().sides()
                 && before_family
                     .context()
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
+                    .discontinuity_lane_lengths().into_iter().flatten()
                     .eq(after_family
                         .context()
-                        .discontinuities()
-                        .iter()
-                        .map(Vec::len))
+                        .discontinuity_lane_lengths().into_iter().flatten())
                 && before_definition != after_definition =>
             {
                 Some(after_definition.clone())
@@ -3817,10 +3790,13 @@ fn spring_patch_shape_agrees(
         ) => {
             before_context.sides() == after_context.sides()
                 && before_context
-                    .discontinuities()
-                    .iter()
-                    .map(Vec::len)
-                    .eq(after_context.discontinuities().iter().map(Vec::len))
+                    .discontinuity_lane_lengths()
+                    .into_iter()
+                    .flatten()
+                    .eq(after_context
+                        .discontinuity_lane_lengths()
+                        .into_iter()
+                        .flatten())
         }
         _ => false,
     }
@@ -3854,7 +3830,6 @@ mod tests {
             id: CurveId::mint(id).expect("identity grammar"),
             geometry: CurveGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         }]
     }
 
@@ -3863,7 +3838,6 @@ mod tests {
             id: SurfaceId::mint(id).expect("identity grammar"),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         }]
     }
 

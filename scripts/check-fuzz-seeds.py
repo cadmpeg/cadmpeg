@@ -51,6 +51,7 @@ GENERATORS = (
 # crash artifacts promoted into the tree, one per line so a new one is a
 # deliberate edit here and drift cannot hide behind a wildcard.
 AUTHORED = (
+    "alibre_codec/cylinder",
     "decode_pipeline_mutated/iges_point",
     "decode_pipeline_mutated/sat_sphere",
     "decode_pipeline_mutated/step_minimal",
@@ -61,9 +62,6 @@ AUTHORED = (
     "edrawings_package/part_hsf_19_10",
     "edrawings_stream/emodel_hsf_19_10",
     "edrawings_stream/emodel_no_records",
-    "f3d_writer/directed_subd_sum.json",
-    "f3d_writer/minimal.json",
-    "f3d_writer/unit_cube.json",
     "fcstd_write/binary_exact_shape.FCStd",
     "fcstd_write/external_component.FCStd",
     "iges_cards/point_5_3",

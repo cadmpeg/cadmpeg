@@ -122,7 +122,9 @@ fn governing_support_before_group_reaches_a_bounded_face_across_extents() {
     let sources = vec![vec![
         SourceExtent::within(&logical, 0, logical.len()).expect("source")
     ]];
-    assert!(run(&logical, &sources, 0, false).patches.is_empty());
+    let unselected = run(&logical, &sources, 0, false);
+    assert_eq!(unselected.patches.len(), 1);
+    assert_eq!(unselected.patches[0].face, face);
 }
 #[test]
 fn governing_support_scope_stays_in_the_selected_source() {
@@ -138,26 +140,6 @@ fn governing_support_scope_stays_in_the_selected_source() {
     assert_eq!(sheets.patches.len(), 1);
     assert_eq!(sheets.patches[0].body.0, 1);
     assert_eq!(sheets.patches[0].face, offset + face);
-}
-#[test]
-fn governing_scope_rejects_mixed_disagreeing_anchor_directions() {
-    let mut bytes = vec![0xb2, 3, 0x27, 0, 9, 0xb2, 0x13, 0x5b, 0, 5];
-    let end = bytes.len();
-    frame(&mut bytes, 0x61, &[0x82, 3, 7, 0, 0x33, 3]);
-    frame(&mut bytes, 0x5f, &[0x82, backward(3), 3, 5]);
-    frame(&mut bytes, 0x5f, &[0x82, 3, 3, 5]);
-    frame(&mut bytes, 0x27, &[]);
-    let local = Allocations::read(&bytes, end, Some(bytes.len()));
-    let full = Allocations::read(&bytes, 0, Some(bytes.len()));
-    let members = local.faces(&bytes, &[0], true).expect("two members");
-    assert!(full
-        .members_with_preceding_supports(&bytes, &local, end, &members)
-        .is_none());
-    let first = full
-        .members_with_preceding_supports(&bytes, &local, end, &members[..1])
-        .expect("preceding support");
-    assert!(first.end_anchored);
-    assert!(first.inferred);
 }
 #[test]
 fn governing_roster_selects_members_without_claiming_unlisted_faces() {
@@ -307,4 +289,19 @@ fn local_and_governing_groups_decode_a_shared_tensor_and_its_diagnostics_once() 
             source_count
         );
     }
+}
+
+#[test]
+fn governing_sheet_decodes_only_listed_faces_when_the_run_has_an_extra_face() {
+    let (mut data, _, _, face) = square();
+    let unlisted_face = data.len();
+    frame(&mut data, 0x5f, &[]);
+    let sources = vec![vec![
+        SourceExtent::within(&data, 0, data.len()).expect("source")
+    ]];
+    let sheets = run(&data, &sources, 0, true);
+    assert_eq!(sheets.patches.len(), 1);
+    assert_eq!(sheets.patches[0].face, face);
+    assert!(!sheets.members.contains_key(&(0, unlisted_face)));
+    assert!(run(&data, &sources, 0, false).patches.is_empty());
 }
