@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Coil construction controls and native retention.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_core::decode::unique_index;
 use cadmpeg_ir::report::loss::LossNote;
@@ -169,9 +169,6 @@ pub(crate) fn native_losses(
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(super) const SENSE_TYPE: [u8; 16] = [
-    0x9f, 0x8f, 0x2a, 0x40, 0xd2, 0x11, 0x20, 0xe6, 0x60, 0x00, 0xaa, 0xab, 0xc8, 0x43, 0x3c, 0xb0,
-];
 pub(super) const EXTENT_TYPE: [u8; 16] = [
     0xb8, 0x0c, 0xb1, 0x4f, 0xd2, 0x11, 0x58, 0xd6, 0x60, 0x00, 0x13, 0xa9, 0x9d, 0xcc, 0xef, 0xb0,
 ];
@@ -251,8 +248,8 @@ pub(super) fn project(
         });
     let shape = shape(
         extent,
-        super::length_parameter(source, 6, index).map(|v| v.get()),
-        super::length_parameter(source, 7, index).map(|v| v.get()),
+        super::length_parameter(source, 6, index).map(cadmpeg_ir::scalar::Length::get),
+        super::length_parameter(source, 7, index).map(cadmpeg_ir::scalar::Length::get),
         turns,
         super::angle_parameter(source, 9, index)?,
     )?;
@@ -404,7 +401,7 @@ fn axis_frame(
         after: Vec::new(),
         solution: None,
         mode: None,
-        resolved_in: Default::default(),
+        resolved_in: BTreeMap::new(),
     })
 }
 

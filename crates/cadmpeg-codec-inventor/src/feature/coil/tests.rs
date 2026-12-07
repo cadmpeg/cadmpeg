@@ -529,7 +529,7 @@ fn flat_end_options_keep_flags_and_distinct_angular_spans() {
     use cadmpeg_ir::scalar::Angle;
     let options = super::end_options(
         |slot| Some(slot == 10),
-        |slot| Angle::new(slot as f64 / 10.0),
+        |slot| Angle::new(f64::from(u32::try_from(slot).expect("slot index")) / 10.0),
     )
     .expect("ends");
     assert!(matches!(

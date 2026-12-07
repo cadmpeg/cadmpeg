@@ -1164,7 +1164,7 @@ fn feature_property_parser(type_id: [u8; 16]) -> Option<PropertyParser> {
         FILLET_EDGE_SELECTION_TYPE => Some(parse_fillet_edge_selection),
         AUXILIARY_ENUM_TYPE => Some(parse_auxiliary_enum),
         PLATE_SIDE_TYPE => Some(parse_plate_side),
-        BOOLEAN_TYPE | coil::SENSE_TYPE => Some(parse_boolean),
+        BOOLEAN_TYPE => Some(parse_boolean),
         coil::EXTENT_TYPE => Some(coil::parse_extent),
         BOUNDARY_PATCH_TYPE => Some(parse_boundary_patch),
         SELECTION_LIST_TYPE => Some(parse_selection_list),
