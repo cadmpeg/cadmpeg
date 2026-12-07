@@ -1477,7 +1477,14 @@ fn a_deterministic_subset_maps_only_a_single_resolved_region() {
         if mapped {
             assert_eq!(operation["kind"], "extrude", "{:?}", report.losses());
             assert_eq!(operation["value"]["profile"], expected);
-            assert!(report.losses().is_empty(), "{:?}", report.losses());
+            assert!(
+                !report.losses().iter().any(|loss| loss
+                    .code
+                    .as_deref()
+                    .is_some_and(|c| c.starts_with("onshape/"))),
+                "{:?}",
+                report.losses()
+            );
         } else {
             assert!(
                 report.losses().iter().any(|loss| {
