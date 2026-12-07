@@ -35,7 +35,7 @@ fn samples(curve: &NurbsCurve) -> Vec<Point2> {
     let knots: Vec<f64> = curve
         .knots()
         .finite_knots()
-        .map(|knot| knot.get())
+        .map(cadmpeg_ir::scalar::FiniteReal::get)
         .collect();
     let (start, end) = (knots[0], knots[knots.len() - 1]);
     (0..=SAMPLES)
@@ -164,9 +164,9 @@ fn a_circle_range_longer_than_a_turn_is_refused() {
     assert!(lifted("circle", &circle, range(0.0, TAU + 0.5), &same).is_err());
 }
 
-/// A full turn stated with twelve significant digits is one turn.
+/// A full turn stated with rounding is one turn.
 #[test]
-fn a_turn_stated_with_twelve_digits_is_one_turn() {
+fn a_turn_stated_with_rounding_is_one_turn() {
     let circle = PcurveGeometry::Circle(
         CirclePcurve::try_new(
             Point2::new(0.0, 0.0),
@@ -176,5 +176,5 @@ fn a_turn_stated_with_twelve_digits_is_one_turn() {
         )
         .expect("a circle"),
     );
-    assert!(lifted("circle", &circle, range(0.0, 6.283_185_307_18), &same).is_ok());
+    assert!(lifted("circle", &circle, range(0.0, TAU * (1.0 + 1.0e-12)), &same).is_ok());
 }

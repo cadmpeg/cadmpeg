@@ -5336,6 +5336,16 @@ impl UseDirection {
 /// with its edge take from their starts.
 const CLOSED_CHAIN_STEP: f64 = 1.0e-6;
 
+/// The value of an evaluation, `None` where it has none, and the refusal of
+/// a resource limit.
+fn evaluated<T, P>(result: Result<T, EvaluationFailure<P>>) -> Result<Option<T>, CodecError> {
+    match result {
+        Ok(value) => Ok(Some(value)),
+        Err(EvaluationFailure::ResourceLimit(limit)) => Err(limit.into()),
+        Err(_) => Ok(None),
+    }
+}
+
 struct PcurveOrientationContext<'a, 'c> {
     ctx: &'c DecodeContext<'c>,
     index: &'a TopologyIndex<'a>,
@@ -5397,11 +5407,11 @@ impl<'a> PcurveOrientationContext<'a, '_> {
 
     /// Whether the one use of a coedge's chain runs along the natural
     /// direction of its edge, where both ends of the chain meet both ends of
-    /// the edge: whether the chain's model-space step from its start, a
-    /// millionth of its range along, points the way of the edge's step from
-    /// its start, a millionth of its span along. `None` for the uses at a
-    /// pole, a chain of another number of uses, a step that cannot be
-    /// evaluated, or steps that are square to each other.
+    /// the edge: whether the chain's model-space point a millionth of its
+    /// range from its start lies nearer the edge's point a millionth of its
+    /// span from its start than the one a millionth of its span from its end.
+    /// `None` for the uses at a pole, a chain of another number of uses, a
+    /// point that cannot be evaluated, or a point as near both.
     fn closed_chain_runs_along(&self, uses: &[PcurveUse]) -> Result<Option<bool>, CodecError> {
         let ([pcurve_use], Some(coedge)) = (uses, self.coedge) else {
             return Ok(None);
@@ -5419,11 +5429,17 @@ impl<'a> PcurveOrientationContext<'a, '_> {
         let geometry = flatten_curve(solved_curve(curve)?)?;
         let span = edge_span(self.ctx, self.index, edge, &geometry)?;
         let [edge_start, edge_end] = span.range.finite_components().map(FiniteReal::get);
-        let Ok(edge_step) = cadmpeg_ir::eval::decode::curve_point(
-            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-            &geometry,
-            edge_start + (edge_end - edge_start) * CLOSED_CHAIN_STEP,
-        ) else {
+        let step = (edge_end - edge_start) * CLOSED_CHAIN_STEP;
+        let edge_point = |parameter: f64| {
+            evaluated(cadmpeg_ir::eval::decode::curve_point(
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+                &geometry,
+                parameter,
+            ))
+        };
+        let (Some(forward), Some(backward)) =
+            (edge_point(edge_start + step)?, edge_point(edge_end - step)?)
+        else {
             return Ok(None);
         };
         let Some(pcurve) = self.index.pcurves.get(pcurve_use.pcurve.as_str()).copied() else {
@@ -5436,34 +5452,29 @@ impl<'a> PcurveOrientationContext<'a, '_> {
                 None => return Ok(None),
             },
         };
-        let chain_point = |parameter: f64| {
-            let uv = cadmpeg_ir::eval::decode::pcurve_uv(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-                &pcurve.geometry,
-                parameter,
-            )
-            .ok()?
-            .get();
-            model_surface_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
-                &self.index.model,
-                self.surface,
-                uv.u,
-                uv.v,
-            )
-            .ok()
-            .map(FinitePoint3::get)
-        };
-        let (Some(chain_start), Some(chain_step)) = (
-            chain_point(from),
-            chain_point(from + (to - from) * CLOSED_CHAIN_STEP),
-        ) else {
+        let Some(uv) = evaluated(cadmpeg_ir::eval::decode::pcurve_uv(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+            &pcurve.geometry,
+            from + (to - from) * CLOSED_CHAIN_STEP,
+        ))?
+        else {
             return Ok(None);
         };
-        let along = chain_step
-            .vector_from(chain_start)
-            .dot(edge_step.get().vector_from(span.start));
-        Ok((along != 0.0).then_some(along > 0.0))
+        let Some(probe) = evaluated(model_surface_point(
+            cadmpeg_ir::eval::admission::EvaluationAdmission::Write(self.ctx),
+            &self.index.model,
+            self.surface,
+            uv.u,
+            uv.v,
+        ))?
+        else {
+            return Ok(None);
+        };
+        let (along, against) = (
+            probe.distance(forward.get()),
+            probe.distance(backward.get()),
+        );
+        Ok((along != against).then_some(along < against))
     }
 
     fn map(&self, uses: &[PcurveUse]) -> Result<Vec<(Point3, Point3)>, CodecError> {
