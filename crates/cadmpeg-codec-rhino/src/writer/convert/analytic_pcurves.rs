@@ -138,11 +138,11 @@ fn turns_to(u: f64, target: f64) -> f64 {
 /// face whose coedges carry none, where each coedge runs on a line along a
 /// generator or a circle about the axis at one height. Each pcurve is the
 /// parameter line of its edge over the edge's own range; within a loop each
-/// starts where the previous one ends, after whole turns of `u`, and each
-/// later loop of the face is moved by whole turns toward the first. A face
-/// with another edge, a loop that does not close after whole turns, or a
-/// line that misses its edge at a sample beyond the edge tolerance gets
-/// none.
+/// is moved by whole turns of `u` to start where the previous one ends, and
+/// each later loop of the face is moved by whole turns toward the first. A
+/// face with another edge, an edge without a range, a loop whose lines do
+/// not meet or do not close where they start, or a line that misses its
+/// edge at a sample beyond the edge tolerance gets none.
 pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), ResourceLimit> {
     let mut computed = Vec::new();
     {
@@ -274,9 +274,10 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), Resou
     Ok(())
 }
 
-/// The parameter lines of the coedges of one loop, chained by whole turns
-/// of `u`, or `None` where one of them has none or the loop does not close
-/// after whole turns.
+/// The parameter lines of the coedges of one loop, each moved by whole turns
+/// of `u` to start where the previous one ends, or `None` where one of them
+/// has none, one starts elsewhere, or the last does not end where the first
+/// starts.
 fn loop_lines(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
@@ -284,6 +285,11 @@ fn loop_lines(
     form: &Revolved,
     coedges: &[&Coedge],
 ) -> Result<Option<Vec<Line>>, ResourceLimit> {
+    let tolerance = super::super::stated_write_tolerance(None, ir).max(f64::EPSILON);
+    let meets = |end: Point2, start: Point2| {
+        (end.u - start.u).abs() * form.radius.max(1.0) <= tolerance
+            && (end.v - start.v).abs() <= tolerance
+    };
     let mut chain: Vec<Line> = Vec::new();
     for coedge in coedges {
         let Some(mut line) = coedge_line(ctx, ir, surface, form, coedge)? else {
@@ -295,18 +301,17 @@ fn loop_lines(
             None => turns_to(start.u, start.u.rem_euclid(TAU)),
         };
         line.shift(turns);
+        if let Some(previous) = chain.last() {
+            if !meets(previous.ends()[1], line.ends()[0]) {
+                return Ok(None);
+            }
+        }
         chain.push(line);
     }
     let (Some(first), Some(last)) = (chain.first(), chain.last()) else {
         return Ok(None);
     };
-    let (opening, closing) = (first.ends()[0], last.ends()[1]);
-    let tolerance = super::super::stated_write_tolerance(None, ir).max(f64::EPSILON);
-    let gap = closing.u - opening.u;
-    let whole = (gap / TAU).round() * TAU;
-    let closes = (gap - whole).abs() * form.radius.max(1.0) <= tolerance
-        && (closing.v - opening.v).abs() <= tolerance;
-    Ok(closes.then_some(chain))
+    Ok(meets(last.ends()[1], first.ends()[0]).then_some(chain))
 }
 
 /// The parameter line of `coedge`'s edge where the edge is a line along a
@@ -331,10 +336,8 @@ fn coedge_line(
     let Some(solved) = curve.geometry.solved() else {
         return Ok(None);
     };
-    let range = match (edge.param_range(), solved) {
-        (Some(range), _) => range.get(),
-        (None, SolvedCurveGeometry::Circle(_)) if edge.ends.is_none() => [0.0, TAU],
-        _ => return Ok(None),
+    let Some(range) = edge.param_range().map(FiniteVector::get) else {
+        return Ok(None);
     };
     let [from, to] = range;
     let point = |parameter: f64| {
