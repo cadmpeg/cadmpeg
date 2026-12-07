@@ -17,7 +17,9 @@ use crate::design::expr::{
     AddOp, BendVariable, BinaryOp, Constant, Expression, ExpressionDialect, ExpressionToken,
     Function, Measure, MeasureKind, MeasureTarget, Neutral, Node, UnaryOp,
 };
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::ids::{ContainerId, ProcessParameterId, PublicationId};
+use crate::design::ids::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::design::names::{
     Base64Bytes, GenerationRole, Generator, HoleFaceRole, InstanceIndex, NameEntry, NameKind,
     NameTable, NativeName, NativeNameValue, TopoName,
@@ -26,6 +28,7 @@ use crate::design::options::{NativeOption, NativeOptions};
 use crate::design::refs::{
     ConfigurationRef, EntityRef, Evaluated, Member, Position, RecordRef, StateRef,
 };
+use crate::design::selection::NativeSelections;
 use crate::design::selection::{
     Anchor, BoundaryUse, Continuity, DatumPart, DefinitionRef, Fragment, MemberOrder, Members,
     NativeOwner, OccurrencePath, PathStep, PickContext, PickDomain, PickTarget, Picked, Picks,
@@ -35,9 +38,6 @@ use crate::design::selection::{
 use crate::design::units::{Unit, UnitFactor, UnitSymbol};
 use crate::document::Topology;
 use crate::examples::unit_cube;
-use crate::features::geometry::FinitePoint3;
-use crate::features::selections::NativeSelections;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::geometry::procedural_curves::ProceduralCurveDefinition;
 use crate::geometry::ProceduralCurve;
 use crate::ids::{
@@ -47,8 +47,8 @@ use crate::ids::{
 };
 use crate::math::Point3;
 use crate::scalar::{Angle, FiniteReal, Length, NonNegativeReal, PositiveLength};
-use crate::sketches::{SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 /// An identity of kind `kind` with key `key`.
@@ -474,6 +474,7 @@ pub(super) fn pick_targets() -> Vec<PickTarget> {
         },
         PickTarget::Feature(feature(3)),
         PickTarget::FeatureResult(feature(3)),
+        PickTarget::ContainerResult(container(1)),
         PickTarget::TemplateInput {
             instance: feature(4),
             input: 0,
@@ -488,6 +489,7 @@ pub(super) fn native_owners() -> Vec<NativeOwner> {
         NativeOwner::Sketch(id("sketch", 1)),
         NativeOwner::SpatialSketch(id::<SpatialSketchId>("spatial-sketch", 1)),
         NativeOwner::Feature(feature(1)),
+        NativeOwner::Container(container(1)),
     ]
 }
 
@@ -907,6 +909,7 @@ pub(super) fn expressions() -> Vec<Expression<ParameterRef>> {
             ExpressionToken::Reference(parameter_ref(1)),
             ExpressionToken::Text(" * 2".to_owned()),
         ],
+        unplaced: vec![parameter_ref(2)],
     });
     out
 }
@@ -924,6 +927,7 @@ pub(super) fn process_expressions() -> Vec<Expression<ParamRef>> {
         Expression::Source {
             dialect: ExpressionDialect::FreeCad,
             tokens: vec![ExpressionToken::Text("Box.Height".to_owned())],
+            unplaced: Vec::new(),
         },
     ]
 }

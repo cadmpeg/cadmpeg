@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::record_invalid;
 use cadmpeg_ir::document::CadIr;
@@ -63,19 +64,17 @@ impl WritableEdgeCurve<'_> {
     /// there. A NURBS parameter outside the evaluable domain has no value.
     pub(super) fn point(
         self,
+        ctx: &DecodeContext<'_>,
         parameter: FiniteReal,
-    ) -> Result<
-        cadmpeg_ir::features::geometry::FinitePoint3,
-        cadmpeg_ir::eval::EvaluationFailure<Point3>,
-    > {
+    ) -> Result<cadmpeg_ir::units::FinitePoint3, cadmpeg_ir::eval::EvaluationFailure<Point3>> {
         match self {
             Self::Line(line) => cadmpeg_ir::eval::decode::curve_point(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                 &CurveGeometry::Solved(SolvedCurveGeometry::Line(line)),
                 parameter.get(),
             ),
             Self::Nurbs(nurbs) => cadmpeg_ir::eval::decode::nurbs_curve_point_at(
-                cadmpeg_ir::eval::admission::EvaluationAdmission::Standard,
+                cadmpeg_ir::eval::admission::EvaluationAdmission::Write(ctx),
                 nurbs,
                 cadmpeg_ir::eval::map_nurbs_curve_parameter(nurbs, parameter)
                     .ok_or(cadmpeg_ir::eval::EvaluationFailure::NoValue)?
@@ -276,7 +275,7 @@ fn polyline_nurbs(
 ) -> Result<NurbsCurve, String> {
     let points = polyline
         .points()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+        .map(cadmpeg_ir::units::FinitePoint3::get)
         .collect::<Vec<_>>();
     if points.len() < 2 {
         return Err("it holds one sample".into());
@@ -386,6 +385,15 @@ fn positions<'a>(
     Ok(positions)
 }
 
+/// The position of the first record with each identifier.
+fn first_positions<'a>(ids: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
+    let mut positions = BTreeMap::new();
+    for (position, id) in ids.enumerate() {
+        positions.entry(id).or_insert(position);
+    }
+    positions
+}
+
 fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecError> {
     positions
         .get(id)
@@ -394,7 +402,7 @@ fn resolve(positions: &BTreeMap<&str, usize>, id: &str) -> Result<usize, CodecEr
 }
 
 impl<'a> WritableModel<'a> {
-    pub(super) fn try_new(ir: &'a CadIr) -> Result<Self, CodecError> {
+    pub(super) fn try_new(ctx: &DecodeContext<'_>, ir: &'a CadIr) -> Result<Self, CodecError> {
         let model = &ir.model;
         let geometry = &ir.geometry;
         let Some(body) = geometry
@@ -539,13 +547,18 @@ impl<'a> WritableModel<'a> {
         let face_positions = positions(geometry.faces.iter().map(|face| face.id.as_str()))?;
         let surface_positions =
             positions(geometry.surfaces.iter().map(|surface| surface.id.as_str()))?;
+        let point_positions =
+            first_positions(geometry.points.iter().map(|point| point.id.as_str()));
+        let curve_positions =
+            first_positions(geometry.curves.iter().map(|curve| curve.id.as_str()));
+        let pcurve_positions =
+            first_positions(geometry.pcurves.iter().map(|pcurve| pcurve.id.as_str()));
         let vertices = ordered_vertices
             .into_iter()
             .map(|vertex| {
-                let point = geometry
-                    .points
-                    .iter()
-                    .find(|point| point.id == vertex.point)
+                let point = point_positions
+                    .get(vertex.point.as_str())
+                    .map(|position| &geometry.points[*position])
                     .ok_or_else(|| {
                         CodecError::malformed(format_args!(
                             "point {} is missing",
@@ -568,10 +581,9 @@ impl<'a> WritableModel<'a> {
                     edge.id.as_str()
                 ))
             })?;
-            let curve = geometry
-                .curves
-                .iter()
-                .find(|curve| curve.id == *curve_id)
+            let curve = curve_positions
+                .get(curve_id.as_str())
+                .map(|position| &geometry.curves[*position])
                 .ok_or_else(|| {
                     CodecError::malformed(format_args!("curve {} is missing", curve_id.as_str()))
                 })?;
@@ -634,33 +646,37 @@ impl<'a> WritableModel<'a> {
                     }
                     let geometry = WritableEdgeCurve::Nurbs(nurbs);
                     let expected_start =
-                        geometry.point(domain[0]).map_err(|failure| match failure {
-                            cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit) => {
-                                CodecError::ResourceLimit(limit)
-                            }
-                            cadmpeg_ir::eval::EvaluationFailure::NoValue
-                            | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
-                            | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted => {
-                                CodecError::malformed(format_args!(
-                                    "edge {} curve has no finite start point",
-                                    edge.id.as_str()
-                                ))
-                            }
-                        })?;
+                        geometry
+                            .point(ctx, domain[0])
+                            .map_err(|failure| match failure {
+                                cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit) => {
+                                    CodecError::ResourceLimit(limit)
+                                }
+                                cadmpeg_ir::eval::EvaluationFailure::NoValue
+                                | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
+                                | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted => {
+                                    CodecError::malformed(format_args!(
+                                        "edge {} curve has no finite start point",
+                                        edge.id.as_str()
+                                    ))
+                                }
+                            })?;
                     let expected_end =
-                        geometry.point(domain[1]).map_err(|failure| match failure {
-                            cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit) => {
-                                CodecError::ResourceLimit(limit)
-                            }
-                            cadmpeg_ir::eval::EvaluationFailure::NoValue
-                            | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
-                            | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted => {
-                                CodecError::malformed(format_args!(
-                                    "edge {} curve has no finite end point",
-                                    edge.id.as_str()
-                                ))
-                            }
-                        })?;
+                        geometry
+                            .point(ctx, domain[1])
+                            .map_err(|failure| match failure {
+                                cadmpeg_ir::eval::EvaluationFailure::ResourceLimit(limit) => {
+                                    CodecError::ResourceLimit(limit)
+                                }
+                                cadmpeg_ir::eval::EvaluationFailure::NoValue
+                                | cadmpeg_ir::eval::EvaluationFailure::NonFinite(_)
+                                | cadmpeg_ir::eval::EvaluationFailure::WorkExhausted => {
+                                    CodecError::malformed(format_args!(
+                                        "edge {} curve has no finite end point",
+                                        edge.id.as_str()
+                                    ))
+                                }
+                            })?;
                     (geometry, expected_start.get(), expected_end.get())
                 }
                 _ => {
@@ -806,6 +822,10 @@ impl<'a> WritableModel<'a> {
             ));
         }
         let mut used_pcurves = BTreeSet::new();
+        let edge_samples = edges
+            .iter()
+            .map(|_| std::cell::OnceCell::new())
+            .collect::<Vec<_>>();
         let coedges = ordered_coedges
             .into_iter()
             .map(|coedge| {
@@ -837,10 +857,9 @@ impl<'a> WritableModel<'a> {
                                 id.as_str()
                             )));
                         }
-                        let pcurve = geometry
-                            .pcurves
-                            .iter()
-                            .find(|pcurve| pcurve.id == *id)
+                        let pcurve = pcurve_positions
+                            .get(id.as_str())
+                            .map(|position| &geometry.pcurves[*position])
                             .ok_or_else(|| {
                                 CodecError::malformed(format_args!(
                                     "pcurve {} is missing",
@@ -884,6 +903,7 @@ impl<'a> WritableModel<'a> {
                             .and_then(|(_, edge)| edge.tolerance)
                             .map_or(0.0, cadmpeg_ir::scalar::PositiveLength::get);
                         if let Some(finding) = validate_singular_trim(
+                            ctx,
                             surfaces[face.surface],
                             face_tolerance.max(edge_tolerance),
                             vertices[vertex].point,
@@ -939,7 +959,7 @@ impl<'a> WritableModel<'a> {
                             (edges[edge].start, edges[edge].end)
                         };
                         if let Some(finding) = validate_nurbs_trim(
-                            surface, face_tolerance, &edges[edge],
+                            ctx, surface, face_tolerance, &edges[edge], &edge_samples[edge],
                             [vertices[from].point, vertices[to].point], &pcurve,
                         )? {
                             findings.push(record_invalid(EntityKind::Pcurve, finding));

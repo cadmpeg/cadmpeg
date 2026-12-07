@@ -5,6 +5,8 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
     for tolerance in [
@@ -15,7 +17,13 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
         for vertex in &mut ir.geometry.vertices {
             vertex.tolerance = tolerance;
         }
-        let body = crate::writer::brep_body(&ir, 0.001, false).unwrap();
+        let body = crate::writer::brep_body(
+            &ir,
+            0.001,
+            cadmpeg_parasolid::precision::DEFAULT_LINEAR_RESOLUTION,
+            false,
+        )
+        .unwrap();
         let native = crate::test_support::container::sldprt_with_body(&body);
         let decoded = crate::SldprtCodec
             .decode(&mut Cursor::new(native), &DecodeOptions::default())
@@ -25,14 +33,12 @@ fn emitted_vertex_records_keep_body_ownership_and_optional_tolerance() {
         assert_eq!(geometry.faces.len(), 6);
         assert_eq!(geometry.edges.len(), 12);
         assert_eq!(geometry.vertices.len(), 8);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
         for vertex in &geometry.vertices {
             match (vertex.tolerance, tolerance) {
                 (None, None) => {}
                 (Some(actual), Some(expected)) => {
-                    assert!((actual.get() - expected.get()).abs() < 1.0e-12);
+                    assert!((actual.get() - expected.get()).abs() < EPS_VALUE);
                 }
                 other => panic!("vertex tolerance changed: {other:?}"),
             }

@@ -1,13 +1,7 @@
 //! Generated Combine operand projection.
 
-use super::super::{project_compact_combine_paths, COMPACT_EDGE_VECTOR_MARKER};
+use super::super::{combine_path, COMPACT_EDGE_VECTOR_MARKER};
 use super::{Feature, FeatureHistory, FeatureInputLane, FeatureSource};
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{
-    CombineOperands, FeatureDefinition, FeatureId, FeatureOperation, SketchFeatureBinding,
-};
 use std::collections::BTreeMap;
 
 #[test]
@@ -73,107 +67,38 @@ fn combine_projection_binds_generated_target_and_tool_bodies() {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    let model = |native: &str, ordinal, definition| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: FeatureId::mint(format!("test:model:feature#{native}")).unwrap(),
-        ordinal,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        native_ref: Some(native.into()),
-        evaluation: FeatureEvaluation::from_definition(definition),
-    };
-    let producer = || {
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Unresolved,
-        })
-    };
-    let features = vec![
-        model("target", 0, producer()),
-        model("tools", 1, producer()),
-        model(
-            "combine",
-            2,
-            FeatureDefinition::Operation(FeatureOperation::Combine {
-                operands: CombineOperands::new(
-                    BodySelection::Unresolved,
-                    BodySelection::Unresolved,
-                )
-                .unwrap(),
-                op: BooleanKind::Join,
-                keep_tools: false,
-
-                destination: cadmpeg_ir::features::operation_settings::CombineDestination::default(
-                ),
-            }),
-        ),
-    ];
-    let mut admitted = features.clone();
-    project_compact_combine_paths(
-        &mut admitted,
+    let consumer = &history.features[2];
+    let target = combine_path(
+        "sldprt:feature-input:body-path:7:12",
+        consumer,
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
     )
     .unwrap();
-    let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
-        admitted[2].evaluation.definition()
-    else {
-        panic!("Combine feature");
-    };
-    assert!(
-        matches!(operands.target(), BodySelection::Generated { bodies, native }
-        if bodies.len() == 1 && bodies[0].feature == admitted[0].id && bodies[0].local_id == "6"
-            && native == "sldprt:feature-input:body-path:7:12")
-    );
-    assert!(
-        matches!(operands.tools(), BodySelection::Generated { bodies, native }
-        if bodies.len() == 1 && bodies[0].feature == admitted[1].id && bodies[0].local_id == "7"
-            && native == "sldprt:feature-input:body-path:7:112")
-    );
-    assert_eq!(
-        admitted[2].dependencies.iter().collect::<Vec<_>>(),
-        [&admitted[0].id, &admitted[1].id]
-    );
+    assert_eq!(target.producer, "target");
+    assert_eq!(target.dependencies, ["target"]);
+    assert_eq!(target.local_ids, "6");
+    let tools = combine_path(
+        "sldprt:feature-input:body-path:7:112",
+        consumer,
+        std::slice::from_ref(&history),
+        std::slice::from_ref(&lane),
+    )
+    .unwrap();
+    assert_eq!(tools.producer, "tools");
+    assert_eq!(tools.dependencies, ["tools"]);
+    assert_eq!(tools.local_ids, "7");
     for source in [44u32, 45] {
         let mut invalid_lane = lane.clone();
         invalid_lane.native_payload[38..42].copy_from_slice(&source.to_le_bytes());
         let mut invalid_history = history.clone();
         invalid_history.features.push(feature("future", 45));
-        let mut invalid_model = features.clone();
-        invalid_model.push(model("future", 3, producer()));
-        invalid_model[2].evaluation.edit(|definition, _| {
-            let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
-                definition
-            else {
-                panic!("Combine feature");
-            };
-            *operands = CombineOperands::new(
-                BodySelection::Native("sldprt:feature-input:body-path:7:12".into()),
-                BodySelection::Native("sldprt:feature-input:body-path:7:112".into()),
-            )
-            .unwrap();
-        });
-        project_compact_combine_paths(
-            &mut invalid_model,
-            std::slice::from_ref(&invalid_history),
-            std::slice::from_ref(&invalid_lane),
+        assert!(combine_path(
+            "sldprt:feature-input:body-path:7:12",
+            &invalid_history.features[2],
+            &[invalid_history.clone()],
+            &[invalid_lane]
         )
-        .unwrap();
-        let FeatureDefinition::Operation(FeatureOperation::Combine { operands, .. }) =
-            invalid_model[2].evaluation.definition()
-        else {
-            panic!("Combine feature");
-        };
-        assert!(
-            matches!(operands.target(), BodySelection::Native(native) if native == "sldprt:feature-input:body-path:7:12")
-        );
-        assert!(
-            matches!(operands.tools(), BodySelection::Native(native) if native == "sldprt:feature-input:body-path:7:112")
-        );
-        assert!(invalid_model[2].dependencies.is_empty());
+        .is_none());
     }
 }

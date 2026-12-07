@@ -11,7 +11,7 @@ use std::io::Cursor;
 fn metadata_parameter_expression_refuses_nesting_limit() {
     let mut source = outer_header();
     source.extend(make_block(
-        0x43, "Contents/Keywords",
+        0x43, "swXmlContents/KeyWords",
         br#"<Keywords><Feature Name="Equations" Type="EquationDriven" id="10"><Dimension Name="A">+ + + + + + + + + + + + 1</Dimension></Feature></Keywords>"#,
     ));
     let mut options = DecodeOptions::default();

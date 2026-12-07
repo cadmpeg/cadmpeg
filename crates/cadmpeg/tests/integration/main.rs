@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg(test)]
+
 //! Integration tests for the cadmpeg CLI.
-#![allow(clippy::unwrap_used)]
 
 mod binary_support;
 mod codec_conformance;
@@ -22,4 +23,6 @@ mod refusals;
 mod registry;
 mod reports;
 mod resource_refusals;
+#[cfg(all(feature = "f3d", feature = "sldprt"))]
+mod sldprt_design_synthesis;
 mod support;

@@ -87,8 +87,7 @@ cadmpeg_core::named_optional_field!(
 
 impl DesignSurfaceExtendOperation {
     /// The extension law that `method_code` names.
-    pub(crate) fn extension(&self) -> cadmpeg_ir::features::surface_inputs::SurfaceExtension {
-        use cadmpeg_ir::features::surface_inputs::SurfaceExtension;
+    pub(crate) fn extension(&self) -> SurfaceExtension {
         match self.method_code {
             Some(0) => SurfaceExtension::Perpendicular,
             Some(1) => SurfaceExtension::Natural,
@@ -166,7 +165,7 @@ pub(crate) enum DesignSurfaceUntrimLoops {
 }
 
 /// Source selection form named by a `SurfaceOffset` scope.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub(crate) enum DesignSurfaceOffsetSupport {
     /// A boundary carrier followed by edge recipes.
@@ -502,7 +501,7 @@ impl DesignPatchContinuity {
 }
 
 /// Versioned whole-surface normal state, independent of boundary-side ordinals.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum DesignSurfacePatchNormalState {
     Explicit {
@@ -545,6 +544,18 @@ pub(crate) struct DesignSurfacePatchBoundary {
     /// Indexed record the `rPatchModelRef` reference names: this boundary
     /// component's model reference.
     pub(crate) model_reference: u32,
+}
+
+/// Geometric law used to extend a surface boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SurfaceExtension {
+    Unresolved,
+    /// Continue the source surface parameterization.
+    Natural,
+    /// Extend boundary tangents as ruled linear strips.
+    Linear,
+    /// Extend boundary faces perpendicular to the source faces.
+    Perpendicular,
 }
 
 #[cfg(test)]
@@ -602,7 +613,7 @@ mod tests {
     #[test]
     fn surface_trim_operation_native_retained_limit_refuses_before_clone() {
         let operation = record(2);
-        crate::test_support::native_test::assert_borrowed_native_retained_limit(
+        crate::test_support::native_fixture::assert_borrowed_native_retained_limit(
             &operation,
             "design_surface_trim_operations",
             || SURFACE_TRIM_OPERATION_CLONE_COUNT.with(|count| count.set(0)),

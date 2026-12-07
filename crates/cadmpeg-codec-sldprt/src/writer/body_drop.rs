@@ -6,8 +6,8 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -23,10 +23,10 @@ pub(super) struct Encoded<T> {
 
 /// Run `encode` on `ir`, and on each failure leave out the bodies the failure
 /// names. A failure that names no body's record first leaves out the geometry
-/// no body owns, then every body. A resource or I/O failure, and a failure
-/// with nothing left to leave out, is returned. `state` names the
+/// no body owns, then every body. A resource failure, and a failure with
+/// nothing left to leave out, is returned. `state` names the
 /// configuration whose stored state `ir` is, which the note names; `None` is
-/// the current geometry, whose reduction to no face is also noted.
+/// the current geometry.
 pub(super) fn encode_without_unwritable_bodies<T>(
     ir: &CadIr,
     state: Option<&ConfigurationId>,
@@ -50,16 +50,13 @@ pub(super) fn encode_without_unwritable_bodies<T>(
                         entries.join("; ")
                     )));
                 }
-                if reduced.is_some() && state.is_none() {
-                    losses.extend(super::reduce::empty_output(current));
-                }
                 return Ok(Encoded {
                     partitions,
                     reduced,
                     losses,
                 });
             }
-            Err(error @ (CodecError::ResourceLimit(_) | CodecError::Io(_))) => return Err(error),
+            Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
             Err(error) => error,
         };
         let reason = error.to_string();
@@ -99,11 +96,6 @@ pub(super) fn encode_without_unwritable_bodies<T>(
             .model
             .tessellations
             .retain(|mesh| mesh.of.body().is_none_or(|body| kept.contains(body)));
-        for configuration in &mut subset.model.configurations {
-            if let Some(bodies) = &mut configuration.bodies {
-                bodies.retain(|body| kept.contains(body));
-            }
-        }
         reduced = Some(subset);
     }
 }

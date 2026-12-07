@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The semantic writer declares a native record Regenerated exactly when its
 //! output states the record again (§3.4, Rule W3).
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -40,18 +39,27 @@ fn decode(file: &[u8]) -> CadIr {
 
 /// What a semantic write of `ir` at `version` does with each native record.
 fn dispositions(ir: &CadIr, version: IgesVersion) -> NativeDispositions {
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir).unwrap();
-    crate::writer::target::synthesis_and_dispositions(&recovered.document, version)
-        .unwrap()
-        .1
+    crate::test_support::with_policy_context(
+        &[],
+        &cadmpeg_core::decode::DecodePolicy {
+            limits: cadmpeg_core::decode::ResourceLimits::desktop(),
+        },
+        |ctx| {
+            let recovered =
+                cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(ir, ctx).unwrap();
+            crate::writer::target::synthesis_and_dispositions(ctx, &recovered.document, version)
+                .unwrap()
+                .1
+        },
+    )
 }
 
 /// The bytes and the loss messages of a semantic write of `ir` at `version`.
 fn write(ir: &CadIr, version: IgesVersion) -> (Vec<u8>, Vec<String>) {
     let plan = IgesCodec
         .plan(
-            EncodeInput::new(ir, None),
-            TargetRequest::Explicit(version.descriptor().id.as_str()),
+            EncodeInput::new(ir, None)
+                .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
         )
         .unwrap();
     let messages = plan
@@ -445,6 +453,39 @@ fn a_global_value_the_output_version_rejects_is_replaced_and_named() {
     );
 }
 
+/// A source Global that states no positive minimum resolution (field 19)
+/// leaves the document default. The writer does not read that equality as
+/// the source's value. It charges a minimum-resolution change only when the
+/// written value exceeds the document tolerance.
+#[test]
+fn an_unresolved_source_resolution_is_not_guessed_from_the_default() {
+    for global in [
+        b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,0.0,1000.0,,,11,0;".as_slice(),
+        b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,-1.0,1000.0,,,11,0;",
+        b"1H,,1H;,,,,,32,38,6,308,15,,1.0,2,2HMM,1,1.0,,,1000.0,,,11,0;",
+    ] {
+        let ir = decode(&point_file(global));
+        let declared = ir.tolerances.linear.get();
+        let (bytes, messages) = write(&ir, IgesVersion::V5_3);
+        let written = match &global_fields(&decode(&bytes))[18] {
+            SourceField::Real(value) => value.get(),
+            other => panic!("{other:?}"),
+        };
+        let charges = messages
+            .iter()
+            .filter(|message| message.starts_with("IGES Global minimum resolution "))
+            .cloned()
+            .collect::<Vec<_>>();
+        let expected = (written > declared).then(|| {
+            format!(
+                "IGES Global minimum resolution changed from {declared:.17e} mm to {written:.17e} mm to cover the emitted geometry"
+            )
+        });
+        assert_eq!(charges.first().map(String::as_str), expected.as_deref());
+        assert!(charges.len() <= 1);
+    }
+}
+
 /// A source field the output version has no place for is charged with its
 /// source value: IGES 4.0 holds no model modification date or application
 /// protocol, and dates with two-digit years only. The fields the output
@@ -557,7 +598,8 @@ fn a_parameter_curve_of_a_written_shell_loop_is_regenerated() {
 /// On the trimmed-sheet path the writer states each face of an open shell as
 /// a trimmed surface and writes no shell, vertex list, or edge list record.
 /// Each line edge is a segment of the written boundary and reads back as the
-/// same line.
+/// same line. The boundary states the edges of a loop as one composite curve,
+/// so a loop of more than one edge drops.
 #[test]
 fn an_open_shell_written_as_trimmed_surfaces_drops_its_shell_and_lists() {
     let ir = decode(EXPLICIT_OPEN_SHELL);
@@ -567,7 +609,7 @@ fn an_open_shell_written_as_trimmed_surfaces_drops_its_shell_and_lists() {
         native.disposition("iges", "entities", &shell),
         NativeDisposition::Dropped
     );
-    for sequence in [7, 9, 11, 13, 19, 21] {
+    for sequence in [7, 9, 11, 13, 21] {
         let id = entity(&ir, sequence);
         assert_eq!(
             native.disposition("iges", "entities", &id),
@@ -583,11 +625,24 @@ fn an_open_shell_written_as_trimmed_surfaces_drops_its_shell_and_lists() {
             "{id}"
         );
     }
+    let loop_ = entity(&ir, 19);
+    assert_eq!(
+        native.disposition("iges", "entities", &loop_),
+        NativeDisposition::Dropped
+    );
     let (_, messages) = write(&ir, IgesVersion::V5_3);
     assert!(
         messages.iter().any(|message| message.contains(&format!(
             "that are shells the semantic writer writes as separate trimmed surfaces with no \
              shell record: {shell}"
+        ))),
+        "{messages:#?}"
+    );
+    assert!(
+        messages.iter().any(|message| message.contains(&format!(
+            "that are loops of more than one edge of shells the semantic writer writes as \
+             trimmed surfaces, whose boundaries state the edges of a loop as one composite \
+             curve: {loop_}"
         ))),
         "{messages:#?}"
     );

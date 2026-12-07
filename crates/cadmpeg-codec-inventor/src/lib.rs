@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads Autodesk Inventor IPT and IAM documents into [`cadmpeg_ir::CadIr`].
+//! Read-only decoder for Autodesk Inventor part (`.ipt`) and assembly (`.iam`)
+//! documents into [`cadmpeg_ir::CadIr`].
 //!
-//! [`InventorCodec`] detects Inventor documents from the compound-file
-//! directory structure. It does not classify unrelated CFB files as Inventor.
+//! [`InventorCodec`] detects Inventor Compound File Binary containers from
+//! directory evidence and decodes `RSe` databases, OLE properties, Protein
+//! assets, external references, assembly occurrences, supported design
+//! records, and embedded ASM/ACIS B-rep carriers.
 //!
 //! <!-- generated: capability inventor -->
 //! Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#autodesk-inventor-ipt-and-iam)).
@@ -50,7 +53,7 @@ use cadmpeg_ir::ContainerSummary;
 use cadmpeg_ir::{report::check::Finding, CadIr};
 
 fn issue_detail(error: CodecError) -> Result<String, CodecError> {
-    if matches!(&error, CodecError::ResourceLimit(_)) {
+    if matches!(&error, CodecError::ResourceLimit(_) | CodecError::Io(_)) {
         Err(error)
     } else {
         Ok(error.to_string())
@@ -62,7 +65,7 @@ fn issue_detail(error: CodecError) -> Result<String, CodecError> {
 pub struct InventorCodec;
 
 impl CodecBackend for InventorCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn validate_native(
         ctx: &DecodeContext<'_>,
@@ -94,7 +97,7 @@ impl CodecBackend for InventorCodec {
         ctx: &DecodeContext<'_>,
         root: View<'_>,
     ) -> Result<ContainerSummary, CodecError> {
-        container::InventorContainer::open(ctx, root)?.summary()
+        container::InventorContainer::open(ctx, root)?.summary(ctx)
     }
 
     fn decode_impl(&self, ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {

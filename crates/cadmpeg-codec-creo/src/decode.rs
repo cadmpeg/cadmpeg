@@ -7,9 +7,10 @@
 //! Preserved native records and geometry sections retain unresolved source
 //! geometry. The report states geometry and topology losses for withheld data.
 
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Decoded;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 
 use crate::container;
 
@@ -20,12 +21,16 @@ mod coverage;
 mod curve_expressions;
 mod expanded;
 mod feature_history;
+mod feature_record;
 mod holes;
 mod native;
 mod native_records;
-mod pmi;
+mod operation;
+mod parameter;
+pub(crate) mod pmi;
 mod quadratic;
 mod records;
+mod section;
 mod sketch;
 mod sketch_ids;
 mod sketch_transfer;
@@ -72,7 +77,9 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         unknowns,
         coverage,
         brep_diagnostics,
+        transferred_geometry,
         transfer_losses,
+        given_up,
     } = if ctx.container_only() {
         build_container_ir(ctx, &scan, &classification)?
     } else {
@@ -84,6 +91,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         &ir,
         coverage,
         &brep_diagnostics,
+        transferred_geometry,
         ctx.container_only(),
     )?;
     body.losses.extend(transfer_losses);
@@ -95,6 +103,16 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
         )?,
         cadmpeg_ir::products::ExternalDocument::default(),
     )? {
+        definition.units = scan
+            .framing
+            .principal_unit
+            .and_then(crate::legacy::PrincipalUnitSystem::length_unit)
+            .map(|length| cadmpeg_ir::design::units::UnitSystem {
+                length,
+                angle: None,
+                mass: None,
+                time: None,
+            });
         definition.kind.get_or_insert(
             if crate::decode::assembly::declares_assembly(&scan.framing.version_line) {
                 cadmpeg_ir::products::ProductDefinitionKind::Assembly
@@ -102,6 +120,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                 cadmpeg_ir::products::ProductDefinitionKind::Part
             },
         );
+        let (general_tolerance, unstated) = crate::general_tolerance::state(
+            scan.framing.general_tolerance.as_ref(),
+            scan.framing
+                .principal_unit
+                .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm),
+        );
+        definition.general_tolerance = general_tolerance;
+        body.losses.extend(unstated);
         let root = definition.id.clone();
         ir.display_unresolved_meshes(&root);
     }
@@ -116,9 +142,68 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     for (id, classes) in ids.iter().zip(classes) {
         source_fidelity.mark_untyped(id.as_str(), classes)?;
     }
+    for part in given_up {
+        body.losses
+            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
+    }
+    for part in build::report_coverage::give_up_unread_section_rows(ctx, &scan)? {
+        body.losses
+            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
+    }
+    for expansion in &scan.framing.expansion_losses {
+        let part = give_up_unexpanded_section(ctx, &scan, expansion)?;
+        body.losses
+            .push(part.commit(ctx, &mut ir, &mut source_fidelity)?);
+    }
     Ok(Decoded {
         ir,
         body,
         source_fidelity,
     })
+}
+
+/// Gives up the section whose compressed payload `expansion` reports as
+/// unexpanded, as a `compressed-section` part. The passthrough record of the
+/// section retains its bytes, so the part keeps only their length and digest
+/// and its stub links to that record.
+fn give_up_unexpanded_section(
+    ctx: &DecodeContext<'_>,
+    scan: &container::ContainerScan<'_>,
+    expansion: &container::SectionExpansionLoss,
+) -> Result<GivenUpPart, CodecError> {
+    let bytes = scan
+        .framing
+        .sections
+        .iter()
+        .find(|section| section.offset() == expansion.section_offset)
+        .and_then(|section| container::section_region(&scan.framing.data, section))
+        .ok_or_else(|| CodecError::malformed("an unexpanded Creo section has no stored region"))?;
+    let section = crate::identity::compose_checked::<cadmpeg_ir::ids::UnknownId>(
+        &cadmpeg_ir::identity_namespace!("creo", "compressed", "section"),
+        expansion.section_offset,
+    )?;
+    let part = Part::at(
+        "creo",
+        "compressed-section",
+        cadmpeg_core::decode::u64_from_index(expansion.section_offset),
+        bytes,
+        [ArenaClass::Model, ArenaClass::Design],
+    )
+    .contained_in(cadmpeg_ir::ids::Identity::from(section))
+    .digest_only();
+    let why = format!(
+        "{}: {}",
+        crate::loss::CreoLossCode::CompressedSectionUnexpanded.kind(),
+        expansion.message
+    );
+    ctx.give_up_part(part, expansion.cause, give_up_error(expansion.cause, why))
+}
+
+/// The error a give-up of `cause` states: `Malformed` for bytes that break
+/// the format, `NotImplemented` for a form without a reading.
+pub(super) fn give_up_error(cause: Cause, why: String) -> CodecError {
+    match cause {
+        Cause::Unreadable => CodecError::Malformed(why),
+        Cause::Undecoded => CodecError::NotImplemented(why),
+    }
 }

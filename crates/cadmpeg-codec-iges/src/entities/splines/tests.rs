@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -55,7 +54,7 @@ fn decode_skips_a_parametric_spline_segment_count_over_its_projection_limit() {
 
     assert!(decoded.ir().geometry.curves.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss.message.contains("segment count is outside 1..=100000")
     }));
 }
@@ -77,7 +76,7 @@ fn decode_skips_a_parametric_spline_surface_over_its_pole_limit() {
 
     assert!(decoded.ir().geometry.surfaces.is_empty());
     assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
             && loss
                 .message
                 .contains("spline-surface pole count exceeds 1000000")
@@ -122,7 +121,7 @@ fn spline_surface_patch_projects_a_bicubic_nurbs_carrier() {
             0.25,
             0.75,
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(0.25, 0.75, 0.0))
     );
 }
@@ -150,7 +149,7 @@ fn decode_converts_bicubic_power_patches_to_an_exact_nurbs_surface() {
             0.25,
             0.75
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(cadmpeg_ir::math::Point3::new(0.25, 0.75, 0.0))
     );
     assert!(result
@@ -158,8 +157,7 @@ fn decode_converts_bicubic_power_patches_to_an_exact_nurbs_surface() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind()));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -189,7 +187,7 @@ fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
             1.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.5, 0.0, 0.0))
     );
     assert_eq!(
@@ -203,8 +201,7 @@ fn decode_converts_piecewise_power_splines_to_exact_cubic_nurbs() {
         .losses
         .iter()
         .any(|loss| loss.code == IgesLossCode::SplineHeaderNotTransferred.kind()));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -255,7 +252,7 @@ fn decode_converts_nonzero_bicubic_cross_terms_on_nonunit_intervals() {
             1.5,
             -0.75
         )
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Ok(Point3::new(95.496_093_75, 268.464_843_75, -95.496_093_75,))
     );
     assert!(result
@@ -314,7 +311,10 @@ fn decode_uses_global_resolution_for_spline_position_continuity() {
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind())
+                .filter(|loss| crate::test_support::reports(
+                    loss,
+                    IgesLossCode::GeometryNotProjected
+                ))
                 .count(),
             usize::from(!decoded)
         );
@@ -483,7 +483,7 @@ fn decode_rejects_a_degenerate_type_112_segment() {
             .report()
             .losses
             .iter()
-            .filter(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind())
+            .filter(|loss| crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected))
             .count(),
         1
     );
@@ -561,7 +561,7 @@ fn coefficient_surface_survives_only_missing_unused_trailing_placeholders() {
                 0.25,
                 0.75
             )
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            .map(cadmpeg_ir::units::FinitePoint3::get),
             Ok(Point3::new(0.25, 0.75, 0.0))
         );
     }
@@ -609,7 +609,7 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
                     1.5,
                     0.75
                 )
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                .map(cadmpeg_ir::units::FinitePoint3::get),
                 Ok(Point3::new(1.5, 0.75, 0.0))
             );
         } else {
@@ -617,7 +617,10 @@ fn coefficient_surface_requires_actual_patches_at_their_declared_grid_positions(
                 .report()
                 .losses
                 .iter()
-                .any(|loss| loss.code == IgesLossCode::GeometryNotProjected.kind()));
+                .any(|loss| crate::test_support::reports(
+                    loss,
+                    IgesLossCode::GeometryNotProjected
+                )));
         }
     }
 }

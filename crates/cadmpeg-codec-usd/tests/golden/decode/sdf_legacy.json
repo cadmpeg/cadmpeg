@@ -53,7 +53,6 @@
         {
           "id": "usd:stage:occurrence#/Legacy",
           "name": "Legacy",
-          "native_ref": "/Legacy",
           "overrides": [],
           "prototype": "usd:stage:definition#/Legacy",
           "transform": [
@@ -82,7 +81,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -91,9 +89,7 @@
           "id": "usd:stage:definition#/Legacy",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Legacy",
           "occurrences": [],
-          "representations": [],
           "source_name": "Legacy",
           "storage": {
             "kind": "embedded"
@@ -107,7 +103,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Legacy"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -115,10 +110,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -137,12 +130,11 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "meters_per_unit": "0.01",
-        "up_axis": "Y"
+        "meters_per_unit": "0.01"
       },
       "identity": {
         "dialects": {
@@ -169,7 +161,8 @@
       "length": "millimeter",
       "mass": "kilogram",
       "time": "second"
-    }
+    },
+    "up_axis": "y"
   },
   "report": {
     "coverage": {},
@@ -192,7 +185,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

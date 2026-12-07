@@ -4,8 +4,88 @@
 use super::step;
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::construction::{ConstructionInput, InputReference, PostStep};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector};
+use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::CadIr;
 use serde_json::Value;
 use std::io::{Cursor, Read, Write};
+
+/// The `Joint` features of `ir`, in timeline order.
+pub(crate) fn joint_features(ir: &CadIr) -> Vec<&Feature> {
+    ir.design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .collect()
+}
+
+/// The joint operation of `feature`.
+pub(crate) fn joint_of(feature: &Feature) -> &Joint {
+    match &feature.definition.operation {
+        FeatureOperation::Joint(joint) => joint,
+        _ => panic!("expected a joint feature"),
+    }
+}
+
+/// Occurrence ids the assembly scope marks grounded.
+pub(crate) fn grounded_ids(ir: &CadIr) -> Vec<String> {
+    ir.design
+        .scopes
+        .iter()
+        .flat_map(|scope| {
+            scope
+                .occurrences
+                .iter()
+                .filter(|(_, design)| design.grounded == Some(true))
+                .map(|(id, _)| id.as_str().to_owned())
+        })
+        .collect()
+}
+
+/// The stored mate frame of connector `index`.
+pub(crate) fn connector_frame(joint: &Joint, index: usize) -> Transform {
+    let JointConnector::Frame(frame) = &joint.connectors[index] else {
+        panic!("connector is not a frame");
+    };
+    frame
+        .after
+        .iter()
+        .find_map(|step| match step {
+            PostStep::Fixed(transform) => Some(*transform),
+            _ => None,
+        })
+        .expect("connector has a fixed frame")
+}
+
+/// The occurrence path of connector `index`, as occurrence id strings.
+pub(crate) fn connector_path(joint: &Joint, index: usize) -> Vec<String> {
+    let JointConnector::Frame(frame) = &joint.connectors[index] else {
+        panic!("connector is not a frame");
+    };
+    let Some(ConstructionInput { reference, .. }) = frame.inputs.first() else {
+        panic!("connector has no input");
+    };
+    let Some(InputReference::Picks(selection)) = reference else {
+        panic!("connector input is not picks");
+    };
+    let Picks::Named(members) = &selection.picks else {
+        panic!("connector picks are not named");
+    };
+    let pick = members.as_slice().first().expect("connector has a pick");
+    let Some(PickContext::Occurrence(path)) = &pick.context else {
+        panic!("connector pick has no occurrence path");
+    };
+    path.0
+        .iter()
+        .map(|step| match &step.occurrence {
+            StepRef::Occurrence(id) => id.as_str().to_owned(),
+            other @ StepRef::Native(_) => panic!("occurrence step is {other:?}"),
+        })
+        .collect()
+}
 
 pub(crate) fn placement(x: f64, y: f64) -> Value {
     json!([0., -1., 0., x, 1., 0., 0., y, 0., 0., 1., 0., 0., 0., 0., 1.])
@@ -30,6 +110,12 @@ pub(crate) fn bundle(definition: Value) -> Vec<u8> {
     bundle_with_studios(definition, false)
 }
 pub(crate) fn bundle_with_studios(definition: Value, extra: bool) -> Vec<u8> {
+    bundle_with_other_studio(definition, extra.then(step))
+}
+/// A bundle whose second studio, `other`, exports the STEP text `other`
+/// states, where `other` is given.
+pub(crate) fn bundle_with_other_studio(definition: Value, other: Option<&[u8]>) -> Vec<u8> {
+    let extra = other.is_some();
     let mut members = json!({
         "manifest.json":{"schema":"dutchman.onshape-bundle/1","document":{"id":"document","microversion":"microversion"},"root_element":"assembly","elements":[{"id":"assembly","type":"ASSEMBLY"},{"id":"studio","type":"PARTSTUDIO"}]},
         "assemblies/assembly/definition.json":null,
@@ -45,9 +131,9 @@ pub(crate) fn bundle_with_studios(definition: Value, extra: bool) -> Vec<u8> {
             .push(json!({"id":"other","type":"PARTSTUDIO"}));
         members["partstudios/other/features.json"] = json!({"features":[]});
     }
-    pack(&members, extra)
+    pack(&members, other)
 }
-pub(crate) fn pack(members: &Value, extra: bool) -> Vec<u8> {
+pub(crate) fn pack(members: &Value, other: Option<&[u8]>) -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default();
     for (name, value) in members.as_object().unwrap() {
@@ -57,10 +143,10 @@ pub(crate) fn pack(members: &Value, extra: bool) -> Vec<u8> {
     zip.start_file("partstudios/studio/export.step", options)
         .unwrap();
     zip.write_all(step()).unwrap();
-    if extra {
+    if let Some(other) = other {
         zip.start_file("partstudios/other/export.step", options)
             .unwrap();
-        zip.write_all(step()).unwrap();
+        zip.write_all(other).unwrap();
     }
     zip.finish().unwrap().into_inner()
 }
@@ -82,7 +168,7 @@ pub(crate) fn edited(definition: Value, edit: impl FnOnce(&mut Value)) -> Vec<u8
     }
     let mut members = Value::Object(members);
     edit(&mut members);
-    pack(&members, false)
+    pack(&members, None)
 }
 pub(crate) fn nested() -> Value {
     let mut definition = definition();

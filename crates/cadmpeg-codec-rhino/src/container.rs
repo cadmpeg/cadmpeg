@@ -13,7 +13,9 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::{CodecError, ContainerEntry};
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::{CadIr, SourceMeta};
+use cadmpeg_ir::ids::{IdentityKey, UnknownId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, Part};
 use cadmpeg_ir::ContainerSummary;
 
 use crate::chunks::{
@@ -168,13 +170,179 @@ pub(crate) struct OpaqueRecord {
     pub(crate) record: Record,
 }
 
-/// Losses and opaque records from one native-arena install pass.
-#[derive(Debug, Clone, PartialEq)]
+impl OpaqueRecord {
+    /// The id of this record's retained source record.
+    pub(crate) fn id(&self) -> UnknownId {
+        opaque_record_id(self.table_typecode, &self.record)
+    }
+}
+
+/// The id of the retained source record of `record` in the table of
+/// `table_typecode`.
+pub(crate) fn opaque_record_id(table_typecode: u32, record: &Record) -> UnknownId {
+    let table_key = table_typecode.to_be_bytes();
+    let record_key = record.typecode.to_be_bytes();
+    let offset_key = (cadmpeg_core::decode::u64_from_index(record.range.start)).to_be_bytes();
+    let key = IdentityKey::hex_byte(table_key[0])
+        .with_hex_bytes(&table_key[1..])
+        .dash(IdentityKey::hex_byte(record_key[0]).with_hex_bytes(&record_key[1..]))
+        .dash(IdentityKey::hex_byte(offset_key[0]).with_hex_bytes(&offset_key[1..]));
+    UnknownId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "opaque", "record"),
+        key,
+    )
+}
+
+/// The id of the retained source record of the object record at
+/// `source_order`.
+pub(crate) fn object_record_id(source_order: usize) -> UnknownId {
+    UnknownId::compose(
+        &cadmpeg_ir::identity_namespace!("rhino", "object", "record"),
+        IdentityKey::zero_padded(cadmpeg_core::decode::u64_from_index(source_order), 6),
+    )
+}
+
+/// The part a framed object record is (`rhino_3dm.md` §21).
+pub(crate) const OBJECT_RECORD_PART: &str = "object-record";
+/// The part a framed table record is (`rhino_3dm.md` §21).
+pub(crate) const TABLE_RECORD_PART: &str = "table-record";
+/// The part a view record of a counted view list is (`rhino_3dm.md` §21).
+pub(crate) const VIEW_RECORD_PART: &str = "view-record";
+/// The part a record of the V1 flat stream is (`rhino_3dm.md` §21).
+pub(crate) const V1_RECORD_PART: &str = "v1-record";
+
+/// Gives up the framed record of `kind` at `range` of `data` for `cause`,
+/// with the text `error`. The part keeps the length and digest of the
+/// record's bytes until [`commit_given_up`] commits it. The part links to
+/// `holder`, the document record that contains it, when there is one.
+pub(crate) fn give_up_retained(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    kind: &'static str,
+    range: std::ops::Range<usize>,
+    holder: Option<UnknownId>,
+    cause: Cause,
+    error: impl std::fmt::Display,
+) -> Result<GivenUpPart, CodecError> {
+    let offset = cadmpeg_core::decode::u64_from_index(range.start);
+    let bytes = &data[range];
+    let mut part = Part::at(
+        "rhino",
+        kind,
+        offset,
+        bytes,
+        [cadmpeg_core::decode::ArenaClass::Model],
+    )
+    .digest_only();
+    if let Some(holder) = holder {
+        part = part.contained_in(cadmpeg_ir::ids::Identity::from(holder));
+    }
+    ctx.give_up_part(part, cause, CodecError::malformed(error))
+}
+
+/// Commits each part of `given_up` to `ir` and `fidelity` and returns its
+/// loss. A part keeps the bytes of `data` it spans where no retained record
+/// of its stream keeps them. Where those bytes pass the caller's
+/// retained-bytes ceiling, the part keeps their length and digest, and its
+/// loss names the ceiling (`rhino_3dm.md` §21).
+///
+/// # Errors
+///
+/// A resource refusal for the retained bytes or a stub, or a malformed
+/// error when a part's span lies outside `data` or its stub is present.
+pub(crate) fn commit_given_up(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    ir: &mut CadIr,
+    fidelity: &mut cadmpeg_ir::SourceFidelity,
+    given_up: Vec<GivenUpPart>,
+) -> Result<Vec<LossNote>, CodecError> {
+    let mut losses = Vec::with_capacity(given_up.len());
+    for mut part in given_up {
+        let record = part.retained();
+        let (start, end, length) = (record.offset(), record.end_offset(), record.byte_len());
+        let covered = fidelity.retained_records().iter().any(|(_, kept)| {
+            kept.data().is_some()
+                && kept.stream() == record.stream()
+                && kept.offset() <= start
+                && end <= kept.end_offset()
+        });
+        if !covered && length <= ctx.retained_bytes_available() {
+            let bytes = usize::try_from(start)
+                .ok()
+                .zip(usize::try_from(end).ok())
+                .and_then(|(start, end)| data.get(start..end))
+                .ok_or_else(|| {
+                    CodecError::malformed(format_args!(
+                        "given-up part {} lies outside the source",
+                        part.id()
+                    ))
+                })?;
+            part.keep_bytes(ctx, bytes)?;
+        } else if !covered {
+            part.costing(
+                ctx,
+                "its bytes pass the caller's retained-bytes ceiling (max_retained_bytes); \
+                 the part keeps their length and digest",
+            )?;
+        }
+        losses.push(part.commit(ctx, ir, fidelity)?);
+    }
+    Ok(losses)
+}
+
+/// Gives up the framed object record at `source_order`, spanning `range`,
+/// for `cause`, with the text `error`. Its object record in the document
+/// contains the part.
+pub(crate) fn give_up_object_record(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    source_order: usize,
+    range: std::ops::Range<usize>,
+    cause: Cause,
+    error: impl std::fmt::Display,
+) -> Result<GivenUpPart, CodecError> {
+    give_up_retained(
+        ctx,
+        data,
+        OBJECT_RECORD_PART,
+        range,
+        Some(object_record_id(source_order)),
+        cause,
+        error,
+    )
+}
+
+/// Gives up the framed table record `record` for `cause`, with the text
+/// `error`.
+pub(crate) fn give_up_table_record(
+    ctx: &DecodeContext<'_>,
+    data: &[u8],
+    record: &Record,
+    cause: Cause,
+    error: impl std::fmt::Display,
+) -> Result<GivenUpPart, CodecError> {
+    give_up_retained(
+        ctx,
+        data,
+        TABLE_RECORD_PART,
+        record.range.clone(),
+        None,
+        cause,
+        error,
+    )
+}
+
+/// Losses, opaque records and given-up parts from one native-arena install
+/// pass.
+#[derive(Debug, Clone, Default)]
 pub(crate) struct NativeInstall {
     /// Losses from records that could not be transferred.
     pub(crate) losses: Vec<LossNote>,
     /// Complete records whose registered class payload was not admitted.
     pub(crate) opaque_records: Vec<OpaqueRecord>,
+    /// Framed records given up as parts (CADIR §3.3).
+    pub(crate) given_up: Vec<cadmpeg_ir::unknown::part::GivenUpPart>,
 }
 
 /// A table descriptor whose body is a strict sub-range of its chunk range.
@@ -254,8 +422,6 @@ pub(crate) struct Scan<'a> {
     pub(crate) data: &'a [u8],
     /// Parsed archive version.
     pub(crate) archive: ArchiveVersion,
-    /// Introductory comment offset, if the source contains a comment.
-    pub(crate) comment_offset: Option<usize>,
     /// Tables in source order.
     pub(crate) tables: Vec<Table>,
     /// All object records in source order.
@@ -266,8 +432,6 @@ pub(crate) struct Scan<'a> {
     pub(crate) definitions: DefinitionScan,
     /// Decoded built-in history records in source order.
     pub(crate) history: Vec<crate::history::HistoryRecord>,
-    /// Validated EOF descriptor.
-    eof_offset: usize,
     /// Recoverable checksum and unknown-record notes.
     pub(crate) warnings: Diagnostics,
     /// Typed metadata decoded from property, setting, and layer records.
@@ -698,7 +862,7 @@ fn compressed_preview_buffer_child(
         1 => Ok(Some(take_anonymous_checksum_child(
             data, reader, archive, label,
         )?)),
-        method => Err(FramingError::structural(
+        method => Err(FramingError::unsupported(
             method_offset,
             format!("{label} has unsupported compression method {method}"),
         )),
@@ -1005,31 +1169,30 @@ fn scan_with_record_limit<'a>(
     let header = parse_header(data).map_err(framing_error)?;
     let archive = header.archive_version;
     let archive_start = header.start_offset;
-    let comment_offset = archive_start + file_header::LEN;
+    let comment_at = archive_start + file_header::LEN;
     let first = Record::from_chunk(
-        &chunk_at(data, comment_offset, data.len(), archive, false).map_err(framing_error)?,
+        &chunk_at(data, comment_at, data.len(), archive, false).map_err(framing_error)?,
     );
     let mut warnings = Diagnostics::new();
-    let (comment_offset, mut offset) = if first.typecode & !TCODE_SHORT == TCODE_COMMENT {
+    let mut offset = if first.typecode & !TCODE_SHORT == TCODE_COMMENT {
         if first.is_short() {
             warnings.push(format_args!(
                 "introductory comment uses short framing; comment text is unavailable"
             ));
         }
-        if let Some(note) =
-            checksum_warning(data, first.typecode, comment_offset, data.len(), archive)?
+        if let Some(note) = checksum_warning(data, first.typecode, comment_at, data.len(), archive)?
         {
             warnings.push_coded(
                 crate::loss::RhinoLossCode::IntegrityFailure,
                 format_args!("{note}"),
             );
         }
-        (Some(comment_offset), first.range.end)
+        first.range.end
     } else {
         warnings.push(format_args!(
             "introductory comment is absent; reading tables from the first post-header chunk"
         ));
-        (None, comment_offset)
+        comment_at
     };
     let writer_version = first_writer_version(data, archive, offset)?;
     let mut tables = Vec::new();
@@ -1061,13 +1224,11 @@ fn scan_with_record_limit<'a>(
             return Ok(Scan {
                 data,
                 archive,
-                comment_offset,
                 tables,
                 objects: all_objects,
                 opaque_records,
                 definitions,
                 history,
-                eof_offset: offset,
                 warnings,
                 metadata,
             });
@@ -1197,12 +1358,7 @@ fn scan_with_record_limit<'a>(
                     Err(FramingError::Resource(limit)) => {
                         return Err(CodecError::ResourceLimit(limit))
                     }
-                    Err(error) => {
-                        warnings.push(format_args!(
-                            "bounded object record at {child_offset} is malformed: {error}"
-                        ));
-                        degraded_object_record(&record, &error)
-                    }
+                    Err(error) => degraded_object_record(&record, &error),
                 };
                 let typecode = descriptor.framed().map_or(0, |object| object.object_type);
                 count_object_typecode(&mut object_typecodes, typecode);
@@ -1481,28 +1637,6 @@ pub(crate) fn source_meta(
         SourceMetaDetail::ContainerOnly(scan) => {
             let mut attributes = BTreeMap::new();
             chunked_source_attributes(scan, &mut attributes)?;
-            if let Some(offset) = scan.comment_offset {
-                insert_source_meta_attribute(
-                    &mut attributes,
-                    "comment_offset",
-                    format_args!("{offset}"),
-                )?;
-            }
-            insert_source_meta_attribute(
-                &mut attributes,
-                "eof_offset",
-                format_args!("{}", scan.eof_offset),
-            )?;
-            insert_source_meta_attribute(
-                &mut attributes,
-                "table_count",
-                format_args!("{}", scan.tables.len()),
-            )?;
-            insert_source_meta_attribute(
-                &mut attributes,
-                "instance_definition_count",
-                format_args!("{}", scan.definitions.definitions().len()),
-            )?;
             attributes
         }
         SourceMetaDetail::Full {
@@ -1567,12 +1701,12 @@ pub(crate) fn container_only_result(scan: &Scan<'_>) -> Result<Decoded, CodecErr
     let ir = CadIr::decoded(source_meta(primary, SourceMetaDetail::ContainerOnly(scan))?);
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {},
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses,
-            notes,
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        body: {
+            let mut body =
+                DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {});
+            body.losses = losses;
+            body.notes = notes;
+            body
         },
         source_fidelity: cadmpeg_ir::SourceFidelity::new(
             cadmpeg_ir::hash::digest::Sha256Digest::digest(scan.data),

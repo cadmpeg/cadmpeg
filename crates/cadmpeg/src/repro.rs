@@ -15,6 +15,7 @@ use clap::Args;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+// resource-cap: MAX_REPRO_INPUT_BYTES = N
 const MAX_REPRO_INPUT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Select a finding from a persisted command report.
@@ -84,7 +85,6 @@ pub(crate) fn check_fragment(
     let report = cadmpeg_ir::report::check::ValidationReport {
         entity_counts: bundle.document.census(),
         findings,
-        losses: Vec::new(),
     };
     let body = cadmpeg_core::json!({"check_report": report});
     let refusal = (!report.is_ok()).then(|| ConversionRefusal::CheckFailed {

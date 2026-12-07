@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! B5 dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -105,7 +105,7 @@ fn decode_float_packed_stream_transfers_reference_closed_b5_topology() {
             curve.definition(),
             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
                 ref family,
-            } if family.context().sides()[0].surface.is_some()
+             ..} if family.context().sides()[0].surface.is_some()
                 && family.context().sides()[0].pcurve.is_some()
                 && family.context().sides()[1].surface.is_none()
         )
@@ -180,8 +180,8 @@ fn decode_float_packed_stream_transfers_reference_closed_b5_topology() {
                 | cadmpeg_ir::report::loss::LossCategory::Topology
         ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -234,8 +234,8 @@ fn decode_float_packed_stream_transfers_a_complete_native_vertex_chain() {
                 | cadmpeg_ir::report::loss::LossCategory::Topology
         ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -294,8 +294,8 @@ fn decode_float_packed_stream_transfers_topology_under_decimal_object_ids() {
                 | cadmpeg_ir::report::loss::LossCategory::Topology
         ) || loss.severity != cadmpeg_ir::report::Severity::Blocking
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -317,8 +317,55 @@ fn decode_does_not_transfer_a_loop_with_multiple_face_owners() {
 
     assert!(result.ir().geometry.bodies.is_empty());
     assert!(result.ir().geometry.faces.is_empty());
+    // The face give-ups state the unclosed graph; no note repeats them.
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == CatiaLossCode::TopologyB5GraphUnclosed.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Blocking
+        cadmpeg_ir::unknown::part::gives_up(&loss.code)
+            && loss.message.contains("topology.b5-graph-unclosed")
     }));
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == CatiaLossCode::TopologyB5GraphUnclosed.kind()));
+}
+
+#[test]
+fn an_unclosed_b5_graph_gives_up_its_face_records() {
+    let mut stream = b5_closed_triangle_stream();
+    let mut face_payload = vec![0x82];
+    face_payload.extend_from_slice(&b5_object_ref(100));
+    face_payload.extend_from_slice(&b5_object_ref(400));
+    face_payload.push(0x03);
+    append_b5_record(&mut stream, 0x5f, 902, &face_payload);
+    let bytes = object_main_catpart(&stream);
+    let names_face =
+        |message: &str, face: &str| message.split_whitespace().any(|token| token == face);
+
+    let admitted = CatiaCodec
+        .decode(&mut Cursor::new(bytes.clone()), &DecodeOptions::default())
+        .expect("a default decode admits the unclosed graph");
+    let losses = &admitted.report().losses;
+    assert!(!losses
+        .iter()
+        .any(|loss| loss.code == CatiaLossCode::TopologyB5GraphUnclosed.kind()));
+    for face in ["catia:b5:face#500", "catia:b5:face#902"] {
+        let charges = losses
+            .iter()
+            .filter(|loss| {
+                cadmpeg_ir::unknown::part::gives_up(&loss.code) && names_face(&loss.message, face)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(charges.len(), 1, "one give-up names {face}: {losses:?}");
+        assert_eq!(
+            charges[0].code,
+            cadmpeg_ir::unknown::part::record_undecoded_kind()
+        );
+        assert_eq!(charges[0].severity, cadmpeg_ir::report::Severity::Warning);
+    }
+
+    let mut options = DecodeOptions::default();
+    options.strictness.pinned = true;
+    CatiaCodec
+        .decode(&mut Cursor::new(bytes), &options)
+        .expect("a pinned decode admits a graph that the decoder does not close");
 }

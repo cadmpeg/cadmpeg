@@ -4,13 +4,13 @@ use cadmpeg_core::{
     decode::{index_from_u32, DecodeContext},
     CodecError,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::bezier::HomogeneousBezierSpan;
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 
 /// Control-point blends that one Bézier extraction, split, or degree
 /// elevation of a curve may perform.
@@ -19,6 +19,7 @@ use cadmpeg_ir::scalar::{NonZeroReal, PositiveReal};
 /// controls, so [`bezier_blends`] bounds the work of a curve by its span
 /// count. A curve over this limit is not processed, and its caller reports
 /// a loss naming this limit.
+// resource-cap: MAX_BEZIER_BLENDS = 4
 pub(crate) const MAX_BEZIER_BLENDS: usize = 1 << 26;
 
 /// The blends that processing `spans` Bézier spans of `degree` costs, or

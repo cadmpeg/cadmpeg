@@ -1,16 +1,46 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_ir::codec::CodecBackend;
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchLocus};
+use serde_json::Value;
 
 use super::{assert_valid, decode};
 use crate::loss::F3dLossCode;
-use crate::test_support::native_test::f3d_native;
-use crate::test_support::zip_test::{
+use crate::test_support::design_facts::{rows, wire};
+use crate::test_support::native_fixture::f3d_native;
+use crate::test_support::zip_fixture::{
     f3d_with_generated_sketch_annotation, f3d_with_generated_sketch_presentation,
     SketchAnnotationCase,
 };
 use crate::F3dCodec;
+
+/// The design entity of the sketch point whose record index is `index`.
+fn point_entity(ir: &Value, native: &crate::native::F3dNative, index: u32) -> String {
+    let source = native
+        .sketch_points
+        .iter()
+        .find(|point| point.record_index == index)
+        .unwrap();
+    let entity = rows(&ir["design"]["sketch_entities"])
+        .iter()
+        .find(|entity| entity["native_ref"] == source.id.as_str())
+        .unwrap();
+    entity["id"].as_str().unwrap().to_owned()
+}
+
+/// The two entities and the parameter of a horizontal distance.
+fn horizontal_distance(constraint: &Value) -> Option<([Value; 2], Value)> {
+    let relation = &constraint["relation"];
+    let value = &relation["value"];
+    (relation["kind"] == "distance" && value["along"]["kind"] == "horizontal").then(|| {
+        (
+            ["a", "b"].map(|end| {
+                assert_eq!(value[end]["kind"], "entity", "{constraint}");
+                value[end]["value"].clone()
+            }),
+            value["value"]["value"].clone(),
+        )
+    })
+}
 
 #[test]
 fn dimension_annotation_empty_metadata_projects_the_governed_parameter_and_entities() {
@@ -30,38 +60,22 @@ fn dimension_annotation_empty_metadata_projects_the_governed_parameter_and_entit
         .find(|parameter| parameter.record_index == 1204)
         .unwrap();
     let expected_parameter = crate::ids::neutral_parameter_id(source_parameter);
-    let constraints = result
-        .ir()
-        .model
-        .sketch_constraints
+    let ir = wire(result.ir());
+    let constraints = rows(&ir["design"]["sketch_constraints"])
         .iter()
-        .filter(|constraint| constraint.native_ref.as_deref() == Some(frame.id.as_str()))
+        .filter(|constraint| constraint["native_ref"] == frame.id.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(constraints.len(), 1);
-    let SketchConstraintDefinitionInput::HorizontalDistance {
-        first: SketchLocus::Entity(first),
-        second: SketchLocus::Entity(second),
-        parameter,
-    } = constraints[0].definition.kind()
-    else {
-        panic!("horizontal dimension")
+    let [constraint] = constraints.as_slice() else {
+        panic!("one constraint of the frame: {constraints:?}");
     };
-    assert_eq!(parameter, &expected_parameter);
-    for (index, entity) in [(1300, first), (1302, second)] {
-        let source = native
-            .sketch_points
-            .iter()
-            .find(|point| point.record_index == index)
-            .unwrap();
-        let expected = result
-            .ir()
-            .model
-            .sketch_entities
-            .iter()
-            .find(|entity| entity.native_ref.as_deref() == Some(source.id.as_str()))
-            .unwrap();
-        assert_eq!(entity, expected.id());
-    }
+    let points = [1300, 1302].map(|index| point_entity(&ir, &native, index));
+    assert_eq!(
+        horizontal_distance(constraint).expect("horizontal dimension"),
+        (
+            points.map(Value::from),
+            Value::from(expected_parameter.as_str())
+        )
+    );
     assert!(<F3dCodec as CodecBackend>::validate_native(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         result.ir(),
@@ -95,7 +109,12 @@ fn dimension_annotation_empty_metadata_keeps_ambiguous_and_refused_dimensions_wi
             .find(|parameter| parameter.record_index == 1204)
             .unwrap();
         let expected_parameter = crate::ids::neutral_parameter_id(source);
-        assert!(result.ir().model.sketch_constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Native { parameter: Some(parameter), .. } if parameter == &expected_parameter)));
+        let ir = wire(result.ir());
+        assert!(rows(&ir["design"]["sketch_constraints"])
+            .iter()
+            .filter(|constraint| constraint["relation"]["kind"] == "native")
+            .flat_map(|constraint| rows(&constraint["relation"]["value"]["values"]))
+            .any(|value| value["value"]["value"] == expected_parameter.as_str()));
         assert!(result.report().losses.iter().any(|loss| loss.code
             == F3dLossCode::SketchDimensionNativeRetained
                 .note(String::new())
@@ -140,37 +159,15 @@ fn presentation_frame_classes_resolve_through_type_table_ordinals() {
             .find(|parameter| parameter.record_index == 1204)
             .unwrap();
         let expected_parameter = crate::ids::neutral_parameter_id(source);
-        let expected_entity = |index| {
-            let point = native
-                .sketch_points
-                .iter()
-                .find(|point| point.record_index == index)
-                .unwrap();
-            result
-                .ir()
-                .model
-                .sketch_entities
-                .iter()
-                .find(|entity| entity.native_ref.as_deref() == Some(point.id.as_str()))
-                .unwrap()
-                .id()
-                .clone()
-        };
-        assert!(result
-            .ir()
-            .model
-            .sketch_constraints
+        let ir = wire(result.ir());
+        let expected = (
+            [1300, 1302].map(|index| Value::from(point_entity(&ir, &native, index))),
+            Value::from(expected_parameter.as_str()),
+        );
+        assert!(rows(&ir["design"]["sketch_constraints"])
             .iter()
-            .any(|constraint| matches!(
-                constraint.definition.kind(),
-                SketchConstraintDefinitionInput::HorizontalDistance {
-                    first: SketchLocus::Entity(first),
-                    second: SketchLocus::Entity(second),
-                    parameter,
-                } if parameter == &expected_parameter
-                    && first == &expected_entity(1300)
-                    && second == &expected_entity(1302)
-            )));
+            .filter_map(horizontal_distance)
+            .any(|stated| stated == expected));
     }
 }
 

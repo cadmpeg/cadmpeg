@@ -5,23 +5,24 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
 use super::records::ProcessRecords;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::{EvaluationStatus, StateBase};
 use crate::design::feature::{FeatureOperation, OperationFamily};
+use crate::design::ids::ConfigurationId;
 use crate::design::ids::MachiningFeatureId;
 use crate::document::CadIr;
-use crate::features::ConfigurationId;
 use crate::index::ModelIndex;
 use crate::process::state::{ProcessBase, ProcessState, ProcessStateOf};
 use crate::report::check::Finding;
 use crate::validate::design::evaluations::{
     check_position, check_resulting_position, state_chains,
 };
-use crate::validate::design::records::{MemberKey, PositionKey};
+use crate::validate::design::records::{DesignRecords, MemberKey, PositionKey};
+use crate::validate::design::resolved::visit::{visit_states, StateView};
 
 pub(super) fn check_evaluations(
     records: &ProcessRecords<'_>,
@@ -36,22 +37,17 @@ pub(super) fn check_evaluations(
     Ok(())
 }
 
-/// Whether `configuration` names a configuration of `scope`. A configuration
-/// of the v10 model arena, which states no scope, is taken as one.
+/// Whether `configuration` names a configuration of `scope`.
 fn configuration_of(
     records: &ProcessRecords<'_>,
     configuration: &str,
     scope: Option<&str>,
 ) -> bool {
-    match records.design.configurations.get(configuration) {
-        Some(listed) => scope.is_none_or(|scope| listed.scope.as_str() == scope),
-        None => records
-            .ir
-            .model
-            .configurations
-            .iter()
-            .any(|listed| listed.id.as_str() == configuration),
-    }
+    records
+        .design
+        .configurations
+        .get(configuration)
+        .is_some_and(|listed| scope.is_none_or(|scope| listed.scope.as_str() == scope))
 }
 
 /// `Operation.configuration_states` keys name configurations of the setup's
@@ -288,17 +284,10 @@ fn check_state_feature(
             ),
         );
     }
-    let in_scope = if records.design.features.contains_key(feature) {
-        scope
-            .is_none_or(|scope| records.design.scope_of(MemberKey::Feature(feature)) == Some(scope))
-    } else {
-        records
-            .ir
-            .model
-            .features
-            .iter()
-            .any(|listed| listed.id.as_str() == feature)
-    };
+    let in_scope = records.design.features.contains_key(feature)
+        && scope.is_none_or(|scope| {
+            records.design.scope_of(MemberKey::Feature(feature)) == Some(scope)
+        });
     if !in_scope {
         super::error(
             findings,
@@ -311,14 +300,15 @@ fn check_state_feature(
     }
     if let Some(record) = records.design.features.get(feature) {
         let configuration = state.configuration.as_ref().map(ConfigurationId::as_str);
+        let Some(definition) = records.design.definition_in(record, configuration, None) else {
+            return;
+        };
         let removal = matches!(
-            records
-                .design
-                .definition_in(record, configuration, None)
-                .operation,
+            &definition.operation,
             FeatureOperation::MaterialRemoval
                 | FeatureOperation::Unresolved {
                     family: OperationFamily::MaterialRemoval,
+                    ..
                 }
         );
         if !removal {
@@ -409,8 +399,8 @@ fn check_base(
         ProcessBase::Design(StateBase::Current(position)) => {
             let position = PositionKey::of(position);
             let exists = super::as_process(findings, |findings| {
-                check_position(records.design, position, id, findings)
-                    && check_resulting_position(records.design, position, id, findings)
+                check_position(&records.design, position, id, findings)
+                    && check_resulting_position(&records.design, position, id, findings)
             });
             if !exists {
                 return;
@@ -459,7 +449,7 @@ fn check_chains(
         OnChain,
         Depth(u64),
     }
-    let design = state_chains(records.design)
+    let design = state_chains(&records.design)
         .map(|chains| chains.depths)
         .unwrap_or_default();
     let below = |state: &ProcessState| -> Result<&str, u64> {
@@ -540,7 +530,7 @@ fn check_chains(
         }
     }
     match crate::validate::state_chain_refusal(max_chain_depth, deepest) {
-        Some(refusal) => Err(refusal),
+        Some(refusal) => Err(CodecError::ResourceLimit(refusal)),
         None => Ok(()),
     }
 }
@@ -589,10 +579,29 @@ pub(super) fn check_resolved_states(
 ) -> Result<(), CodecError> {
     crate::validate::design::resolved::check_process_states(
         ctx,
-        records.design,
+        &records.design,
         ids,
         |state| setup_of_state(records, state).and_then(|setup| records.scope_of_setup(setup)),
         findings,
+    )
+}
+
+/// Visits the resolved state of each evaluation and each process state of
+/// `ir` with content, as the checks of resolved states resolve it
+/// ([`visit_states`]).
+pub(crate) fn visit_resolved_states(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    visit: &mut dyn FnMut(StateView<'_, '_>) -> Result<(), ResourceLimit>,
+) -> Result<(), ResourceLimit> {
+    let design = std::rc::Rc::new(DesignRecords::new(ir));
+    let records = ProcessRecords::new(design.clone());
+    visit_states(
+        ctx,
+        &design,
+        &ModelIndex::build(ir),
+        |state| setup_of_state(&records, state).and_then(|setup| records.scope_of_setup(setup)),
+        visit,
     )
 }
 

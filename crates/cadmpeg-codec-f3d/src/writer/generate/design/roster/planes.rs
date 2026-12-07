@@ -167,7 +167,7 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
             if let Some(first) = ctx.sketches.get(planned.first) {
                 if let Some(error) = super::super::requested_record_failure(&format_args!(
                     "WorkPlane {}",
-                    first.feature
+                    first.failure_id()
                 )) {
                     return Err(error);
                 }
@@ -180,7 +180,7 @@ pub(super) fn write(ctx: &Context<'_>, out: &mut DesignRecords) -> Result<(), Re
                 ctx.sketches
                     .iter()
                     .filter(|sketch| sketch.support == Support::Construction(index))
-                    .map(|sketch| sketch.feature.clone())
+                    .map(|sketch| sketch.sketch.clone())
                     .collect(),
             )),
         })?;

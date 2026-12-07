@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::document::CadIr;
-
 #[test]
 fn standalone_class_selector_is_not_a_named_parameter() {
     for (role, suffix) in [
@@ -23,18 +21,15 @@ fn standalone_class_selector_is_not_a_named_parameter() {
             .expect("complete native value");
         assert_eq!(retained.selector.value, "FeatureFEDGE");
         assert_eq!(retained.role.value, role);
-        let mut ir = CadIr::empty();
-        crate::test_support::with_service_context(|ctx| {
+        let transfer = crate::test_support::with_service_context(|ctx| {
             crate::formula::transfer_parameters(
                 ctx,
-                &mut ir,
                 &native,
-                &mut cadmpeg_ir::Annotations::default(),
                 &crate::decode::ModelingGraphScope::Unscoped,
             )
         })
         .expect("retain raw value without a parameter");
-        assert!(ir.model.parameters.is_empty());
+        assert!(transfer.parameters.is_empty());
         assert_eq!(
             native
                 .entity_records

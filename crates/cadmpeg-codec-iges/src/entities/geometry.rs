@@ -5,11 +5,10 @@ use super::curve_conversion::angularly_equal;
 use crate::directory::{DirectoryEntry, Subordinate, UseFlag};
 use crate::global::{GlobalTable, ProjectedGlobal, RealPrecision};
 use crate::loss::IgesLossCode;
-use crate::parameter::{ParameterRecord, TrailingPointerAnalysis};
+use crate::parameter::{ParameterRecord, TrailingPointers};
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{
     nurbs::{KnotVector, NurbsCurve},
     Curve, CurveGeometry, SolvedCurveGeometry,
@@ -23,11 +22,14 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Edge, IncreasingParameterInterval, Point, Region, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
+use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::{CadIr, SourceObjectAssociation};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
+// resource-cap: MAX_TRANSFORM_DEPTH = 4
 const MAX_TRANSFORM_DEPTH: usize = 64;
 const COMPUTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const CURVE_PLANE_NORMAL_EPSILON: f64 = 1.0e-10;
@@ -115,15 +117,32 @@ pub(super) fn closed_polyline_has_duplicate<T>(
 /// compare every pair of their points, and many items may name one boundary.
 /// An item whose pairs do not fit the remainder is not checked; its caller
 /// drops that item and reports a geometry loss naming this limit.
+// resource-cap: MAX_PLANAR_POINT_PAIRS = 4
 pub(super) const MAX_PLANAR_POINT_PAIRS: usize = 1 << 30;
+
+/// The caps a geometry projection applies: [`MAX_PLANAR_POINT_PAIRS`] and
+/// the trimming pass's `MAX_BOUNDARY_CLUSTER_ENDPOINTS` unless a test lowers
+/// them.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProjectionLimits {
+    pub(crate) planar_point_pairs: usize,
+    pub(crate) boundary_cluster_endpoints: usize,
+}
+
+impl ProjectionLimits {
+    pub(crate) const DEFAULT: Self = Self {
+        planar_point_pairs: MAX_PLANAR_POINT_PAIRS,
+        boundary_cluster_endpoints: super::trimming::MAX_BOUNDARY_CLUSTER_ENDPOINTS,
+    };
+}
 
 /// The point-pair allowance of one projection pass's planar polyline checks.
 pub(super) struct PlanarPairBudget(cadmpeg_core::decode::WorkBudget);
 
 impl PlanarPairBudget {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(limits: ProjectionLimits) -> Self {
         Self(cadmpeg_core::decode::WorkBudget::new(
-            MAX_PLANAR_POINT_PAIRS,
+            limits.planar_point_pairs,
         ))
     }
 
@@ -805,6 +824,48 @@ impl From<CodecError> for TransformResolutionError {
     }
 }
 
+impl TransformFailure {
+    /// The transformation entity that has no Directory Entry in the
+    /// projection.
+    pub(crate) fn needs(&self) -> Option<u32> {
+        match self {
+            Self::MissingEntry(sequence) => Some(*sequence),
+            _ => None,
+        }
+    }
+
+    /// The cause of the give-up of an entity that this failure keeps from
+    /// its placement. A Type 124 coordinate-system form 10, 11, or 12, the
+    /// depth cap, a placement that the decoder cannot compute in finite
+    /// numbers, and a linear part outside the CADIR orthonormality admission
+    /// intervals are forms the decoder does not decode: IGES states no
+    /// receiver tolerance for orthonormality. The others break the format. A
+    /// determinant whose interval misses the form's sign after the columns
+    /// pass gives the matrix the handedness of the other form.
+    pub(crate) fn cause(&self) -> Cause {
+        match self {
+            Self::WrongTypeForm {
+                entity_type: 124,
+                form: 10..=12,
+                ..
+            } => Cause::Undecoded,
+            Self::Depth
+            | Self::FirstAxis(_)
+            | Self::SecondAxis(_)
+            | Self::NotOrthonormal(_)
+            | Self::NonFiniteScaled(_)
+            | Self::NonFiniteComposed(_) => Cause::Undecoded,
+            Self::Literal(_)
+            | Self::MissingEntry(_)
+            | Self::WrongTypeForm { .. }
+            | Self::MissingParameters(_)
+            | Self::NonNumericCoefficient { .. }
+            | Self::NonFiniteCoefficient(_)
+            | Self::WrongDeterminant { .. } => Cause::Unreadable,
+        }
+    }
+}
+
 impl TransformResolutionError {
     pub(crate) fn non_resource(self) -> Result<TransformFailure, CodecError> {
         match self {
@@ -1034,6 +1095,9 @@ pub(crate) struct Projection {
     pub(crate) boundary_vertex_derivations: Vec<BoundaryVertexDerivation>,
     /// The Directory sequence each projected record was decoded from.
     pub(crate) sequences: SourceSequences,
+    /// For each parsed explicit B-rep input entity, the entities that read
+    /// it. An input that a given-up entity reads is dropped with it.
+    pub(crate) supports: BTreeMap<u32, BTreeSet<u32>>,
 }
 
 fn positive_sequence(value: i64) -> Option<u32> {
@@ -1142,8 +1206,8 @@ fn point_on_plane(point: Point3, plane: (Point3, Vector3), resolution: f64) -> b
 
 fn normal_matches_plane(normal: Vector3, plane_normal: Vector3) -> bool {
     let unit = |vector| {
-        cadmpeg_ir::features::geometry::FiniteVector3::new(vector)
-            .and_then(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero)
+        cadmpeg_ir::units::FiniteVector3::new(vector)
+            .and_then(cadmpeg_ir::units::FiniteVector3::unit_nonzero)
     };
     let (Some(normal), Some(plane_normal)) = (unit(normal), unit(plane_normal)) else {
         return false;
@@ -1232,7 +1296,7 @@ pub(super) fn curve_geometry_coplanar(
         }),
         SolvedCurveGeometry::Polyline(polyline) => polyline
             .points()
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+            .map(cadmpeg_ir::units::FinitePoint3::get)
             .all(point_valid),
         SolvedCurveGeometry::Composite { segments, .. } => {
             let mut valid = true;
@@ -1290,7 +1354,7 @@ pub(super) fn admit<T>(
     match result {
         Ok(value) => Some(value),
         Err(message) => {
-            super::push_geometry_loss(losses, entry, format_args!("{message}"));
+            super::push_geometry_loss(losses, entry, Cause::Undecoded, format_args!("{message}"));
             None
         }
     }
@@ -1418,10 +1482,12 @@ pub(crate) fn project_geometry(
     ir: &mut CadIr,
     directory: &[DirectoryEntry],
     parameters: &[ParameterRecord],
-    trailing_pointer_analysis: &BTreeMap<u32, TrailingPointerAnalysis>,
+    trailing: &TrailingPointers,
     global: &ProjectedGlobal,
+    limits: ProjectionLimits,
     ctx: &DecodeContext<'_>,
 ) -> Result<Projection, CodecError> {
+    let trailing_pointer_analysis = &trailing.analysis;
     let mut sequences = SourceSequences::default();
     let global_table = global.global_table();
     let admitted = |entry: &DirectoryEntry| {
@@ -1440,6 +1506,7 @@ pub(crate) fn project_geometry(
             push_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!(
                     "Entity Use Flag {:02} is outside the effective specification family",
                     entry.status.use_flag_code()
@@ -1448,7 +1515,7 @@ pub(crate) fn project_geometry(
             continue;
         };
         if !base_geometry_use_flag_valid(entry.entity_type, entry.form, use_flag, global_table) {
-            super::push_geometry_loss(&mut losses, entry, format_args!(
+            super::push_geometry_loss(&mut losses, entry, Cause::Unreadable, format_args!(
                     "Entity Use Flag {:02} is outside the IGES 4.0 base geometry values 00, 01, 02, and 05",
                     entry.status.use_flag_code()
                 ));
@@ -1506,6 +1573,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -1515,6 +1583,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("direction components are not numeric"),
             );
             continue;
@@ -1524,6 +1593,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("direction is zero or non-finite"),
             );
             continue;
@@ -1532,12 +1602,13 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Direction Entity is not marked physically dependent"),
             );
             continue;
         }
         if entry.transform != 0 {
-            super::push_geometry_loss(
+            super::push_retained_geometry_loss(
                 &mut losses,
                 entry,
                 format_args!("Direction Entity references a prohibited transformation"),
@@ -1553,6 +1624,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -1569,6 +1641,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("arc parameter {index} is not a finite number"),
             );
             continue;
@@ -1586,28 +1659,36 @@ pub(crate) fn project_geometry(
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;
-                super::push_geometry_loss(&mut losses, entry, format_args!("{message}"));
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    message.needs(),
+                    message.cause(),
+                    format_args!("{message}"),
+                );
                 continue;
             }
         };
         let Some(basis_x) = transform
             .apply_vector(Vector3::new(1.0, 0.0, 0.0))
-            .map(cadmpeg_ir::features::geometry::FiniteVector3::get)
+            .map(cadmpeg_ir::units::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite vector"),
             );
             continue;
         };
         let Some(basis_y) = transform
             .apply_vector(Vector3::new(0.0, 1.0, 0.0))
-            .map(cadmpeg_ir::features::geometry::FiniteVector3::get)
+            .map(cadmpeg_ir::units::FiniteVector3::get)
         else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite vector"),
             );
             continue;
@@ -1623,6 +1704,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("affine placement does not preserve circular geometry"),
             );
             continue;
@@ -1632,6 +1714,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -1641,6 +1724,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -1649,6 +1733,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -1664,6 +1749,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("arc start point equals its center"),
             );
             continue;
@@ -1678,6 +1764,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("arc placement collapses its plane"),
             );
             continue;
@@ -1691,6 +1778,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("arc start and terminate points have different radii"),
             );
             continue;
@@ -1702,6 +1790,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("arc terminate point equals its center"),
             );
             continue;
@@ -1737,13 +1826,11 @@ pub(crate) fn project_geometry(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve, entry.sequence);
@@ -1770,7 +1857,6 @@ pub(crate) fn project_geometry(
                 ),
             )),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_primitives")?;
@@ -1783,7 +1869,6 @@ pub(crate) fn project_geometry(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         wire_edges.push(edge);
@@ -1798,6 +1883,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -1807,6 +1893,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("X, Y, or Z is not numeric"),
             );
             continue;
@@ -1827,7 +1914,13 @@ pub(crate) fn project_geometry(
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;
-                super::push_geometry_loss(&mut losses, entry, format_args!("{message}"));
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    message.needs(),
+                    message.cause(),
+                    format_args!("{message}"),
+                );
                 continue;
             }
         };
@@ -1836,6 +1929,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -1860,7 +1954,6 @@ pub(crate) fn project_geometry(
                 id: vertex.clone(),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
 
             free_vertices.push(vertex);
@@ -1876,6 +1969,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -1885,6 +1979,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("X or Y reference coordinate is not numeric"),
             );
             continue;
@@ -1893,6 +1988,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("X or Y reference coordinate is not finite"),
             );
             continue;
@@ -1901,6 +1997,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("X or Y reference coordinate is not finite"),
             );
             continue;
@@ -1943,7 +2040,13 @@ pub(crate) fn project_geometry(
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;
-                super::push_geometry_loss(&mut losses, entry, format_args!("{message}"));
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    message.needs(),
+                    message.cause(),
+                    format_args!("{message}"),
+                );
                 continue;
             }
         };
@@ -1953,6 +2056,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -1977,7 +2081,6 @@ pub(crate) fn project_geometry(
                 id: vertex.clone(),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
 
             free_vertices.push(vertex);
@@ -1993,6 +2096,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -2009,6 +2113,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("endpoint coordinate {index} is not a finite number"),
             );
             continue;
@@ -2026,7 +2131,13 @@ pub(crate) fn project_geometry(
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;
-                super::push_geometry_loss(&mut losses, entry, format_args!("{message}"));
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    message.needs(),
+                    message.cause(),
+                    format_args!("{message}"),
+                );
                 continue;
             }
         };
@@ -2036,6 +2147,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -2046,6 +2158,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("placement produces a non-finite point"),
             );
             continue;
@@ -2056,6 +2169,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("transformed endpoints are coincident or non-finite"),
             );
             continue;
@@ -2075,7 +2189,6 @@ pub(crate) fn project_geometry(
                 cadmpeg_ir::geometry::analytic::LineCurve::new(start, direction),
             )),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
         if entry.form != 0 {
             decoded.insert(entry.sequence);
@@ -2101,13 +2214,11 @@ pub(crate) fn project_geometry(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
 
@@ -2121,7 +2232,6 @@ pub(crate) fn project_geometry(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         wire_edges.push(edge);
@@ -2136,6 +2246,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("Parameter Data record is missing"),
             );
             continue;
@@ -2144,6 +2255,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("upper control-point index K is invalid"),
             );
             continue;
@@ -2155,6 +2267,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("basis degree M is invalid"),
             );
             continue;
@@ -2164,6 +2277,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("control-point count is smaller than degree plus one"),
             );
             continue;
@@ -2186,6 +2300,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("control-point count overflows"),
             );
             continue;
@@ -2194,18 +2309,29 @@ pub(crate) fn project_geometry(
             .checked_add(degree_usize)
             .and_then(|value| value.checked_add(1))
         else {
-            super::push_geometry_loss(&mut losses, entry, format_args!("knot count overflows"));
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("knot count overflows"),
+            );
             continue;
         };
         let knot_start = 7_usize;
         let Some(weight_start) = knot_start.checked_add(knot_count) else {
-            super::push_geometry_loss(&mut losses, entry, format_args!("weight offset overflows"));
+            super::push_geometry_loss(
+                &mut losses,
+                entry,
+                Cause::Unreadable,
+                format_args!("weight offset overflows"),
+            );
             continue;
         };
         let Some(pole_start) = weight_start.checked_add(control_count) else {
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("control-point offset overflows"),
             );
             continue;
@@ -2214,6 +2340,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("control-point value count overflows"),
             );
             continue;
@@ -2222,6 +2349,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("parameter-range offset overflows"),
             );
             continue;
@@ -2236,6 +2364,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("knot vector is truncated or non-finite"),
             );
             continue;
@@ -2247,6 +2376,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("knot vector is decreasing"),
             );
             continue;
@@ -2255,6 +2385,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("weight vector is truncated or non-finite"),
             );
             continue;
@@ -2267,6 +2398,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("weights are not strictly positive"),
             );
             continue;
@@ -2315,6 +2447,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("control-point vector is truncated or non-finite"),
             );
             continue;
@@ -2323,6 +2456,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("parameter range is missing or non-finite"),
             );
             continue;
@@ -2358,6 +2492,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Unreadable,
                 format_args!("parameter range lies outside the spline knot domain"),
             );
             continue;
@@ -2374,7 +2509,13 @@ pub(crate) fn project_geometry(
             Ok(transform) => transform,
             Err(error) => {
                 let message = error.non_resource()?;
-                super::push_geometry_loss(&mut losses, entry, format_args!("{message}"));
+                super::push_geometry_loss_needing(
+                    &mut losses,
+                    entry,
+                    message.needs(),
+                    message.cause(),
+                    format_args!("{message}"),
+                );
                 continue;
             }
         };
@@ -2392,6 +2533,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("transformed control-point vector is non-finite"),
             );
             continue;
@@ -2460,6 +2602,7 @@ pub(crate) fn project_geometry(
                     super::push_geometry_loss(
                         &mut losses,
                         entry,
+                        Cause::Undecoded,
                         format_args!("spline cardinalities are inconsistent: {error}"),
                     );
                     continue;
@@ -2472,6 +2615,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("spline start point cannot be evaluated"),
             );
             continue;
@@ -2483,6 +2627,7 @@ pub(crate) fn project_geometry(
             super::push_geometry_loss(
                 &mut losses,
                 entry,
+                Cause::Undecoded,
                 format_args!("spline end point cannot be evaluated"),
             );
             continue;
@@ -2520,13 +2665,11 @@ pub(crate) fn project_geometry(
                 id: start_vertex.clone(),
                 point: start_point,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_point,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         sequences.record_curve(&curve, entry.sequence);
@@ -2537,7 +2680,6 @@ pub(crate) fn project_geometry(
             id: curve.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
             source_object: Some(source_object(entry)?),
-            native_ref: None,
         });
 
         ctx.charge_entities(1, "iges_geometry_primitives")?;
@@ -2549,7 +2691,6 @@ pub(crate) fn project_geometry(
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         wire_edges.push(edge);
@@ -2563,7 +2704,16 @@ pub(crate) fn project_geometry(
         &mut wire_edges,
     );
 
-    super::copious::project(ir, directory, parameters, global, ctx, &mut sequences)?.merge_into(
+    super::copious::project(
+        ir,
+        directory,
+        parameters,
+        global,
+        limits,
+        ctx,
+        &mut sequences,
+    )?
+    .merge_into(
         &mut decoded,
         &mut losses,
         &mut wire_edges,
@@ -2621,7 +2771,6 @@ pub(crate) fn project_geometry(
             name: Some("IGES free geometry".into()),
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         let region_shells = vec![shell.clone()];
@@ -2634,7 +2783,7 @@ pub(crate) fn project_geometry(
         ctx.charge_entities(1, "iges_geometry_wire_topology")?;
         if wire_edges.is_empty() && free_vertices.is_empty() {
             return Err(CodecError::malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty,
+                cadmpeg_ir::members::BodySelectionError::Empty,
             ));
         }
         let shell = Shell::with_members(shell, region, wire_edges, free_vertices);
@@ -2642,24 +2791,44 @@ pub(crate) fn project_geometry(
         ir.geometry.shells.push(shell);
     }
 
-    let (trimming_projection, trimming_vertex_derivations) =
-        super::trimming::project(ir, directory, parameters, global, ctx, &mut sequences)?;
+    let (trimming_projection, trimming_vertex_derivations) = super::trimming::project(
+        ir,
+        directory,
+        parameters,
+        global,
+        limits,
+        ctx,
+        &mut sequences,
+    )?;
 
     boundary_vertex_derivations.extend(trimming_vertex_derivations);
     trimming_projection.merge_into(&mut decoded, &mut losses);
 
-    super::brep::project(ir, directory, parameters, global, ctx, &mut sequences)?
-        .merge_into(&mut decoded, &mut losses);
+    let mut supports = BTreeMap::new();
+    super::brep::project(
+        ir,
+        directory,
+        parameters,
+        global,
+        ctx,
+        &mut sequences,
+        &mut supports,
+    )?
+    .merge_into(&mut decoded, &mut losses);
 
     super::csg::project(ir, directory, parameters, global, ctx)?
         .merge_into(&mut decoded, &mut losses);
 
     let (structure_projection, placement_rejections) = super::structure::project(
         ir,
-        directory,
-        parameters,
-        trailing_pointer_analysis,
-        global,
+        super::structure::ProjectInputs {
+            directory,
+            parameters,
+            trailing_pointer_analysis,
+            property_owners: &trailing.property_owners,
+            global,
+            limits,
+        },
         ctx,
         &mut sequences,
     )?;
@@ -2702,6 +2871,7 @@ pub(crate) fn project_geometry(
 
     super::annotation::project(ir, directory, parameters, global, ctx)?
         .merge_into(&mut decoded, &mut losses);
+    super::settle_given_up(&mut losses, &decoded);
 
     Ok(Projection {
         placement_rejections,
@@ -2710,6 +2880,7 @@ pub(crate) fn project_geometry(
         losses,
         boundary_vertex_derivations,
         sequences,
+        supports,
     })
 }
 

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! End-to-end contracts over synthesized IGES card streams.
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
@@ -57,8 +56,7 @@ mod measured_geometry;
 mod truncated_fixed_ascii;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("iges").is_some());
 }
@@ -985,7 +983,6 @@ fn cumulative_l8_domain_fixtures_validate_without_loss() {
         let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
             result.ir(),
             result.source_fidelity(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(validation.is_ok(), "{name}: {:#?}", validation.findings);
@@ -1015,8 +1012,8 @@ fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
     let ir = cadmpeg_ir::document::CadIr::from_json(text).expect("fuzzer JSON parses");
     let plan = Encoder::plan(
         &IgesCodec,
-        EncodeInput::new(&ir, None),
-        TargetRequest::Explicit(version.descriptor().id.as_str()),
+        EncodeInput::new(&ir, None)
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
     )
     .expect("parsed document plans");
     let mut encoded = Vec::new();
@@ -1040,8 +1037,8 @@ fn writer_replay_of_degraded_decode_output_writes_the_empty_file() {
         );
     let replay = Encoder::plan(
         &IgesCodec,
-        EncodeInput::new(&decoded_ir, Some(&source_fidelity)),
-        TargetRequest::Explicit(version.descriptor().id.as_str()),
+        EncodeInput::new(&decoded_ir, Some(&source_fidelity))
+            .with_target(TargetRequest::Explicit(version.descriptor().id.as_str())),
     );
     let replay = replay.expect("degraded decode output plans");
     let losses = &replay.report().losses;

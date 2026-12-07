@@ -50,7 +50,7 @@ fn definition_fixture_families_have_valid_nested_checksums() {
             let record = bytes::definition_record(archive, payload);
             let document = bytes::document_with_definitions(version, archive, &[record], &[]);
             for depth in [
-                cadmpeg_core::decode::DecodeDepth::Full,
+                cadmpeg_core::decode::DecodeDepth::Design,
                 cadmpeg_core::decode::DecodeDepth::Container,
             ] {
                 let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -153,7 +153,7 @@ fn definition_diagnostics_keep_codes_locations_and_prior_failures_in_both_decode
                 usize::from(!malformed_tail)
             );
             for depth in [
-                cadmpeg_core::decode::DecodeDepth::Full,
+                cadmpeg_core::decode::DecodeDepth::Design,
                 cadmpeg_core::decode::DecodeDepth::Container,
             ] {
                 let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -192,9 +192,13 @@ fn definition_diagnostics_keep_codes_locations_and_prior_failures_in_both_decode
                     .losses
                     .iter()
                     .filter(|loss| {
-                        loss.code
-                            == crate::loss::RhinoLossCode::ContainerInstanceDefinitionDegraded
-                                .kind()
+                        if container_only {
+                            loss.code
+                                == crate::loss::RhinoLossCode::ContainerInstanceDefinitionDegraded
+                                    .kind()
+                        } else {
+                            cadmpeg_ir::unknown::part::gives_up(&loss.code)
+                        }
                     })
                     .collect::<Vec<_>>();
                 assert_eq!(structural.len(), usize::from(malformed_tail));
@@ -233,7 +237,7 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
         .collect::<Vec<_>>();
     assert_eq!(offsets.len(), 2);
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -249,14 +253,20 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
                 .expect("both failed definitions remain recoverable"),
         );
         for code in [
-            crate::loss::RhinoLossCode::IntegrityFailure,
-            crate::loss::RhinoLossCode::ContainerInstanceDefinitionDegraded,
+            Some(crate::loss::RhinoLossCode::IntegrityFailure),
+            container_only
+                .then_some(crate::loss::RhinoLossCode::ContainerInstanceDefinitionDegraded),
         ] {
             let actual = result
                 .report()
                 .losses
                 .iter()
-                .filter(|loss| loss.code == code.kind())
+                .filter(|loss| {
+                    code.map_or_else(
+                        || cadmpeg_ir::unknown::part::gives_up(&loss.code),
+                        |code| loss.code == code.kind(),
+                    )
+                })
                 .map(|loss| {
                     loss.provenance
                         .as_ref()
@@ -277,7 +287,7 @@ fn container_only_keeps_recorded_definition_field_losses() {
     let record = definition_record(false, false, 0.002);
     let document = bytes::document_with_definitions("80", ArchiveVersion::V8, &[record], &[]);
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let result = EditableDecodeResult::from(
@@ -321,7 +331,7 @@ fn definition_field_losses_keep_each_record_location_before_later_failure() {
             .collect::<Vec<_>>();
         assert_eq!(offsets.len(), 2);
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -375,7 +385,7 @@ fn container_only_keeps_coded_container_checksum_failures() {
         ],
     );
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::loss::OnshapeLossCode;
 use crate::test_support::{fixture, review};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
@@ -68,35 +69,32 @@ fn plain_sweep_resolves_profile_path_order_and_dependencies() {
         ("ADD", Some("NONE"), "join"),
     ] {
         let result = review::decode(&sweep_bundle(operation, control));
-        let wire = review::wire(&result);
-        let feature = wire["model"]["features"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap();
-        assert_eq!(feature["definition"]["value"]["kind"], "sweep");
-        let sweep = &feature["definition"]["value"]["value"];
-        assert_eq!(sweep["shape"]["op"], expected);
-        assert_eq!(
-            sweep["shape"]["section"]["value"],
-            json!({"kind":"sketch","value":"onshape:model:sketch#Base%20sketch"})
-        );
-        assert_eq!(
-            sweep["path"],
-            json!({"kind":"sketch_curves","value":{"sketch":"onshape:model:sketch#path-sketch","curves":["onshape:model:entity#path-sketch/z-line","onshape:model:entity#path-sketch/a-arc"]}})
-        );
-        assert_eq!(
-            feature["dependencies"],
-            json!([
-                "onshape:model:feature#Base%20sketch",
-                "onshape:model:feature#path-sketch"
-            ])
-        );
         assert!(!result
             .report()
             .losses
             .iter()
             .any(|loss| loss.code.to_string() == "onshape/sweep.not-supported"));
+        let design = review::design_operation(result.ir(), "swept-body");
+        assert_eq!(design["kind"], "sweep");
+        assert_eq!(
+            design["value"]["section"]["picks"]["value"],
+            json!([{"target":{"kind":"sketch","value":"onshape:model:sketch#Base%20sketch"}}])
+        );
+        assert_eq!(
+            design["value"]["path"]["picks"]["value"],
+            json!([
+                {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/z-line"}},
+                {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/a-arc"}}
+            ])
+        );
+        assert_eq!(
+            design["value"]["output"]["boolean"]["kind"],
+            if expected == "new_body" {
+                "new_body"
+            } else {
+                "apply"
+            }
+        );
         review::validate(result);
     }
 }
@@ -104,11 +102,9 @@ fn plain_sweep_resolves_profile_path_order_and_dependencies() {
 #[test]
 fn unsupported_sweep_options_retain_native_with_named_loss() {
     for (key, value) in [
-        ("profileControl", json!("KEEP_ORIENTATION")),
         ("profileControl", json!("LOCK_FACES")),
         ("profileControl", json!("LOCK_DIRECTION")),
         ("bodyType", json!("SURFACE")),
-        ("operationType", json!("REMOVE")),
         ("hasTwist", json!(true)),
         ("hasScale", json!(true)),
         ("extendToFullPath", json!(true)),
@@ -130,13 +126,6 @@ fn unsupported_sweep_options_retain_native_with_named_loss() {
             }
         });
         let result = review::decode(&bytes);
-        let wire = review::wire(&result);
-        let feature = wire["model"]["features"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap();
-        assert_eq!(feature["definition"]["value"]["kind"], "native", "{key}");
         assert!(
             result
                 .report()
@@ -147,14 +136,6 @@ fn unsupported_sweep_options_retain_native_with_named_loss() {
         );
         review::validate(result);
     }
-}
-
-fn sweep_feature(wire: &Value) -> &Value {
-    wire["model"]["features"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
 }
 
 #[test]
@@ -176,10 +157,6 @@ fn malformed_sweep_parameters_retain_native_with_history_loss() {
             }
         });
         let result = review::decode(&bytes);
-        assert_eq!(
-            sweep_feature(&review::wire(&result))["definition"]["value"]["kind"],
-            "native"
-        );
         assert!(result
             .report()
             .losses
@@ -217,10 +194,6 @@ fn sweep_lock_queries_retain_native_with_named_loss() {
             }
         });
         let result = review::decode(&bytes);
-        assert_eq!(
-            sweep_feature(&review::wire(&result))["definition"]["value"]["kind"],
-            "native"
-        );
         assert!(result.report().losses.iter().any(|l| l.code.to_string()
             == "onshape/sweep.not-supported"
             && l.message.contains(key)));
@@ -275,8 +248,7 @@ fn sweep_path_connectivity_orders_selection_and_refuses_disconnected_or_construc
             ]);
         });
         let result = review::decode(&bytes);
-        let wire = review::wire(&result);
-        let definition = &sweep_feature(&wire)["definition"]["value"];
+        let definition = review::design_operation(result.ir(), "swept-body");
         if matches!(mode, "open" | "closed") {
             assert_eq!(
                 definition["kind"],
@@ -285,17 +257,17 @@ fn sweep_path_connectivity_orders_selection_and_refuses_disconnected_or_construc
                 result.report().losses
             );
             if mode == "open" {
+                let picks = &definition["value"]["path"]["picks"]["value"];
                 assert_eq!(
-                    definition["value"]["path"]["value"]["curves"],
-                    json!([
-                        "onshape:model:entity#path-sketch/first",
-                        "onshape:model:entity#path-sketch/middle",
-                        "onshape:model:entity#path-sketch/last"
+                    picks,
+                    &json!([
+                        {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/first"}},
+                        {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/middle"}},
+                        {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/last"}}
                     ])
                 );
             }
         } else {
-            assert_eq!(definition["kind"], "native", "{mode}");
             assert!(
                 result
                     .report()
@@ -333,7 +305,7 @@ fn disabled_sweep_twist_and_scale_expressions_are_unused() {
     });
     let result = review::decode(&bytes);
     assert_eq!(
-        sweep_feature(&review::wire(&result))["definition"]["value"]["kind"],
+        review::design_operation(result.ir(), "swept-body")["kind"],
         "sweep"
     );
     assert!(!result
@@ -342,4 +314,154 @@ fn disabled_sweep_twist_and_scale_expressions_are_unused() {
         .iter()
         .any(|l| l.code.to_string() == "onshape/history.variable-evaluated"));
     review::validate(result);
+}
+
+#[test]
+fn sweep_design_keeps_cut_intersect_scale_and_profile_lock_and_leaves_twist_unstated() {
+    for (operation, boolean) in [("REMOVE", "cut"), ("INTERSECT", "intersect")] {
+        let bytes = crate::test_support::review::edit(
+            &sweep_bundle(operation, Some("KEEP_ORIENTATION")),
+            |path, response| {
+                if path.ends_with("/features.json") {
+                    let feature = response["features"]
+                        .as_array_mut()
+                        .unwrap()
+                        .last_mut()
+                        .unwrap();
+                    feature["parameters"].as_array_mut().unwrap().extend([
+                        json!({"parameterId":"hasTwist","value":true}),
+                        json!({"parameterId":"twistType","value":"ANGLE"}),
+                        json!({"parameterId":"angle","expression":"45 deg"}),
+                        json!({"parameterId":"ccw","value":true}),
+                        json!({"parameterId":"hasScale","value":true}),
+                        json!({"parameterId":"scaleFactor","expression":"2"}),
+                    ]);
+                }
+            },
+        );
+        let result = crate::test_support::review::decode(&bytes);
+        let wire = crate::test_support::review::wire(&result);
+        let op = wire["design"]["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|feature| {
+                feature
+                    .pointer("/definition/operation")
+                    .filter(|op| op["kind"] == "sweep")
+            })
+            .unwrap_or_else(|| panic!("{:?}", result.report().losses));
+        assert_eq!(op["value"]["output"]["boolean"]["op"]["kind"], boolean);
+        assert_eq!(op["value"]["controls"]["orientation"]["kind"], "fixed");
+        assert!(op["value"]["controls"].get("twist").is_none());
+        for key in ["twistType", "angle", "ccw"] {
+            assert!(
+                result.report().losses.iter().any(|loss| {
+                    OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                        && loss.message.contains(&format!("parameter {key} "))
+                }),
+                "{key}"
+            );
+        }
+        assert_eq!(
+            op["value"]["controls"]["scaling"]["value"]["value"]["end"]["value"],
+            2.0
+        );
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| OnshapeLossCode::SweepScaleAssumed.matches(loss)));
+        crate::test_support::review::validate(result);
+    }
+}
+
+#[test]
+fn a_stated_pitch_twist_stays_untyped() {
+    let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
+        if path.ends_with("/features.json") {
+            let feature = source["features"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap();
+            feature["parameters"].as_array_mut().unwrap().extend([
+                json!({"parameterId":"hasTwist","value":true}),
+                json!({"parameterId":"twistType","value":"PITCH"}),
+                json!({"parameterId":"pitch","expression":"10 mm"}),
+                json!({"parameterId":"ccw","value":true}),
+            ]);
+        }
+    });
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "swept-body");
+    assert!(operation["value"]["controls"].get("twist").is_none());
+    for key in ["twistType", "pitch", "ccw"] {
+        assert!(
+            result.report().losses.iter().any(|loss| {
+                OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                    && loss.message.contains(&format!("parameter {key} "))
+            }),
+            "{key}"
+        );
+    }
+    review::validate(result);
+}
+
+#[test]
+fn an_active_face_lock_is_a_sweep_orientation() {
+    let bytes = review::edit(&sweep_bundle("NEW", Some("LOCK_FACES")), |path, source| {
+        if path.ends_with("/features.json") {
+            source["features"]
+                .as_array_mut()
+                .unwrap()
+                .last_mut()
+                .unwrap()["parameters"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({
+                    "parameterId":"lockFaces","queries":[{"deterministicIds":["support"]}]
+                }));
+        }
+    });
+    let result = review::decode(&bytes);
+    let operation = review::design_operation(result.ir(), "swept-body");
+    let lock = &operation["value"]["controls"]["orientation"];
+    assert_eq!(lock["kind"], "surface");
+    assert_eq!(
+        lock["value"]["picks"]["value"][0]["native"]["value"]["value"],
+        "support"
+    );
+    review::validate(result);
+}
+
+#[test]
+fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
+    for (key, active) in [
+        ("trimEnds", true),
+        ("trimEnds", false),
+        ("hasTwist", true),
+        ("hasTwist", false),
+    ] {
+        let bytes = review::edit(&sweep_bundle("NEW", Some("NONE")), |path, source| {
+            if path.ends_with("/features.json") {
+                source["features"]
+                    .as_array_mut()
+                    .unwrap()
+                    .last_mut()
+                    .unwrap()["parameters"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!({"parameterId":key,"value":active}));
+            }
+        });
+        let result = review::decode(&bytes);
+        let sweep = result.ir().design.features.last().unwrap();
+        assert!(matches!(
+            sweep.definition.operation,
+            cadmpeg_ir::design::feature::FeatureOperation::Sweep(_)
+        ));
+        assert_eq!(sweep.unstated.is_some(), active, "{key}");
+        review::validate(result);
+    }
 }

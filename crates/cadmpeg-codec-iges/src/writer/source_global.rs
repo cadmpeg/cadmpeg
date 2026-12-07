@@ -118,21 +118,30 @@ impl GlobalRestatement {
                 {
                     Statement::Source(gradations.to_string())
                 }
-                (17, value) => match (real(value), length_factor_mm) {
-                    (Some(width), _)
-                        if width == 0.0
-                            && table == GlobalTable::V5_0
-                            && resolved.as_ref().is_some_and(|resolved| {
-                                resolved.global_table() == GlobalTable::V5_0
-                            }) =>
-                    {
-                        Statement::Source("0".to_owned())
+                (17, value) => {
+                    let width = match value {
+                        SourceField::Real(value) => Some(value.get()),
+                        SourceField::Integer(value) => i32::try_from(*value).ok().map(f64::from),
+                        SourceField::Omitted | SourceField::Text(_) | SourceField::Unreadable => {
+                            None
+                        }
+                    };
+                    match (width, length_factor_mm) {
+                        (Some(width), _)
+                            if width == 0.0
+                                && table == GlobalTable::V5_0
+                                && resolved.as_ref().is_some_and(|resolved| {
+                                    resolved.global_table() == GlobalTable::V5_0
+                                }) =>
+                        {
+                            Statement::Source("0".to_owned())
+                        }
+                        (Some(width), Some(factor)) if width > 0.0 => Statement::source(
+                            cadmpeg_ir::scalar::FiniteReal::new(width * factor).map(super::number),
+                        ),
+                        _ => Statement::Unrestated,
                     }
-                    (Some(width), Some(factor)) if width > 0.0 => Statement::source(
-                        cadmpeg_ir::scalar::FiniteReal::new(width * factor).map(super::number),
-                    ),
-                    _ => Statement::Unrestated,
-                },
+                }
                 (24, SourceField::Integer(standard)) if (0..=7).contains(standard) => {
                     Statement::Source(standard.to_string())
                 }
@@ -248,13 +257,5 @@ fn source_text(value: &SourceField) -> String {
         SourceField::Text(text) => format!("{}H{}", text.len(), text.escape_ascii()),
         SourceField::Integer(value) => value.to_string(),
         SourceField::Real(value) => super::number(*value),
-    }
-}
-
-fn real(value: &SourceField) -> Option<f64> {
-    match value {
-        SourceField::Real(value) => Some(value.get()),
-        SourceField::Integer(value) => i32::try_from(*value).ok().map(f64::from),
-        SourceField::Omitted | SourceField::Text(_) | SourceField::Unreadable => None,
     }
 }
