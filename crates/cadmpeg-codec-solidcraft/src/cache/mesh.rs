@@ -10,10 +10,9 @@
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FinitePoint3;
-use cadmpeg_ir::features::FiniteVector3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{ShadedTriangle, TessellationMesh};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde_json::Value;
 
 /// The signature of a mesh body slice.

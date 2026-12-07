@@ -8,13 +8,18 @@
 //! needs the semantic writer, which this module does not have yet: those are
 //! refused by name instead of written wrong.
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
-    target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput, ExportBody, WritePath,
+    target::ResolvedWrite, ArenaCoverage, Consumption, EncodeInput, ExportBody, NativeDispositions,
+    WritePath,
 };
+use cadmpeg_ir::design::dimension::RefTarget;
+use cadmpeg_ir::design::expr::{Expression, ExpressionToken, Node};
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
+use cadmpeg_ir::design::units::{Unit, UnitSymbol};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::hash::DOCUMENT_LOCAL_DIGEST_ATTRIBUTE;
+use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::report::export::{CensusBasis, EntityCensus};
 
@@ -31,21 +36,117 @@ pub(crate) fn source_image_id() -> UnknownId {
     )
 }
 
-/// The `document_local_sha256` a write compares: every neutral arena, the
-/// source metadata, and every native record except the source image.
-pub(crate) fn document_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
+/// The codec digest under which a decode records [`document_digest`] and a
+/// write compares it.
+pub(crate) const DOCUMENT_DIGEST: &str = "solidcraft_document_local_sha256";
+
+/// The digest a write compares: every neutral arena, the source metadata, and
+/// every native record except the source image.
+pub(crate) fn document_digest(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+) -> Result<Sha256Digest, CodecError> {
     let digest = cadmpeg_ir::hash::document_local_sha256(
-        &ctx,
+        ctx,
         ir,
         ir.source.as_ref(),
         FORMAT,
         source_image_id().as_str(),
     )?;
-    ctx.finish_session()?;
-    Ok(digest)
+    Sha256Digest::try_from(digest)
+        .map_err(|_| CodecError::malformed("the SolidCraft document digest is no SHA-256 digest"))
+}
+
+/// The digest the decode of this design recorded.
+fn recorded_digest(input: EncodeInput<'_>) -> Result<Sha256Digest, CodecError> {
+    input
+        .fidelity
+        .and_then(|fidelity| fidelity.codec_digests.get(DOCUMENT_DIGEST))
+        .cloned()
+        .ok_or_else(|| {
+            CodecError::NotImplemented("the document carries no SolidCraft write baseline".into())
+        })
+}
+
+/// The document text of a unit factor.
+fn symbol_text(symbol: UnitSymbol) -> Option<&'static str> {
+    Some(match symbol {
+        UnitSymbol::Mm => "mm",
+        UnitSymbol::Cm => "cm",
+        UnitSymbol::M => "m",
+        UnitSymbol::In => "in",
+        UnitSymbol::Ft => "ft",
+        UnitSymbol::Rad => "rad",
+        UnitSymbol::Deg => "deg",
+        _ => return None,
+    })
+}
+
+/// The document text of a unit of one factor to the first power.
+fn single_unit(unit: &Unit) -> Option<&'static str> {
+    match unit.0.as_slice() {
+        [factor] if factor.power.get() == 1 => symbol_text(factor.symbol),
+        _ => None,
+    }
+}
+
+/// The unit a document parameter declares.
+fn unit_text(parameter: &DesignParameter) -> Option<&'static str> {
+    parameter.unit.as_ref().and_then(single_unit)
+}
+
+/// The name and expression text of a parameter: its source text with each
+/// reference as the referenced name, or its one literal.
+fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, String), CodecError> {
+    let refuse = |what: &str| {
+        CodecError::NotImplemented(format!(
+            "parameter {} {what}, which this writer cannot spell",
+            parameter.id
+        ))
+    };
+    let name = parameter
+        .name
+        .as_ref()
+        .ok_or_else(|| refuse("has no name"))?
+        .as_str()
+        .to_owned();
+    let ParameterDefinition::Expression(expression) = &parameter.definition else {
+        return Err(refuse("has no expression"));
+    };
+    let text = match expression {
+        Expression::Source { tokens, .. } => {
+            let mut text = String::new();
+            for token in tokens {
+                match token {
+                    ExpressionToken::Text(literal) => text.push_str(literal),
+                    ExpressionToken::Reference(reference) => {
+                        let RefTarget::Parameter(id) = &reference.target else {
+                            return Err(refuse("refers outside the design"));
+                        };
+                        let target = ir
+                            .design
+                            .parameters
+                            .iter()
+                            .find(|other| other.id == *id)
+                            .and_then(|other| other.name.as_ref())
+                            .ok_or_else(|| refuse("refers to an unnamed parameter"))?;
+                        text.push_str(target.as_str());
+                    }
+                }
+            }
+            text
+        }
+        Expression::Neutral(neutral) => match &neutral.0 {
+            Node::Number { value, unit } if unit.0.is_empty() => value.get().to_string(),
+            Node::Number { value, unit } => format!(
+                "{} {}",
+                value.get(),
+                single_unit(unit).ok_or_else(|| refuse("has a compound unit"))?
+            ),
+            _ => return Err(refuse("has a computed neutral expression")),
+        },
+    };
+    Ok((name, text))
 }
 
 /// Plan the export the resolved request names.
@@ -54,6 +155,7 @@ pub(crate) fn document_local_sha256(ir: &CadIr) -> Result<String, CodecError> {
 /// own dialect) replays or patches the retained image. Any other request, or a
 /// source-less model, is generated from the neutral model by [`builder`].
 pub(crate) fn plan(
+    ctx: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     target: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
@@ -63,7 +165,7 @@ pub(crate) fn plan(
         .and_then(|record| record.data());
     if target.entry().is_none() || target.preserves_source() {
         match image {
-            Some(image) => return preserve(input, image),
+            Some(image) => return preserve(ctx, input, image),
             None if target.entry().is_none() => {
                 return Err(target.unavailable(
                     "its retained source image is unavailable, and the dialect is not one this                      writer generates",
@@ -77,39 +179,36 @@ pub(crate) fn plan(
     } else {
         builder::Encoding::Container
     };
-    let consumption = match (image, target.displacement_message()) {
-        (None, _) if target.source_preservation_eligible() => Consumption::Degraded {
+    let consumption = if image.is_none() && target.source_preservation_eligible() {
+        Consumption::Degraded {
             reason: "the retained SolidCraft source image is unavailable".into(),
-        },
-        _ => Consumption::NotConsumed,
+        }
+    } else {
+        Consumption::NotConsumed
     };
-    let mut body = builder::write(input, encoding, consumption)?;
-    body.notes.extend(target.displacement_message());
-    Ok(body)
+    builder::write(input, encoding, consumption)
 }
 
 /// Replay the image of an unedited design, or patch an edited one.
-fn preserve(input: EncodeInput<'_>, image: &[u8]) -> Result<ExportBody, CodecError> {
-    let baseline = input
-        .ir
-        .source
-        .as_ref()
-        .and_then(|source| source.attributes.get(DOCUMENT_LOCAL_DIGEST_ATTRIBUTE))
-        .ok_or_else(|| {
-            CodecError::NotImplemented("the document carries no SolidCraft write baseline".into())
-        })?;
-    if document_local_sha256(input.ir)? != *baseline {
-        return semantic::write(input, image);
+fn preserve(
+    ctx: &DecodeContext<'_>,
+    input: EncodeInput<'_>,
+    image: &[u8],
+) -> Result<ExportBody, CodecError> {
+    let baseline = recorded_digest(input)?;
+    if document_digest(ctx, input.ir)? != baseline {
+        return semantic::write(ctx, input, image, &baseline);
     }
-    Ok(ExportBody {
-        bytes: image.to_vec(),
-        census: EntityCensus {
+    let mut body = ExportBody::new(
+        image.to_vec(),
+        EntityCensus {
             basis: CensusBasis::IrArenas,
             counts: input.ir.census(),
         },
-        write_path: WritePath::VerbatimReplay,
-        coverage: ArenaCoverage::Complete,
-        losses: Vec::new(),
-        notes: vec!["the retained SolidCraft source image was replayed unchanged".into()],
-    })
+        WritePath::VerbatimReplay,
+        ArenaCoverage::Complete,
+        NativeDispositions::written(),
+    );
+    body.notes = vec!["the retained SolidCraft source image was replayed unchanged".into()];
+    Ok(body)
 }

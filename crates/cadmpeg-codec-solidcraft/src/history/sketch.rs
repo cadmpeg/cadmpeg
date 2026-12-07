@@ -13,11 +13,16 @@
 
 use std::f64::consts::TAU;
 
+use cadmpeg_core::json;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::portable::Portable;
-use serde_json::{json, Value};
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::units::UnitVector2;
+use serde_json::Value;
 
 use super::expr::{Kind, Scope};
 use super::fit;
+use super::make;
 
 /// A 3-vector.
 pub(super) type V3 = [f64; 3];
@@ -53,11 +58,6 @@ fn plus(a: V3, b: V3) -> V3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-/// The JSON point of a 3-vector.
-pub(super) fn point_json(a: V3) -> Value {
-    json!({"x": a[0], "y": a[1], "z": a[2]})
-}
-
 impl Frame {
     /// The normal, x × y.
     pub(super) fn normal(&self) -> V3 {
@@ -72,18 +72,6 @@ impl Frame {
     /// The model direction of sketch direction `(u, v)`.
     pub(super) fn direction(&self, [u, v]: [f64; 2]) -> V3 {
         plus(scaled(self.x, u), scaled(self.y, v))
-    }
-
-    /// The placement record of the frame.
-    pub(super) fn placement(&self) -> Value {
-        json!({
-            "kind": "resolved",
-            "frame": {
-                "origin": point_json(self.origin),
-                "normal": point_json(self.normal()),
-                "u_axis": point_json(self.x),
-            }
-        })
     }
 }
 
@@ -275,20 +263,30 @@ fn point_list(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Vec<[f64;
         .collect()
 }
 
+/// The planar NURBS curve of its record; `None` when the record is not one.
+fn nurbs_curve(record: Value) -> Option<PlanarCurve> {
+    cadmpeg_core::serde_erase::json::from_value(record)
+        .ok()
+        .map(PlanarCurve::Nurbs)
+}
+
 /// The neutral geometry of a sketch curve record, or `None` for a curve
 /// that has no exact neutral form here (a conic, a weighted or periodic
 /// spline, a spline with tangent handles).
-pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> Option<Value> {
+pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> Option<PlanarCurve> {
     let at = |key: &str| -> Option<[f64; 2]> {
         let index = usize::try_from(curve.get(key)?.as_u64()?).ok()?;
         Some(points.get(index)?.as_ref()?.pos)
     };
     Some(match curve.get("type")?.as_str()? {
-        "line" => json!({"kind": "line", "start": uv(at("a")?), "end": uv(at("b")?)}),
-        "circle" => {
-            let radius = curve.get("r")?.as_f64()?;
-            json!({"kind": "circle", "center": uv(at("c")?), "radius": radius})
-        }
+        "line" => PlanarCurve::Line {
+            start: make::point2(at("a")?)?,
+            end: make::point2(at("b")?)?,
+        },
+        "circle" => PlanarCurve::Circle {
+            center: make::point2(at("c")?)?,
+            radius: PositiveLength::new(curve.get("r")?.as_f64()?)?,
+        },
         "arc" => {
             let (centre, start, end) = (at("c")?, at("a")?, at("b")?);
             let start_angle = angle_of(centre, start);
@@ -296,13 +294,12 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
             if end_angle <= start_angle {
                 end_angle += TAU;
             }
-            json!({
-                "kind": "arc",
-                "center": uv(centre),
-                "radius": distance(centre, start),
-                "start_angle": start_angle,
-                "end_angle": end_angle,
-            })
+            PlanarCurve::Arc {
+                center: make::point2(centre)?,
+                radius: PositiveLength::new(distance(centre, start))?,
+                start: Angle::new(start_angle)?,
+                end: Angle::new(end_angle)?,
+            }
         }
         "ellipse" => {
             let (centre, major) = (at("c")?, at("m")?);
@@ -313,26 +310,25 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
             } else {
                 (semi_minor, semi_major, angle_of(centre, major) + TAU / 4.0)
             };
-            json!({
-                "kind": "ellipse",
-                "center": uv(centre),
-                "major_angle": major_angle,
-                "major_radius": major_radius,
-                "minor_radius": minor_radius,
-            })
+            PlanarCurve::Ellipse {
+                center: make::point2(centre)?,
+                major: UnitVector2::new([major_angle.portable_cos(), major_angle.portable_sin()])?,
+                radii: [
+                    PositiveLength::new(major_radius)?,
+                    PositiveLength::new(minor_radius)?,
+                ],
+                range: None,
+            }
         }
         "spline" if fit_spline(curve) => {
             let pieces = fit::bezier_pieces(&point_list(curve, points)?)?;
             let (knots, poles) = fit::bezier_chain(&pieces);
-            json!({
-                "kind": "nurbs",
-                "curve": {
-                    "degree": 3,
-                    "knots": knots,
-                    "periodic": false,
-                    "poles": {"kind": "polynomial", "points": poles.into_iter().map(uv).collect::<Vec<_>>()},
-                }
-            })
+            nurbs_curve(json!({
+                "degree": 3,
+                "knots": knots,
+                "periodic": false,
+                "poles": {"kind": "polynomial", "points": poles.into_iter().map(uv).collect::<Vec<_>>()},
+            }))?
         }
         "spline"
             if curve.get("control").and_then(Value::as_bool) == Some(true)
@@ -344,15 +340,12 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
                 u8::try_from(curve.get("degree").and_then(Value::as_u64).unwrap_or(3)).ok()?,
             )
             .min(poles.len().checked_sub(1)?);
-            json!({
-                "kind": "nurbs",
-                "curve": {
-                    "degree": degree,
-                    "knots": clamped_uniform(poles.len(), degree),
-                    "periodic": false,
-                    "poles": {"kind": "polynomial", "points": poles.iter().copied().map(uv).collect::<Vec<_>>()},
-                }
-            })
+            nurbs_curve(json!({
+                "degree": degree,
+                "knots": clamped_uniform(poles.len(), degree),
+                "periodic": false,
+                "poles": {"kind": "polynomial", "points": poles.iter().copied().map(uv).collect::<Vec<_>>()},
+            }))?
         }
         "spline"
             if curve.get("control").and_then(Value::as_bool) == Some(true)
@@ -390,9 +383,9 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
             } else {
                 return None;
             };
-            json!({"kind": "nurbs", "curve": {
+            nurbs_curve(json!({
                 "degree": degree, "knots": knots, "periodic": false, "poles": poles,
-            }})
+            }))?
         }
         "conic" => {
             // A conic from `a` to `b` shaped by `apex` is the rational
@@ -403,7 +396,7 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
                 .as_f64()
                 .filter(|rho| *rho > 0.0 && *rho < 1.0)?;
             let (a, b, apex) = (at("a")?, at("b")?, at("apex")?);
-            json!({"kind": "nurbs", "curve": {
+            nurbs_curve(json!({
                 "degree": 2,
                 "knots": [0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
                 "periodic": false,
@@ -412,7 +405,7 @@ pub(super) fn curve_geometry(curve: &Value, points: &[Option<SketchPoint>]) -> O
                     {"point": uv(apex), "weight": rho / (1.0 - rho)},
                     {"point": uv(b), "weight": 1.0},
                 ]},
-            }})
+            }))?
         }
         _ => return None,
     })
@@ -478,9 +471,14 @@ mod tests {
         let points = sketch_points(&[[0.0, 0.0], [0.0, 2.0], [2.0, 0.0]]);
         let geometry =
             curve_geometry(&json!({"type": "arc", "c": 0, "a": 1, "b": 2}), &points).unwrap();
-        assert_eq!(geometry["radius"], 2.0);
-        let start = geometry["start_angle"].as_f64().unwrap();
-        let end = geometry["end_angle"].as_f64().unwrap();
+        let PlanarCurve::Arc {
+            radius, start, end, ..
+        } = geometry
+        else {
+            panic!("an arc record is an arc");
+        };
+        assert_eq!(radius.get(), 2.0);
+        let (start, end) = (start.get(), end.get());
         assert!((start - TAU / 4.0).abs() < 1e-12 && (end - TAU).abs() < 1e-12);
     }
 

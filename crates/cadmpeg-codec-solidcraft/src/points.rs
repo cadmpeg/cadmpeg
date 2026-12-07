@@ -12,12 +12,13 @@
 //! display settings stay in the retained `point_clouds` section.
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View};
+use cadmpeg_core::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::{IdentityKey, PointCloudId, ProductDefinitionId};
 use cadmpeg_ir::point_cloud::PointCloud;
 use cadmpeg_ir::report::loss::LossNote;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::loss::SolidcraftLossCode;
 use crate::package::Package;
@@ -251,7 +252,7 @@ pub(crate) fn clouds<'a>(
             "colors": colors,
             "channels": [],
         });
-        match serde_json::from_value::<PointCloud>(wire) {
+        match cadmpeg_core::serde_erase::json::from_value::<PointCloud>(wire) {
             Ok(cloud) => ir.model.point_clouds.push(cloud),
             Err(error) => losses.push(
                 SolidcraftLossCode::DocumentSectionUndecoded

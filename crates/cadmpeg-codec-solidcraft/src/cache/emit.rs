@@ -14,22 +14,21 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveMetadata};
-use cadmpeg_ir::geometry::{
-    Curve, CurveGeometry, DirectedParameterRange, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
-};
+use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
+use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, IdentityKey, LoopId, PcurveId, PointId, RegionId,
     ShellId, SurfaceId, VertexId,
 };
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveReal;
+use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, ParameterInterval, PcurveUse, Point, Region, Sense, Shell, ShellMember, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::Exactness;
 
 use super::brep::{Brep, Loop as NativeLoop, Shell as NativeShell, Surface as NativeSurface};
@@ -166,8 +165,8 @@ fn index(value: u32, length: usize, what: &str) -> Result<usize, CodecError> {
         })
 }
 
-fn tolerance(value: f64) -> Option<PositiveReal> {
-    PositiveReal::new(value)
+fn tolerance(value: f64) -> Option<PositiveLength> {
+    PositiveLength::new(value)
 }
 
 /// Writes the neutral B-rep of `brep` and returns its body, or `None` for a
@@ -264,7 +263,6 @@ pub(super) fn emit(
             id: ids.vertex(vertex),
             point: ids.point(vertex),
             tolerance: tolerance(record.tolerance),
-            native_ref: None,
         });
         positions.push(record.point);
     }
@@ -284,7 +282,6 @@ pub(super) fn emit(
                         geometry: CurveGeometry::Solved(found.geometry),
                         parameter_range: None,
                         source_object: None,
-                        native_ref: None,
                     });
                     sink.annotations.exactness(&curve, Exactness::Derived);
                     if found.approximated {
@@ -305,7 +302,6 @@ pub(super) fn emit(
             carrier,
             ends: Some(EdgeEnds::new(ids.vertex(start), ids.vertex(end))),
             tolerance: tolerance(record.tolerance),
-            native_ref: None,
         });
     }
     sink.tally
@@ -355,7 +351,6 @@ pub(super) fn emit(
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         sink.annotations.exactness(&surface, Exactness::Derived);
         let face_id = ids.face(face);
@@ -389,7 +384,6 @@ pub(super) fn emit(
                                         id: pcurve.clone(),
                                         geometry: pcurve_geometry,
                                         metadata: PcurveMetadata::general(None, None, None),
-                                        native_ref: None,
                                     });
                                     let [low, high] = brep.edges[edge].interval;
                                     let range = if runs { [low, high] } else { [high, low] };
@@ -417,7 +411,6 @@ pub(super) fn emit(
                             },
                             pcurves,
                             use_curve: None,
-                            native_ref: None,
                         });
                         ring.push(coedge);
                     }
@@ -430,7 +423,6 @@ pub(super) fn emit(
                 id: loop_id.clone(),
                 face: face_id.clone(),
                 boundary,
-                native_ref: None,
             });
             loops.push(loop_id);
         }
@@ -455,7 +447,6 @@ pub(super) fn emit(
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
     }
     sink.tally
@@ -499,7 +490,7 @@ pub(super) fn emit(
             id: ids.shell(shell),
             region: ids.region(owner[shell]),
             members,
-            native_ref: None,
+            unstated: None,
         });
         region_shells
             .entry(owner[shell])
@@ -518,12 +509,9 @@ pub(super) fn emit(
                 .collect(),
             _ => shells,
         };
-        sink.geometry.regions.push(Region {
-            id: ids.region(region),
-            body: body.clone(),
-            shells,
-            native_ref: None,
-        });
+        sink.geometry
+            .regions
+            .push(Region::new(ids.region(region), body.clone(), shells));
     }
     let only_wires = brep
         .shells
@@ -541,7 +529,7 @@ pub(super) fn emit(
         name,
         color: None,
         visible: None,
-        native_ref: None,
+        unstated: None,
     });
     Ok(Some(body))
 }

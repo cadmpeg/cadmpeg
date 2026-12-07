@@ -43,39 +43,22 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "solidcraft": {
@@ -107,12 +90,10 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
-      "attributes": {
-        "document_local_sha256": "f94c116454145ad0b4d2979d62383487e5eee2b65e9dfb4ba604fc38866a411e"
-      },
+      "attributes": {},
       "identity": {
         "dialects": {
           "extra": [],
@@ -174,7 +155,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -185,6 +166,10 @@
       "exactness": {},
       "provenance": {}
     },
+    "codec_digests": {
+      "solidcraft_document_local_sha256": "692c51ad976d56b5210ba2aa9611aa49628aeb057f4baa1ed3c4361a39c96263"
+    },
+    "content_digest": "bbf8ce57acf7293f06c592e35a65213351483ce1d1c644f334642749b1a5aeaa",
     "decode_digest": "c5bd7ce7d0e54bab9f82d7a643ac5124a9f78bb01881e46659d8b9e752356786",
     "file_digests": {},
     "retained_records": {

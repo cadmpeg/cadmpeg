@@ -2,64 +2,71 @@
 //! The feature history: features, sketches, and their order.
 //!
 //! Each feature record becomes one neutral feature, in document order, with
-//! its name and suppression. A sketch becomes a neutral sketch on its plane
-//! with its curves as entities. Extrude, revolve, and the box, cylinder,
+//! its name and suppression, on the one timeline of the root definition's
+//! design scope. A sketch becomes a neutral sketch on its plane with its
+//! points and curves as entities. Extrude, revolve, and the box, cylinder,
 //! cone, sphere, and torus primitives carry their operation: profile,
 //! direction, extent, axis, dimensions, placement, and boolean. Lengths and
 //! angles are their expressions evaluated over the design's parameters.
 //! Every other feature, and one whose inputs do not resolve, is a native
 //! operation of its type that keeps its scalar fields; its record stays in
 //! the retained document. A feature that made a body of the final cached
-//! state names that body as an output.
+//! state names that body; a body no feature made is unproduced.
 
 mod assembly;
 mod constraints;
 mod expr;
 mod fit;
+mod make;
 mod operations;
 mod sketch;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeDepth};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::annotations::AnnotationBuilder;
+use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
+use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback, UnorderedKind};
+use cadmpeg_ir::design::dimension::{Dimension, ParameterRef, RefTarget};
+use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
+use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::names::{GenerationRole, NameEntry, NameKind, NameTable, TopoName};
+use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span};
+use cadmpeg_ir::design::ops::sketch::{
+    DefiningRole, EntityDefinition, EntityRole, Planar, PlanarCurve, Sketch, SketchEntity,
+    SketchPlane, SketchSolve,
+};
+use cadmpeg_ir::design::ops::swept::{
+    Extrude, ExtrudeDirection, ExtrudeOrigin, Primitive, PrimitiveShape, Revolve,
+};
+use cadmpeg_ir::design::options::{NativeOptions, SymmetricMeasure};
+use cadmpeg_ir::design::parameter::{
+    DesignParameter, ParameterDefinition, ParameterOwner, ParameterValue,
+};
+use cadmpeg_ir::design::refs::{EntityRef, Member, Position};
+use cadmpeg_ir::design::scope::{DesignScope, OccurrenceDesign};
+use cadmpeg_ir::design::units::{Quantity, Unit, UnitFactor, UnitSymbol, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::Feature;
-use cadmpeg_ir::ids::{BodyId, IdentityKey};
+use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal};
 use cadmpeg_ir::Exactness;
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value};
 
 use crate::loss::SolidcraftLossCode;
+use constraints::DimensionParameter;
 use expr::{Kind, Scope};
-use sketch::{dot, point_json, Frame, V3};
+use sketch::{dot, Frame, V3};
 
 /// What decoding the history gave.
 #[derive(Debug, Default)]
 pub(crate) struct Outcome {
     /// The losses of the history.
     pub(crate) losses: Vec<LossNote>,
-}
-
-/// The identity of a design record of `kind` keyed by `key`.
-fn id(kind: &'static str, key: &str) -> String {
-    let namespace = match kind {
-        "feature" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "feature"),
-        "sketch" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "sketch"),
-        "parameter" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "parameter"),
-        "product" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "product"),
-        "occurrence" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "occurrence"),
-        "joint" => cadmpeg_ir::identity_namespace!("solidcraft", "design", "joint"),
-        "constraint" => {
-            cadmpeg_ir::identity_namespace!("solidcraft", "design", "sketch-constraint")
-        }
-        _ => cadmpeg_ir::identity_namespace!("solidcraft", "design", "sketch-entity"),
-    };
-    cadmpeg_ir::features::FeatureId::compose(&namespace, IdentityKey::encode_segment(key))
-        .into_string()
 }
 
 fn malformed(error: impl std::fmt::Display) -> CodecError {
@@ -97,14 +104,16 @@ struct Walk<'w, 'c> {
     planes: BTreeMap<u64, Frame>,
     /// The feature that owns each model parameter, by parameter name.
     owners: BTreeMap<String, u64>,
-    /// The parameters of dimensions without a design parameter.
-    dimension_parameters: Vec<Value>,
-    /// Each sketch feature's neutral sketch id and component.
-    sketch_owners: Vec<(String, u64)>,
+    /// The parameters of dimensions without a design parameter, with their
+    /// sketch features.
+    dimension_parameters: Vec<(u64, DimensionParameter)>,
+    /// The features in timeline order, with their record ids and components.
+    features: Vec<(u64, u64, Feature)>,
 }
 
 /// Decodes the feature history of `document` into `ir`. `outputs` maps a
-/// feature id to the bodies of the final state that it made.
+/// feature id to the bodies of the final state that it made, and
+/// `components` a component id to the bodies it owns.
 pub(crate) fn decode(
     ctx: &DecodeContext<'_>,
     document: &Map<String, Value>,
@@ -120,14 +129,12 @@ pub(crate) fn decode(
     let Some(features) = document.get("features").and_then(Value::as_array) else {
         return Ok(outcome);
     };
-    ctx.charge_entities(
-        cadmpeg_core::decode::u64_from_index(features.len()),
-        "solidcraft feature history",
-    )?;
+    ctx.charge_entities(u64_from_index(features.len()), "solidcraft feature history")?;
     let params = document
         .get("params")
         .and_then(Value::as_array)
         .map_or(&[][..], Vec::as_slice);
+    let designs = ctx.depth() >= DecodeDepth::Design;
     let mut walk = Walk {
         ctx,
         scope: Scope::of(params),
@@ -137,84 +144,87 @@ pub(crate) fn decode(
         planes: BTreeMap::new(),
         owners: BTreeMap::new(),
         dimension_parameters: Vec::new(),
+        features: Vec::new(),
         annotations,
-        sketch_owners: Vec::new(),
     };
-    for (ordinal, record) in features.iter().enumerate() {
+    // Below design depth the document gives its product structure alone.
+    if !designs {
+        let assembled = walk.assembly(document, components)?;
+        outcome.losses.extend(assembled.losses);
+        return Ok(outcome);
+    }
+    let mut seen = BTreeSet::new();
+    for record in features {
         let Some(feature_id) = record.get("id").and_then(Value::as_u64) else {
             continue;
         };
-        walk.feature(ordinal, feature_id, record, outputs.get(&feature_id))?;
-    }
-    walk.parameters(params)?;
-    let sketch_owners = std::mem::take(&mut walk.sketch_owners);
-    let assembled = walk.assembly(
-        document,
-        &assembly::Owned {
-            bodies: components,
-            sketches: &sketch_owners,
-        },
-    )?;
-    outcome.losses.extend(assembled.losses);
-    let tally = walk.tally;
-    if !tally.native.is_empty() {
-        let total: usize = tally.native.values().sum();
-        outcome
-            .losses
-            .push(SolidcraftLossCode::HistoryUndecoded.note(format!(
-            "{total} feature records are native operations without neutral semantics{}: {}",
-            if tally.unresolved > 0 {
-                format!(
-                    ", {} of them because their inputs do not resolve",
-                    tally.unresolved
-                )
-            } else {
-                String::new()
-            },
-            tally
-                .native
-                .iter()
-                .map(|(kind, count)| format!("{count} {kind}"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-    }
-    if tally.curves > 0 {
-        outcome
-            .losses
-            .push(SolidcraftLossCode::SketchCurveUntyped.note(format!(
-                "{} sketch curves (periodic splines, splines with tangent handles) have no \
-             neutral entity and stay in the retained document",
-                tally.curves
+        if !seen.insert(feature_id) {
+            return Err(malformed(format_args!(
+                "two features have the id {feature_id}"
             )));
+        }
+        walk.feature(feature_id, record)?;
     }
-    if tally.native_constraints + tally.dropped_constraints > 0 {
-        outcome
-            .losses
-            .push(SolidcraftLossCode::SketchConstraintNative.note(format!(
+    let mut assembled = walk.assembly(document, components)?;
+    outcome.losses.append(&mut assembled.losses);
+    walk.design(params, outputs, components, assembled)?;
+    outcome.losses.extend(walk.tally.losses());
+    Ok(outcome)
+}
+
+impl Tally {
+    fn losses(&self) -> Vec<LossNote> {
+        let mut losses = Vec::new();
+        if !self.native.is_empty() {
+            let total: usize = self.native.values().sum();
+            losses.push(SolidcraftLossCode::HistoryUndecoded.note(format!(
+                "{total} feature records are native operations without neutral semantics{}: {}",
+                if self.unresolved > 0 {
+                    format!(
+                        ", {} of them because their inputs do not resolve",
+                        self.unresolved
+                    )
+                } else {
+                    String::new()
+                },
+                self.native
+                    .iter()
+                    .map(|(kind, count)| format!("{count} {kind}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+        if self.curves > 0 {
+            losses.push(SolidcraftLossCode::SketchCurveUntyped.note(format!(
+                "{} sketch curves (periodic splines, splines with tangent handles) have no \
+                 neutral entity and stay in the retained document",
+                self.curves
+            )));
+        }
+        if self.native_constraints + self.dropped_constraints > 0 {
+            losses.push(SolidcraftLossCode::SketchConstraintNative.note(format!(
                 "{} sketch constraints have no neutral family and are native relations{}",
-                tally.native_constraints,
-                if tally.dropped_constraints > 0 {
+                self.native_constraints,
+                if self.dropped_constraints > 0 {
                     format!(
                         "; {} more refer to geometry without a neutral entity and stay in the \
                          retained document",
-                        tally.dropped_constraints
+                        self.dropped_constraints
                     )
                 } else {
                     String::new()
                 }
             )));
-    }
-    if tally.planes > 0 {
-        outcome
-            .losses
-            .push(SolidcraftLossCode::SketchPlaneUnresolved.note(format!(
+        }
+        if self.planes > 0 {
+            losses.push(SolidcraftLossCode::SketchPlaneUnresolved.note(format!(
                 "{} sketches lie on a plane that depends on the model (a datum or a midplane); \
-             their placement is unresolved",
-                tally.planes
+                 their placement is unresolved",
+                self.planes
             )));
+        }
+        losses
     }
-    Ok(outcome)
 }
 
 /// How far past a full turn a revolve angle may round and still be one.
@@ -248,25 +258,17 @@ const TYPED: &[&str] = &[
     "hole",
     "split_body",
     "split_face",
-    "body_transfer",
     "draft",
     "thread",
 ];
 
 impl Walk<'_, '_> {
-    fn feature(
-        &mut self,
-        ordinal: usize,
-        feature_id: u64,
-        record: &Value,
-        outputs: Option<&Vec<BodyId>>,
-    ) -> Result<(), CodecError> {
+    fn feature(&mut self, feature_id: u64, record: &Value) -> Result<(), CodecError> {
         let kind = record
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("unknown");
         let key = feature_id.to_string();
-        let mut dependencies = BTreeSet::new();
         for name in record
             .get("param_names")
             .and_then(Value::as_array)
@@ -293,8 +295,8 @@ impl Walk<'_, '_> {
         }
         let operation = match kind {
             "sketch" => self.sketch(record, &key, feature_id)?,
-            "extrude" => extrude(record, &self.scope, &self.sketches, &mut dependencies),
-            "revolve" => revolve(record, &self.scope, &self.sketches, &mut dependencies),
+            "extrude" => extrude(record, &self.scope, &self.sketches),
+            "revolve" => revolve(record, &self.scope, &self.sketches),
             "box" | "cylinder" | "cone" | "sphere" | "torus" => {
                 primitive(kind, record, &self.scope)
             }
@@ -303,39 +305,45 @@ impl Walk<'_, '_> {
                 planes: &self.planes,
                 sketches: &self.sketches,
             }
-            .operation(kind, record, &mut dependencies),
+            .operation(kind, record),
         };
-        let neutral = operation.is_some();
-        let fields = Fields {
-            ordinal,
-            key: &key,
-            kind,
-            record,
-            dependencies: &dependencies,
-            outputs,
-        };
-        let mut feature = fields.json(&operation.unwrap_or_else(|| native(kind, record)));
-        // An operation the neutral model refuses stays native.
-        let mut admitted: Result<Feature, _> = serde_json::from_value(feature.clone());
-        if admitted.is_err() && neutral {
-            feature["definition"]["value"] = native(kind, record);
-            feature["dependencies"] = json!([]);
-            admitted = serde_json::from_value(feature);
-        }
-        let admitted = admitted.map_err(malformed)?;
-        let is_native = matches!(
-            admitted.evaluation.definition(),
-            cadmpeg_ir::features::FeatureDefinition::Operation(
-                cadmpeg_ir::features::FeatureOperation::Native { .. }
-            )
-        );
-        if is_native {
-            if TYPED.contains(&kind) {
-                self.tally.unresolved += 1;
+        let operation = match operation {
+            Some(operation) => operation,
+            None => {
+                if TYPED.contains(&kind) {
+                    self.tally.unresolved += 1;
+                }
+                *self.tally.native.entry(kind.to_owned()).or_default() += 1;
+                native(kind, record)?
             }
-            *self.tally.native.entry(kind.to_owned()).or_default() += 1;
-        }
-        self.ir.model.features.push(admitted);
+        };
+        self.features.push((
+            feature_id,
+            record.get("component").and_then(Value::as_u64).unwrap_or(0),
+            Feature {
+                id: make::feature_id(&key),
+                name: record
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned),
+                suppressed: record
+                    .get("suppressed")
+                    .and_then(Value::as_bool)
+                    .map(Dimension::Literal),
+                definition: FeatureDefinition {
+                    operation,
+                    assembly: None,
+                    refine: None,
+                    fuzzy_tolerance: None,
+                },
+                placement: None,
+                component: None,
+                driven_by: None,
+                unstated: None,
+                native_ref: None,
+            },
+        ));
         Ok(())
     }
 
@@ -344,15 +352,11 @@ impl Walk<'_, '_> {
         record: &Value,
         key: &str,
         feature_id: u64,
-    ) -> Result<Option<Value>, CodecError> {
+    ) -> Result<Option<FeatureOperation>, CodecError> {
         let Some(body) = record.get("sketch") else {
             return Ok(None);
         };
-        let sketch_id = id("sketch", key);
-        self.sketch_owners.push((
-            sketch_id.clone(),
-            record.get("component").and_then(Value::as_u64).unwrap_or(0),
-        ));
+        let sketch_id = make::sketch_id(key);
         let frame = record
             .get("plane")
             .and_then(|plane| sketch::plane(plane, &self.scope, &self.planes, 0));
@@ -365,45 +369,49 @@ impl Walk<'_, '_> {
         if frame.is_none() {
             self.tally.planes += 1;
         }
+        let mut placed: Construction<kinds::Frame> = make::empty();
+        match frame.as_ref().and_then(make::frame_value) {
+            Some(value) => placed.resolved = Some(value),
+            None => {
+                let source = record.get("plane").unwrap_or(&Value::Null).to_string();
+                placed.inputs = make::unread(source)
+                    .map(make::coincident)
+                    .into_iter()
+                    .collect();
+            }
+        }
         let points = sketch::points(body);
         let curves = body
             .get("curves")
             .and_then(Value::as_array)
             .map_or(&[][..], Vec::as_slice);
         self.ctx.charge_entities(
-            cadmpeg_core::decode::u64_from_index(curves.len() + points.len()),
+            u64_from_index(curves.len() + points.len()),
             "solidcraft sketch",
         )?;
-        let neutral: Sketch = serde_json::from_value(json!({
-            "id": sketch_id,
-            "name": record.get("name").and_then(Value::as_str),
-            "placement": frame
-                .as_ref()
-                .map_or_else(|| json!({"kind": "unresolved"}), Frame::placement),
-            "profiles": [],
-        }))
-        .map_err(malformed)?;
-        self.ir.model.sketches.push(neutral);
+        self.ir.design.sketches.push(Sketch {
+            id: sketch_id.clone(),
+            owner: make::feature_id(key),
+            // The owning feature has the name.
+            name: None,
+            plane: SketchPlane::Placed(Box::new(placed)),
+            solve: SketchSolve {
+                state: None,
+                status: EvaluationStatus::Current,
+            },
+            native_options: NativeOptions::new(),
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        });
         if upgraded {
             self.annotations
-                .field_exactness(&sketch_id, "placement", Exactness::Derived)?;
+                .field_exactness(sketch_id.as_ref(), "plane", Exactness::Derived)?;
         }
-        let mut used = BTreeSet::new();
         let mut loci = constraints::Loci::default();
         let mut typed = BTreeSet::new();
-        let point_ids: Vec<Option<String>> = points
-            .iter()
-            .map(|point| point.as_ref().map(|point| point.id.clone()))
-            .collect();
+        // The roles each point has on the curves that are neutral entities.
+        let mut roles: BTreeMap<u64, Vec<EntityRole<Planar>>> = BTreeMap::new();
         for (index, curve) in (0_u64..).zip(curves) {
-            for field in ["a", "b", "c", "m", "apex"] {
-                if let Some(index) = curve.get(field).and_then(Value::as_u64) {
-                    used.insert(index);
-                }
-            }
-            if let Some(pts) = curve.get("pts").and_then(Value::as_array) {
-                used.extend(pts.iter().filter_map(Value::as_u64));
-            }
             let entity = curve
                 .get("id")
                 .and_then(Value::as_str)
@@ -412,40 +420,62 @@ impl Walk<'_, '_> {
                 self.tally.curves += 1;
                 continue;
             };
-            let construction = ["construction", "centerline", "infinite"]
-                .iter()
-                .any(|flag| curve.get(*flag).and_then(Value::as_bool) == Some(true));
-            let entity_key = format!("{key}:{curve_id}");
-            let refs = constraints::endpoint_refs(curve, &point_ids);
-            if push_entity(
-                self.ir,
-                &sketch_id,
-                &entity_key,
-                construction,
-                &refs,
-                &geometry,
-            ) {
-                loci.curve(index, &id("entity", &entity_key), curve);
-                typed.insert(curve_id.to_owned());
-            } else {
-                self.tally.curves += 1;
+            let flag = |name: &str| curve.get(name).and_then(Value::as_bool) == Some(true);
+            let entity_id = make::entity_id(&format!("{key}:{curve_id}"));
+            for (point, role) in curve_roles(curve) {
+                roles.entry(point).or_default().push(EntityRole {
+                    of: entity_id.clone(),
+                    role,
+                });
             }
+            loci.curves.insert(index, entity_id.clone());
+            typed.insert(curve_id.to_owned());
+            self.ir.design.sketch_entities.push(entity_record(
+                entity_id,
+                &sketch_id,
+                geometry,
+                Vec::new(),
+                (flag("construction") || flag("infinite")).then_some(true),
+                flag("centerline").then_some(true),
+            ));
         }
+        // A midpoint names its point as an entity, so the origin needs one.
+        let origin_named = body
+            .get("constraints")
+            .and_then(Value::as_array)
+            .is_some_and(|constraints| {
+                constraints.iter().any(|constraint| {
+                    constraint.get("type").and_then(Value::as_str) == Some("midpoint")
+                        && constraint.get("p").and_then(Value::as_u64) == Some(0)
+                })
+            });
+        let mut origin = None;
         for (index, point) in (0_u64..).zip(&points) {
             let Some(point) = point else {
                 continue;
             };
-            if point.id == "origin" || used.contains(&index) {
+            let is_origin = point.id == "origin";
+            let held = roles.remove(&index).unwrap_or_default();
+            if is_origin && held.is_empty() && !origin_named {
                 continue;
             }
-            let geometry =
-                json!({"kind": "point", "position": {"u": point.pos[0], "v": point.pos[1]}});
-            let entity_key = format!("{key}:{}", point.id);
-            if push_entity(self.ir, &sketch_id, &entity_key, false, &[], &geometry) {
-                loci.point(index, &id("entity", &entity_key));
-            } else {
+            let Some(position) = make::point2(point.pos) else {
                 self.tally.curves += 1;
+                continue;
+            };
+            let entity_id = make::entity_id(&format!("{key}:{}", point.id));
+            loci.points.insert(index, entity_id.clone());
+            if is_origin {
+                origin = Some(entity_id.clone());
             }
+            self.ir.design.sketch_entities.push(entity_record(
+                entity_id,
+                &sketch_id,
+                PlanarCurve::Point(position),
+                held,
+                is_origin.then_some(true),
+                None,
+            ));
         }
         let relations = constraints::SketchScope {
             key,
@@ -453,23 +483,17 @@ impl Walk<'_, '_> {
             loci: &loci,
             scope: &self.scope,
         }
-        .relations(body);
-        if relations.origin {
-            let geometry = json!({"kind": "point", "position": {"u": 0.0, "v": 0.0}});
-            push_entity(
-                self.ir,
-                &sketch_id,
-                &format!("{key}:origin"),
-                true,
-                &[],
-                &geometry,
-            );
-        }
+        .relations(body, origin.as_ref());
         self.ir
-            .model
+            .design
             .sketch_constraints
             .extend(relations.constraints);
-        self.dimension_parameters.extend(relations.parameters);
+        self.dimension_parameters.extend(
+            relations
+                .parameters
+                .into_iter()
+                .map(|parameter| (feature_id, parameter)),
+        );
         for name in relations.driven {
             self.owners.entry(name).or_insert(feature_id);
         }
@@ -486,10 +510,126 @@ impl Walk<'_, '_> {
                 },
             );
         }
-        Ok(Some(
-            json!({"kind": "sketch", "value": {"sketch": {"kind": "planar", "sketch": sketch_id}}}),
-        ))
+        Ok(Some(FeatureOperation::Sketch(sketch_id)))
     }
+}
+
+/// The roles the points of a curve record have on it.
+fn curve_roles(curve: &Value) -> Vec<(u64, DefiningRole)> {
+    let index = |field: &str| curve.get(field).and_then(Value::as_u64);
+    let ends = |start: Option<u64>, end: Option<u64>| {
+        [
+            start.map(|point| (point, DefiningRole::Start)),
+            end.map(|point| (point, DefiningRole::End)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+    };
+    let centre = || index("c").map(|point| (point, DefiningRole::Center));
+    match curve.get("type").and_then(Value::as_str) {
+        Some("line" | "conic") => ends(index("a"), index("b")),
+        Some("arc") => ends(index("a"), index("b"))
+            .into_iter()
+            .chain(centre())
+            .collect(),
+        Some("circle" | "ellipse") => centre().into_iter().collect(),
+        Some("spline") => {
+            let pts = curve.get("pts").and_then(Value::as_array);
+            ends(
+                pts.and_then(|pts| pts.first()).and_then(Value::as_u64),
+                pts.and_then(|pts| pts.last()).and_then(Value::as_u64),
+            )
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn entity_record(
+    id: SketchEntityId,
+    sketch: &SketchId,
+    geometry: PlanarCurve,
+    roles: Vec<EntityRole<Planar>>,
+    construction: Option<bool>,
+    centerline: Option<bool>,
+) -> SketchEntity<Planar> {
+    SketchEntity {
+        id,
+        sketch: sketch.clone(),
+        definition: EntityDefinition::Free(geometry),
+        roles,
+        construction,
+        centerline,
+        native: None,
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    }
+}
+
+/// The canonical unit of a quantity, or the unit the record declares.
+fn unit_of(kind: Kind, declared: Option<&str>) -> Option<Unit> {
+    let symbol = match (kind, declared) {
+        (Kind::Length, Some("cm")) => UnitSymbol::Cm,
+        (Kind::Length, Some("m")) => UnitSymbol::M,
+        (Kind::Length, Some("in")) => UnitSymbol::In,
+        (Kind::Length, Some("ft")) => UnitSymbol::Ft,
+        (Kind::Length, _) => UnitSymbol::Mm,
+        (Kind::Angle, Some("deg")) => UnitSymbol::Deg,
+        (Kind::Angle, _) => UnitSymbol::Rad,
+        (Kind::Unitless, _) => return None,
+    };
+    Some(Unit(vec![UnitFactor {
+        symbol,
+        power: std::num::NonZeroI8::new(1)?,
+    }]))
+}
+
+fn value_kind(kind: Kind) -> ValueKind {
+    ValueKind::Quantity(match kind {
+        Kind::Length => Quantity::LENGTH,
+        Kind::Angle => Quantity::ANGLE,
+        Kind::Unitless => Quantity::REAL,
+    })
+}
+
+/// The source expression text, with each name of a parameter in
+/// `references` as a reference.
+fn expression(text: &str, references: &BTreeSet<String>) -> Result<Expression, CodecError> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut tokens = Vec::new();
+    let mut literal = String::new();
+    let mut rest = text;
+    while let Some(first) = rest.chars().next() {
+        let length = if word(first) {
+            rest.find(|c| !word(c)).unwrap_or(rest.len())
+        } else {
+            first.len_utf8()
+        };
+        let (token, tail) = rest.split_at(length);
+        if references.contains(token) {
+            if !literal.is_empty() {
+                tokens.push(ExpressionToken::Text(std::mem::take(&mut literal)));
+            }
+            tokens.push(ExpressionToken::Reference(ParameterRef {
+                target: RefTarget::Parameter(make::parameter_id(token)),
+                through: None,
+            }));
+        } else {
+            literal.push_str(token);
+        }
+        rest = tail;
+    }
+    if !literal.is_empty() {
+        tokens.push(ExpressionToken::Text(literal));
+    }
+    Ok(Expression::Source {
+        dialect: ExpressionDialect::Native(
+            make::text("solidcraft").ok_or_else(|| malformed("the dialect name is blank"))?,
+        ),
+        tokens,
+        unplaced: Vec::new(),
+    })
 }
 
 impl Walk<'_, '_> {
@@ -519,221 +659,311 @@ impl Walk<'_, '_> {
     /// Adds the design parameters: the document's `params` records, then
     /// the parameters of dimensions without one. A model parameter that a
     /// feature names is owned by that feature.
-    fn parameters(&mut self, params: &[Value]) -> Result<(), CodecError> {
-        let mut ordinals: BTreeMap<Option<String>, u32> = BTreeMap::new();
-        let mut next = |owner: Option<String>| -> Result<u32, CodecError> {
-            let ordinal = ordinals.entry(owner).or_insert(0);
-            let current = *ordinal;
-            *ordinal = current
-                .checked_add(1)
-                .ok_or_else(|| malformed("parameter ordinal overflow"))?;
-            Ok(current)
-        };
-        let mut records = Vec::new();
-        for param in params {
-            let (Some(name), Some(expression)) = (
-                param.get("name").and_then(Value::as_str),
-                param.get("expr").and_then(Value::as_str),
-            ) else {
-                continue;
-            };
-            let model = param.get("model").and_then(Value::as_bool) == Some(true);
-            let owner = model
-                .then(|| self.owners.get(name))
-                .flatten()
-                .map(|feature| id("feature", &feature.to_string()));
-            let value = self
-                .scope
-                .parameter_value(name)
-                .map(|(value, kind)| match kind {
-                    Kind::Length => json!({"kind": "length", "value": value}),
-                    Kind::Angle => json!({"kind": "angle", "value": value}),
-                    Kind::Unitless => json!({"kind": "real", "value": value}),
-                });
-            let mut properties = BTreeMap::new();
-            for field in ["unit", "comment"] {
-                if let Some(text) = param.get(field).and_then(Value::as_str) {
-                    if !text.is_empty() {
-                        properties.insert(field, text.to_owned());
-                    }
-                }
-            }
-            if model {
-                properties.insert("model", "true".to_owned());
-            }
-            records.push(json!({
-                "id": id("parameter", name),
-                "owner": owner,
-                "ordinal": next(owner.clone())?,
-                "name": name,
-                "expression": expression,
-                "value": value,
-                "dependencies": self
-                    .scope
-                    .references(expression)
-                    .iter()
-                    .filter(|reference| reference.as_str() != name)
-                    .map(|reference| id("parameter", reference))
-                    .collect::<Vec<_>>(),
-                "properties": properties,
-            }));
-        }
-        let mut dimension_ids = BTreeSet::new();
-        for mut record in std::mem::take(&mut self.dimension_parameters) {
-            let owner = record["owner"].as_str().map(str::to_owned);
-            record["ordinal"] = json!(next(owner)?);
-            if let Some(id) = record["id"].as_str() {
-                dimension_ids.insert(id.to_owned());
-            }
-            records.push(record);
-        }
+    fn parameters(
+        &mut self,
+        params: &[Value],
+        definition: &ProductDefinitionId,
+    ) -> Result<(), CodecError> {
+        let records: Vec<(&str, &str, &Value)> = params
+            .iter()
+            .filter_map(|param| {
+                Some((
+                    param.get("name")?.as_str()?,
+                    param.get("expr")?.as_str()?,
+                    param,
+                ))
+            })
+            .collect();
+        let names: BTreeSet<&str> = records.iter().map(|(name, _, _)| *name).collect();
+        let dimensions = std::mem::take(&mut self.dimension_parameters);
         self.ctx.charge_entities(
-            cadmpeg_core::decode::u64_from_index(records.len()),
+            u64_from_index(records.len() + dimensions.len()),
             "solidcraft parameters",
         )?;
-        for mut record in records {
-            if let Some(object) = record.as_object_mut() {
-                object.retain(|_, value| !value.is_null());
+        let mut positions: BTreeMap<Option<u64>, u32> = BTreeMap::new();
+        let mut position = |owner: Option<u64>| -> Result<u32, CodecError> {
+            let next = positions.entry(owner).or_insert(0);
+            let current = *next;
+            *next = current
+                .checked_add(1)
+                .ok_or_else(|| malformed("parameter position overflow"))?;
+            Ok(current)
+        };
+        for (name, text, param) in records {
+            let model = param.get("model").and_then(Value::as_bool) == Some(true);
+            let owner = model.then(|| self.owners.get(name).copied()).flatten();
+            let references: BTreeSet<String> = self
+                .scope
+                .references(text)
+                .into_iter()
+                .filter(|reference| reference != name && names.contains(reference.as_str()))
+                .collect();
+            let value = self.scope.parameter_value(name);
+            let declared = param.get("unit").and_then(Value::as_str);
+            let id = make::parameter_id(name);
+            if value.is_some() && !references.is_empty() {
+                self.annotations
+                    .field_exactness(id.as_ref(), "value", Exactness::Derived)?;
             }
-            let parameter_id = record["id"].as_str().unwrap_or_default().to_owned();
-            let from_dimension = dimension_ids.contains(&parameter_id);
-            let evaluated = record
-                .get("dependencies")
-                .and_then(Value::as_array)
-                .is_some_and(|d| !d.is_empty());
-            let parameter: cadmpeg_ir::features::DesignParameter =
-                serde_json::from_value(record).map_err(malformed)?;
-            if from_dimension {
+            let mut source_settings = NativeOptions::new();
+            if let (true, Some(key), Some(flag)) = (
+                model,
+                make::codec_name("model"),
+                make::option(&Value::Bool(true)),
+            ) {
+                source_settings.insert(key, flag);
+            }
+            self.ir.design.parameters.push(DesignParameter {
+                id,
+                scope: definition.clone(),
+                owner: owner
+                    .map(|feature| ParameterOwner::Feature(make::feature_id(&feature.to_string()))),
+                position: Some(position(owner)?),
+                name: make::text(name),
+                kind: value.map(|(_, kind)| value_kind(kind)),
+                unit: value.and_then(|(_, kind)| unit_of(kind, declared)),
+                definition: ParameterDefinition::Expression(expression(text, &references)?),
+                value: value
+                    .and_then(|(value, _)| FiniteReal::new(value))
+                    .map(ParameterValue::Number),
+                display: None,
+                tolerance: None,
+                decimals: None,
+                comment: param
+                    .get("comment")
+                    .and_then(Value::as_str)
+                    .filter(|comment| !comment.is_empty())
+                    .map(str::to_owned),
+                native_options: NativeOptions::new(),
+                source_settings,
+                native_ref: None,
+            });
+        }
+        for (feature, parameter) in dimensions {
+            let kind = if parameter.angular {
+                Kind::Angle
+            } else {
+                Kind::Length
+            };
+            let unit = unit_of(kind, None).ok_or_else(|| malformed("a dimension has no unit"))?;
+            let stated = if parameter.driven {
+                ParameterDefinition::Driven
+            } else {
                 self.annotations.field_exactness(
-                    &parameter_id,
-                    "expression",
+                    parameter.id.as_ref(),
+                    "definition",
                     Exactness::Inferred,
                 )?;
-            } else if evaluated {
-                self.annotations
-                    .field_exactness(&parameter_id, "value", Exactness::Derived)?;
-            }
-            self.ir.model.parameters.push(parameter);
+                ParameterDefinition::Expression(match NonNegativeReal::new(parameter.value) {
+                    Some(value) => Expression::Neutral(Neutral(Node::Number {
+                        value,
+                        unit: unit.clone(),
+                    })),
+                    None => expression(&parameter.value.to_string(), &BTreeSet::new())?,
+                })
+            };
+            self.ir.design.parameters.push(DesignParameter {
+                id: parameter.id,
+                scope: definition.clone(),
+                owner: Some(ParameterOwner::Feature(make::feature_id(
+                    &feature.to_string(),
+                ))),
+                position: Some(position(Some(feature))?),
+                name: make::text(&parameter.name),
+                kind: Some(value_kind(kind)),
+                unit: Some(unit),
+                definition: stated,
+                value: FiniteReal::new(parameter.value).map(ParameterValue::Number),
+                display: None,
+                tolerance: None,
+                decimals: None,
+                comment: None,
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+                native_ref: None,
+            });
         }
+        Ok(())
+    }
+
+    /// States the design scope of the root definition: its timeline of
+    /// features, its group of joints, the bodies each feature made, and the
+    /// parameters.
+    fn design(
+        &mut self,
+        params: &[Value],
+        outputs: &BTreeMap<u64, Vec<BodyId>>,
+        components: &BTreeMap<u64, Vec<BodyId>>,
+        assembled: assembly::Outcome,
+    ) -> Result<(), CodecError> {
+        let root = make::product_id("0");
+        self.parameters(params, &root)?;
+        let known: BTreeSet<ProductDefinitionId> = self
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .map(|definition| definition.id.clone())
+            .collect();
+        let spanned = known.len() > 1;
+        let owned: BTreeSet<BodyId> = self
+            .ir
+            .model
+            .product_definitions
+            .iter()
+            .flat_map(|definition| definition.bodies.iter().cloned())
+            .collect();
+        let mut produced = Vec::new();
+        let mut names = BTreeMap::new();
+        let mut features = Vec::new();
+        for (record, component, mut feature) in std::mem::take(&mut self.features) {
+            let made = outputs.get(&record).map_or(&[][..], Vec::as_slice);
+            // A component owns the feature when it owns all that it made.
+            let definition = make::product_id(&component.to_string());
+            let owns = components.get(&component).map_or(&[][..], Vec::as_slice);
+            if spanned && known.contains(&definition) && made.iter().all(|body| owns.contains(body))
+            {
+                feature.component = Some(definition);
+            }
+            for (index, body) in (0_u32..).zip(made.iter().filter(|body| owned.contains(*body))) {
+                produced.push(body.clone());
+                names.insert(
+                    EntityRef::Body(body.clone()),
+                    NameEntry {
+                        name: Some(TopoName::Generated {
+                            kind: NameKind::Body,
+                            feature: feature.id.clone(),
+                            role: Some(GenerationRole::Body),
+                            generator: None,
+                            index: Some(index),
+                        }),
+                        native: None,
+                    },
+                );
+            }
+            features.push(feature);
+        }
+        let mut joints = assembled.joints;
+        if spanned {
+            for joint in &mut joints {
+                joint.component = Some(root.clone());
+            }
+        }
+        if features.is_empty()
+            && joints.is_empty()
+            && assembled.grounded.is_empty()
+            && self.ir.design.parameters.is_empty()
+        {
+            return Ok(());
+        }
+        let unproduced = owned
+            .into_iter()
+            .filter(|body| !produced.contains(body))
+            .collect();
+        let mut roots = Vec::new();
+        let mut current = Vec::new();
+        if let Some(last) = features.last() {
+            let timeline = make::container_id("timeline")
+                .ok_or_else(|| malformed("the timeline has no identity"))?;
+            current.push(CurrentState {
+                at: Position::After(Member::Feature(last.id.clone())),
+                bodies: produced,
+                poses: BTreeMap::new(),
+                status: EvaluationStatus::Current,
+                native_ref: None,
+            });
+            self.ir.design.containers.push(Container::Ordered {
+                id: timeline.clone(),
+                name: None,
+                kind: OrderedKind::Timeline,
+                members: features
+                    .iter()
+                    .map(|feature| Member::Feature(feature.id.clone()))
+                    .collect(),
+                folders: Vec::new(),
+                rollback: Some(Rollback::End),
+                placement: None,
+            });
+            roots.push(timeline);
+        }
+        if !joints.is_empty() {
+            let group = make::container_id("joints")
+                .ok_or_else(|| malformed("the joint group has no identity"))?;
+            self.ir.design.containers.push(Container::Unordered {
+                id: group.clone(),
+                name: None,
+                kind: UnorderedKind::Group,
+                members: joints
+                    .iter()
+                    .map(|joint| Member::Feature(joint.id.clone()))
+                    .collect(),
+            });
+            roots.push(group);
+        }
+        self.ir.design.features.extend(features);
+        self.ir.design.features.extend(joints);
+        self.ir.design.names = NameTable::from(names);
+        self.ir.design.scopes.push(DesignScope {
+            definition: root,
+            roots,
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: assembled
+                .grounded
+                .into_iter()
+                .map(|occurrence| {
+                    (
+                        occurrence,
+                        OccurrenceDesign {
+                            configuration: None,
+                            arrangements: Vec::new(),
+                            grounded: Some(true),
+                            flexible: None,
+                            parameters: BTreeMap::new(),
+                        },
+                    )
+                })
+                .collect(),
+            current,
+            unproduced,
+            unstated: None,
+        });
         Ok(())
     }
 }
 
-/// The fields of one neutral feature record.
-struct Fields<'f> {
-    ordinal: usize,
-    key: &'f str,
-    kind: &'f str,
-    record: &'f Value,
-    dependencies: &'f BTreeSet<u64>,
-    outputs: Option<&'f Vec<BodyId>>,
+fn limit(through_all: bool, to_object: bool, distance: Option<f64>) -> Option<Limit<Length>> {
+    Some(if through_all {
+        Limit::ThroughAll
+    } else if to_object {
+        Limit::Unread
+    } else {
+        Limit::Amount(make::length(distance?.abs())?)
+    })
 }
 
-impl Fields<'_> {
-    /// The wire record of the feature with `operation`.
-    fn json(&self, operation: &Value) -> Value {
-        json!({
-            "id": id("feature", self.key),
-            "ordinal": self.ordinal,
-            "name": self.record.get("name").and_then(Value::as_str),
-            "suppressed": self.record.get("suppressed").and_then(Value::as_bool),
-            "dependencies": self
-                .dependencies
-                .iter()
-                .map(|dependency| id("feature", &dependency.to_string()))
-                .collect::<Vec<_>>(),
-            "source_properties": {},
-            "source_tag": self.kind,
-            "source_content": [],
-            "definition": {"kind": "operation", "value": operation},
-            "outputs": self
-                .outputs
-                .map(|bodies| bodies.iter().map(ToString::to_string).collect::<Vec<_>>())
-                .unwrap_or_default(),
-        })
+fn between<Q>(start: Limit<Q>, end: Limit<Q>) -> Span<Q> {
+    Span::Between {
+        start: Box::new(start),
+        end: Box::new(end),
     }
-}
-
-/// Adds a sketch entity; `false` when the neutral model refuses it.
-fn push_entity(
-    ir: &mut CadIr,
-    sketch_id: &str,
-    key: &str,
-    construction: bool,
-    endpoint_refs: &[String],
-    geometry: &Value,
-) -> bool {
-    let entity: Result<SketchEntity, _> = serde_json::from_value(json!({
-        "id": id("entity", key),
-        "sketch": sketch_id,
-        "construction": construction,
-        "endpoint_refs": endpoint_refs,
-        "geometry": geometry,
-    }));
-    match entity {
-        Ok(entity) => {
-            ir.model.sketch_entities.push(entity);
-            true
-        }
-        Err(_) => false,
-    }
-}
-
-fn boolean(record: &Value) -> &'static str {
-    match record.get("operation").and_then(Value::as_str) {
-        Some("join") => "join",
-        Some("cut") => "cut",
-        Some("intersect") => "intersect",
-        _ => "new_body",
-    }
-}
-
-/// The profile of an extrude or revolve on the sketch of `sketch`.
-fn profile(record: &Value, sketch: u64) -> Value {
-    let sketch_id = id("sketch", &sketch.to_string());
-    match record
-        .get("profiles")
-        .and_then(|profiles| profiles.get("type"))
-        .and_then(Value::as_str)
-    {
-        None | Some("all") => json!({"kind": "sketch", "value": sketch_id}),
-        Some(_) => json!({"kind": "sketch_selection", "value": {
-            "sketch": sketch_id,
-            "selections": [record.get("profiles").map(ToString::to_string).unwrap_or_default()],
-        }}),
-    }
-}
-
-fn blind(length: f64) -> Value {
-    json!({"termination": {"kind": "blind", "length": length}})
 }
 
 fn extrude(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    dependencies: &mut BTreeSet<u64>,
-) -> Option<Value> {
+) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     if record.get("thin").is_some_and(|thin| !thin.is_null()) || !sketches.contains_key(&sketch) {
         return None;
     }
-    dependencies.insert(sketch);
     let extent = record.get("extent")?;
     let through_all = extent.get("through_all").and_then(Value::as_bool) == Some(true);
     let to_object = extent.get("to").is_some_and(|to| !to.is_null());
     let mut reversed = extent.get("direction").and_then(Value::as_str) == Some("negative");
     let symmetric = extent.get("direction").and_then(Value::as_str) == Some("symmetric");
     let total = extent.get("convention").and_then(Value::as_str) == Some("total_distance");
-    let termination = |distance: Option<f64>| -> Option<Value> {
-        Some(if through_all {
-            json!({"termination": {"kind": "through_all"}})
-        } else if to_object {
-            json!({"termination": {"kind": "unresolved"}})
-        } else {
-            blind(distance?.abs())
-        })
-    };
     let distance = if through_all || to_object {
         None
     } else {
@@ -750,9 +980,18 @@ fn extrude(
         .get("distance2")
         .filter(|value| !value.is_null())
         .map(|value| scope.eval_json(value, Kind::Length));
-    let extent = if symmetric {
-        let total_length = distance.map(|distance| if total { distance } else { 2.0 * distance });
-        json!({"kind": "symmetric", "side": termination(total_length)?})
+    let termination = || limit(through_all, to_object, distance);
+    let span = if symmetric {
+        match distance {
+            Some(distance) => {
+                let total_length = if total { distance } else { 2.0 * distance };
+                Span::Symmetric {
+                    amount: Some(make::length(total_length.abs())?),
+                    measure: Some(SymmetricMeasure::Total),
+                }
+            }
+            None => between(termination()?, termination()?),
+        }
     } else if let Some(second) = second {
         let second = second?;
         if second == 0.0 {
@@ -778,46 +1017,54 @@ fn extrude(
                 } else {
                     -second
                 };
+                // The first side is along the direction, the second against.
                 if other < 0.0 && first > 0.0 {
                     reversed = false;
-                    json!({"kind": "two_sided", "first": blind(first), "second": blind(-other)})
                 } else if other > 0.0 && first < 0.0 {
                     reversed = true;
-                    json!({"kind": "two_sided", "first": blind(-first), "second": blind(other)})
                 } else {
                     return None;
                 }
+                between(
+                    limit(false, false, Some(other))?,
+                    limit(false, false, Some(first))?,
+                )
             }
-            None => {
-                json!({"kind": "two_sided", "first": termination(distance)?, "second": blind(second.abs())})
-            }
+            None => between(limit(false, false, Some(second))?, termination()?),
         }
     } else {
-        json!({"kind": "one_sided", "side": termination(distance)?})
+        between(Limit::AtOrigin, termination()?)
     };
-    let start = start(record, scope)?;
-    Some(json!({"kind": "extrude", "value": {
-        "profile": {"kind": "planar", "value": profile(record, sketch)},
-        "direction": {"kind": if reversed { "reversed_profile_normal" } else { "profile_normal" }},
-        "start": start,
-        "extent": extent,
-        "op": boolean(record),
-    }}))
+    Some(FeatureOperation::Extrude(Box::new(Extrude {
+        profile: operations::profile(record, sketch)?,
+        loops: None,
+        direction: Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(reversed)),
+        }),
+        origin: Some(start(record, scope)?),
+        span: Some(span),
+        draft: None,
+        fit: None,
+        outside: None,
+        sheet_cut: None,
+        output: make::output(record),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
 }
 
 /// The start of an extrude: its profile plane, or that plane at its start
 /// offset. A From Object start, or an offset that does not resolve, has no
 /// neutral start.
-fn start(record: &Value, scope: &Scope) -> Option<Value> {
+fn start(record: &Value, scope: &Scope) -> Option<ExtrudeOrigin> {
     let extent = record.get("extent")?;
     if extent.get("from").is_some_and(|from| !from.is_null()) {
         return None;
     }
     Some(match extent.get("start_offset") {
-        None | Some(Value::Null) => json!({"kind": "profile_plane"}),
+        None | Some(Value::Null) => ExtrudeOrigin::ProfilePlane,
         Some(offset) => {
-            let offset = scope.eval_json(offset, Kind::Length)?;
-            json!({"kind": "offset_profile_plane", "offset": offset})
+            ExtrudeOrigin::Offset(make::length(scope.eval_json(offset, Kind::Length)?)?)
         }
     })
 }
@@ -876,8 +1123,7 @@ fn revolve(
     record: &Value,
     scope: &Scope,
     sketches: &BTreeMap<u64, SketchUse>,
-    dependencies: &mut BTreeSet<u64>,
-) -> Option<Value> {
+) -> Option<FeatureOperation> {
     let sketch = record.get("sketch")?.as_u64()?;
     let SketchUse {
         frame,
@@ -888,7 +1134,6 @@ fn revolve(
     if record.get("to").is_some_and(|to| !to.is_null()) {
         return None;
     }
-    dependencies.insert(sketch);
     let (origin, axis) = revolve_axis(record.get("axis")?, frame, body, points)?;
     // The sweep leaves the profile along the sketch normal: the rotation
     // axis is the axis or its reverse, whichever turns the profile's centre
@@ -934,28 +1179,34 @@ fn revolve(
     let angle = scope.eval_json(record.get("angle")?, Kind::Angle)?;
     let turn = |angle: f64| {
         (angle > 0.0 && angle <= TAU + FULL_TURN_ROUNDING)
-            .then(|| json!({"kind": "angle", "angle": angle.min(TAU)}))
+            .then(|| make::angle(angle.min(TAU)))
+            .flatten()
     };
-    let extent = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
-        json!({"kind": "symmetric", "termination": turn(angle)?})
+    let span = if record.get("symmetric").and_then(Value::as_bool) == Some(true) {
+        Span::Symmetric {
+            amount: Some(turn(angle)?),
+            measure: Some(SymmetricMeasure::Total),
+        }
     } else if let Some(second) = record.get("angle2").filter(|value| !value.is_null()) {
         let second = scope.eval_json(second, Kind::Angle)?;
-        json!({"kind": "two_sided", "first": turn(angle)?, "second": turn(second)?})
+        between(Limit::Amount(turn(second)?), Limit::Amount(turn(angle)?))
     } else {
-        json!({"kind": "one_sided", "termination": turn(angle)?})
+        between(Limit::AtOrigin, Limit::Amount(turn(angle)?))
     };
-    Some(json!({"kind": "revolve", "value": {
-        "construction": {"kind": "resolved", "value": {
-            "profile": profile(record, sketch),
-            "axis": {"origin": point_json(origin), "direction": point_json(rotation)},
-            "extent": extent,
-        }},
-        "op": boolean(record),
-    }}))
+    Some(FeatureOperation::Revolve(Box::new(Revolve {
+        profile: operations::profile(record, sketch)?,
+        loops: None,
+        axis: Some(make::axis(origin, rotation)?),
+        span: Some(span),
+        fit: None,
+        output: make::output(record),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
 }
 
 /// A placement whose z axis is `axis` and whose origin is `origin`.
-fn placement(origin: V3, axis: V3) -> Option<Value> {
+fn placement(origin: V3, axis: V3) -> Option<FrameValue> {
     let length = dot(axis, axis).sqrt();
     if !length.is_finite() || length <= 0.0 {
         return None;
@@ -976,21 +1227,27 @@ fn placement(origin: V3, axis: V3) -> Option<Value> {
         let norm = dot(raw, raw).sqrt();
         [raw[0] / norm, raw[1] / norm, raw[2] / norm]
     };
-    let y = sketch::cross(z, x);
-    Some(json!([
-        [x[0], y[0], z[0], origin[0]],
-        [x[1], y[1], z[1], origin[1]],
-        [x[2], y[2], z[2], origin[2]],
-    ]))
+    make::frame_of(origin, x, z)
 }
 
-fn primitive(kind: &str, record: &Value, scope: &Scope) -> Option<Value> {
+fn primitive(kind: &str, record: &Value, scope: &Scope) -> Option<FeatureOperation> {
     let length = |key: &str| {
         scope
             .eval_json(record.get(key)?, Kind::Length)
             .filter(|value| *value > 0.0)
     };
-    let (solid, placement) = match kind {
+    let positive = |key: &str| length(key).and_then(make::positive);
+    let radius = |key: &str| positive(key).map(RadialDimension::Radius);
+    let full = || make::angle(TAU);
+    let upright =
+        |centre: &str| placement(sketch::point(record.get(centre), scope)?, [0.0, 0.0, 1.0]);
+    let axial = || {
+        placement(
+            sketch::point(record.get("base"), scope)?,
+            sketch::direction(record.get("axis"))?,
+        )
+    };
+    let (shape, frame) = match kind {
         "box" => {
             let (l, w, h) = (length("length")?, length("width")?, length("height")?);
             let mut corner = sketch::point(record.get("corner"), scope)?;
@@ -1002,75 +1259,81 @@ fn primitive(kind: &str, record: &Value, scope: &Scope) -> Option<Value> {
                 ];
             }
             (
-                json!({"kind": "box", "length": l, "width": w, "height": h}),
-                json!([
-                    [1.0, 0.0, 0.0, corner[0]],
-                    [0.0, 1.0, 0.0, corner[1]],
-                    [0.0, 0.0, 1.0, corner[2]]
-                ]),
+                PrimitiveShape::Box {
+                    size: [
+                        Some(make::positive(l)?),
+                        Some(make::positive(w)?),
+                        Some(make::positive(h)?),
+                    ],
+                },
+                make::frame_of(corner, [1.0, 0.0, 0.0], [0.0, 0.0, 1.0])?,
             )
         }
         "cylinder" => (
-            json!({"kind": "cylinder", "radius": length("radius")?, "height": length("height")?, "angle": TAU}),
-            placement(
-                sketch::point(record.get("base"), scope)?,
-                sketch::direction(record.get("axis"))?,
-            )?,
+            PrimitiveShape::Cylinder {
+                radius: Some(radius("radius")?),
+                height: Some(positive("height")?),
+                angle: Some(full()?),
+            },
+            axial()?,
         ),
         "cone" => {
             let top = scope
                 .eval_json(record.get("top_radius")?, Kind::Length)
-                .filter(|value| *value >= 0.0)?;
+                .and_then(make::non_negative)?;
             (
-                json!({"kind": "cone", "radius1": length("radius")?, "radius2": top, "height": length("height")?, "angle": TAU}),
-                placement(
-                    sketch::point(record.get("base"), scope)?,
-                    sketch::direction(record.get("axis"))?,
-                )?,
+                PrimitiveShape::Cone {
+                    radii: [
+                        Some(RadialDimension::Radius(
+                            length("radius").and_then(make::non_negative)?,
+                        )),
+                        Some(RadialDimension::Radius(top)),
+                    ],
+                    height: Some(positive("height")?),
+                    angle: Some(full()?),
+                },
+                axial()?,
             )
         }
         "sphere" => (
-            json!({"kind": "sphere", "radius": length("radius")?, "latitude1": -FRAC_PI_2, "latitude2": FRAC_PI_2, "longitude": TAU}),
-            placement(sketch::point(record.get("center"), scope)?, [0.0, 0.0, 1.0])?,
+            PrimitiveShape::Sphere {
+                radius: Some(radius("radius")?),
+                latitudes: Some([
+                    Some(make::angle(-FRAC_PI_2)?),
+                    Some(make::angle(FRAC_PI_2)?),
+                ]),
+                longitude: Some(full()?),
+            },
+            upright("center")?,
         ),
         "torus" => (
-            json!({"kind": "torus", "major_radius": length("major")?, "minor_radius": length("minor")?, "latitude1": -PI, "latitude2": PI, "longitude": TAU}),
-            placement(sketch::point(record.get("center"), scope)?, [0.0, 0.0, 1.0])?,
+            PrimitiveShape::Torus {
+                radii: [Some(radius("major")?), Some(radius("minor")?)],
+                latitudes: Some([Some(make::angle(-PI)?), Some(make::angle(PI)?)]),
+                longitude: Some(full()?),
+            },
+            upright("center")?,
         ),
         _ => return None,
     };
-    Some(
-        json!({"kind": "primitive", "value": {"solid": solid, "placement": placement, "op": boolean(record)}}),
-    )
+    Some(FeatureOperation::Primitive(Box::new(Primitive {
+        shape,
+        // The identity placement is absent.
+        placement: (!make::is_identity(&frame)).then(|| make::frame(frame)),
+        output: make::output(record),
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+    })))
 }
-
-/// The longest list or record that a native operation keeps as text.
-const NATIVE_TEXT_LIMIT: usize = 1024;
 
 /// A native operation of `kind` with the record's scalar fields and its
 /// short lists.
-fn native(kind: &str, record: &Value) -> Value {
-    let mut parameters = BTreeMap::new();
-    if let Some(object) = record.as_object() {
-        for (key, value) in object {
-            if matches!(key.as_str(), "id" | "name" | "type" | "suppressed") || key.is_empty() {
-                continue;
-            }
-            let text = match value {
-                Value::String(text) => text.clone(),
-                Value::Number(_) | Value::Bool(_) => value.to_string(),
-                // A list or a record is kept as its text when it is short.
-                Value::Array(_) | Value::Object(_) => {
-                    let text = value.to_string();
-                    if text.len() > NATIVE_TEXT_LIMIT {
-                        continue;
-                    }
-                    text
-                }
-                Value::Null => continue,
-            };
-            parameters.insert(key.clone(), text);
-        }
-    }
-    json!({"kind": "native", "value": {"kind": format!("solidcraft:{kind}"), "parameters": parameters}})
+fn native(kind: &str, record: &Value) -> Result<FeatureOperation, CodecError> {
+    Ok(FeatureOperation::Native {
+        kind: make::codec_name(kind)
+            .or_else(|| make::codec_name("unknown"))
+            .ok_or_else(|| malformed("a feature type has no name"))?,
+        native_options: make::options(record, &["id", "name", "type", "suppressed"]),
+        source_settings: NativeOptions::new(),
+    })
 }

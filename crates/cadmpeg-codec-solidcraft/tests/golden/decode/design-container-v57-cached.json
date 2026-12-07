@@ -3,14 +3,260 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "solidcraft:design:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "solidcraft:design:feature#1"
+              },
+              {
+                "kind": "feature",
+                "value": "solidcraft:design:feature#2"
+              },
+              {
+                "kind": "feature",
+                "value": "solidcraft:design:feature#3"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
-      "names": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "primitive",
+              "value": {
+                "native_options": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "literal",
+                        "value": 20.0
+                      },
+                      {
+                        "kind": "literal",
+                        "value": 10.0
+                      },
+                      {
+                        "kind": "literal",
+                        "value": 5.0
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidcraft:design:feature#1",
+          "name": "Block",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "primitive",
+              "value": {
+                "native_options": {},
+                "output": {
+                  "boolean": {
+                    "kind": "apply",
+                    "op": {
+                      "kind": "cut"
+                    },
+                    "targets": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "kind": "selected",
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    }
+                  }
+                },
+                "placement": {
+                  "after": [],
+                  "inputs": [],
+                  "resolved": {
+                    "origin": {
+                      "x": 10.0,
+                      "y": 5.0,
+                      "z": -1.0
+                    },
+                    "x_axis": {
+                      "x": 1.0,
+                      "y": 0.0,
+                      "z": 0.0
+                    },
+                    "y_axis": {
+                      "x": 0.0,
+                      "y": 1.0,
+                      "z": 0.0
+                    },
+                    "z_axis": {
+                      "x": 0.0,
+                      "y": 0.0,
+                      "z": 1.0
+                    }
+                  },
+                  "resolved_in": {}
+                },
+                "shape": {
+                  "kind": "cylinder",
+                  "value": {
+                    "angle": {
+                      "kind": "literal",
+                      "value": 6.283185307179586
+                    },
+                    "height": {
+                      "kind": "literal",
+                      "value": 7.0
+                    },
+                    "radius": {
+                      "kind": "radius",
+                      "value": {
+                        "kind": "literal",
+                        "value": 2.0
+                      }
+                    }
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidcraft:design:feature#2",
+          "name": "Hole",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "fillet",
+              "value": {
+                "controls": {
+                  "corners": [],
+                  "limits": [],
+                  "transitions": []
+                },
+                "native_options": {},
+                "sets": [
+                  {
+                    "edges": {
+                      "at": {
+                        "kind": "input"
+                      },
+                      "native": [
+                        "{\"names\":[\"F1:+z|F1:-y\"],\"picks\":[[10.0,0.0,5.0]]}"
+                      ],
+                      "picks": {
+                        "kind": "unread"
+                      }
+                    },
+                    "hold": [
+                      null,
+                      null
+                    ],
+                    "kind": "edges",
+                    "section": {
+                      "size": {
+                        "kind": "radius",
+                        "value": {
+                          "kind": "literal",
+                          "value": 1.0
+                        }
+                      }
+                    }
+                  }
+                ],
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidcraft:design:feature#3",
+          "name": "Round",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        }
+      ],
+      "names": [
+        [
+          {
+            "kind": "body",
+            "value": "solidcraft:cache:body#dd661e55794eda8b"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "solidcraft:design:feature#1",
+                "index": 0,
+                "kind": "body",
+                "role": {
+                  "kind": "body"
+                }
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "solidcraft:design:feature#3"
+                }
+              },
+              "bodies": [
+                "solidcraft:cache:body#dd661e55794eda8b"
+              ],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "solidcraft:design:product#0",
+          "occurrences": {},
+          "roots": [
+            "solidcraft:design:container#timeline"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -728,7 +974,7 @@
               "axis": {
                 "x": 1.0,
                 "y": 0.0,
-                "z": -0.0
+                "z": 0.0
               },
               "center": {
                 "x": 0.0,
@@ -2580,7 +2826,7 @@
               "kind": "plane",
               "normal": {
                 "x": 0.0,
-                "y": -0.0,
+                "y": 0.0,
                 "z": 1.0
               },
               "origin": {
@@ -2616,7 +2862,7 @@
               "ref_direction": {
                 "x": 0.8178681931579775,
                 "y": 0.5754056122601735,
-                "z": -0.0
+                "z": 0.0
               }
             }
           },
@@ -2702,7 +2948,7 @@
               "normal": {
                 "x": 0.0,
                 "y": 1.0,
-                "z": -0.0
+                "z": 0.0
               },
               "origin": {
                 "x": 20.0,
@@ -2749,7 +2995,7 @@
               "axis": {
                 "x": 1.0,
                 "y": 0.0,
-                "z": -0.0
+                "z": 0.0
               },
               "kind": "cylinder",
               "origin": {
@@ -2836,154 +3082,17 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [
-        {
-          "definition": {
-            "kind": "operation",
-            "value": {
-              "kind": "primitive",
-              "value": {
-                "op": "new_body",
-                "placement": [
-                  [
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  [
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.0
-                  ],
-                  [
-                    0.0,
-                    0.0,
-                    1.0,
-                    0.0
-                  ]
-                ],
-                "solid": {
-                  "height": 5.0,
-                  "kind": "box",
-                  "length": 20.0,
-                  "width": 10.0
-                }
-              }
-            }
-          },
-          "dependencies": [],
-          "id": "solidcraft:design:feature#1",
-          "name": "Block",
-          "ordinal": 0,
-          "outputs": [
-            "solidcraft:cache:body#dd661e55794eda8b"
-          ],
-          "product_definition": "solidcraft:design:product#0",
-          "source_content": [],
-          "source_properties": {},
-          "source_tag": "box",
-          "suppressed": false
-        },
-        {
-          "definition": {
-            "kind": "operation",
-            "value": {
-              "kind": "primitive",
-              "value": {
-                "op": "cut",
-                "placement": [
-                  [
-                    1.0,
-                    0.0,
-                    0.0,
-                    10.0
-                  ],
-                  [
-                    0.0,
-                    1.0,
-                    0.0,
-                    5.0
-                  ],
-                  [
-                    0.0,
-                    0.0,
-                    1.0,
-                    -1.0
-                  ]
-                ],
-                "solid": {
-                  "angle": 6.283185307179586,
-                  "height": 7.0,
-                  "kind": "cylinder",
-                  "radius": 2.0
-                }
-              }
-            }
-          },
-          "dependencies": [],
-          "id": "solidcraft:design:feature#2",
-          "name": "Hole",
-          "ordinal": 1,
-          "outputs": [],
-          "product_definition": "solidcraft:design:product#0",
-          "source_content": [],
-          "source_properties": {},
-          "source_tag": "cylinder",
-          "suppressed": false
-        },
-        {
-          "definition": {
-            "kind": "operation",
-            "value": {
-              "kind": "fillet",
-              "value": {
-                "groups": [
-                  {
-                    "edges": {
-                      "kind": "native",
-                      "value": "{\"names\":[\"F1:+z|F1:-y\"],\"picks\":[[10.0,0.0,5.0]]}"
-                    },
-                    "radius": {
-                      "kind": "constant",
-                      "radius": 1.0
-                    }
-                  }
-                ]
-              }
-            }
-          },
-          "dependencies": [],
-          "id": "solidcraft:design:feature#3",
-          "name": "Round",
-          "ordinal": 2,
-          "outputs": [],
-          "product_definition": "solidcraft:design:product#0",
-          "source_content": [],
-          "source_properties": {},
-          "source_tag": "fillet",
-          "suppressed": false
-        }
-      ],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -2996,28 +3105,16 @@
           "kind": "part",
           "label": "Probe",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Probe",
           "storage": {
             "document": {},
             "kind": "file"
-          },
-          "tessellations": []
+          }
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "solidcraft": {
@@ -3065,11 +3162,10 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "document_local_sha256": "e009235ed4de98cb33c84ce94904352ba3c8855054d50c8a136ba867e6cca382",
         "document_name": "Probe",
         "feature_records": "3",
         "parameter_records": "0",
@@ -3140,8 +3236,7 @@
           "value": {
             "code": "cache.model-undecoded",
             "kind": "geometry_not_transferred",
-            "namespace": "solidcraft",
-            "strict_floor": "warning"
+            "namespace": "solidcraft"
           }
         },
         "message": "2 of the 3 cached model states, those before the final state, are retained without decoding",
@@ -3163,7 +3258,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -3315,6 +3410,10 @@
       },
       "provenance": {}
     },
+    "codec_digests": {
+      "solidcraft_document_local_sha256": "91283b5e41a3378cc9854387ade8726beeac327b98fbb4da8b3b4558df5e3681"
+    },
+    "content_digest": "3ee711a1b0993b9145112034e44f51d35e194537817ad44d24ad809aed1cf1f3",
     "decode_digest": "1e5276868fd608f6f70c24729d22e979d41cb3cadfe70eae55673ea7f907d068",
     "file_digests": {},
     "retained_records": {

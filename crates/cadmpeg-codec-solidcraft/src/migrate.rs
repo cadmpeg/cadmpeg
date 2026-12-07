@@ -12,7 +12,8 @@
 //! The steps that only mark stored names (the legacy mark of a face name, the
 //! piece order of a split) are not applied.
 
-use serde_json::{json, Map, Value};
+use cadmpeg_core::json;
+use serde_json::{Map, Value};
 
 use crate::dialect::CURRENT_FORMAT;
 

@@ -58,7 +58,7 @@ use cadmpeg_core::decode::{DecodeContext, DecodeDepth, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::{Catalog, ResolvedWrite},
-    DepthNeed, EncodeInput, EncoderBackend, ExportBody,
+    EncodeInput, EncoderBackend, ExportBody,
 };
 use cadmpeg_ir::codec::{CodecBackend, Confidence, Decoded, FormatId};
 use cadmpeg_ir::ContainerSummary;
@@ -93,18 +93,20 @@ impl CodecBackend for SolidcraftCodec {
 
 impl EncoderBackend for SolidcraftCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
-    /// Reads the document digest and the retained source image, which a
-    /// shallower decode does not record.
-    const NEEDS: DepthNeed = DepthNeed::AtLeast(DecodeDepth::Full);
+    const NAME: &'static str = "SolidCraft";
+    /// Generation reads the design layer.
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
+    const REUSES_SOURCE: bool = true;
     type Target = Catalog;
     const TARGET: Catalog = Catalog::new(dialect::TARGETS, Some(0));
 
     fn plan_resolved(
         &self,
+        ctx: &DecodeContext<'_>,
         input: EncodeInput<'_>,
         target: ResolvedWrite<'_>,
     ) -> Result<ExportBody, CodecError> {
-        writer::plan(input, &target)
+        writer::plan(ctx, input, &target)
     }
 }
 

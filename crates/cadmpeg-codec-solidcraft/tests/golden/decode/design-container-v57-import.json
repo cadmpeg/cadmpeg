@@ -3,14 +3,90 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "solidcraft:design:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "solidcraft:design:feature#1"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "native",
+              "value": {
+                "kind": "solidcraft:import",
+                "native_options": {
+                  "solidcraft:file": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "part.step"
+                    }
+                  },
+                  "solidcraft:step_blob": {
+                    "kind": "text",
+                    "value": {
+                      "kind": "literal",
+                      "value": "blobs/26bc00aab228090c3200c04badb0b00620df848f2fef515cd61dff8a07e85a7c.step"
+                    }
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidcraft:design:feature#1",
+          "name": "Import1",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "solidcraft:design:feature#1"
+                }
+              },
+              "bodies": [],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "solidcraft:design:product#0",
+          "occurrences": {},
+          "roots": [
+            "solidcraft:design:container#timeline"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -43,52 +119,17 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [
-        {
-          "definition": {
-            "kind": "operation",
-            "value": {
-              "kind": "native",
-              "value": {
-                "kind": "solidcraft:import",
-                "parameters": {
-                  "file": "part.step",
-                  "step": "",
-                  "step_blob": "blobs/26bc00aab228090c3200c04badb0b00620df848f2fef515cd61dff8a07e85a7c.step"
-                }
-              }
-            }
-          },
-          "dependencies": [],
-          "id": "solidcraft:design:feature#1",
-          "name": "Import1",
-          "ordinal": 0,
-          "outputs": [],
-          "product_definition": "solidcraft:design:product#0",
-          "source_content": [],
-          "source_properties": {},
-          "source_tag": "import",
-          "suppressed": false
-        }
-      ],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -99,28 +140,16 @@
           "kind": "part",
           "label": "Imported",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Imported",
           "storage": {
             "document": {},
             "kind": "file"
-          },
-          "tessellations": []
+          }
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "solidcraft": {
@@ -156,11 +185,10 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "document_local_sha256": "0ce3dcba70638b2bf25ee028ba6cd4ff3dfd9c1e628e7a30a3225596eb4d1af5",
         "document_name": "Imported",
         "feature_records": "1",
         "parameter_records": "0",
@@ -219,8 +247,7 @@
           "value": {
             "code": "cache.model-absent",
             "kind": "missing_geometry_stream",
-            "namespace": "solidcraft",
-            "strict_floor": "warning"
+            "namespace": "solidcraft"
           }
         },
         "message": "the container carries no model cache: its geometry exists only as the evaluation of its feature history",
@@ -254,7 +281,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -265,6 +292,10 @@
       "exactness": {},
       "provenance": {}
     },
+    "codec_digests": {
+      "solidcraft_document_local_sha256": "156363964aa553f84d2ecfd39e9fcb5a6b3aba496e501c50f703a1286f93a635"
+    },
+    "content_digest": "8b58dfb17d9565d5be62bbbbd4d6a7ce49ca046e8d2004d8e3599447209c59ea",
     "decode_digest": "e8ef4d72a8fdbf86f68c765a1ac48c88798308c3721299277da6cc469ad64aad",
     "file_digests": {},
     "retained_records": {

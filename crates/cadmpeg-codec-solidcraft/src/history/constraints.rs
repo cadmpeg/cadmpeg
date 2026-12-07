@@ -2,107 +2,58 @@
 //! Sketch constraints and dimensions.
 //!
 //! A sketch curve indexes its points, so two curves that index one point
-//! share it: each shared point becomes a coincidence of the curve loci that
-//! use it, and each entity names its end points in `endpoint_refs`. A
-//! constraint refers to points and curves by index; a point is the first
-//! locus that uses it, and the sketch origin, when a constraint refers to
-//! it, is a fixed construction point. A dimension drives the design
-//! parameter that its `param` names, or a parameter of its own that the
-//! sketch feature owns. A constraint without a neutral family is a native
-//! relation that keeps its scalar fields and its operands.
+//! share it: the point is one entity that holds a role on each curve. A
+//! constraint refers to points and curves by index, and to the sketch origin
+//! by point 0. A dimension binds the design parameter that its `param`
+//! names, or a parameter of its own that the sketch feature owns; a driven
+//! dimension of its own has a driven parameter. A constraint without a
+//! neutral family is a native relation that keeps its scalar fields and its
+//! operands.
 
 use std::collections::BTreeMap;
 
-use cadmpeg_ir::sketches::SketchConstraint;
-use serde_json::{json, Value};
+use cadmpeg_ir::design::construction::ScalarDimension;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{ParameterId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::sketch::{
+    AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchConstraint, SketchRelation,
+};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::PrincipalEntity;
+use cadmpeg_ir::scalar::{Angle, Length};
+use serde_json::Value;
 
-use super::expr::Scope;
-use super::id;
+use super::expr::{Kind, Scope};
+use super::make;
 
-/// The loci of a sketch's points and the entities of its curves.
+/// The entities of a sketch's points and curves, by index.
 #[derive(Debug, Default)]
 pub(super) struct Loci {
-    /// The loci that use each point, by point index.
-    points: BTreeMap<u64, Vec<Value>>,
-    /// The entity of each curve, by curve index.
-    curves: BTreeMap<u64, String>,
+    /// The point entity of each point.
+    pub(super) points: BTreeMap<u64, SketchEntityId>,
+    /// The entity of each curve.
+    pub(super) curves: BTreeMap<u64, SketchEntityId>,
 }
 
-impl Loci {
-    /// Records the entity of the curve at `index` and the loci its points
-    /// take on it.
-    pub(super) fn curve(&mut self, index: u64, entity: &str, curve: &Value) {
-        self.curves.insert(index, entity.to_owned());
-        let mut add = |field: &Value, kind: &str| {
-            if let Some(point) = field.as_u64() {
-                self.points
-                    .entry(point)
-                    .or_default()
-                    .push(json!({"kind": kind, "value": entity}));
-            }
-        };
-        match curve.get("type").and_then(Value::as_str) {
-            Some("line" | "arc") => {
-                add(&curve["a"], "start");
-                add(&curve["b"], "end");
-                add(&curve["c"], "center");
-            }
-            Some("circle" | "ellipse") => add(&curve["c"], "center"),
-            Some("spline") => {
-                if let Some(pts) = curve.get("pts").and_then(Value::as_array) {
-                    if let (Some(first), Some(last)) = (pts.first(), pts.last()) {
-                        add(first, "start");
-                        add(last, "end");
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    /// Records the point entity of the point at `index`.
-    pub(super) fn point(&mut self, index: u64, entity: &str) {
-        self.points
-            .entry(index)
-            .or_default()
-            .push(json!({"kind": "entity", "value": entity}));
-    }
-}
-
-/// The ids of the points a curve ends on, in its stored direction.
-pub(super) fn endpoint_refs(curve: &Value, ids: &[Option<String>]) -> Vec<String> {
-    let id_of = |field: &Value| {
-        field
-            .as_u64()
-            .and_then(|index| usize::try_from(index).ok())
-            .and_then(|index| ids.get(index).cloned().flatten())
-    };
-    match curve.get("type").and_then(Value::as_str) {
-        Some("line" | "arc") => [id_of(&curve["a"]), id_of(&curve["b"])]
-            .into_iter()
-            .flatten()
-            .collect(),
-        Some("spline") => curve
-            .get("pts")
-            .and_then(Value::as_array)
-            .and_then(|pts| Some(vec![id_of(pts.first()?)?, id_of(pts.last()?)?]))
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    }
+/// A parameter that a dimension of the sketch states for itself.
+#[derive(Debug)]
+pub(super) struct DimensionParameter {
+    pub(super) id: ParameterId,
+    pub(super) name: String,
+    pub(super) value: f64,
+    pub(super) angular: bool,
+    pub(super) driven: bool,
 }
 
 /// The relations of one sketch.
 #[derive(Debug, Default)]
 pub(super) struct Relations {
-    /// The neutral constraints.
-    pub(super) constraints: Vec<SketchConstraint>,
-    /// The parameters that dimensions without a design parameter drive, as
-    /// wire records without an ordinal.
-    pub(super) parameters: Vec<Value>,
-    /// The design parameters that a dimension drives.
+    /// The neutral and native constraints.
+    pub(super) constraints: Vec<SketchConstraint<Planar>>,
+    /// The parameters of dimensions without a design parameter.
+    pub(super) parameters: Vec<DimensionParameter>,
+    /// The design parameters that a dimension binds.
     pub(super) driven: Vec<String>,
-    /// Whether a relation uses the sketch origin.
-    pub(super) origin: bool,
     /// The count of native relations.
     pub(super) native: usize,
     /// The count of relations that neither a neutral nor a native record
@@ -115,8 +66,8 @@ pub(super) struct SketchScope<'s> {
     /// The key of the sketch feature.
     pub(super) key: &'s str,
     /// The neutral sketch id.
-    pub(super) sketch: &'s str,
-    /// The loci of the sketch.
+    pub(super) sketch: &'s SketchId,
+    /// The entities of the sketch.
     pub(super) loci: &'s Loci,
     /// The parameter scope.
     pub(super) scope: &'s Scope,
@@ -125,46 +76,53 @@ pub(super) struct SketchScope<'s> {
 /// Dimensions whose value is an angle.
 const ANGULAR: &[&str] = &["angle", "line_angle", "arc_sweep"];
 
-impl SketchScope<'_> {
-    fn origin_entity(&self) -> String {
-        id("entity", &format!("{}:origin", self.key))
-    }
+/// A dimension's bound value.
+#[derive(Clone)]
+enum Bound {
+    Length(Dimension<Length>),
+    Angle(Dimension<Angle>),
+}
 
-    /// The locus of the point at `index`.
-    fn locus(&self, index: u64, relations: &mut Relations) -> Option<Value> {
-        if let Some(locus) = self.loci.points.get(&index).and_then(|loci| loci.first()) {
-            return Some(locus.clone());
+impl Bound {
+    fn length(&self) -> Option<Dimension<Length>> {
+        match self {
+            Self::Length(value) => Some(value.clone()),
+            Self::Angle(_) => None,
         }
-        (index == 0).then(|| {
-            relations.origin = true;
-            json!({"kind": "entity", "value": self.origin_entity()})
-        })
     }
 
-    fn curve(&self, record: &Value, field: &str) -> Option<String> {
+    fn angle(&self) -> Option<Dimension<Angle>> {
+        match self {
+            Self::Angle(value) => Some(value.clone()),
+            Self::Length(_) => None,
+        }
+    }
+
+    fn scalar(self) -> ScalarDimension {
+        match self {
+            Self::Length(value) => ScalarDimension::Length(value),
+            Self::Angle(value) => ScalarDimension::Angle(value),
+        }
+    }
+}
+
+impl SketchScope<'_> {
+    /// The operand of the point at `index`: its entity, or the sketch origin.
+    fn point(&self, index: u64) -> Option<Operand<Planar>> {
+        match self.loci.points.get(&index) {
+            Some(entity) => Some(Operand::Entity(entity.clone())),
+            None => (index == 0).then_some(Operand::Frame(PrincipalEntity::Origin)),
+        }
+    }
+
+    fn curve(&self, record: &Value, field: &str) -> Option<SketchEntityId> {
         self.loci.curves.get(&record.get(field)?.as_u64()?).cloned()
     }
 
-    /// The relations of the sketch record `body`.
-    pub(super) fn relations(&self, body: &Value) -> Relations {
+    /// The relations of the sketch record `body`. `origin` is the entity of
+    /// the origin point, where the sketch holds one.
+    pub(super) fn relations(&self, body: &Value, origin: Option<&SketchEntityId>) -> Relations {
         let mut relations = Relations::default();
-        for (index, loci) in &self.loci.points {
-            if loci.len() < 2 {
-                continue;
-            }
-            let point_id = body
-                .get("points")
-                .and_then(|points| points.get(usize::try_from(*index).ok()?))
-                .and_then(|point| point.get("id"))
-                .and_then(Value::as_str)
-                .map_or_else(|| index.to_string(), str::to_owned);
-            self.push(
-                &mut relations,
-                &format!("shared:{point_id}"),
-                json!({"kind": "coincident_loci", "loci": loci}),
-                &json!({}),
-            );
-        }
         for curve in body
             .get("curves")
             .and_then(Value::as_array)
@@ -176,13 +134,15 @@ impl SketchScope<'_> {
             let Some(name) = curve.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            let entity = id("entity", &format!("{}:{name}", self.key));
+            let entity = make::entity_id(&format!("{}:{name}", self.key));
             if self.loci.curves.values().any(|known| *known == entity) {
                 self.push(
                     &mut relations,
                     &format!("fixed:{name}"),
-                    json!({"kind": "fixed", "entity": entity}),
-                    &json!({}),
+                    SketchRelation::Fixed {
+                        of: Operand::Entity(entity),
+                    },
+                    NativeOptions::new(),
                 );
             }
         }
@@ -193,12 +153,15 @@ impl SketchScope<'_> {
         {
             self.constraint(record, &mut relations);
         }
-        if relations.origin {
+        if let Some(origin) = origin {
             self.push(
                 &mut relations,
                 "origin",
-                json!({"kind": "fixed", "entity": self.origin_entity()}),
-                &json!({}),
+                SketchRelation::Coincident {
+                    a: Operand::Entity(origin.clone()),
+                    b: Operand::Frame(PrincipalEntity::Origin),
+                },
+                NativeOptions::new(),
             );
         }
         relations
@@ -212,232 +175,252 @@ impl SketchScope<'_> {
             relations.dropped += 1;
             return;
         };
-        let value = record.get("value").and_then(Value::as_f64);
-        let driven = record.get("driven").and_then(Value::as_bool) == Some(true);
-        let parameter = value.map(|value| self.parameter(record, name, kind, value, relations));
-        let mut state = json!({});
-        if value.is_some() {
-            state["driving"] = json!(!driven);
-        }
-        let definition = self.definition(kind, record, parameter.as_deref(), relations);
-        let neutral =
-            definition.is_some_and(|definition| self.push(relations, name, definition, &state));
-        if neutral {
+        let bound = record
+            .get("value")
+            .and_then(Value::as_f64)
+            .map(|value| self.bind(record, name, kind, value, relations));
+        if let Some(relation) = self.definition(kind, record, bound.as_ref()) {
+            self.push(relations, name, relation, NativeOptions::new());
             return;
         }
-        let native = self.native(kind, record, parameter.as_deref(), relations);
-        if self.push(relations, name, native, &state) {
-            relations.native += 1;
-        } else {
-            relations.dropped += 1;
+        match make::text(&format!("solidcraft:{kind}")) {
+            Some(native_kind) => {
+                let (relation, options) = self.native(native_kind, record, bound);
+                self.push(relations, name, relation, options);
+                relations.native += 1;
+            }
+            None => relations.dropped += 1,
         }
     }
 
-    /// The parameter a dimension drives: the design parameter its `param`
-    /// names, or one of its own.
-    fn parameter(
+    /// The parameter a dimension binds: the design parameter its `param`
+    /// names, where that is of the dimension's quantity, or one of its own.
+    fn bind(
         &self,
         record: &Value,
         name: &str,
         kind: &str,
         value: f64,
         relations: &mut Relations,
-    ) -> String {
-        if let Some(param) = record.get("param").and_then(Value::as_str) {
-            if self.scope.knows(param) {
+    ) -> Bound {
+        let angular = ANGULAR.contains(&kind);
+        let wanted = if angular { Kind::Angle } else { Kind::Length };
+        let parameter = match record.get("param").and_then(Value::as_str) {
+            Some(param)
+                if self
+                    .scope
+                    .parameter_value(param)
+                    .is_some_and(|(_, found)| found == wanted) =>
+            {
                 relations.driven.push(param.to_owned());
-                return id("parameter", param);
+                make::parameter_id(param)
             }
-        }
-        let key = format!("{}:{name}", self.key);
-        let parameter = id("parameter", &key);
-        let (expression, value) = if ANGULAR.contains(&kind) {
-            (
-                format!("{value} rad"),
-                json!({"kind": "angle", "value": value}),
-            )
-        } else {
-            (
-                format!("{value} mm"),
-                json!({"kind": "length", "value": value}),
-            )
+            _ => {
+                let id = make::parameter_id(&format!("{}:{name}", self.key));
+                relations.parameters.push(DimensionParameter {
+                    id: id.clone(),
+                    name: name.to_owned(),
+                    value,
+                    angular,
+                    driven: record.get("driven").and_then(Value::as_bool) == Some(true),
+                });
+                id
+            }
         };
-        relations.parameters.push(json!({
-            "id": parameter,
-            "owner": id("feature", self.key),
-            "name": name,
-            "expression": expression,
-            "value": value,
-            "dependencies": [],
-            "properties": {},
-        }));
-        parameter
+        if angular {
+            Bound::Angle(Dimension::Parameter(parameter))
+        } else {
+            Bound::Length(Dimension::Parameter(parameter))
+        }
     }
 
     fn definition(
         &self,
         kind: &str,
         record: &Value,
-        parameter: Option<&str>,
-        relations: &mut Relations,
-    ) -> Option<Value> {
-        let mut locus = |field: &str| self.locus(record.get(field)?.as_u64()?, relations);
+        bound: Option<&Bound>,
+    ) -> Option<SketchRelation<Planar>> {
+        let point = |field: &str| self.point(record.get(field)?.as_u64()?);
         let curve = |field: &str| self.curve(record, field);
+        let operand = |field: &str| curve(field).map(Operand::Entity);
+        let length = || bound.and_then(Bound::length);
         Some(match kind {
-            "coincident" => json!({"kind": "coincident_loci", "loci": [locus("p")?, locus("q")?]}),
-            "point_on_curve" => {
-                json!({"kind": "point_on_object", "point": locus("p")?, "entity": curve("c")?})
+            "coincident" => SketchRelation::Coincident {
+                a: point("p")?,
+                b: point("q")?,
+            },
+            "point_on_curve" => SketchRelation::Coincident {
+                a: point("p")?,
+                b: operand("c")?,
+            },
+            "horizontal" => SketchRelation::Horizontal {
+                a: operand("l")?,
+                b: None,
+            },
+            "vertical" => SketchRelation::Vertical {
+                a: operand("l")?,
+                b: None,
+            },
+            "horizontal_points" => SketchRelation::Horizontal {
+                a: point("p")?,
+                b: Some(point("q")?),
+            },
+            "vertical_points" => SketchRelation::Vertical {
+                a: point("p")?,
+                b: Some(point("q")?),
+            },
+            "parallel" => SketchRelation::Parallel {
+                a: operand("a")?,
+                b: operand("b")?,
+            },
+            "perpendicular" => SketchRelation::Perpendicular {
+                a: operand("a")?,
+                b: operand("b")?,
+            },
+            "collinear" => SketchRelation::Collinear {
+                a: operand("a")?,
+                b: operand("b")?,
+            },
+            "tangent" => SketchRelation::Tangent {
+                a: operand("a")?,
+                b: operand("b")?,
+                contact: None,
+            },
+            "equal" => SketchRelation::Equal {
+                members: vec![operand("a")?, operand("b")?],
+            },
+            "concentric" => SketchRelation::Concentric {
+                a: operand("a")?,
+                b: operand("b")?,
+            },
+            "smooth" => SketchRelation::Curvature {
+                a: operand("a")?,
+                b: operand("b")?,
+                contact: None,
+            },
+            "midpoint" => {
+                let Operand::Entity(entity) = point("p")? else {
+                    return None;
+                };
+                SketchRelation::Midpoint {
+                    point: entity,
+                    of: operand("l")?,
+                }
             }
-            "horizontal" | "vertical" => json!({"kind": kind, "entity": curve("l")?}),
-            "horizontal_points" | "vertical_points" => {
-                json!({"kind": "same_coordinate", "relation": {
-                    "first": locus("p")?,
-                    "second": locus("q")?,
-                    "axis": if kind == "horizontal_points" { "v" } else { "u" },
-                }})
+            "symmetric" => SketchRelation::Symmetric {
+                a: point("p")?,
+                b: point("q")?,
+                about: operand("l")?,
+            },
+            "fix" => SketchRelation::Fixed { of: point("p")? },
+            "distance" => SketchRelation::Distance {
+                a: point("p")?,
+                b: point("q")?,
+                along: None,
+                doubled: None,
+                value: length()?,
+            },
+            "distance_x" | "distance_y" => SketchRelation::Distance {
+                a: point("p")?,
+                b: point("q")?,
+                along: Some(if kind == "distance_x" {
+                    DistanceAxis::Horizontal
+                } else {
+                    DistanceAxis::Vertical
+                }),
+                doubled: None,
+                value: length()?,
+            },
+            "point_line_distance" => SketchRelation::Distance {
+                a: point("p")?,
+                b: operand("l")?,
+                along: None,
+                doubled: None,
+                value: length()?,
+            },
+            "length" => SketchRelation::Length {
+                of: vec![curve("l")?],
+                value: length()?,
+            },
+            "line_angle" => SketchRelation::Angle {
+                between: AngleOperands::Between([
+                    Operand::Frame(PrincipalEntity::XAxis),
+                    operand("l")?,
+                ]),
+                sector: None,
+                value: bound.and_then(Bound::angle)?,
+            },
+            "angle" if record.get("flip").and_then(Value::as_bool) != Some(true) => {
+                SketchRelation::Angle {
+                    between: AngleOperands::Between([operand("a")?, operand("b")?]),
+                    sector: None,
+                    value: bound.and_then(Bound::angle)?,
+                }
             }
-            "parallel" | "perpendicular" | "collinear" | "tangent" | "equal" | "concentric" => {
-                json!({"kind": kind, "first": curve("a")?, "second": curve("b")?})
-            }
-            "smooth" => json!({"kind": "curvature", "first": curve("a")?, "second": curve("b")?}),
-            "midpoint" => json!({"kind": "midpoint", "point": locus("p")?, "entity": curve("l")?}),
-            "symmetric" => json!({
-                "kind": "symmetric",
-                "first": locus("p")?,
-                "second": locus("q")?,
-                "axis": curve("l")?,
-            }),
-            "fix" => {
-                let point = locus("p")?;
-                (point["kind"] == "entity").then_some(())?;
-                json!({"kind": "fixed", "entity": point["value"]})
-            }
-            "distance" => json!({
-                "kind": "distance_loci",
-                "first": locus("p")?,
-                "second": locus("q")?,
-                "parameter": parameter?,
-            }),
-            "distance_x" | "distance_y" => json!({
-                "kind": if kind == "distance_x" { "horizontal_distance" } else { "vertical_distance" },
-                "first": locus("p")?,
-                "second": locus("q")?,
-                "parameter": parameter?,
-            }),
-            "point_line_distance" => json!({
-                "kind": "distance_loci",
-                "first": locus("p")?,
-                "second": {"kind": "entity", "value": curve("l")?},
-                "parameter": parameter?,
-            }),
-            "length" => {
-                json!({"kind": "distance", "entities": [curve("l")?], "parameter": parameter?})
-            }
-            "line_angle" => json!({
-                "kind": "angle_to_axis",
-                "entity": curve("l")?,
-                "axis": "horizontal",
-                "parameter": parameter?,
-            }),
-            "angle" if record.get("flip").and_then(Value::as_bool) != Some(true) => json!({
-                "kind": "angle",
-                "first": curve("a")?,
-                "second": curve("b")?,
-                "parameter": parameter?,
-            }),
-            "radius" | "diameter" => {
-                json!({"kind": kind, "entity": curve("c")?, "parameter": parameter?})
-            }
+            "radius" | "diameter" => SketchRelation::Radial {
+                of: curve("c")?,
+                measure: if kind == "radius" {
+                    RadialMeasure::Radius
+                } else {
+                    RadialMeasure::Diameter
+                },
+                value: length()?,
+            },
             _ => return None,
         })
     }
 
-    /// A native relation of `kind`: its scalar fields, the entities of its
-    /// curves, and its point and curve operands.
+    /// A native relation of `kind`: the operands its fields index, its bound
+    /// value, and its other scalar fields.
     fn native(
         &self,
-        kind: &str,
+        kind: cadmpeg_core::text::NonBlankString,
         record: &Value,
-        parameter: Option<&str>,
-        relations: &mut Relations,
-    ) -> Value {
-        let mut properties = BTreeMap::new();
-        let mut entities = Vec::new();
+        bound: Option<Bound>,
+    ) -> (SketchRelation<Planar>, NativeOptions) {
         let mut operands = Vec::new();
-        if let Some(object) = record.as_object() {
-            for (field, value) in object {
-                if matches!(field.as_str(), "id" | "type" | "param" | "driven" | "text")
-                    || field.is_empty()
-                {
-                    continue;
-                }
-                let curve = matches!(field.as_str(), "l" | "c" | "a" | "b");
-                let point = matches!(field.as_str(), "p" | "q" | "center");
-                if let (true, Some(index)) = (curve || point, value.as_u64()) {
-                    let entity = if curve {
-                        self.loci.curves.get(&index).cloned()
-                    } else {
-                        self.locus(index, relations)
-                            .and_then(|locus| locus["value"].as_str().map(str::to_owned))
-                    };
-                    if let Some(entity) = entity {
-                        if !entities.contains(&entity) {
-                            entities.push(entity);
-                        }
-                    }
-                    operands.push(json!({
-                        "native_kind": if curve { "curve" } else { "point" },
-                        "field": {"name": field},
-                        "object_index": u32::try_from(index).ok(),
-                    }));
-                    continue;
-                }
-                let text = match value {
-                    Value::String(text) => text.clone(),
-                    Value::Number(_) | Value::Bool(_) => value.to_string(),
-                    _ => continue,
-                };
-                properties.insert(field.clone(), text);
+        let mut skip = vec!["id", "type", "param", "driven", "text", "value"];
+        for field in ["l", "c", "a", "b", "p", "q", "center"] {
+            let Some(index) = record.get(field).and_then(Value::as_u64) else {
+                continue;
+            };
+            let operand = if matches!(field, "p" | "q" | "center") {
+                self.point(index)
+            } else {
+                self.loci.curves.get(&index).cloned().map(Operand::Entity)
+            };
+            // An index that names no entity stays a scalar field.
+            if let Some(operand) = operand {
+                operands.push(operand);
+                skip.push(field);
             }
         }
-        json!({
-            "kind": "native",
-            "native_kind": format!("solidcraft:{kind}"),
-            "native_properties": properties,
-            "entities": entities,
-            "parameter": parameter,
-            "operands": operands,
-        })
+        (
+            SketchRelation::Native {
+                kind,
+                operands,
+                values: bound.map(Bound::scalar).into_iter().collect(),
+            },
+            make::options(record, &skip),
+        )
     }
 
-    /// Adds a constraint; `false` when the neutral model refuses it.
     fn push(
         &self,
         relations: &mut Relations,
         name: &str,
-        mut definition: Value,
-        state: &Value,
-    ) -> bool {
-        if let Value::Object(fields) = &mut definition {
-            fields.retain(|_, value| !value.is_null());
-        }
-        let mut record = serde_json::Map::new();
-        record.insert(
-            "id".to_owned(),
-            json!(id("constraint", &format!("{}:{name}", self.key))),
-        );
-        record.insert("sketch".to_owned(), json!(self.sketch));
-        record.insert("definition".to_owned(), definition);
-        if let Some(state) = state.as_object() {
-            record.extend(state.clone());
-        }
-        let record = Value::Object(record);
-        match serde_json::from_value::<SketchConstraint>(record) {
-            Ok(constraint) => {
-                relations.constraints.push(constraint);
-                true
-            }
-            Err(_) => false,
-        }
+        relation: SketchRelation<Planar>,
+        native_options: NativeOptions,
+    ) {
+        relations.constraints.push(SketchConstraint {
+            id: make::constraint_id(&format!("{}:{name}", self.key)),
+            sketch: self.sketch.clone(),
+            relation,
+            name: None,
+            active: None,
+            native_options,
+            source_settings: NativeOptions::new(),
+            native_ref: None,
+        });
     }
 }

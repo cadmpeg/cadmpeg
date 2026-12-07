@@ -346,7 +346,7 @@ impl<'a> Package<'a> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     use super::{BlobKind, BlobName, Marker, MemberRole};
 

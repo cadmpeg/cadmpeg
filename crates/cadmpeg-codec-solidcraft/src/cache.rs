@@ -29,7 +29,7 @@ use cadmpeg_ir::annotations::{AnnotationBuilder, Annotations};
 use cadmpeg_ir::document::{CadIr, EntityRewrite, Topology};
 use cadmpeg_ir::ids::{BodyId, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::tessellation::{Tessellation, TessellationId};
+use cadmpeg_ir::tessellation::{Meshed, Tessellation, TessellationId};
 use cadmpeg_ir::topology::{Body, BodyKind, Color};
 use serde_json::{Map, Value};
 
@@ -339,7 +339,10 @@ fn mesh_body(
         Vec::new(),
     )
     .map_err(|error| CodecError::malformed(format_args!("mesh body: {error}")))?
-    .with_body(Some(id.clone()));
+    .with_of(Meshed::Body {
+        body: id.clone(),
+        faces: Vec::new(),
+    });
     tessellations.push(tessellation);
     Ok(Body {
         id,
@@ -348,7 +351,7 @@ fn mesh_body(
         name: body.name.clone(),
         color: read.color.and_then(|[r, g, b]| Color::new(r, g, b, 1.0)),
         visible: None,
-        native_ref: None,
+        unstated: None,
     })
 }
 
@@ -361,7 +364,7 @@ fn body_record(slice: View<'_>) -> Result<brep::Saved, CodecError> {
             String::from_utf8_lossy(signature)
         )));
     }
-    let saved: brep::Saved = serde_json::from_value(value::read(slice)?)
+    let saved: brep::Saved = cadmpeg_core::serde_erase::json::from_value(value::read(slice)?)
         .map_err(|error| CodecError::malformed(format_args!("body slice record: {error}")))?;
     if saved.solid.version != brep::SCHEMA {
         return Err(CodecError::malformed(format_args!(

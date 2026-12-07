@@ -7,14 +7,16 @@
 //! `format_pending`. [`classify`] is the single construction path for a
 //! [`DialectMatch`] in this codec.
 
-use cadmpeg_core::dialect::{DialectId, DialectMatch};
+use cadmpeg_core::dialect::DialectMatch;
 use cadmpeg_ir::report::loss::LossNote;
 
 use crate::document::{Header, Tag};
 use crate::loss::SolidcraftLossCode;
 use crate::package::Marker;
 
-include!("dialect/registry_ids.rs");
+#[path = "dialect/registry_ids.rs"]
+pub(crate) mod registry_ids;
+pub(crate) use self::registry_ids::*;
 
 /// The newest released design format.
 /// The synthesis catalog: the two current dialects the builder generates. The
@@ -201,7 +203,7 @@ impl DialectClassification {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::dialect::Admission;
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     use super::{
         classify, Encoding, SOLIDCRAFT_CONTAINER_1_V1_56, SOLIDCRAFT_CONTAINER_1_V57,

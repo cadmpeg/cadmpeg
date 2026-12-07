@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Code-built `SolidCraft` designs for the unit, integration, and golden tests.
 
+use cadmpeg_core::json;
 use cadmpeg_test_support::zip_fixture::{archive, RawEntry};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 /// The STEP text of the import fixtures.
 pub(crate) const STEP_TEXT: &[u8] =
@@ -127,10 +128,12 @@ pub(crate) fn cached_design_editing(edit: impl FnOnce(&mut Value)) -> Vec<u8> {
             .map(|(_, bytes)| bytes.clone())
             .unwrap()
     };
-    let mut document: Value = serde_json::from_slice(&member("document.json")).unwrap();
+    let mut document: Value =
+        cadmpeg_core::serde_erase::json::from_slice(&member("document.json")).unwrap();
     edit(&mut document);
     let document = serde_json::to_vec(&document).unwrap();
-    let mut manifest: Value = serde_json::from_slice(&member("cache/model.json")).unwrap();
+    let mut manifest: Value =
+        cadmpeg_core::serde_erase::json::from_slice(&member("cache/model.json")).unwrap();
     manifest["document"] = Value::String(cadmpeg_ir::hash::sha256_hex(&document));
     let manifest = serde_json::to_vec(&manifest).unwrap();
     cached_design_with(&[

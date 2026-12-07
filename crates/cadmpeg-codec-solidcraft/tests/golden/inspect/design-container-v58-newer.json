@@ -59,8 +59,7 @@
         "value": {
           "code": "source.dialect-unverified",
           "kind": "source_dialect_unverified",
-          "namespace": "solidcraft",
-          "strict_floor": "warning"
+          "namespace": "solidcraft"
         }
       },
       "message": "the document declares format 58, past the newest released format 57; the file was read without a declared document grammar",

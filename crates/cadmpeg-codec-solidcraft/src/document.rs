@@ -263,7 +263,7 @@ fn collect(key: &str, value: &Value, references: &mut Vec<BlobReference>) {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     use super::{design_version, Header, Tag, TagPrefix};
     use crate::package::BlobKind;

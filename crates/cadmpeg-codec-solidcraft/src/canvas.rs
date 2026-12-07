@@ -11,7 +11,7 @@ use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::ids::{IdentityKey, UnknownId};
+use cadmpeg_ir::ids::{Identity, IdentityKey};
 use cadmpeg_ir::report::loss::LossNote;
 use serde_json::Value;
 
@@ -55,11 +55,10 @@ pub(crate) fn canvases<'a>(
         return Ok(losses);
     };
     let namespace = cadmpeg_ir::identity_namespace!("solidcraft", "design", "canvas");
-    let section = UnknownId::compose(
+    let section = Identity::compose(
         &cadmpeg_ir::identity_namespace!("solidcraft", "native", "section"),
         IdentityKey::encode_segment("canvases"),
-    )
-    .into_string();
+    );
     for (index, record) in records.iter().enumerate() {
         let key = record
             .get("id")

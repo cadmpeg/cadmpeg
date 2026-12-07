@@ -3,14 +3,146 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "ordered",
+          "value": {
+            "folders": [],
+            "id": "solidcraft:design:container#timeline",
+            "kind": "timeline",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "solidcraft:design:feature#1"
+              }
+            ],
+            "rollback": {
+              "kind": "end"
+            }
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "component": "solidcraft:design:product#0",
+          "definition": {
+            "operation": {
+              "kind": "primitive",
+              "value": {
+                "native_options": {},
+                "output": {
+                  "boolean": {
+                    "kind": "new_body"
+                  }
+                },
+                "shape": {
+                  "kind": "box",
+                  "value": {
+                    "size": [
+                      {
+                        "kind": "literal",
+                        "value": 20.0
+                      },
+                      {
+                        "kind": "literal",
+                        "value": 10.0
+                      },
+                      {
+                        "kind": "literal",
+                        "value": 5.0
+                      }
+                    ]
+                  }
+                },
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "solidcraft:design:feature#1",
+          "name": "Box1",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        }
+      ],
       "names": [],
-      "parameters": [],
+      "parameters": [
+        {
+          "definition": {
+            "kind": "expression",
+            "value": {
+              "kind": "source",
+              "value": {
+                "dialect": {
+                  "kind": "native",
+                  "value": "solidcraft"
+                },
+                "tokens": [
+                  {
+                    "kind": "text",
+                    "value": "20 mm"
+                  }
+                ],
+                "unplaced": []
+              }
+            }
+          },
+          "id": "solidcraft:design:parameter#w",
+          "kind": {
+            "kind": "quantity",
+            "value": {
+              "angle": 0,
+              "length": 1,
+              "mass": 0,
+              "time": 0
+            }
+          },
+          "name": "w",
+          "native_options": {},
+          "position": 0,
+          "scope": "solidcraft:design:product#0",
+          "source_settings": {},
+          "unit": [
+            {
+              "power": 1,
+              "symbol": "mm"
+            }
+          ],
+          "value": {
+            "kind": "number",
+            "value": 20.0
+          }
+        }
+      ],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [
+            {
+              "at": {
+                "kind": "after",
+                "value": {
+                  "kind": "feature",
+                  "value": "solidcraft:design:feature#1"
+                }
+              },
+              "bodies": [],
+              "poses": [],
+              "status": "current"
+            }
+          ],
+          "definition": "solidcraft:design:product#0",
+          "occurrences": {},
+          "roots": [
+            "solidcraft:design:container#timeline"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -43,88 +175,17 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [
-        {
-          "definition": {
-            "kind": "operation",
-            "value": {
-              "kind": "primitive",
-              "value": {
-                "op": "new_body",
-                "placement": [
-                  [
-                    1.0,
-                    0.0,
-                    0.0,
-                    0.0
-                  ],
-                  [
-                    0.0,
-                    1.0,
-                    0.0,
-                    0.0
-                  ],
-                  [
-                    0.0,
-                    0.0,
-                    1.0,
-                    0.0
-                  ]
-                ],
-                "solid": {
-                  "height": 5.0,
-                  "kind": "box",
-                  "length": 20.0,
-                  "width": 10.0
-                }
-              }
-            }
-          },
-          "dependencies": [],
-          "id": "solidcraft:design:feature#1",
-          "name": "Box1",
-          "ordinal": 0,
-          "outputs": [],
-          "product_definition": "solidcraft:design:product#0",
-          "source_content": [],
-          "source_properties": {},
-          "source_tag": "box",
-          "suppressed": false
-        }
-      ],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [],
-      "parameters": [
-        {
-          "dependencies": [],
-          "expression": "20 mm",
-          "id": "solidcraft:design:parameter#w",
-          "name": "w",
-          "ordinal": 0,
-          "properties": {
-            "unit": "mm"
-          },
-          "value": {
-            "kind": "length",
-            "value": 20.0
-          }
-        }
-      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -135,14 +196,11 @@
           "kind": "part",
           "label": "Block",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Block",
           "storage": {
             "document": {},
             "kind": "file"
-          },
-          "tessellations": []
+          }
         },
         {
           "bodies": [],
@@ -152,27 +210,15 @@
           "kind": "part",
           "label": "Arm",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
-          },
-          "tessellations": []
+          }
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "solidcraft": {
@@ -212,11 +258,10 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
-        "document_local_sha256": "26e06be6ff0619e41ed6f505d288bf7efc337151e4525de2712c9578db430e7f",
         "document_name": "Block",
         "feature_records": "1",
         "parameter_records": "1",
@@ -287,8 +332,7 @@
           "value": {
             "code": "cache.model-absent",
             "kind": "missing_geometry_stream",
-            "namespace": "solidcraft",
-            "strict_floor": "warning"
+            "namespace": "solidcraft"
           }
         },
         "message": "the container carries no model cache: its geometry exists only as the evaluation of its feature history",
@@ -298,7 +342,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -309,6 +353,10 @@
       "exactness": {},
       "provenance": {}
     },
+    "codec_digests": {
+      "solidcraft_document_local_sha256": "f6dabecd79a9c018734d16fb2ed2a50e95f16093c694808ab0f346aa080bf40c"
+    },
+    "content_digest": "1037e6e56819a40510b5a77304a4dfe2fcaac0d33ad60718273db37b07ea25e5",
     "decode_digest": "f0bc696f2a240a2204d715e016c00879232a1e91e94e2f9609a2a68be94fae7c",
     "file_digests": {},
     "retained_records": {

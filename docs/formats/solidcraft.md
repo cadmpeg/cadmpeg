@@ -288,7 +288,7 @@ list each body's face names in face order.
 ### 3.9 Presentation and application data
 
 `materials` maps a body name to a material name, and `user_materials` lists
-the user's materials with a `density` and an `appearance`. `visibility`
+the user's materials with a `density` in g/cm³ and an `appearance`. `visibility`
 lists the `hidden_bodies` by name and the `hidden_occurrences` by path of
 occurrence ids, with other hidden and shown sets. A named view is an orbit
 camera: its eye is `target` moved back by `distance` along `(-sin yaw cos
@@ -336,10 +336,10 @@ of value are not stated, and each is noted in the source fidelity:
 
 - A parameter's `value` evaluated from an expression that names other
   parameters is `derived`.
-- The `expression` of a dimension parameter is this decoder's text, built
+- The `definition` of a dimension parameter is this decoder's literal, built
   from the dimension's value, so it is `inferred`.
-- The `operands` of a grounded joint and the `schema` of a look are this
-  decoder's own construction, so they are `inferred`.
+- The `schema` of a look is this decoder's own construction, so it is
+  `inferred`.
 
 A default that the migration of an earlier format supplies is an inference
 of the migration, not a value of the document. Its records carry no
@@ -360,11 +360,8 @@ change to the shared feature schema and is not made by this codec.
 
 A `body_transfer` records that the named `bodies` change owner from the
 component `from` to the component `to`, with a `transform` that converts
-their geometry into the destination frame. The cache already holds each body
-in its final component, so the owner is decoded from the cache. The record is
-a reparent of the body's owner: `source_owner` and `target_owner` name the
-two product definitions, and `target_transform` carries the placement. The
-body names are not carried by the neutral record.
+their geometry into the destination frame. The cache holds each body in its
+final component.
 
 ### 3.14 Pending changes
 

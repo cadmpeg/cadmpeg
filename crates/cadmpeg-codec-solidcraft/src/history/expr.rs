@@ -580,7 +580,7 @@ fn function(name: &str, arguments: &[Value]) -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use cadmpeg_core::json;
 
     fn scope() -> Scope {
         Scope::of(&[

@@ -50,6 +50,9 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
     // decodes; a document whose format tag is not a design format keeps its
     // history retained.
     let version = source.header().and_then(|header| header.tag.version());
+    // The model (product structure, notes, assets) decodes at geometry depth;
+    // the history needs design depth.
+    let decodes_model = version.is_some() && !ctx.container_only();
     let decodes_history = version.is_some() && ctx.depth() >= DecodeDepth::Design;
     let mut attributes = BTreeMap::new();
     if let Some(header) = source.header() {
@@ -73,7 +76,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
             cadmpeg_core::nonblank_const!(ATTRIBUTE_PARAMS),
             header.params.to_string(),
         );
-        losses.extend(document_losses(header, decodes_history));
+        losses.extend(document_losses(header, decodes_model, decodes_history));
     }
     match &source.package {
         Some(package) => losses.extend(package_losses(package, source.header().is_some())),
@@ -103,7 +106,7 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         }
     }
     if let Some(document) = &source.document {
-        if let (Some(version), true) = (version, decodes_history) {
+        if let (Some(version), true) = (version, decodes_model) {
             let outcome = {
                 let mut builder = cadmpeg_ir::annotations::AnnotationBuilder::new();
                 let outcome = crate::history::decode(
@@ -119,7 +122,6 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                 outcome
             };
             losses.extend(outcome.losses);
-            crate::look::views(&document.object, &mut ir)?;
             losses.extend(crate::canvas::canvases(
                 ctx,
                 source.package.as_ref(),
@@ -142,8 +144,8 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         let records = retained_records(ctx, &source)?;
         source_fidelity.attach_native_unknown_records(&mut ir, FORMAT, records, ctx)?;
         // The whole file, so that an unedited design is written back byte for
-        // byte. Only the writer reads it, and it needs the full document.
-        if ctx.depth() == DecodeDepth::Full {
+        // byte. Only the writer reads it, and it needs the whole document.
+        if ctx.depth() == DecodeDepth::Design {
             let bytes = root.window();
             ctx.retain_bytes(
                 u64_from_index(bytes.len()),
@@ -158,23 +160,17 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
                     Vec::new(),
                 )],
             )?;
-            let digest = crate::writer::document_local_sha256(&ir)?;
-            if let Some(meta) = &mut ir.source {
-                meta.attributes.insert(
-                    cadmpeg_core::nonblank_const!(
-                        cadmpeg_ir::hash::DOCUMENT_LOCAL_DIGEST_ATTRIBUTE
-                    ),
-                    digest,
-                );
-            }
+            source_fidelity.codec_digests.insert(
+                cadmpeg_core::nonblank_const!(crate::writer::DOCUMENT_DIGEST),
+                crate::writer::document_digest(ctx, &ir)?,
+            );
         }
     }
+    let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred));
+    body.losses = losses;
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            losses,
-            ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), geometry_transferred))
-        },
+        body,
         source_fidelity,
     })
 }
@@ -190,7 +186,6 @@ const DECODED_SECTIONS: &[&str] = &[
     "materials",
     "user_materials",
     "visibility",
-    "named_views",
     "notes",
     "point_clouds",
     "canvases",
@@ -224,11 +219,12 @@ const SECTION_RECORDS: &[&str] = &[
     "appearances",
     "visibility",
     "assembly",
+    "named_views",
 ];
 
 /// The losses for the document content that this decoder retains without
 /// decoding. The parameters decode with the history.
-fn document_losses(header: &Header, decodes_history: bool) -> Vec<LossNote> {
+fn document_losses(header: &Header, decodes_model: bool, decodes_history: bool) -> Vec<LossNote> {
     let mut losses = Vec::new();
     // The changes a design lists as pending that this decoder does not read.
     let unread: Vec<&str> = header
@@ -253,7 +249,7 @@ fn document_losses(header: &Header, decodes_history: bool) -> Vec<LossNote> {
         .sections
         .iter()
         .map(String::as_str)
-        .filter(|section| !(decodes_history && DECODED_SECTIONS.contains(section)))
+        .filter(|section| !(decodes_model && DECODED_SECTIONS.contains(section)))
         .collect();
     if !undecoded.is_empty() {
         losses.push(SolidcraftLossCode::DocumentSectionUndecoded.note(format!(

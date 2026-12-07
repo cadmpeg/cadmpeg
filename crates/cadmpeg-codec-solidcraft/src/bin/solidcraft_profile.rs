@@ -18,6 +18,9 @@ use std::process::Command;
 use cadmpeg_codec_solidcraft::SolidcraftCodec;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::expr::{Expression, ExpressionToken};
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::report::Severity;
 use serde::Serialize;
@@ -102,7 +105,7 @@ type Failure = Box<dyn std::error::Error>;
 
 fn full() -> DecodeOptions {
     DecodeOptions {
-        depth: cadmpeg_core::decode::DecodeDepth::Full,
+        depth: cadmpeg_core::decode::DecodeDepth::Design,
         ..DecodeOptions::default()
     }
 }
@@ -116,7 +119,7 @@ fn plan_bytes(
     fidelity: Option<&cadmpeg_ir::SourceFidelity>,
     request: TargetRequest<'_>,
 ) -> Result<Vec<u8>, Failure> {
-    let plan = SolidcraftCodec.plan(EncodeInput::new(ir, fidelity), request)?;
+    let plan = SolidcraftCodec.plan(EncodeInput::new(ir, fidelity).with_target(request))?;
     let mut out = Vec::new();
     plan.write_to(&mut out)?;
     Ok(out)
@@ -129,7 +132,7 @@ fn dialect(bytes: &[u8]) -> String {
             &cadmpeg_core::decode::InspectOptions::default(),
         )
         .ok()
-        .and_then(|summary| serde_json::to_value(&summary).ok())
+        .and_then(|summary| cadmpeg_core::serde_erase::json::to_value(&summary).ok())
         .and_then(|value| {
             value["identity"]["dialects"]["primary"]["dialect"]
                 .as_str()
@@ -139,17 +142,18 @@ fn dialect(bytes: &[u8]) -> String {
 }
 
 fn native_kinds(ir: &cadmpeg_ir::CadIr) -> BTreeSet<String> {
-    ir.model
+    ir.design
         .features
         .iter()
-        .filter_map(|feature| serde_json::to_value(feature).ok())
-        .filter(|feature| {
-            feature
-                .pointer("/definition/value/kind")
-                .and_then(Value::as_str)
-                == Some("native")
+        .filter_map(|feature| match &feature.definition.operation {
+            FeatureOperation::Native { kind, .. } => {
+                cadmpeg_core::serde_erase::json::to_value(kind)
+                    .ok()
+                    .and_then(|kind| kind.as_str().map(str::to_owned))
+            }
+            _ => None,
         })
-        .filter_map(|feature| feature["source_tag"].as_str().map(str::to_owned))
+        .map(|kind| kind.trim_start_matches("solidcraft:").to_owned())
         .collect()
 }
 
@@ -179,10 +183,11 @@ fn fixture(path: &Path, bytes: &[u8]) -> Result<Fixture, Failure> {
     let (ir, _, fidelity) = first.into_parts();
     let replay = plan_bytes(&ir, Some(&fidelity), TargetRequest::Inherit)?;
     let edit = ir
-        .model
+        .design
         .parameters
-        .first()
-        .map(|parameter| parameter_edit(&ir, &fidelity, &parameter.name).unwrap_or(false));
+        .iter()
+        .find_map(|parameter| parameter.name.as_ref())
+        .map(|name| parameter_edit(&ir, &fidelity, name.as_str()).unwrap_or(false));
     let generated = source_less(&ir).ok();
     Ok(Fixture {
         filename: path
@@ -194,10 +199,10 @@ fn fixture(path: &Path, bytes: &[u8]) -> Result<Fixture, Failure> {
         deterministic,
         blocking_losses: blocking,
         loss_codes: codes,
-        features: ir.model.features.len(),
+        features: ir.design.features.len(),
         native_features: native_kinds(&ir),
         bodies: body_count(&ir),
-        parameters: ir.model.parameters.len(),
+        parameters: ir.design.parameters.len(),
         replay_identical: replay == bytes,
         parameter_edit_round_trip: edit,
         source_less_generation: generated.map(|_| true),
@@ -211,21 +216,34 @@ fn parameter_edit(
     name: &str,
 ) -> Result<bool, Failure> {
     let mut edited = ir.clone();
-    let mut wanted = String::new();
-    for parameter in &mut edited.model.parameters {
-        if parameter.name == name {
-            wanted = format!("({})", parameter.expression);
-            parameter.expression.clone_from(&wanted);
+    let named = |parameter: &DesignParameter| {
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str)
+            == Some(name)
+    };
+    let mut wanted = None;
+    for parameter in &mut edited.design.parameters {
+        if !named(parameter) {
+            continue;
+        }
+        if let ParameterDefinition::Expression(Expression::Source { tokens, .. }) =
+            &mut parameter.definition
+        {
+            tokens.insert(0, ExpressionToken::Text("(".to_owned()));
+            tokens.push(ExpressionToken::Text(")".to_owned()));
+            wanted = Some(parameter.definition.clone());
         }
     }
     let out = plan_bytes(&edited, Some(fidelity), TargetRequest::Inherit)?;
     let back = decode(&out)?;
     Ok(back
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .any(|parameter| parameter.name == name && parameter.expression == wanted))
+        .any(|parameter| named(parameter) && wanted.as_ref() == Some(&parameter.definition)))
 }
 
 /// Generate the model without its source; the bytes are returned.
@@ -238,7 +256,7 @@ fn source_less(ir: &cadmpeg_ir::CadIr) -> Result<Vec<u8>, Failure> {
         TargetRequest::Explicit("solidcraft:container-1-v57"),
     )?;
     let back = decode(&out)?;
-    if back.ir().model.features.len() != ir.model.features.len() {
+    if back.ir().design.features.len() != ir.design.features.len() {
         return Err("the generated design has another feature count".into());
     }
     Ok(out)
@@ -265,7 +283,7 @@ fn native_accepts(bytes: &[u8]) -> bool {
     let accepted = ran
         && fs::read(&result)
             .ok()
-            .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+            .and_then(|text| cadmpeg_core::serde_erase::json::from_slice::<Value>(&text).ok())
             .is_some_and(|value| {
                 value["bodies"]
                     .as_array()

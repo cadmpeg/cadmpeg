@@ -190,7 +190,7 @@ mod tests {
         let value = read(View::over_retained(&bytes)).unwrap();
         assert_eq!(
             value,
-            serde_json::json!({"a": 1.5, "b": [true, null], "c": -3, "d": "x"})
+            cadmpeg_core::json!({"a": 1.5, "b": [true, null], "c": -3, "d": "x"})
         );
     }
 
