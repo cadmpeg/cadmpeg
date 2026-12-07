@@ -85,6 +85,8 @@ fn design_projection_gaps(native: &F3dNative) -> DesignProjectionGaps {
 
 #[test]
 fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
+    /// A relation kind, its returned members, and an auxiliary member.
+    type Case<'a> = (&'a str, &'a [Option<&'a str>], Option<&'a str>);
     use crate::design::sketches::{
         NativeOperandField, SketchConstraint, SketchConstraintDefinition, SketchEntity,
         SketchGeometry, SketchNativeOperand,
@@ -96,7 +98,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
     use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let id = |name: &str| SketchEntityId::mint(&format!("synthetic:test:id#{name}")).unwrap();
+    let id = |name: &str| SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap();
     let curve = |name: &str| format!("native:sketch-curve#{name}");
     let ellipse = |name: &str| {
         SketchEntity::new(
@@ -137,7 +139,7 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         object_index: Some(7),
         native_ref: name.map(curve),
     };
-    let cases: [(&str, &[Option<&str>], Option<&str>); 8] = [
+    let cases: [Case<'_>; 8] = [
         ("equal", &[Some("first"), Some("second")], None),
         ("equal", &[Some("first"), Some("second")], Some("line")),
         ("equal", &[Some("first"), Some("line")], None),
@@ -155,13 +157,13 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
         operands.extend(auxiliary.map(|name| operand("auxiliary", Some(name))));
         operands.extend(returned.iter().map(|name| operand("return", *name)));
         sketches.constraints.push(SketchConstraint {
-            id: SketchConstraintId::mint(&format!("synthetic:test:id#constraint-{index}")).unwrap(),
+            id: SketchConstraintId::mint(format!("synthetic:test:id#constraint-{index}")).unwrap(),
             sketch: sketch.clone(),
             definition: SketchConstraintDefinition::Native {
                 native_kind: cadmpeg_core::text::NonBlankString::new(kind).unwrap(),
                 native_state: None,
                 native_properties: std::collections::BTreeMap::new(),
-                entities: returned.iter().flatten().map(|name| id(name)).collect(),
+                entities: returned.iter().flatten().copied().map(id).collect(),
                 parameter: None,
                 operands,
             },
