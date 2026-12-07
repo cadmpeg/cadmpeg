@@ -55,7 +55,7 @@ fn principal_plane_part(class: &str) -> Vec<u8> {
 }
 
 fn design_findings(result: &EditableDecodeResult) -> Vec<String> {
-    cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
+    cadmpeg_ir::validate_neutral(result.ir())
         .unwrap()
         .findings
         .iter()
@@ -394,17 +394,14 @@ fn the_new_body_of_a_first_solid_feature_is_inferred() {
     ] {
         let result = part_listing(&[class, "Pad"]);
         let annotations = &result.source_fidelity().annotations;
-        let unresolved = cadmpeg_ir::validate::validate_neutral_with_annotations(
-            result.ir(),
-            annotations,
-            Vec::new(),
-        )
-        .unwrap()
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Annotations)
-        .map(|finding| finding.message)
-        .collect::<Vec<_>>();
+        let unresolved =
+            cadmpeg_ir::validate::validate_neutral_with_annotations(result.ir(), annotations)
+                .unwrap()
+                .findings
+                .into_iter()
+                .filter(|finding| finding.check == Check::Annotations)
+                .map(|finding| finding.message)
+                .collect::<Vec<_>>();
         assert_eq!(unresolved, Vec::<String>::new(), "{class}");
         let marks = result
             .ir()
@@ -1364,7 +1361,7 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
     let sketch = ir.design.sketches[0].id.clone();
     let feature = ir.design.sketches[0].owner.clone();
     let record = ConstraintRecord {
-        id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+        id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
@@ -1496,9 +1493,9 @@ fn a_native_sketch_constraint_is_a_native_relation_of_its_sketch() {
 #[test]
 fn an_operand_with_neither_record_nor_index_is_unread() {
     use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::ids::SketchConstraintId;
     use cadmpeg_ir::design::ops::sketch::Operand;
     use cadmpeg_ir::design::options::NativeOption;
-    use cadmpeg_ir::sketches::SketchConstraintId;
 
     use crate::sketch::record::{ConstraintOperand, ConstraintRecord};
 
@@ -1507,7 +1504,7 @@ fn an_operand_with_neither_record_nor_index_is_unread() {
             "catia:outer:sketch-constraint#0000000000-0000000009".to_owned(),
         )
         .unwrap(),
-        sketch: cadmpeg_ir::sketches::SketchId::mint(
+        sketch: cadmpeg_ir::design::ids::SketchId::mint(
             "catia:outer:sketch#0000000000-0000000001".to_owned(),
         )
         .unwrap(),

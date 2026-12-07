@@ -19,20 +19,20 @@ use crate::design::test_support::parameter_record;
 use crate::records::sketch_geometry::SketchCurveGeometry;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_geometry::SketchPoint;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 use std::collections::HashMap;
 
 #[test]
 fn spatial_dimension_matchers_refuse_infinite_measured_distances() {
     use crate::design::sketches::{SpatialSketchEntity, SpatialSketchGeometry};
-    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#large-lines")
         .expect("valid sketch identity");
@@ -147,7 +147,7 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
         SketchGeometry::circle(Point2::new(2.0, 3.0), Length::new(5.0).unwrap()).unwrap(),
     );
     let radius_parameter =
-        cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#radius")
+        cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:parameter#radius")
             .expect("identity grammar");
     assert!(matches!(
         radial_dimension_definition(&entity, "Radius Dimension-2", 0.5, radius_parameter.clone()),
@@ -160,7 +160,7 @@ fn owner_scoped_radial_dimensions_preserve_repeated_measurements() {
             if actual == entity.id()
     ));
     let diameter_parameter =
-        cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#diameter")
+        cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:parameter#diameter")
             .expect("identity grammar");
     assert!(matches!(
         radial_dimension_definition(&entity, "Diameter Dimension-2", 1.0, diameter_parameter.clone()),
@@ -270,7 +270,7 @@ fn owner_scoped_line_lengths_preserve_repeated_entities() {
     ))
     .expect("linear parameter");
     let parameter_id =
-        cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#line-length")
+        cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:parameter#line-length")
             .expect("identity grammar");
 
     assert!(matches!(
@@ -314,7 +314,7 @@ fn owner_scoped_angular_dimension_requires_one_matching_line_pair() {
         std::f64::consts::FRAC_PI_6,
     ))
     .expect("angular parameter");
-    let parameter_id = cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#angle")
+    let parameter_id = cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:parameter#angle")
         .expect("identity grammar");
 
     assert!(matches!(
@@ -461,7 +461,7 @@ fn owner_scoped_point_dimensions_quotient_coincident_identities() {
     ))
     .expect("linear parameter");
     let parameter_id =
-        cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#point-classes")
+        cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:parameter#point-classes")
             .expect("identity grammar");
 
     assert!(matches!(
@@ -513,8 +513,9 @@ fn radial_locus_groups_use_direct_curves_then_unique_center_witnesses() {
         other_center,
         other_radius,
     ];
-    let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:parameter#radial-loci")
-        .expect("identity grammar");
+    let parameter =
+        cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:parameter#radial-loci")
+            .expect("identity grammar");
 
     assert!(matches!(
         radial_locus_dimension_definition(&[&measured, &annotation], &all, "Radial Dimension-2", 0.5, &parameter),
@@ -619,7 +620,7 @@ fn unique_spatial_parallel_line_pair_projects_their_distance() {
     use crate::design::sketches::{
         SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
     };
-    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#parallel").unwrap();
     // 0.2 cm is the 2 mm distance between the two parallel lines.
@@ -664,7 +665,7 @@ fn repeated_spatial_profile_sides_project_a_repeated_distance() {
         SpatialSketchEntityPair, SpatialSketchEntityUse, SpatialSketchGeometry,
         SpatialSketchProfile,
     };
-    use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
+    use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 
     let sketch = SpatialSketchId::mint("synthetic:test:spatial-sketch#repeated").unwrap();
     // 0.2 cm is the 2 mm distance between opposite long sides of each profile.

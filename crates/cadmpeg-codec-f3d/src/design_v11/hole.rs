@@ -7,6 +7,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, StandardSize,
 };
@@ -15,18 +16,18 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::body::{construction, input, Source, MM_PER_CM};
+use super::pattern::has_role;
 use super::{read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -37,11 +38,7 @@ fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<Para
         .map(|parameter| parameter.id.clone())
 }
 
-pub(super) fn hole(
-    stored: &DesignHoleScope,
-    source: &mut Source<'_>,
-    losses: &mut Vec<LossNote>,
-) -> Option<FeatureOperation> {
+pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<FeatureOperation> {
     let diameter = parameter("HoleDiameter", Quantity::LENGTH, source);
     let threaded = !source.read.threads(source.scope).is_empty();
     if stored.point.is_none() && stored.extent.is_none() && diameter.is_none() && !threaded {
@@ -93,20 +90,26 @@ pub(super) fn hole(
             source.unstated("the thread");
         }
     }
-    let standard = stored
+    tap_type(tap, source);
+    let names = stored
         .extent
         .as_ref()
-        .and_then(|extent| extent.standard.as_ref())
-        .filter(|_| sized)
-        .and_then(|names| {
-            let named = |name: &str| NonBlankString::new(name);
-            Some(StandardSize {
-                standard: named(&names.standard)?,
-                kind: named(&names.fastener),
-                size: named(&names.size).map(Dimension::Literal),
-                class: named(&names.fit),
-            })
-        });
+        .and_then(|extent| extent.standard.as_ref());
+    if names.is_some() && tap != HOLE_TAP_CLEARANCE {
+        source.assume(
+            F3dLossCode::HoleStandardSizingAssumed,
+            "its sizes are read independently of its standard sizing names (DR-470)",
+        );
+    }
+    let standard = names.filter(|_| sized).and_then(|names| {
+        let named = |name: &str| NonBlankString::new(name);
+        Some(StandardSize {
+            standard: named(&names.standard)?,
+            kind: named(&names.fastener),
+            size: named(&names.size).map(Dimension::Literal),
+            class: named(&names.fit),
+        })
+    });
     let mut hole = Hole {
         positions: positions(stored.point.as_ref(), source),
         start: start(stored.point.as_ref(), source),
@@ -120,8 +123,33 @@ pub(super) fn hole(
         native_options,
         source_settings: NativeOptions::new(),
     };
-    super::thread::of_hole(&mut hole, source, losses);
+    super::thread::of_hole(&mut hole, source);
     Some(FeatureOperation::Hole(Box::new(hole)))
+}
+
+/// The tap type of a tapped hole.
+const HOLE_TAP_TAPPED: u32 = 2;
+
+/// The tap type of a taper-tapped hole.
+const HOLE_TAP_TAPER_TAPPED: u32 = 3;
+
+/// Note what the bore that a tap type makes is read from.
+fn tap_type(tap: u32, source: &mut Source<'_>) {
+    match tap {
+        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE => {}
+        HOLE_TAP_TAPPED => source.assume(
+            F3dLossCode::HoleTappedDiameterStored,
+            "the tapped hole keeps its stored HoleDiameter; Fusion models the bore diameter that its thread size gives",
+        ),
+        HOLE_TAP_TAPER_TAPPED => source.assume(
+            F3dLossCode::HoleTaperTappedBoreCylindrical,
+            "the taper-tapped hole keeps a cylindrical bore of its stored HoleDiameter; Fusion models the tapered bore that its thread size gives",
+        ),
+        other => source.assume(
+            F3dLossCode::HoleExtentLeadingWordAssumed,
+            format_args!("its sizes are read independently of its tap type {other} (DR-106)"),
+        ),
+    }
 }
 
 /// The entry points of the hole: the sketch points that place it, else the
@@ -171,6 +199,15 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
+    let dimensioned = ["RefDim1", "RefDim2"]
+        .iter()
+        .any(|role| !source.held(role).is_empty());
+    if dimensioned {
+        source.assume(
+            F3dLossCode::HoleReferenceDimensionsNative,
+            "its carrier point is read as the point that its reference distances give (DR-254)",
+        );
+    }
     let references = references(source);
     match placed.as_mut_slice() {
         [point] => point.inputs = references,
@@ -229,6 +266,19 @@ fn start(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) -> Opt
     }
 }
 
+/// The roles of the parameters that a hole states.
+const SIZE_ROLES: [&str; 9] = [
+    "HoleDepth",
+    "HoleDiameter",
+    "TipAngle",
+    "CBDiameter",
+    "CBDepth",
+    "CSDiameter",
+    "CSAngle",
+    "RefDim1",
+    "RefDim2",
+];
+
 fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut Source<'_>) -> Bore {
     const EPS_FLAT_TIP: f64 = 1e-9;
     if diameter.is_none() && source.read.threads(source.scope).is_empty() {
@@ -242,8 +292,30 @@ fn bore(stored: &DesignHoleScope, diameter: Option<ParameterId>, source: &mut So
         .as_ref()
         .and_then(|extent| extent.hole_type.as_ref())
         .map(|hole_type| hole_type.value);
-    let bored = counterbore.is_some() || depth.is_some();
-    let sunk = countersink.is_some() || angle.is_some();
+    let held = |roles: [&str; 2], source: &Source<'_>| {
+        roles.iter().any(|role| !source.held(role).is_empty())
+    };
+    let bored = held(["CBDiameter", "CBDepth"], source);
+    let sunk = held(["CSDiameter", "CSAngle"], source);
+    let associated = match hole_type {
+        Some(0) => !bored && !sunk,
+        Some(1) => !sunk,
+        Some(2) => !bored,
+        _ => stored
+            .extent
+            .as_ref()
+            .is_none_or(|extent| extent.leading_word.is_none()),
+    };
+    let repeated = SIZE_ROLES.iter().any(|role| source.held(role).len() > 1);
+    let others = source
+        .own_parameters()
+        .any(|parameter| !SIZE_ROLES.iter().any(|role| has_role(parameter, role)));
+    if !associated || repeated || others {
+        source.assume(
+            F3dLossCode::HoleParametersIndependentAssumed,
+            "its sizes are read by their roles; its entry type or its other parameters do not confirm them (DR-470)",
+        );
+    }
     let head = match (hole_type, bored, sunk) {
         (Some(0), ..) | (None, false, false) => Some(HoleHead::Plain),
         (Some(1), ..) | (None, true, false) => {

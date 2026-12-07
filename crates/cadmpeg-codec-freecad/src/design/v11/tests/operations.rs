@@ -65,11 +65,10 @@ fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
         base["fcstd:Length"],
         NativeOption::Length(Dimension::Parameter(length.id.clone()))
     );
-    assert!(ir
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.id == length.id && parameter.expression == "6 mm * 2"));
+    let definition = json::to_value(&length.definition).unwrap();
+    assert_eq!(definition["kind"], "expression");
+    assert_eq!(definition["value"]["kind"], "neutral");
+    assert_eq!(definition["value"]["value"]["text"], "6[mm] * 2");
     assert_eq!(
         base["fcstd:Enabled"],
         NativeOption::Bool(Dimension::Literal(true))

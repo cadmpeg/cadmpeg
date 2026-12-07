@@ -9,13 +9,13 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::datum::DatumElement;
-use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Picks, Selection};
+use cadmpeg_ir::design::selection::{Anchor, NativeOwner, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::configurations::Configurations;
@@ -51,6 +51,24 @@ struct Part {
 }
 
 impl Part {
+    fn stated(&self) -> crate::design_read::DesignRead {
+        let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+        crate::design_read::DesignRead {
+            nodes: crate::design_read::nodes::read(
+                &self.native.feature_histories,
+                &self.datums,
+                &[],
+            )
+            .unwrap(),
+            parameters: crate::history::parameters::project_parameters(
+                &ctx,
+                &self.native.feature_histories,
+            )
+            .unwrap(),
+            ..Default::default()
+        }
+    }
+
     fn record(&self, name: &str) -> String {
         self.native.feature_histories[0]
             .features
@@ -106,7 +124,7 @@ impl Part {
         .unwrap();
         let typed = super::super::typed::project(
             &ir.model.tessellations,
-            &super::read_of(ir),
+            &self.stated(),
             &self.read(datums),
             &mut timeline,
             &entries,
@@ -169,7 +187,7 @@ fn stated_in(
         &typed.configured,
         &typed.active,
         &super::objects(&[], &[]),
-        &super::read_of(&part.ir),
+        &part.stated(),
         &[],
     );
     (timeline.features, note)
@@ -372,7 +390,7 @@ fn a_decoded_reference_plane_and_axis_are_typed_datums() {
         &definition,
         &super::super::parameters::Readings {
             decoded: super::super::parameters::Decoded::new(
-                &super::read_of(&ir).parameters,
+                &part.stated().parameters,
                 &[],
                 &crate::resolved_features::assembly::ConfigurationMaps::new(),
             ),
@@ -655,8 +673,8 @@ fn an_offset_plane_with_the_frame_of_its_reference_in_a_configuration_is_the_sam
 
     let support = frame([0.0, 0.0, 8.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
     let datums = configuration("Plane3", offset(Some(support)));
-    let (_, note) = stated_otherwise(&part, &datums);
-    let mut features = part.ir.model.features.iter();
+    let (features, note) = stated_otherwise(&part, &datums);
+    let mut features = features.iter();
     let plane = features.find(|feature| feature.name.as_deref() == Some("Plane3"));
     let note = note.unwrap();
     assert!(
@@ -791,6 +809,34 @@ fn an_offset_plane_from_a_legacy_face_alias_picks_the_alias_by_its_stored_identi
     );
     let feature = timeline_feature(&timeline, "Plane2");
     assert_eq!(super::dressup::named_natively(feature, &typed), 1);
+}
+
+#[test]
+fn an_offset_plane_names_the_owner_of_its_legacy_face_alias() {
+    let mut part = part();
+    let owner = part.record("Plane1");
+    part.store(
+        "Plane2",
+        Plane {
+            face_owner: Some(owner),
+            ..face_offset(ALIAS)
+        },
+    );
+    let (timeline, _, typed) = part.typed();
+    let owner = &timeline_feature(&timeline, "Plane1").id;
+    let plane = timeline_feature(&timeline, "Plane2");
+    let selected = pick(input(&timeline, "Plane2"));
+    assert_eq!(
+        selected.target,
+        PickTarget::Native {
+            within: Some(NativeOwner::Feature(owner.clone()))
+        }
+    );
+    assert_eq!(
+        selected.native.as_ref().unwrap().value,
+        cadmpeg_ir::design::names::NativeNameValue::Integers(vec![0x4c41_ac95, 31])
+    );
+    assert!(typed.named.contains(&(owner.clone(), plane.id.clone())));
 }
 
 #[test]

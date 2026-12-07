@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_ir::design::construction::{ConstructionKind, PlaneValue};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::features::geometry::FinitePoint3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design::datum::{ReadDatum, ReadElement};
 

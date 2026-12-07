@@ -2,7 +2,6 @@
 
 use super::{feature_inline_operation, feature_inline_operation_fields, trailer_lane};
 use cadmpeg_ir::design::options::BooleanOp as Stated;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
 
 fn continuation(family: u16, operation: u8) -> Vec<u8> {
     let mut bytes = vec![0; 40];
@@ -101,9 +100,8 @@ fn native_feature(class: Option<&str>) -> crate::records::Feature {
 
 #[test]
 fn compact_join_requires_a_declared_ordinary_class_for_a_nonzero_continuation() {
-    use crate::records::{FeatureHistory, FeatureInputClass};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    use std::collections::BTreeMap;
+    use crate::records::FeatureInputClass;
+    use crate::resolved_features::scalars::FeatureObjectNames;
 
     let project = |class: Option<&str>, bytes: &[u8], declared, default_join| {
         let (mut lane, _) = trailer_lane(7, bytes);
@@ -140,56 +138,27 @@ fn compact_join_requires_a_declared_ordinary_class_for_a_nonzero_continuation() 
                 .content
                 .push(crate::records::FeatureContent::Dimension("D1".into()));
         }
-        let histories = [FeatureHistory {
-            id: "history".into(),
-            part_name: None,
-            properties: BTreeMap::new(),
-            content: Vec::new(),
-            configurations: Vec::new(),
-            features: vec![native],
-        }];
-        let mut features = crate::history::project::project_features(
-            &histories,
-            &crate::resolved_features::datums::Datums::default(),
-        )
-        .expect("synthetic extrusion projects");
-        if default_join {
-            assert!(crate::history::classify::has_default_extrusion_operation(
-                &histories[0].features[0]
-            ));
-            features[0].evaluation.edit(|definition, _| {
-                let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) = definition
-                else {
-                    panic!("extrusion definition");
-                };
-                *op = BooleanOp::Join;
-            });
-        }
-        super::super::bind_extrusion_operations(&mut features, &histories, &[lane], None);
-        let FeatureDefinition::Operation(FeatureOperation::Extrude { op, .. }) =
-            features[0].evaluation.definition()
-        else {
-            panic!("extrusion definition");
-        };
-        *op
+        let names = FeatureObjectNames::new(&lane.names);
+        super::super::lane_operation(&native, &[(&lane, names)], None, default_join)
+            .or(default_join.then_some(Stated::Join))
     };
     let mut bytes = continuation(0x0140, 0);
     for class in ["moExtrusion_c", "moICE_c", "moBossThin_c"] {
-        assert_eq!(project(Some(class), &bytes, true, false), BooleanOp::Join);
+        assert_eq!(
+            project(Some(class), &bytes, true, false),
+            Some(Stated::Join)
+        );
     }
     for class in [None, Some("moCutThin_c"), Some("moExtruRefSurface_c")] {
-        assert_eq!(project(class, &bytes, true, false), BooleanOp::Unresolved);
+        assert_eq!(project(class, &bytes, true, false), None);
     }
-    assert_eq!(
-        project(Some("moICE_c"), &bytes, false, false),
-        BooleanOp::Unresolved
-    );
+    assert_eq!(project(Some("moICE_c"), &bytes, false, false), None);
     for operation in [0, 2] {
         let mut cut = continuation(0x01ca, operation);
-        assert_eq!(project(None, &cut, false, true), BooleanOp::Join);
+        assert_eq!(project(None, &cut, false, true), Some(Stated::Join));
         cut[16..18].fill(0);
-        assert_eq!(project(None, &cut, false, true), BooleanOp::Cut);
+        assert_eq!(project(None, &cut, false, true), Some(Stated::Cut));
     }
     bytes[16..18].fill(0);
-    assert_eq!(project(None, &bytes, false, false), BooleanOp::Join);
+    assert_eq!(project(None, &bytes, false, false), Some(Stated::Join));
 }

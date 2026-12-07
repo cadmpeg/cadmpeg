@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::feature::node::NodeKind;
+use crate::feature::operation::{Operation, SplitTool};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, NativeFeatureKind};
 
 use super::{build, HistoryNodeKind};
 use crate::design::scope::{BrepSegmentName, BrepSegmentRole, PmDcModelRoot, PmDcModelRootPayload};
@@ -283,7 +284,7 @@ fn projection_orders_history_and_marks_suppression() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let projection = crate::feature::tests::copies::project(
+    let projection = crate::feature::project(
         &ctx,
         &inventory,
         &design,
@@ -299,65 +300,32 @@ fn projection_orders_history_and_marks_suppression() {
     )
     .expect("feature projection");
     let rows = projection
-        .features
+        .nodes
         .iter()
-        .map(|feature| {
+        .map(|node| {
             (
-                feature.ordinal,
-                feature.name.clone(),
-                feature.suppressed,
-                feature.dependencies.as_slice().len(),
+                node.ordinal,
+                node.name.clone(),
+                node.suppressed,
+                node.below_end,
+                node.flat_pattern,
             )
         })
         .collect::<Vec<_>>();
     assert_eq!(
         rows,
         vec![
-            (1, None, Some(false), 0),
-            (2, Some("Extrusion1".into()), Some(false), 1),
-            (3, None, Some(false), 0),
-            (4, Some("Plate1".into()), Some(false), 0),
-            (5, Some("Extrusion2".into()), Some(true), 0),
-            (6, Some("Extrusion3".into()), Some(true), 0),
-            (7, Some("Definition1".into()), Some(false), 0),
+            (1, None, Some(false), false, false),
+            (2, Some("Extrusion1".into()), Some(false), false, false),
+            (3, None, Some(false), false, false),
+            (4, Some("Plate1".into()), Some(false), false, false),
+            (5, Some("Extrusion2".into()), Some(true), false, false),
+            (6, Some("Extrusion3".into()), Some(false), true, false),
+            (7, Some("Definition1".into()), Some(false), false, true),
         ]
     );
-    assert!(matches!(
-        projection.features[1].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native {
-            kind: NativeFeatureKind::Extrude,
-            ..
-        })
-    ));
-    assert!(matches!(
-        projection.features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-    ));
-    assert_eq!(
-        projection.features[1].dependencies.as_slice()[0],
-        projection.features[0].id
-    );
-    assert_eq!(
-        projection.features[4]
-            .source_properties
-            .get("suppressed")
-            .map(String::as_str),
-        Some("true")
-    );
-    assert_eq!(
-        projection.features[5]
-            .source_properties
-            .get("end_of_part")
-            .map(String::as_str),
-        Some("below")
-    );
-    assert_eq!(
-        projection.features[6]
-            .source_properties
-            .get("history")
-            .map(String::as_str),
-        Some("flat_pattern")
-    );
+    assert!(matches!(&projection.nodes[1].kind, NodeKind::Feature(kind) if kind == "Extrude"));
+    assert!(matches!(projection.nodes[0].kind, NodeKind::Sketch));
     assert_eq!(projection.unresolved_features, 5);
     assert_eq!(projection.unresolved_states, 0);
 }
@@ -408,7 +376,7 @@ fn history_places_browser_work_planes() {
 fn project_work_planes(
     inventory: &FeatureInventory,
     sketches: Vec<crate::sketch::PmDcSketch>,
-) -> crate::feature::tests::copies::Projected {
+) -> crate::feature::FeatureProjection {
     let sketch_inventory = crate::sketch::SketchInventory {
         sketches,
         entities: Vec::new(),
@@ -421,7 +389,7 @@ fn project_work_planes(
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    crate::feature::tests::copies::project(
+    crate::feature::project(
         &ctx,
         inventory,
         &design(),
@@ -446,9 +414,9 @@ fn work_planes_do_not_count_as_typed_feature_records() {
     assert_eq!(projection.unresolved_features, 1);
     assert_eq!(
         projection
-            .features
+            .nodes
             .iter()
-            .filter(|feature| feature.source_tag.as_deref() == Some("work_plane"))
+            .filter(|node| matches!(node.kind, NodeKind::WorkPlane(Some(_))))
             .count(),
         2
     );
@@ -470,7 +438,7 @@ fn projection_writes_browser_work_planes_in_history_order() {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
-    let projection = crate::feature::tests::copies::project(
+    let projection = crate::feature::project(
         &ctx,
         &inventory,
         &design,
@@ -486,40 +454,33 @@ fn projection_writes_browser_work_planes_in_history_order() {
     )
     .expect("feature projection");
     let rows = projection
-        .features
+        .nodes
         .iter()
         .take(4)
-        .map(|feature| {
-            (
-                feature.ordinal,
-                feature.name.clone(),
-                feature.source_tag.clone(),
-            )
-        })
+        .map(|node| (node.ordinal, node.name.clone(), &node.kind))
         .collect::<Vec<_>>();
-    assert_eq!(
-        rows,
-        vec![
-            (1, Some("Work Plane1".into()), Some("work_plane".into())),
-            (2, Some("XY Plane".into()), Some("work_plane".into())),
-            (3, Some("Skewed".into()), Some("native".into())),
-            (4, None, Some("sketch".into())),
-        ]
-    );
-    let FeatureDefinition::Operation(FeatureOperation::DatumPlane { frame }) =
-        projection.features[0].evaluation.definition()
-    else {
-        panic!("work plane projects as a datum plane");
+    assert_eq!(rows.len(), 4);
+    assert_eq!((rows[0].0, rows[0].1.as_deref()), (1, Some("Work Plane1")));
+    assert_eq!((rows[1].0, rows[1].1.as_deref()), (2, Some("XY Plane")));
+    assert_eq!((rows[2].0, rows[2].1.as_deref()), (3, Some("Skewed")));
+    assert_eq!((rows[3].0, rows[3].1.as_deref()), (4, None));
+    let NodeKind::WorkPlane(Some(frame)) = &projection.nodes[0].kind else {
+        panic!("work plane")
     };
     assert_eq!(
-        frame.origin().get(),
+        frame.origin.get(),
         cadmpeg_ir::math::Point3::new(0.0, 0.0, 15.0)
     );
+    assert!(matches!(
+        projection.nodes[2].kind,
+        NodeKind::WorkPlane(None)
+    ));
+    assert!(matches!(projection.nodes[3].kind, NodeKind::Sketch));
     assert!(projection
-        .features
+        .nodes
         .iter()
-        .all(|feature| feature.native_ref != Some(inventory.work_planes[2].id())));
-    assert_eq!(projection.features.len(), 10);
+        .all(|node| node.record != inventory.work_planes[2].id()));
+    assert_eq!(projection.nodes.len(), 10);
     assert_eq!(projection.unresolved_features, 5);
 }
 
@@ -553,7 +514,7 @@ fn a_work_plane_built_from_a_nested_work_plane_follows_it() {
         HistoryNodeKind::WorkPlane
     );
     let projection = project_work_planes(&inventory, sketches);
-    assert_eq!(projection.features[0].name.as_deref(), Some("Work Plane0"));
+    assert_eq!(projection.nodes[0].name.as_deref(), Some("Work Plane0"));
 }
 
 #[test]
@@ -581,47 +542,32 @@ fn solid_split_binds_its_plane_to_the_placed_work_plane_feature() {
         inventory.properties.extend(properties_at(60, 2));
         let projection = project_work_planes(&inventory, sketches);
         let split = projection
-            .features
+            .nodes
             .iter()
-            .find(|feature| feature.name.as_deref() == Some("Split1"))
+            .find(|node| node.name.as_deref() == Some("Split1"))
             .expect("split feature");
         assert_eq!(split.ordinal, if root[0] == 42 { 4 } else { 3 });
         let work_plane = projection
-            .features
+            .nodes
             .iter()
-            .find(|feature| feature.native_ref == Some(inventory.work_planes[1].id()))
+            .find(|node| node.record == inventory.work_planes[1].id())
             .expect("work-plane feature");
-        match split.evaluation.definition() {
-            FeatureDefinition::Operation(FeatureOperation::SplitBody {
-                tool: cadmpeg_ir::features::direct_edit::SplitBodyTool::Plane { plane },
+        match projection.operations.get(&split.record) {
+            Some(Operation::SplitBody {
+                tool: SplitTool::Plane { plane },
                 ..
             }) => {
                 assert!(binds, "{plane}");
                 assert_eq!(plane, &work_plane.id);
-                assert_eq!(split.dependencies.as_slice(), std::slice::from_ref(plane));
-                let mut ir = cadmpeg_ir::document::CadIr::empty();
-                ir.model.features = projection.features.clone();
-                let report = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-                    .expect("validate projection");
-                assert!(
-                    !report
-                        .findings
-                        .iter()
-                        .any(|finding| finding.message.contains("split-body tool plane")),
-                    "{:?}",
-                    report.findings
-                );
                 let result = projection
-                    .result_topologies
+                    .results
                     .iter()
                     .find(|result| result.output_of == split.id)
                     .expect("split result");
-                assert_eq!(result.bodies().len(), 2);
+                assert_eq!(result.bodies.len(), 2);
             }
-            FeatureDefinition::Operation(FeatureOperation::Native { .. }) => {
-                assert!(!binds, "{plane}");
-            }
-            other => panic!("unexpected split definition {other:?}"),
+            None => assert!(!binds, "{plane}"),
+            Some(_) => panic!("unexpected split operation"),
         }
     }
 }

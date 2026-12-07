@@ -6,7 +6,7 @@ use super::super::sketch_ids::{sketch_entity_id, sketch_identity_scope, sketch_n
 use super::super::sweep::nurbs::saved_spline_sketch_geometry;
 use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn section_entity_external_ids(
@@ -226,7 +226,6 @@ pub(in super::super) fn unresolved_saved_section_entity(
             },
             construction: true,
             endpoint_refs: Vec::new(),
-            geometry_ref: None,
             native_ref: Some(sketch_native_ref(sketch)),
         },
         offset,
@@ -385,8 +384,8 @@ mod tests {
                 offset: 9,
             },
         );
-        let sketch =
-            cadmpeg_ir::sketches::SketchId::mint("creo:model:sketch#5").expect("valid sketch ID");
+        let sketch = cadmpeg_ir::design::ids::SketchId::mint("creo:model:sketch#5")
+            .expect("valid sketch ID");
         let (entity, offset) = super::unresolved_saved_section_entity(
             &definition,
             &sketch,

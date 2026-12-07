@@ -942,7 +942,10 @@ fn geometry_table_at(
 }
 
 /// Decode complete named affected-ID arrays from known feature rows.
-pub(crate) fn affected_ids(rows: &[FeatureRow]) -> Vec<FeatureAffectedIds> {
+pub(crate) fn affected_ids(
+    rows: &[FeatureRow],
+    entity_tables: &[super::entity::FeatureEntityTable],
+) -> Vec<FeatureAffectedIds> {
     const FIELDS: &[(&[u8], AffectedIdKind)] = &[
         (b"geoms_affected", AffectedIdKind::Geometry),
         (b"edgs_affected", AffectedIdKind::Edges),
@@ -999,6 +1002,110 @@ pub(crate) fn affected_ids(rows: &[FeatureRow]) -> Vec<FeatureAffectedIds> {
                     });
                 }
             }
+        }
+    }
+    // A named datum-parent prototype establishes the structural prefix for
+    // positional replays in the same stream. The prototype identifies its
+    // generated entity; the replay must identify its own non-surface datum.
+    let mut datums = BTreeMap::<u32, Option<u32>>::new();
+    let mut generated = BTreeMap::<u32, Option<u32>>::new();
+    for table in entity_tables {
+        if let [entry] = table.entries.as_slice() {
+            if table.table_class_id == 64 && entry.class_id() == 0 {
+                generated
+                    .entry(table.feature_id)
+                    .and_modify(|value| *value = None)
+                    .or_insert(Some(entry.entity_id));
+            }
+        }
+        if let Some(datum) = table.single_generated_datum() {
+            datums
+                .entry(table.feature_id)
+                .and_modify(|value| *value = None)
+                .or_insert(Some(datum));
+        }
+    }
+    let mut parent_offsets = BTreeMap::<u32, Vec<usize>>::new();
+    let mut parent_owners = BTreeSet::new();
+    for record in result
+        .iter()
+        .filter(|record| record.kind == AffectedIdKind::Parents)
+    {
+        parent_owners.insert(record.feature_id);
+        if record.ids.len() == 2 && record.ids[0] != record.ids[1] {
+            parent_offsets
+                .entry(record.feature_id)
+                .or_default()
+                .push(record.offset);
+        }
+    }
+    let mut prototypes = BTreeMap::<usize, BTreeSet<Vec<u8>>>::new();
+    for row in rows {
+        if row.root_schema_class != Some(SchemaClass::Section) {
+            continue;
+        }
+        let Some(Some(datum)) = generated.get(&row.feature_id).copied() else {
+            continue;
+        };
+        for &offset in parent_offsets.get(&row.feature_id).into_iter().flatten() {
+            let Some(label) = offset.checked_sub(row.body_offset) else {
+                continue;
+            };
+            if label > row.body.len() {
+                continue;
+            }
+            let prefixes = (8..label)
+                .filter_map(|offset| {
+                    (row.body[offset] == psb::token::COMPOUND_CLOSE).then_some(())?;
+                    let (id, end) = psb::reference_id(&row.body, offset + 1).ok()?;
+                    (id == datum && end == label).then_some(row.body[offset - 8..offset].to_vec())
+                })
+                .collect::<Vec<_>>();
+            if let [prefix] = prefixes.as_slice() {
+                prototypes
+                    .entry(row.stream_offset)
+                    .or_default()
+                    .insert(prefix.clone());
+            }
+        }
+    }
+    for row in rows {
+        if row.root_schema_class != Some(SchemaClass::DatumPlane)
+            || parent_owners.contains(&row.feature_id)
+        {
+            continue;
+        }
+        let Some(prefixes) = prototypes.get(&row.stream_offset) else {
+            continue;
+        };
+        let Some(Some(datum)) = datums.get(&row.feature_id).copied() else {
+            continue;
+        };
+        let mut candidates = (8..row.body.len()).filter_map(|offset| {
+            (row.body[offset] == psb::token::COMPOUND_CLOSE
+                && prefixes.contains(&row.body[offset - 8..offset]))
+            .then_some(())?;
+            let (id, cursor) = psb::reference_id(&row.body, offset + 1).ok()?;
+            (id == datum && row.body.get(cursor) == Some(&psb::token::ARRAY_OPEN)).then_some(())?;
+            let (count, cursor) = psb::reference_id(&row.body, cursor + 1).ok()?;
+            (count == 2).then_some(())?;
+            let (first, cursor) = psb::reference_id(&row.body, cursor).ok()?;
+            let (second, cursor) = psb::reference_id(&row.body, cursor).ok()?;
+            (first != second
+                && first != row.feature_id
+                && second != row.feature_id
+                && row.body.get(cursor) == Some(&0xe1))
+            .then_some(())?;
+            Some(FeatureAffectedIds {
+                feature_id: row.feature_id,
+                kind: AffectedIdKind::Parents,
+                ids: vec![first, second],
+                offset: row.body_offset + offset,
+            })
+        });
+        if let (Some(record), None) = (candidates.next(), candidates.next()) {
+            parent_owners.insert(record.feature_id);
+            result.push(record);
         }
     }
     result.as_mut_slice().sort_by_key(|left| left.offset);

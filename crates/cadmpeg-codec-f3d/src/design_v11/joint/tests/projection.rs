@@ -64,9 +64,16 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
             Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
         );
         let mut losses = Vec::new();
-        let cleared = project(&mut features, &member, &inputs, &mut losses);
+        let components = features
+            .iter()
+            .map(|feature| feature.component.clone())
+            .collect::<Vec<_>>();
+        project(&mut features, &member, &inputs, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        assert!(cleared.is_empty());
+        assert!(features
+            .iter()
+            .zip(&components)
+            .all(|(feature, component)| feature.component == *component));
         let [root, peer] = &the_joint(&features[1]).connectors;
         let root = construction(root);
         assert_eq!(
