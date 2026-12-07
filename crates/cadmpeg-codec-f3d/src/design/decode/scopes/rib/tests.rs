@@ -96,7 +96,15 @@ fn decoded(
     table: Vec<u32>,
     version: u32,
 ) -> Option<DesignRibOperation> {
-    let bytes = prefix.bytes();
+    decoded_bytes(kind, &prefix.bytes(), table, version)
+}
+
+fn decoded_bytes(
+    kind: DesignFeatureKind,
+    bytes: &[u8],
+    table: Vec<u32>,
+    version: u32,
+) -> Option<DesignRibOperation> {
     let end = u64::try_from(bytes.len()).unwrap();
     let guid = match kind {
         DesignFeatureKind::Web => WEB_TYPE_GUID,
@@ -127,7 +135,7 @@ fn decoded(
         })
         .unwrap();
     let types = HashMap::from([(u64::from(SCOPE), (guid, version))]);
-    decode(&bytes, &scope, &types)
+    decode(bytes, &scope, &types)
 }
 
 fn rib(prefix: &Prefix) -> Option<DesignRibOperation> {
@@ -361,4 +369,38 @@ fn a_prefix_needs_its_type_version_and_its_references_in_the_table() {
     let mut table = prefix.table();
     table.retain(|record| *record != 391);
     assert_eq!(decoded(DesignFeatureKind::Rib, &prefix, table, 5), None);
+}
+
+#[test]
+fn every_fixed_head_and_tail_byte_is_checked() {
+    let prefix = Prefix::rib();
+    let bytes = prefix.bytes();
+    let tail = 92;
+    for at in [11, 19, 20, 21, 25, 37, tail + 4, tail + 95, tail + 97] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x02;
+        assert_eq!(
+            decoded_bytes(DesignFeatureKind::Rib, &changed, prefix.table(), 5),
+            None,
+            "byte {at}"
+        );
+    }
+    let mut longer = bytes;
+    longer.push(0);
+    assert_eq!(
+        decoded_bytes(DesignFeatureKind::Rib, &longer, prefix.table(), 5),
+        None
+    );
+
+    let web = Prefix::web();
+    let bytes = web.bytes();
+    for at in [26, 38] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x02;
+        assert_eq!(
+            decoded_bytes(DesignFeatureKind::Web, &changed, web.table(), 2),
+            None,
+            "byte {at}"
+        );
+    }
 }

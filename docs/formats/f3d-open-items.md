@@ -878,7 +878,7 @@ option `2`, and side extents `[1, 0]`.
 
 **Note.** The decoder places these scopes in record order and reports `feature.reverse-normal-link-order-assumed` for each scope when an item has two or more of them.
 
-### DR-1241. Rib and Web wall finish and side
+### DR-1250. Rib and Web wall finish and side
 
 **Question.** What do wall-control bytes 0, 2, and 4 of a `Rib` or `Web` scope select, how do its draft angle and root fillet radius change the wall, on which side of the curves does a one-side wall lie, and what prefix does a `Rib` of type version `4` store?
 

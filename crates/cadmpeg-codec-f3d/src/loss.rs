@@ -751,7 +751,7 @@ pub(crate) enum F3dLossCode {
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
     /// A Rib or Web whose draft angle and root fillet radius stay in its
-    /// native options (DR-1241).
+    /// native options (DR-1250).
     FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
     ReplaceFaceTangentChainAssumed,
