@@ -4,7 +4,10 @@ use super::{
     elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, project, revolved, surface_point, traced,
     ParamMap,
 };
-use crate::brep::{Catalog, NurbsCurveRecord};
+use crate::brep::{
+    Brep, Catalog, EdgeRecord, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
+    OrientedEdgeRecord, ShellRecord,
+};
 
 /// Distance within which an exact rational form reproduces its analytic
 /// point.
@@ -131,4 +134,140 @@ fn a_cube_converts_with_exact_planar_trims() {
         }
     }
     assert_eq!(ParamMap::Identity.apply(1.25), 1.25);
+}
+
+/// A bilinear patch whose `v = 1` side collapses to an apex, bounded by
+/// three line edges and an edge with no curve at the apex whose pcurve is
+/// `apex_pcurve`.
+fn apex_patch(apex_pcurve: Option<[[f64; 2]; 2]>) -> Brep {
+    let [origin, corner, apex] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]];
+    let line = |points: Vec<[f64; 3]>| NurbsCurveRecord {
+        order: 2,
+        points,
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let pcurve = |points: Vec<[f64; 2]>| NurbsCurveRecord {
+        order: 2,
+        points,
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let edge = |vertices: [usize; 2], curve: Option<usize>| EdgeRecord {
+        vertices,
+        curve: curve.map(|curve| (Catalog::Nurbs, curve)),
+        range: if curve.is_some() {
+            [0.0, 1.0]
+        } else {
+            [0.0, 0.0]
+        },
+        same_sense: true,
+        tolerance: None,
+    };
+    let mut nurbs_pcurves = vec![
+        pcurve(vec![[0.0, 0.0], [1.0, 0.0]]),
+        pcurve(vec![[1.0, 0.0], [1.0, 1.0]]),
+        pcurve(vec![[0.0, 1.0], [0.0, 0.0]]),
+    ];
+    let apex_use = apex_pcurve.map(|points| {
+        nurbs_pcurves.push(pcurve(points.to_vec()));
+        (Catalog::Nurbs, nurbs_pcurves.len() - 1)
+    });
+    let oriented = |edge: usize, pcurve: Option<usize>| OrientedEdgeRecord {
+        edge,
+        orientation: true,
+        pcurve: pcurve.map(|pcurve| (Catalog::Nurbs, pcurve)),
+    };
+    Brep {
+        vertices: vec![origin, corner, apex],
+        edges: vec![
+            edge([0, 1], Some(0)),
+            edge([1, 2], Some(1)),
+            edge([2, 2], None),
+            edge([2, 0], Some(2)),
+        ],
+        oriented_edges: vec![
+            oriented(0, Some(0)),
+            oriented(1, Some(1)),
+            OrientedEdgeRecord {
+                edge: 2,
+                orientation: true,
+                pcurve: apex_use,
+            },
+            oriented(3, Some(2)),
+        ],
+        loops: vec![LoopRecord {
+            oriented_edges: vec![0, 1, 2, 3],
+            vertex: None,
+            poles: Vec::new(),
+        }],
+        faces: vec![FaceRecord {
+            loops: vec![0],
+            surface: (Catalog::Nurbs, 0),
+            same_sense: true,
+            id: 0,
+        }],
+        shells: vec![ShellRecord {
+            faces: vec![0],
+            closed: false,
+        }],
+        nurbs_surfaces: vec![NurbsSurfaceRecord {
+            u_order: 2,
+            v_order: 2,
+            u_count: 2,
+            v_count: 2,
+            u_form: Form::Open,
+            v_form: Form::Open,
+            points: vec![origin, apex, corner, apex],
+            weights: vec![1.0; 4],
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+        }],
+        nurbs_curves: vec![
+            line(vec![origin, corner]),
+            line(vec![corner, apex]),
+            line(vec![apex, origin]),
+        ],
+        nurbs_pcurves,
+        tolerance: 1e-7,
+        angle_scale: 1.0,
+        valid: true,
+        ..Brep::default()
+    }
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_pcurve_stays_at_its_vertex_is_degenerate() {
+    let converted = nurbs_only(&apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]))).expect("convert");
+    let edge = &converted.brep.edges[2];
+    assert_eq!(edge.vertices, [2, 2]);
+    assert_eq!(edge.curve, Some((Catalog::Nurbs, 2)));
+    assert_eq!(edge.range, [0.0, 1.0]);
+    assert_eq!(
+        converted.brep.nurbs_curves[2].points,
+        vec![[0.5, 1.0, 0.0], [0.5, 1.0, 0.0]]
+    );
+    assert!(converted.trimmed);
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_pcurve_leaves_its_vertex_is_refused() {
+    let refused = nurbs_only(&apex_patch(Some([[1.0, 0.5], [0.0, 0.5]])));
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_and_no_pcurve_is_refused() {
+    let refused = nurbs_only(&apex_patch(None));
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_between_two_vertices_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.edges[2].vertices = [1, 2];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
 }

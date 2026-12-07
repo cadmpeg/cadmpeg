@@ -8,7 +8,7 @@
 //! its angle at every knot; length parameters map unchanged.
 
 use super::{
-    AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, Form,
+    AnalyticCurve, AnalyticPcurve, AnalyticSurface, Brep, Catalog, CurveKind, EdgeRecord, Form,
     NurbsCurveRecord, NurbsSurfaceRecord, PcurveKind, Reference, SurfaceKind,
 };
 use cadmpeg_core::parallelism::{Ordered, Schedule};
@@ -1535,10 +1535,30 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         valid: brep.valid,
         ..Brep::default()
     };
+    let mut degenerate = Vec::new();
     for (index, edge) in brep.edges.iter().enumerate() {
-        let curve = edge
-            .curve
-            .ok_or_else(|| format!("edge {index} has no curve"))?;
+        let Some(curve) = edge.curve else {
+            let [start, end] = edge.vertices;
+            let position = (start == end)
+                .then(|| brep.vertices.get(start).copied())
+                .flatten()
+                .ok_or_else(|| format!("edge {index} has no curve"))?;
+            out.nurbs_curves.push(NurbsCurveRecord {
+                order: 2,
+                points: vec![position, position],
+                weights: vec![1.0, 1.0],
+                knots: vec![0.0, 0.0, 1.0, 1.0],
+                form: Form::Open,
+            });
+            out.edges.push(EdgeRecord {
+                curve: Some((Catalog::Nurbs, index)),
+                range: [0.0, 1.0],
+                same_sense: true,
+                ..edge.clone()
+            });
+            degenerate.push(index);
+            continue;
+        };
         let [start, end] = edge.range;
         let (mut record, map) = curve_nurbs(brep, curve, start, end)?;
         let mut range = [map.apply(start), map.apply(end)];
@@ -1608,6 +1628,11 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
+    for index in degenerate {
+        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, index) {
+            return Err(format!("edge {index} has no curve"));
+        }
+    }
     let pcurve =
         |index: usize| oriented_pcurve(brep, &out, &maps, tolerance, index, owners[index]?);
     let Ordered { serial, parallel } = Schedule::default().ordered(
@@ -1637,6 +1662,63 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
         }
     }
     Ok(Converted { brep: out, trimmed })
+}
+
+/// Whether edge `index` of `brep`, which has no curve and one vertex at both
+/// ends, is degenerate (spec §17.2): it has at least one oriented edge, and
+/// the surface of each one's face maps its pcurve to within the B-rep
+/// tolerance, or the edge's when that is larger, of the vertex.
+fn stays_at_vertex(
+    brep: &Brep,
+    out: &Brep,
+    maps: &[((Catalog, usize), [ParamMap; 2])],
+    owners: &[Option<usize>],
+    tolerance: f64,
+    index: usize,
+) -> bool {
+    let Some(edge) = brep.edges.get(index) else {
+        return false;
+    };
+    let Some(vertex) = brep.vertices.get(edge.vertices[0]).copied() else {
+        return false;
+    };
+    let reach = edge.tolerance.unwrap_or(0.0).max(brep.tolerance);
+    let mut uses = brep
+        .oriented_edges
+        .iter()
+        .enumerate()
+        .filter(|(_, oriented)| oriented.edge == index)
+        .peekable();
+    if uses.peek().is_none() {
+        return false;
+    }
+    uses.all(|(at, oriented)| {
+        let image = || {
+            let face = owners.get(at).copied().flatten()?;
+            let (_, surface_maps) = maps.get(face)?;
+            let curve = match oriented.pcurve? {
+                (Catalog::Nurbs, pcurve) => brep.nurbs_pcurves.get(pcurve)?.clone(),
+                (Catalog::Analytic, pcurve) => {
+                    analytic_pcurve(brep.analytic_pcurves.get(pcurve)?).ok()?.0
+                }
+            };
+            let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
+            let surface = out.nurbs_surfaces.get(face)?;
+            let low = *curve.knots.get(curve.order - 1)?;
+            let high = *curve.knots.get(curve.points.len())?;
+            (0..=ON_EDGE_SAMPLES)
+                .map(|step| {
+                    let fraction = cadmpeg_core::convert::f64_from_index(step)?
+                        / cadmpeg_core::convert::f64_from_index(ON_EDGE_SAMPLES)?;
+                    let point =
+                        surface_point(surface, evaluate(&curve, low + (high - low) * fraction)?)?;
+                    let gap = sub(point, vertex);
+                    Some(dot(gap, gap).sqrt() <= reach)
+                })
+                .collect::<Option<Vec<bool>>>()
+        };
+        image().is_some_and(|near| near.iter().all(|near| *near))
+    })
 }
 
 /// The NURBS pcurve of oriented edge `index` of `brep` on face `face`, in
