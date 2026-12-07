@@ -18,6 +18,7 @@ mod container;
 mod decode;
 mod dialect;
 mod dimension;
+mod drawing;
 mod dressup;
 mod extents;
 mod features;

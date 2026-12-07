@@ -1778,3 +1778,39 @@ pub(crate) fn trimmed_chart_partition() -> Vec<u8> {
     bytes.extend_from_slice(&[0, 1, 0, 1]);
     bytes
 }
+
+pub(crate) fn drawing_sheet(id: u32, dimension_form: u32, name_form: u8, text: &str) -> Object {
+    let d = 12 + if dimension_form == 0 { 20 } else { 110 };
+    let n = d + if name_form == 0 { 57 } else { 75 };
+    let units: Vec<_> = text.encode_utf16().collect();
+    let mut bytes = vec![0; n + 4 + units.len() * 2];
+    put_u32(&mut bytes, 8, u32::MAX);
+    put_u32(&mut bytes, 16, dimension_form);
+    bytes[d..d + 8].copy_from_slice(&0.297_f64.to_le_bytes());
+    bytes[d + 8..d + 16].copy_from_slice(&0.420_f64.to_le_bytes());
+    bytes[d + 48] = name_form;
+    put_u32(&mut bytes, n, u32::try_from(units.len()).unwrap());
+    for (i, unit) in units.iter().enumerate() {
+        put_u16(&mut bytes, n + 4 + i * 2, *unit);
+    }
+    Object {
+        id,
+        form: 1,
+        flags: 0,
+        body: bytes[8..].to_vec(),
+    }
+}
+
+pub(crate) fn drawing_group(targets: &[u32]) -> Object {
+    let mut body = Vec::new();
+    body.extend_from_slice(&u32::try_from(targets.len()).unwrap().to_le_bytes());
+    for target in targets {
+        body.extend_from_slice(&target.to_le_bytes());
+    }
+    Object {
+        id: 3,
+        form: 2,
+        flags: 0,
+        body,
+    }
+}
