@@ -479,7 +479,7 @@ pub(crate) fn read(
 /// edge; `6`, the axis of a face of revolution. `None` for another rule, or a
 /// run that does not hold that many distinct same-segment inputs read in full,
 /// each without an inline class other than the recipe selection, none of which
-/// names a point-data record of the carrier.
+/// names a record with a point-data frame.
 fn rule_roles(
     reference_type: ReadField<u32>,
     run: &AxisReferenceRun,
@@ -510,9 +510,9 @@ fn rule_roles(
         .collect::<std::collections::BTreeSet<_>>()
         .len();
     let point = targets.iter().any(|target| {
-        endpoints
-            .iter()
-            .any(|endpoint| u64::from(endpoint.record_index) == *target)
+        endpoints.iter().any(|endpoint| {
+            u64::from(endpoint.record_index) == *target && !endpoint.readings.is_empty()
+        })
     });
     (run.complete() && targets.len() == relations.len() && distinct == targets.len() && !point)
         .then_some(relations)

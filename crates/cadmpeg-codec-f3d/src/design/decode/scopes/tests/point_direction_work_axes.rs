@@ -971,21 +971,22 @@ mod rule_roles {
         let shifted = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.5];
         let two = || vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)];
         for (reference_type, inputs, point, leading, values) in [
-            (16, vec![Input::Plain(FIRST_INPUT)], false, 0, line),
+            (6, vec![Input::Plain(FIRST_INPUT)], Some(5), 0, line),
+            (16, vec![Input::Plain(FIRST_INPUT)], None, 0, line),
             (
                 16,
                 vec![Input::Plain(FIRST_INPUT), Input::Plain(FIRST_INPUT)],
-                false,
+                None,
                 0,
                 line,
             ),
-            (16, two(), true, 0, line),
-            (16, two(), false, 1, line),
-            (16, two(), false, 0, shifted),
-            (8, two(), false, 0, line),
-            (8, vec![Input::CrossSegment(FIRST_INPUT)], false, 0, line),
-            (6, vec![Input::Plain(FIRST_INPUT)], true, 0, line),
-            (19, vec![Input::Plain(FIRST_INPUT)], false, 0, line),
+            (16, two(), Some(1), 0, line),
+            (16, two(), None, 1, line),
+            (16, two(), None, 0, shifted),
+            (8, two(), None, 0, line),
+            (8, vec![Input::CrossSegment(FIRST_INPUT)], None, 0, line),
+            (6, vec![Input::Plain(FIRST_INPUT)], Some(1), 0, line),
+            (19, vec![Input::Plain(FIRST_INPUT)], None, 0, line),
         ] {
             let mut bytes = Vec::new();
             Carrier {
@@ -996,9 +997,9 @@ mod rule_roles {
             }
             .write(&mut bytes);
             let mut types = carrier_types(4);
-            if point {
+            if let Some(version) = point {
                 write_point_data(&mut bytes, FIRST_INPUT, [2.0, 1.0, -4.0]);
-                types.insert(u64::from(FIRST_INPUT), (POINT_DATA_TYPE_GUID, 1));
+                types.insert(u64::from(FIRST_INPUT), (POINT_DATA_TYPE_GUID, version));
             }
             let read = read(&bytes, &types);
             assert!(roles(&read).iter().all(Option::is_none));
