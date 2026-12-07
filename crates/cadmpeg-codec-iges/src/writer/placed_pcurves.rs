@@ -15,8 +15,8 @@ use cadmpeg_ir::units::FiniteVector;
 const ARC_SWEEP: f64 = FRAC_PI_2;
 
 /// The fraction by which a stated sweep may exceed a whole number of
-/// quarter turns and still be that number: the rounding of a turn written
-/// with twelve significant digits.
+/// quarter turns and still be that number, so that a turn stated with
+/// rounding is one turn.
 const ONE_TURN_ALLOWANCE: f64 = 1.0e-9;
 
 /// `geometry` over `range`, mapped by `place`, as a NURBS curve in the plane

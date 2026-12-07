@@ -6,7 +6,9 @@ use std::f64::consts::TAU;
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::geometry::pcurve::{CirclePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::pcurve::{
+    CirclePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+};
 use cadmpeg_ir::ids::PcurveId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::PcurveUse;
@@ -20,26 +22,17 @@ use crate::test_support::plan_at;
 use crate::test_support::test_closed_cylinder::solid_cylinder;
 use crate::{IgesCodec, IgesVersion};
 
-/// The solid cylinder whose bottom and top cap boundaries each state the
-/// circle of the cap's edge in the cap's plane: centre `(0, 0)`, axes `u`
-/// and `v`, the cylinder's radius, and the edge circle's angle as its
-/// parameter.
-fn cylinder_with_circle_pcurves() -> CadIr {
+/// The solid cylinder whose bottom and top cap boundaries each state
+/// `geometry` over `[0, end]` as their parameter curve in the cap's plane,
+/// whose `u` and `v` are the model x and y.
+fn cylinder_with_cap_pcurves(geometry: &PcurveGeometry, end: f64) -> CadIr {
     let mut ir = solid_cylinder();
     for cap in ["bottom", "top"] {
         let id = PcurveId::mint(format!("test:model:pcurve#{cap}")).expect("identity grammar");
         ir.geometry.pcurves.push(Pcurve {
             id: id.clone(),
-            geometry: PcurveGeometry::Circle(
-                CirclePcurve::try_new(
-                    Point2::new(0.0, 0.0),
-                    Point2::new(1.0, 0.0),
-                    Point2::new(0.0, 1.0),
-                    CYLINDER_RADIUS,
-                )
-                .expect("a circle"),
-            ),
-            metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, TAU]), None),
+            geometry: geometry.clone(),
+            metadata: PcurveMetadata::general(None, FiniteVector::new([0.0, end]), None),
         });
         let coedge = ir
             .geometry
@@ -59,13 +52,51 @@ fn cylinder_with_circle_pcurves() -> CadIr {
     ir
 }
 
-/// Both caps keep their faces, each closed cap boundary runs its parameter
-/// curve in the direction of its edge use, and the cylinder keeps its
-/// measured volume, area and centroid.
-#[test]
-fn caps_bounded_by_circle_pcurves_keep_their_faces() {
-    let ir = cylinder_with_circle_pcurves();
-    let plan = plan_at(IgesVersion::V5_3, &ir, None).expect("plan the cylinder");
+/// The circle of the cylinder's edges in a cap's plane, counterclockwise
+/// or clockwise about the cap's normal.
+fn cap_circle(counterclockwise: bool) -> PcurveGeometry {
+    PcurveGeometry::Circle(
+        CirclePcurve::try_new(
+            Point2::new(0.0, 0.0),
+            Point2::new(1.0, 0.0),
+            Point2::new(0.0, if counterclockwise { 1.0 } else { -1.0 }),
+            CYLINDER_RADIUS,
+        )
+        .expect("a circle"),
+    )
+}
+
+/// The same counterclockwise circle as four rational quadratic quarter
+/// arcs, three of them crowded into the first hundredth of `[0, 1]`.
+fn crowded_nurbs_circle() -> PcurveGeometry {
+    let r = CYLINDER_RADIUS;
+    let points = vec![
+        Point2::new(r, 0.0),
+        Point2::new(r, r),
+        Point2::new(0.0, r),
+        Point2::new(-r, r),
+        Point2::new(-r, 0.0),
+        Point2::new(-r, -r),
+        Point2::new(0.0, -r),
+        Point2::new(r, -r),
+        Point2::new(r, 0.0),
+    ];
+    let corner = std::f64::consts::FRAC_1_SQRT_2;
+    let weights = vec![1.0, corner, 1.0, corner, 1.0, corner, 1.0, corner, 1.0];
+    let knots = vec![
+        0.0, 0.0, 0.0, 0.01, 0.01, 0.02, 0.02, 0.03, 0.03, 1.0, 1.0, 1.0,
+    ];
+    PcurveGeometry::Nurbs {
+        nurbs: PcurveNurbs::from_lanes(2, knots, points, Some(weights), false)
+            .expect("a rational quadratic circle"),
+    }
+}
+
+/// Writes `ir` to IGES 5.3 and reads it back: every face is written, each
+/// cap boundary runs its parameter curve with its edge use, and the
+/// cylinder keeps its measured volume, area and centroid.
+fn assert_round_trip(ir: &CadIr) {
+    let plan = plan_at(IgesVersion::V5_3, ir, None).expect("plan the cylinder");
     let mut output = Vec::new();
     let report = plan.write_to(&mut output).expect("write the cylinder");
     assert!(
@@ -91,6 +122,23 @@ fn caps_bounded_by_circle_pcurves_keep_their_faces() {
     let validation =
         cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
-    measures_agree("cylinder", &ir, decoded.ir())
+    measures_agree("cylinder", ir, decoded.ir())
         .expect("the round trip keeps its measured geometry");
+}
+
+#[test]
+fn caps_bounded_by_counterclockwise_circle_pcurves_keep_their_faces() {
+    assert_round_trip(&cylinder_with_cap_pcurves(&cap_circle(true), TAU));
+}
+
+#[test]
+fn caps_bounded_by_clockwise_circle_pcurves_keep_their_faces() {
+    assert_round_trip(&cylinder_with_cap_pcurves(&cap_circle(false), TAU));
+}
+
+/// A closed pcurve whose parameter is not proportional to its edge's is
+/// still run in the direction of its edge use.
+#[test]
+fn caps_bounded_by_crowded_nurbs_circles_keep_their_faces() {
+    assert_round_trip(&cylinder_with_cap_pcurves(&crowded_nurbs_circle(), 1.0));
 }
