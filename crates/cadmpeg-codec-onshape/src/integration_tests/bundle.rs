@@ -1379,14 +1379,11 @@ fn overlapping_dividers_are_not_lost_as_a_zero_area_ring() {
 fn a_whole_sketch_region_query_maps_despite_its_resolved_region_ids() {
     for (query_string, mapped) in [
         ("query = qSketchRegion(id + \"Base sketch\", false);", true),
-        (
-            "query = qSketchRegion(id + \"Other sketch\", false);",
-            false,
-        ),
-        ("query = qSketchRegion(id + \"Base sketch\", true);", false),
+        ("query = qSketchRegion(id + \"Other sketch\", false);", true),
+        ("query = qSketchRegion(id + \"Base sketch\", true);", true),
         (
             "query = qUnion([qSketchRegion(id + \"Base sketch\", false)]);",
-            false,
+            true,
         ),
     ] {
         let bytes = changed(&fixture("plate-fillet"), |path, value| {
@@ -1411,6 +1408,85 @@ fn a_whole_sketch_region_query_maps_despite_its_resolved_region_ids() {
             assert!(!deterministic, "{query_string}: {:?}", report.losses());
         } else {
             assert!(deterministic, "{query_string}: {:?}", report.losses());
+        }
+    }
+}
+
+#[test]
+fn a_deterministic_subset_maps_only_a_single_resolved_region() {
+    let whole = changed(&fixture("plate-fillet"), |path, value| {
+        if path.ends_with("features.json") {
+            let query = &mut value["features"][1]["parameters"][2]["queries"][0];
+            query["deterministicIds"] = json!(["JGC"]);
+            query["queryString"] = json!("query = qSketchRegion(id + \"Base sketch\", false);");
+        }
+    });
+    let (whole_model, _) = read(&whole).unwrap();
+    let expected = review::design_operation(&whole_model.ir, "Plate")["value"]["profile"].clone();
+    for (two_regions, query_type, filter, mapped) in [
+        (false, "BTMIndividualSketchRegionQuery-140", None, true),
+        (
+            false,
+            "BTMIndividualSketchRegionQuery-140",
+            Some(false),
+            true,
+        ),
+        (
+            true,
+            "BTMIndividualSketchRegionQuery-140",
+            Some(false),
+            false,
+        ),
+        (false, "BTMIndividualCreatedByQuery-137", Some(false), false),
+        (
+            false,
+            "BTMIndividualSketchRegionQuery-140",
+            Some(true),
+            false,
+        ),
+    ] {
+        let bytes = changed(&fixture("plate-fillet"), |path, value| {
+            if !path.ends_with("features.json") {
+                return;
+            }
+            if two_regions {
+                let mut second = value["features"][0]["entities"].as_array().unwrap().clone();
+                for entity in &mut second {
+                    for key in ["entityId", "startPointId", "endPointId"] {
+                        entity[key] = json!(format!("second-{}", entity[key].as_str().unwrap()));
+                    }
+                    let x = entity["geometry"]["pntX"].as_f64().unwrap();
+                    entity["geometry"]["pntX"] = json!(x + 0.04);
+                }
+                value["features"][0]["entities"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(second);
+            }
+            let query = &mut value["features"][1]["parameters"][2]["queries"][0];
+            query["btType"] = json!(query_type);
+            query["deterministicIds"] = json!(["JGC"]);
+            query["queryString"] =
+                json!("query = qUnion([qSketchRegion(id + \"Base sketch\", false)]);");
+            if let Some(filter) = filter {
+                query["filterInnerLoops"] = json!(filter);
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        let operation = review::design_operation(&model.ir, "Plate");
+        if mapped {
+            assert_eq!(operation["kind"], "extrude", "{:?}", report.losses());
+            assert_eq!(operation["value"]["profile"], expected);
+            assert!(report.losses().is_empty(), "{:?}", report.losses());
+        } else {
+            assert!(
+                report.losses().iter().any(|loss| {
+                    loss.detail
+                        .contains("deterministic sketch-region subsets are not supported yet")
+                }),
+                "{:?}",
+                report.losses()
+            );
         }
     }
 }
