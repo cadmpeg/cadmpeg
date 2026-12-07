@@ -1081,7 +1081,7 @@ impl Camera {
                         Some(_) => model_record.parameter(0),
                         None => named_parameter(model_record, "REPRESENTATION_ITEM", 0),
                     },
-                    Some(Value::String(name)) if name.as_slice() == b"origin assumed"
+                    Some(Value::String(name)) if name[..] == b"origin assumed"[..]
                 ),
                 system: system.reference()?,
                 central: volume.first()?.enumeration() == Some("CENTRAL"),
