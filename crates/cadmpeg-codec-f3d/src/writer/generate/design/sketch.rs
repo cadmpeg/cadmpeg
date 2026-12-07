@@ -947,10 +947,10 @@ impl<'a> PlannedSketch<'a> {
             if Some(name) == stated {
                 continue;
             }
-            let reason = if !storable(name) {
-                "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores Fusion's default sketch name"
-            } else {
+            let reason = if storable(name) {
                 "Fusion stores one name for a sketch and its timeline item, and the writer stores the other name"
+            } else {
+                "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores Fusion's default sketch name"
             };
             notes.omit(format!("its name {name}"), reason);
         }

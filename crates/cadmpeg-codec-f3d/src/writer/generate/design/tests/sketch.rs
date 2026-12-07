@@ -1662,7 +1662,7 @@ fn sketch_names_are_written_as_display_names() {
         .filter(|loss| loss.message.contains("without its name"))
         .collect::<Vec<_>>();
     assert_eq!(omitted.len(), 1, "{:#?}", report.losses);
-    assert!(omitted[0].message.contains("Bad\tName"), "{:#?}", omitted);
+    assert!(omitted[0].message.contains("Bad\tName"), "{omitted:#?}");
 }
 
 /// Sets the feature name and the sketch name of the `index`th sketch feature
