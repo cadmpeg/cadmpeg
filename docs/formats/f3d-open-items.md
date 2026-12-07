@@ -2488,7 +2488,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** What do relation code 6, the center relation record, the tangent relation record, and the angular relation record that names a reference face state about their operands?
 
-**Known.** `f3d.md` "Assembly operands" gives the planar and cylindrical mate with relation codes 5 and 3, and gives the record counts of the center, tangent, and angle scopes. Relation code 6 occurs only with point-data records of reference type 5. The center and tangent scopes store no owner and no parameter. The angle scope that names a reference face stores a reference-entity record.
+**Known.** `f3d.md` "Assembly operands" gives the planar and cylindrical mate with relation codes 5 and 3, and gives the record counts of the center, tangent, and angle scopes. Relation code 6 occurs only with point-data records of reference type 5. Its relation record has type `019B95B1-BD83-4A94-9490-F43DD0E6B624`, version 0, and length 170 bytes. The most likely reading treats its owner’s `Offset` parameter as a linear distance in centimetres. The decoder reports this assumption, and reports a code/reference-type mismatch for codes 3 and 5 with a type other than 11 or code 6 with a type other than 5, as `assembly.geometric-linear-assumed`. The center and tangent scopes store no owner and no parameter. The angle scope that names a reference face stores a reference-entity record.
 
 **Need.** Saves of a mate between circular edges, a center constraint with a different number of selected faces, a tangent constraint with the all-faces option on, and an angle constraint with the reference face changed and with a flip, each with the relation record and the pose of the moved occurrence.
 

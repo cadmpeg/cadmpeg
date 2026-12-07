@@ -23,9 +23,9 @@ pub(crate) const CONSTRAINT_COUNT_LIMIT: usize = 3;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum DesignGeometricForm {
-    /// A linear relation, whose owner stores an `Offset` parameter in
-    /// centimetres. The relation code is 5 for two planar faces and 3 for two
-    /// cylindrical faces. `flipped` is the flip word of the record.
+    /// A linear relation. Codes 5 and 3 store an `Offset` parameter in
+    /// centimetres for planar and cylindrical faces. Code 6 assumes the same
+    /// distance reading. `flipped` is the flip word of the record.
     Linear { code: u8, flipped: bool },
     /// An angular relation, whose owner stores an `Angle` parameter.
     Angular,

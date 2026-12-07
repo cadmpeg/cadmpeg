@@ -34,6 +34,7 @@ struct Variant {
     first_moved: bool,
     /// The relation code of the first constraint.
     code: u8,
+    point_rules: [u32; 2],
     /// Whether the first point's selection stores the other operand's
     /// identity.
     same_identity: bool,
@@ -49,6 +50,7 @@ const VALID: Variant = Variant {
     both_moved: false,
     first_moved: true,
     code: 5,
+    point_rules: [11, 11],
     same_identity: false,
     turned: false,
     flipped: false,
@@ -245,7 +247,7 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
             selection_pa,
             point_locators[0],
             point_locators[1],
-            11_u32,
+            variant.point_rules[0],
             [0.5, 1.5, 2.5],
         ),
         (
@@ -253,7 +255,7 @@ fn constraint(stream: &mut Stream, base: u32, angular_form: bool, variant: Varia
             selection_pb,
             point_locators[2],
             point_locators[3],
-            11_u32,
+            variant.point_rules[1],
             [-0.5, 0.25, 4.0],
         ),
     ] {
@@ -499,5 +501,50 @@ fn moved_pose_places_the_moved_point_on_the_offset_plane_of_the_other_operand() 
     let expected = target(other.position, 0.75);
     for (placed, expected) in placed.into_iter().zip(expected) {
         assert!((placed - expected).abs() < EPS_SAME_POINT);
+    }
+}
+
+#[test]
+fn linear_assumptions_preserve_constraints_and_report_reference_pairs() {
+    for (code, rules, assumed) in [
+        (3, [11, 11], false),
+        (5, [11, 11], false),
+        (6, [5, 5], true),
+        (3, [5, 11], true),
+        (3, [11, 5], true),
+        (5, [5, 11], true),
+        (5, [11, 5], true),
+        (6, [11, 5], true),
+        (6, [5, 11], true),
+        (6, [11, 11], true),
+    ] {
+        let relationship = read_variant(Variant {
+            code,
+            point_rules: rules,
+            ..VALID
+        })
+        .unwrap();
+        assert_eq!(
+            relationship.constraints[0].form,
+            DesignGeometricForm::Linear {
+                code,
+                flipped: false
+            }
+        );
+        assert_eq!(
+            relationship.constraints[0]
+                .sides
+                .each_ref()
+                .map(|side| side.point_reference_type),
+            rules
+        );
+        let losses = assumption_losses(&relationship);
+        assert_eq!(losses.len(), usize::from(assumed));
+        if assumed {
+            assert_eq!(
+                losses[0].code,
+                crate::loss::F3dLossCode::AssemblyGeometricLinearAssumed.kind()
+            );
+        }
     }
 }

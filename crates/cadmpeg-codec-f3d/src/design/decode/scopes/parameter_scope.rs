@@ -1006,6 +1006,11 @@ pub(crate) fn decode_parameter_scopes_for(
                     &scope,
                     &stream_types,
                 );
+                if let Some(relationship) = &relationship {
+                    losses.extend(super::geometric_relationship::assumption_losses(
+                        relationship,
+                    ));
+                }
                 if let scope::DesignScopePayloadMut::GeometricRelationship(slot) =
                     scope.payload_mut()
                 {

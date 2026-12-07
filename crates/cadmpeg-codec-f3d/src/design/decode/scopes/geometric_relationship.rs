@@ -402,5 +402,26 @@ pub(super) fn read(
     relationship.is_valid().then_some(relationship)
 }
 
+pub(super) fn assumption_losses(
+    relationship: &DesignGeometricRelationship,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    relationship.constraints.iter().filter_map(|constraint| {
+        let DesignGeometricForm::Linear { code, .. } = constraint.form else {
+            return None;
+        };
+        let expected = match code {
+            3 | 5 => 11,
+            6 => 5,
+            _ => return None,
+        };
+        (code == 6 || constraint.sides.iter().any(|side| side.point_reference_type != expected))
+            .then(|| crate::loss::F3dLossCode::AssemblyGeometricLinearAssumed.note(format!(
+                "Geometric relation {} assumes a linear Offset distance for code {code} with point reference types {:?}; the expected reference type is {expected}.",
+                constraint.relation,
+                constraint.sides.each_ref().map(|side| side.point_reference_type),
+            )))
+    }).collect()
+}
+
 #[cfg(test)]
 mod tests;
