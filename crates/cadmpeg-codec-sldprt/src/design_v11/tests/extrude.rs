@@ -40,6 +40,8 @@ use crate::resolved_features::terminations::{
     EndSpec, FaceCondition, FaceReference, SecondDirection, Termination,
 };
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 /// `Boss` of a part, with its state, its notes, its dimensions by name, and
 /// the quantity of each dimension bound.
 struct Boss {
@@ -319,7 +321,7 @@ fn a_depth_that_only_the_lanes_hold_is_a_literal() {
     );
     assert!(matches!(
         ends(&boss).1,
-        Limit::Amount(Dimension::Literal(depth)) if (depth.get() - 12.0).abs() < 1e-12
+        Limit::Amount(Dimension::Literal(depth)) if (depth.get() - 12.0).abs() < EPS_VALUE
     ));
     assert_eq!(boss.unstated, None);
 }
@@ -379,7 +381,7 @@ fn a_two_direction_extrude_binds_only_the_depth_its_record_lists() {
     let (start, end) = ends(&boss);
     assert!(boss.holds(start, "D2"));
     assert!(matches!(end, Limit::Amount(Dimension::Literal(depth))
-        if (depth.get() - 10.0).abs() < 1e-12));
+        if (depth.get() - 10.0).abs() < EPS_VALUE));
     assert_eq!(
         boss.bound.get(&boss.dimensions["D2"]),
         Some(&ValueKind::Quantity(Quantity::LENGTH))

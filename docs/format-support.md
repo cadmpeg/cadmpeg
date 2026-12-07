@@ -68,7 +68,7 @@ Per-value exactness tags (`byte_exact`, `derived`, `inferred`, `unknown`) state 
 | Creo Parametric `.prt`                            | L1    |
 | Creo View `.pvz`                                  | L3    |
 | SolidWorks eDrawings `.eprt` and `.easm`          | L2    |
-| Alibre Design `.AD_PRT`                           | L4    |
+| Alibre Design `.AD_PRT` and `.AD_ASM`             | L4    |
 | OpenUSD layers                                    | L2    |
 | STEP Part 21                                      | L8    |
 | Solid Edge `.par`, `.psm`, and `.asm`             | L2    |
@@ -480,7 +480,7 @@ Placed faceted bodies reconstructed from HSF display meshes set L2 (`edrawings:h
 
 See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-items.md`](formats/edrawings-open-items.md).
 
-## Alibre Design `.AD_PRT`
+## Alibre Design `.AD_PRT` and `.AD_ASM`
 
 **Container:** Microsoft Compound File with a flat root; `SAB_DATA` holds a Spatial ACIS binary body and `STEP_DATA` holds a Part 21 feature model.
 
@@ -491,14 +491,15 @@ See [`formats/edrawings.md`](formats/edrawings.md) and [`formats/edrawings-open-
 | Dialect                  | Read     | Write |
 | ------------------------ | -------- | ----- |
 | `alibre:cfb-acis-binary` | detected | none  |
+| `alibre:cfb-assembly`    | detected | none  |
 | `alibre:unknown`         | refused  | none  |
 
 <!-- /generated: dialects alibre -->
 
-Connected B-rep from `SAB_DATA` together with typed feature operations, sketch geometry, ordering, and dependencies from `STEP_DATA` (including `.AD_SMP` sheet-metal rules) set L4. Open skinning carriers (`ALB-01`) and body or face colors block L5. Unreadable `STEP_DATA` retains the body and reports `alibre/history.stream-unread`.
+Connected B-rep from `SAB_DATA` together with typed feature operations, sketch geometry, ordering, and dependencies from `STEP_DATA` (including `.AD_SMP` sheet-metal rules) set L4. Open skinning carriers (`ALB-01`) and body or face colors block L5. Unreadable `STEP_DATA` retains the body and reports `alibre/history.stream-unread`. An `.AD_ASM` assembly becomes a root assembly definition whose occurrences place the parts and subassemblies it names, decoded from the files beside it.
 
-- **Read profile (Partial):** Requires `SAB_DATA` and `STEP_DATA` directory entries; decodes planes, cylinders, cones, tori, and B-splines through `cadmpeg-asm` into one body under a root product definition in millimetres.
-- **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), assemblies (`ALB-04`), and sheet-metal relief codes.
+- **Read profile (Partial):** Requires `SAB_DATA` and `STEP_DATA` directory entries for a part, or `CONSTITUENTS` and `STEP_DATA` without `SAB_DATA` for an assembly; decodes planes, cylinders, cones, tori, and B-splines through `cadmpeg-asm` into one body under a root product definition in millimetres, and places the components of an assembly as occurrences.
+- **Known gaps:** Loft side-face procedural curves/pcurves (`ALB-01`), unmapped feature families and topology-signature selections (`ALB-02`, `ALB-06`, `ALB-07`, `ALB-08`), streams outside `SAB_DATA`/`STEP_DATA` (`ALB-03`), sheet-metal relief codes, flat patterns, and flanges (`ALB-04`), and assembly constraints, configurations, and flexible subassemblies (`ALB-09`, `ALB-11`, `ALB-12`).
 - **Write:** None.
 
 See [`formats/alibre.md`](formats/alibre.md) and [`formats/alibre-open-items.md`](formats/alibre-open-items.md).
