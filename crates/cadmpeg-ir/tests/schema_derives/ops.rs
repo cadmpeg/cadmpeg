@@ -85,12 +85,10 @@ mod body {
         TransformStep, Transformation,
     };
     use cadmpeg_ir::design::ops::shared::{
-        Alignment, AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, CircularLayout,
-        CompositeStage, Coupling, DimensionRun, DimensionTable, DriveAxis, DriveMode, Increment,
-        InstanceOrientation, JointConnector, JointDrive, JointKind, JointMotion, JointOffset,
-        LinearLayout, LinearRun, Locus, MirrorLayout, PairElement, PathAxisControl, PathPosition,
-        PathReference, PathRollControl, PatternLayout, PatternRun, RunSides, ScaleLayout,
-        SlotPosition, Spacing, TableRow, TangentContact, ToolDisposition, UpToFill, WidthMode,
+        ChainLayout, ChainLink, ChainLinks, CircularLayout, CompositeStage, DimensionRun,
+        DimensionTable, Increment, InstanceOrientation, LinearLayout, LinearRun, Locus,
+        MirrorLayout, PathReference, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
+        TableRow, ToolDisposition, UpToFill,
     };
     use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::scalar::{Angle, Length};
