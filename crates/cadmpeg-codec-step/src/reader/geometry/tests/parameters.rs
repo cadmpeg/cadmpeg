@@ -68,8 +68,7 @@ fn parameter_inference_ir(with_edge: bool) -> CadIr {
     for (number, x) in [(1, 0.0), (2, 1.0)] {
         ir.geometry.points.push(Point::new(
             PointId::from(crate::ids::data(crate::ids::kind!("point"), number)),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, 0.0, 0.0))
-                .expect("finite point"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, 0.0, 0.0)).expect("finite point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
@@ -1043,16 +1042,26 @@ ENDSEC;END-ISO-10303-21;",
 
 #[test]
 fn pcurve_trim_select_ignores_cartesian_point_coordinates() {
-    let value = Value::List(vec![
-        Value::Typed(
-            "CARTESIAN_POINT".into(),
-            Box::new(Value::List(vec![
-                Value::Real(cadmpeg_ir::scalar::FiniteReal::new(17.0).expect("finite fixture")),
-                Value::Real(cadmpeg_ir::scalar::FiniteReal::new(23.0).expect("finite fixture")),
-            ])),
-        ),
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.25).expect("finite fixture")),
-    ]);
+    let value = Value::List(
+        vec![
+            Value::Typed(
+                "CARTESIAN_POINT".into(),
+                Box::new(Value::List(
+                    vec![
+                        Value::Real(
+                            cadmpeg_ir::scalar::FiniteReal::new(17.0).expect("finite fixture"),
+                        ),
+                        Value::Real(
+                            cadmpeg_ir::scalar::FiniteReal::new(23.0).expect("finite fixture"),
+                        ),
+                    ]
+                    .into(),
+                )),
+            ),
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(0.25).expect("finite fixture")),
+        ]
+        .into(),
+    );
     assert_eq!(
         pcurve_trim_parameter(&value).map(FiniteReal::get),
         Some(0.25)
@@ -1061,15 +1070,18 @@ fn pcurve_trim_select_ignores_cartesian_point_coordinates() {
 
 #[test]
 fn pcurve_trim_select_prefers_parameter_value() {
-    let value = Value::List(vec![
-        Value::Real(cadmpeg_ir::scalar::FiniteReal::new(17.0).expect("finite fixture")),
-        Value::Typed(
-            "PARAMETER_VALUE".into(),
-            Box::new(Value::Real(
-                cadmpeg_ir::scalar::FiniteReal::new(0.25).expect("finite fixture"),
-            )),
-        ),
-    ]);
+    let value = Value::List(
+        vec![
+            Value::Real(cadmpeg_ir::scalar::FiniteReal::new(17.0).expect("finite fixture")),
+            Value::Typed(
+                "PARAMETER_VALUE".into(),
+                Box::new(Value::Real(
+                    cadmpeg_ir::scalar::FiniteReal::new(0.25).expect("finite fixture"),
+                )),
+            ),
+        ]
+        .into(),
+    );
     assert_eq!(
         pcurve_trim_parameter(&value).map(FiniteReal::get),
         Some(0.25)
@@ -1264,7 +1276,7 @@ fn off_carrier_edge_ir(axial: f64) -> CadIr {
     ] {
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("step:test:point#{id}")).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(position).expect("finite point"),
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("finite point"),
             None,
         ));
     }

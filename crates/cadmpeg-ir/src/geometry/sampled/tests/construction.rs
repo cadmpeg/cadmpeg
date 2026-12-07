@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::sampled::{GeometryLayoutError, PolygonalSurface};
 use crate::math::Point3;
 use crate::scalar::{NonNegativeReal, PositiveReal};
+use crate::units::FinitePoint3;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
 

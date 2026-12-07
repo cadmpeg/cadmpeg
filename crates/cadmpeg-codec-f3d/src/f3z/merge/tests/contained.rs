@@ -240,7 +240,7 @@ fn occurrence(id: &str, native_ref: Option<&str>, x: f64) -> Occurrence {
             [0.0, 0.0, 1.0, 0.0],
         ]),
     );
-    occurrence.native_ref = native_ref.map(str::to_owned);
+    occurrence.native_ref = native_ref.and_then(cadmpeg_ir::native::native_record_id);
     occurrence
 }
 
@@ -401,7 +401,7 @@ fn placed_reference_edit(
         native.design_component_occurrences = vec![
             local_carrier(OWNER, 9222),
             local_carrier(OUTER, 9300),
-            local_carrier(&first_native, 496),
+            local_carrier(first_native.as_str(), 496),
             local_carrier(&format!("{PART}497"), 497),
         ];
         native.xref_references = vec![reference.clone()];
@@ -1041,8 +1041,9 @@ fn contained_component_paths_follow_the_expanded_scope_of_a_shared_design() {
         ),
         10.0,
         |ir, _| {
-            ir.model.occurrences[5].native_ref =
-                Some("f3d:first/xref/shared@Design:design-component-occurrence#496".to_owned());
+            ir.model.occurrences[5].native_ref = cadmpeg_ir::native::native_record_id(
+                "f3d:first/xref/shared@Design:design-component-occurrence#496",
+            );
         },
     );
     assert!((ir.model.occurrences[5].transform.unwrap().rows()[0][3] - 130.0).abs() < 1e-9);

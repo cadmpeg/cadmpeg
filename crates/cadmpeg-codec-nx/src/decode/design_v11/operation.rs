@@ -17,6 +17,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -38,11 +39,10 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use crate::native::expression_parameter_id;

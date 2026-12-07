@@ -8,13 +8,13 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{AxisValue, Construction, ConstructionKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
+use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::shared::{
     CircularLayout, LinearLayout, LinearRun, MirrorLayout, PatternLayout, PatternRun, Spacing,
 };
-use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget, Picked};
+use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
+use cadmpeg_ir::design::selection::{NativeOwner, OrderedSelection, PickTarget, Picked};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
@@ -87,23 +87,86 @@ impl Reader<'_> {
     /// that its other records name.
     fn seeds(&mut self, operands: &PatternOperands<'_>) -> OrderedSelection {
         let context = self.context;
+        let current = self.feature.id.clone();
         let result = |record: &records::Feature| {
             let feature = context.features.get(&record.id)?;
             context
-                .precedes(feature, &self.feature.id)
+                .precedes(feature, &current)
                 .then(|| pick(PickTarget::FeatureResult(feature.clone())))
         };
-        let seeds = match context.read.seeds(self.record) {
-            Some((lane, list)) if !list.seeds.is_empty() => {
-                let seeds = list.seeds.iter().enumerate().map(|(slot, name)| {
-                    let seed = name
-                        .as_deref()
-                        .and_then(|name| result(context.read.record_of_name(name)?));
-                    seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
-                });
-                picks::named(seeds)
+        let lane_seeds = context
+            .read
+            .seeds(self.record)
+            .filter(|(_, list)| !list.seeds.is_empty());
+        let seeds = if let Some((lane, list)) = lane_seeds {
+            if let Some(sources) = self.record.properties.get("Seeds") {
+                let stated = sources
+                    .split(',')
+                    .map(str::trim)
+                    .map(str::parse::<u32>)
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok();
+                let selected = list
+                    .seeds
+                    .iter()
+                    .map(|name| {
+                        context
+                            .read
+                            .record_of_name(name.as_deref()?)?
+                            .source_value()
+                    })
+                    .collect::<Option<Vec<_>>>();
+                if !matches!((stated, selected), (Some(stated), Some(selected)) if stated == selected)
+                {
+                    self.configuration_conflict();
+                }
             }
-            _ => one(&operands.seeds).and_then(|seed| picks::named(std::iter::once(result(seed)))),
+            let seeds = list.seeds.iter().enumerate().map(|(slot, name)| {
+                let seed = name
+                    .as_deref()
+                    .and_then(|name| result(context.read.record_of_name(name)?));
+                seed.or_else(|| native_seed(&lane.id, list.at, slot, name.as_deref()))
+            });
+            picks::named(seeds)
+        } else if let Some(seed) = one(&operands.seeds) {
+            if let Some(sources) = self.record.properties.get("Seeds") {
+                let selected = sources.trim().parse::<u32>().ok();
+                if !matches!((selected, seed.source_value()), (Some(stated), Some(selected)) if stated == selected)
+                {
+                    self.configuration_conflict();
+                }
+            }
+            picks::named(std::iter::once(result(seed)))
+        } else if let Some(sources) = self.record.properties.get("Seeds") {
+            let seeds = sources.split(',').map(str::trim).map(|source| {
+                let record = source.parse::<u32>().ok().and_then(|id| {
+                    let mut matching = context
+                        .read
+                        .histories
+                        .iter()
+                        .filter(|history| history.id == self.record.parent)
+                        .flat_map(|history| &history.features)
+                        .filter(|record| record.source_value() == Some(id));
+                    let first = matching.next()?;
+                    matching.next().is_none().then_some(first)
+                });
+                if let Some(record) = record {
+                    if let Some(pick) = result(record) {
+                        return Some(pick);
+                    }
+                    if let Some(feature) = context
+                        .features
+                        .get(&record.id)
+                        .filter(|feature| *feature != &self.feature.id)
+                    {
+                        return picks::text(source, Some(NativeOwner::Feature(feature.clone())));
+                    }
+                }
+                picks::text(source, None)
+            });
+            picks::named(seeds)
+        } else {
+            None
         };
         match seeds {
             Some(picks) => self.selection(picks),
@@ -134,6 +197,9 @@ impl Reader<'_> {
     fn linear(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
         let parameters = &self.record.parameters;
         let [count, pitch] = match operands.run {
+            _ if parameters.contains_key("Count") || parameters.contains_key("Spacing") => {
+                ["Count", "Spacing"]
+            }
             Some(typed) if !parameters.contains_key("D1") || !parameters.contains_key("D3") => {
                 [typed.count.0, typed.spacing.0]
             }
@@ -151,9 +217,15 @@ impl Reader<'_> {
         })
     }
 
-    /// An angle of a full turn spreads the count over the turn; another angle
-    /// `D2` is the angle between neighbours.
-    fn circular(&mut self, operands: &PatternOperands<'_>) -> PatternLayout {
+    /// An angle of a full turn spreads the count over the turn. The stored
+    /// files do not settle what another angle spaces (`sldprt-open-items.md`
+    /// EV-39), so its spacing is native, with the angle and the count kept as
+    /// native options under their dimension names.
+    fn circular(
+        &mut self,
+        operands: &PatternOperands<'_>,
+        options: &mut NativeOptions,
+    ) -> PatternLayout {
         let walked = self.context.read.seeds(self.record).and_then(|(lane, _)| {
             walked_circular(
                 self.context.read.objects.witnessed.patterns,
@@ -177,26 +249,36 @@ impl Reader<'_> {
             self.holds(name, &ValueKind::Integer)
                 && self.value(name, &ValueKind::Integer, count).is_some()
         })
-        .or_else(|| held(&|name| Some(name) != angle));
-        let count = self.count(count.unwrap_or_default());
+        .or_else(|| held(&|name| Some(name) != angle))
+        .unwrap_or_default();
         let turn = angle.and_then(|name| self.value(name, &ANGLE, Angle::new)?.0);
-        let turn = turn.map(Angle::get);
-        let spacing = match angle {
-            Some(_) if turn.is_some_and(|turn| (turn - TAU).abs() <= EPS_FULL_TURN_RAD) => {
-                Spacing::Fit { count }
+        let spacing = if turn.is_some_and(|turn| (turn.get() - TAU).abs() <= EPS_FULL_TURN_RAD) {
+            Spacing::Fit {
+                count: self.count(count),
             }
-            Some(name @ "D2") if turn.is_some() => {
-                self.out.pattern_pitches.push(self.feature.id.clone());
-                self.inferred("definition.operation.value.layout.value.angular.spacing");
-                Spacing::Pitch {
-                    count,
-                    pitch: self.named_size(name, &ANGLE, Angle::new),
-                }
+        } else {
+            let count = self
+                .named_size(count, &ValueKind::Integer, |value| {
+                    self::count(value).map(i64::from)
+                })
+                .map(|dimension| (count, NativeOption::Integer(dimension)));
+            if count.is_none() {
+                self.unread("the count of a pattern");
             }
-            _ => {
+            let angle = angle.and_then(|name| {
+                let dimension = self.named_size(name, &ANGLE, Angle::new)?;
+                Some((name, NativeOption::Angle(dimension)))
+            });
+            if angle.is_none() {
                 self.unread("the angle of a circular pattern");
-                Spacing::Pitch { count, pitch: None }
             }
+            options.extend(count.into_iter().chain(angle).filter_map(|(name, option)| {
+                Some((
+                    CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name)?,
+                    option,
+                ))
+            }));
+            Spacing::Native(cadmpeg_core::nonblank_literal!("sldprt:circular_angle"))
         };
         PatternLayout::Circular(CircularLayout {
             axis,
@@ -256,12 +338,13 @@ fn native_seed(lane: &str, at: usize, slot: usize, name: Option<&str>) -> Option
 
 pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
     let none = PatternOperands::default();
+    let mut native_options = NativeOptions::new();
     let record = reader.record;
     let operands = reader.context.read.objects.patterns.get(&record.id);
     let operands = operands.unwrap_or(&none);
     let layout = match pattern_form(record) {
         Some(NativePatternClass::Linear) => reader.linear(operands),
-        Some(NativePatternClass::Circular) => reader.circular(operands),
+        Some(NativePatternClass::Circular) => reader.circular(operands, &mut native_options),
         Some(NativePatternClass::CurveDriven) => reader.along(operands),
         Some(NativePatternClass::Mirror) => reader.mirror(operands),
         None => {
@@ -284,7 +367,7 @@ pub(super) fn read(mut reader: Reader<'_>) -> FeatureOperation {
         seeds,
         layout,
         instances: PatternInstances::Implicit(Vec::new()),
-        native_options: NativeOptions::new(),
+        native_options,
         source_settings: NativeOptions::new(),
     }))
 }

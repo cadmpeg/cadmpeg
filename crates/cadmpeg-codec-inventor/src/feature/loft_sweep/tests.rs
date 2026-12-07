@@ -16,7 +16,7 @@ fn retained_features_report_unresolved_construction_controls_by_family() {
             kinds
                 .iter()
                 .map(|kind| Node {
-                    id: cadmpeg_ir::features::FeatureId::mint("test:model:feature#native")
+                    id: cadmpeg_ir::design::ids::FeatureId::mint("test:model:feature#native")
                         .expect("feature"),
                     record: record.to_owned(),
                     ordinal: 0,

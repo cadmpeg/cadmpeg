@@ -12,6 +12,7 @@ use cadmpeg_ir::scalar::{Angle, SlopeAngle};
 use crate::design_v11::body::tests::{
     entity, group, names, picks, reference, scope, Document, Stated,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::direct_face::{
     DesignDraftFlags, DesignDraftOperation, DesignDraftParting, DesignDraftTwoSided,
 };
@@ -205,6 +206,7 @@ fn the_controls_of_a_parting_draft_are_native_options() {
         group(7, 140, &[141], DesignOperandRole::BODIES_B),
     ])
     .stated();
+    assert!(stated.noted(F3dLossCode::DraftPartingControlsPartial));
     assert!(stated.complete());
     let draft = draft(&stated);
     assert_eq!(names(draft.parting.as_ref().unwrap()), [131]);
@@ -225,6 +227,7 @@ fn the_controls_of_a_parting_draft_are_native_options() {
 #[test]
 fn a_draft_without_its_operands_names_each_of_them() {
     let stated = document(None).stated();
+    assert!(stated.noted(F3dLossCode::DraftNeutralAnchorAssumed));
     assert!(stated.marked);
     assert!(stated.lost("the angle"));
 

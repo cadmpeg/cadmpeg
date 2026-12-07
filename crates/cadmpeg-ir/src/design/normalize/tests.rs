@@ -41,6 +41,7 @@ use crate::design::evaluation::{
     CurrentState, Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use crate::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
+use crate::design::ids::FeatureId;
 use crate::design::names::NameKind;
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::options::NativeOption;
@@ -51,7 +52,6 @@ use crate::design::selection::{
     RuleTerm, Selection, SelectionRule, Unordered,
 };
 use crate::document::CadIr;
-use crate::features::FeatureId;
 use crate::pmi::{PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiTarget};
 use crate::references::InstanceTarget;
 use crate::scalar::{FiniteReal, Length};
@@ -306,6 +306,7 @@ fn document() -> CadIr {
         unstated: None,
     });
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "timeline"),
         kind: OrderedKind::Timeline,
         members: vec![
@@ -317,6 +318,7 @@ fn document() -> CadIr {
         placement: None,
     });
     design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: vec![
@@ -657,6 +659,7 @@ fn a_rollback_after_a_nested_container_is_the_state_entering_it() {
     };
     *members = vec![Member::Container(id("container", "inner"))];
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "inner"),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature("fillet"))],

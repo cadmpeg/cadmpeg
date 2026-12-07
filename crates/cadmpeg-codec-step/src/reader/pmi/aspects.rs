@@ -277,7 +277,7 @@ impl<'a> Aspects<'a> {
     fn has_partial(&self, id: u64, matches: impl Fn(&str) -> bool) -> bool {
         self.exchange
             .records()
-            .get(&id)
+            .get(id)
             .is_some_and(|record| record.partials.iter().any(|part| matches(&part.name)))
     }
 
@@ -289,7 +289,7 @@ impl<'a> Aspects<'a> {
         if charged.next().is_some() || !self.charged.insert(id) {
             return;
         }
-        let name = match self.exchange.records().get(&id) {
+        let name = match self.exchange.records().get(id) {
             Some(record) => record.partials.first().name.as_str(),
             None => "unread record",
         };
@@ -315,7 +315,7 @@ impl<'a> Aspects<'a> {
         }
         let _depth = ctx.enter_nested("step_pmi_composite_aspect_walk")?;
         let exchange = self.exchange;
-        let Some(record) = exchange.records().get(&aspect) else {
+        let Some(record) = exchange.records().get(aspect) else {
             found.unresolved.push(aspect);
             return Ok(false);
         };
@@ -487,7 +487,7 @@ impl<'a> Aspects<'a> {
     }
 
     fn occurrence_path(&self, location: u64) -> OccurrencePath {
-        let record = self.exchange.records().get(&location);
+        let record = self.exchange.records().get(location);
         let multi = record.and_then(|record| {
             introduced(record, "MULTI_LEVEL_REFERENCE_DESIGNATOR", 6, 0).and_then(ValueExt::list)
         });
@@ -547,7 +547,7 @@ impl<'a> Aspects<'a> {
 }
 
 fn is_aspect(exchange: &Exchange, id: u64) -> bool {
-    exchange.records().get(&id).is_some_and(|record| {
+    exchange.records().get(id).is_some_and(|record| {
         record
             .partials
             .iter()

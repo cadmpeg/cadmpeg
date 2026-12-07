@@ -6,10 +6,10 @@
 //! frame readers in `analytic.rs`.
 
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 /// A cursor over a CATIA record payload, tracking an absolute byte offset.
 #[derive(Debug, Clone, Copy)]
@@ -201,5 +201,12 @@ mod tests {
             Cursor::new_at(&[0x08, 0x2a, 0x00], 0).expect("a position inside the payload");
         assert_eq!(cursor.compact_uint(), Some(42));
         assert_eq!(cursor.position(), 3);
+
+        assert_eq!(
+            Cursor::new_at(&[0x14, 0x01, 0x00, 0x00, 0x00, 0x00], 0)
+                .expect("a position inside the payload")
+                .compact_uint(),
+            None
+        );
     }
 }

@@ -10,6 +10,7 @@ use cadmpeg_ir::design::ids::SheetMetalRuleId;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, Relief, ReliefShape, SheetMetalRule,
 };
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::CadIr;
@@ -81,7 +82,7 @@ pub(super) fn project(
         ir.design
             .parameters
             .iter()
-            .filter_map(|parameter| Some((parameter.native_ref.as_deref()?, parameter))),
+            .filter_map(|parameter| Some((parameter.native_ref.as_ref()?.as_str(), parameter))),
     );
     let binding = |style: &Style, reference: PmDcReference| {
         let parameter = raw
@@ -330,7 +331,7 @@ fn rules(
             allowance: allowance.map(|value| BendAllowance::KFactor(Dimension::Literal(value))),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
-            native_ref: Some(style.id()),
+            native_ref: native_record_id(style.id()),
         });
     }
     Ok(rules)
@@ -384,7 +385,8 @@ pub(super) fn feature_reliefs(
         };
         let Some(source) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|id| sources.get(id))
             .and_then(Option::as_ref)
         else {

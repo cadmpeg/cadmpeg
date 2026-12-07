@@ -7,17 +7,14 @@ use super::axes::model_feature_ids;
 use super::dependencies::{surface_merge_quilt_ids, surface_merge_quilt_state_offset};
 use super::outputs::CommaList;
 use super::round::unique_positive_length;
-use super::selections::feature_result_edge_ids_by_feature;
 use crate::container::ContainerScan;
 use crate::decode::analytic::equations::PlaneEquation;
-use crate::decode::feature_result::FeatureResult;
 use crate::decode::operation::{Faces, FillBoundary, Operation, ThickenSide};
 use crate::decode::source_carriers::SourceUnitCarriers;
 use crate::vecmath::dot;
 use crate::vecmath::normalize;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
-use cadmpeg_ir::ids::FeatureResultTopologyId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -442,28 +439,6 @@ pub(super) fn feature_result_surface_ids_by_feature(
     by_feature
 }
 
-pub(in super::super) fn feature_result(
-    tables: &[crate::feature::entity::FeatureEntityTable],
-    surface_rows: &[crate::surface::SurfaceRow],
-    edge_ids: &[u32],
-    feature_id: u32,
-) -> Result<Option<FeatureResult>, CodecError> {
-    let surfaces = feature_result_surface_ids(tables, surface_rows, feature_id).unwrap_or_default();
-    if surfaces.is_empty() && edge_ids.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(FeatureResult {
-        feature: IrFeatureId::mint(format!("creo:model:feature#{feature_id}"))
-            .map_err(CodecError::malformed)?,
-        surfaces,
-        curves: edge_ids.to_vec(),
-        copy: FeatureResultTopologyId::mint(format!(
-            "creo:model:feature-result-topology#{feature_id}"
-        ))
-        .map_err(CodecError::malformed)?,
-    }))
-}
-
 pub(in super::super) fn generated_surface_face_refs(
     source_ids: &[u32],
     rows: &[crate::surface::SurfaceRow],
@@ -488,36 +463,6 @@ pub(in super::super) fn generated_surface_face_refs(
         generated.push((feature, *surface_id));
     }
     Ok(Some(generated))
-}
-
-/// Reads the result of each feature of the file.
-pub(in super::super) fn transfer_feature_results(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    scan: &ContainerScan,
-    source_carriers: &mut SourceUnitCarriers,
-) -> Result<(), CodecError> {
-    let result_edges = feature_result_edge_ids_by_feature(&scan.curves.topology_rows);
-    let feature_ids = source_carriers
-        .features()
-        .iter()
-        .filter_map(|feature| {
-            crate::identity::numbered_identity(feature.id.as_str(), "creo:model:feature#")
-        })
-        .collect::<Vec<_>>();
-    for feature_id in feature_ids {
-        let Some(result) = feature_result(
-            &scan.features.entity_tables,
-            &scan.surfaces.rows,
-            result_edges.get(&feature_id).map_or(&[], Vec::as_slice),
-            feature_id,
-        )?
-        else {
-            continue;
-        };
-        ctx.charge_entities(1, "admit Creo model feature_result_topologies")?;
-        source_carriers.admit_result(result);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

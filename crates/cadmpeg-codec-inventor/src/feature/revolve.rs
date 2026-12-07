@@ -3,12 +3,12 @@
 
 use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::scalar::{Angle, PositiveAngle};
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 use serde::{Deserialize, Serialize};
 
 use super::maps::{ProfileRead, RegionRead};
@@ -120,7 +120,7 @@ pub(super) fn parse_dimension(
 /// The axis of a revolve in model space.
 pub(crate) struct Axis {
     pub(crate) origin: FinitePoint3,
-    pub(crate) direction: FeatureDirection3,
+    pub(crate) direction: NonzeroVector3,
 }
 
 pub(crate) struct Operands {
@@ -320,7 +320,7 @@ pub(crate) fn operands<'a>(
             origin[2] * 10.0,
         ))
         .ok_or(NativeReason::Axis)?,
-        direction: FeatureDirection3::from(direction_vector),
+        direction: NonzeroVector3::from(direction_vector),
     };
     let extent_type = if source.save_version_major >= EXTENT_TYPE_12_FIRST_MAJOR {
         12
@@ -470,7 +470,7 @@ fn unit(vector: [f64; 3]) -> Option<[f64; 3]> {
 pub(crate) fn profile_crosses_axis<'a>(
     profile: &ProfileRead,
     axis: &Axis,
-    sketch: impl Fn(&cadmpeg_ir::sketches::SketchId) -> Option<&'a ReadSketch>,
+    sketch: impl Fn(&cadmpeg_ir::design::ids::SketchId) -> Option<&'a ReadSketch>,
     entity: impl Fn(&SketchEntityId) -> Option<&'a ReadEntity>,
 ) -> Option<bool> {
     let ProfileRead::Regions {
