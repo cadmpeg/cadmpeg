@@ -164,7 +164,6 @@ where
 }
 
 pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
-    "cam_tool_documents",
     "act_component_links",
     "act_entities",
     "act_guids",
@@ -178,6 +177,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "asm_history_records",
     "body_native_keys",
     "body_visibilities",
+    "cam_tool_documents",
     "construction_recipes",
     "creation_timestamps",
     "derived_references",
@@ -791,6 +791,10 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
         exactness: (),
         phase: Phase::ArenaOnly,
         emit: |ctx, model, row, namespace| {
+            if model.cam_tool_documents.is_empty() {
+                namespace.arenas_mut().remove(row.arena);
+                return Ok(());
+            }
             namespace.set_arena(ctx, row.arena, &model.cam_tool_documents)
         },
         len: |model| model.cam_tool_documents.len(),

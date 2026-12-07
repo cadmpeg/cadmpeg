@@ -610,10 +610,16 @@ impl<'a> Reduction<'a> {
         }) {
             return;
         }
+        let cam = self.remove_native_arenas(|arena| arena == "cam_tool_documents");
+        self.native.drop_records(
+            "f3d",
+            "that the source-less generator has no form for (CAM tool documents have no generator form)",
+            cam,
+        );
         let dropped = self.remove_native_arenas(|arena| UNWRITTEN_ARENAS.contains(&arena));
         self.native.drop_records(
             "f3d",
-            "that the source-less generator has no form for (CAM tool documents have no generator form; ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
+            "that the source-less generator has no form for (ACT records and mesh-surface sentinels need the retained MetaStream registry and ASM record)",
             dropped,
         );
     }
