@@ -2282,6 +2282,8 @@ A two-point `WorkAxis` scope has five ordered references. Reference zero is a 23
 
 A `WorkAxis` scope can reference a point-and-direction carrier with type GUID `F2A7590D-6654-4674-B393-A2AEF4FEC48A` and version 1 or 4. Its base level has the fields of the Hole carrier above. Version 1 omits the tangent point data prefix and tangent point data. For `refType` 12, `boundingboxIndex` 8 identifies the stored line. The `position` field gives the axis origin in centimetres. A nonzero `direction` displacement defines the axis direction.
 
+Three other `refType` values name a rule whose inputs are recipe selections of class `5662F619-2281-4AD9-93DC-1FCFDA1062E7`, and whose stored line is the line of the rule. `refType` 16 is the line where two planes meet, with the two planes as inputs. `refType` 8 is the line of a straight edge, with the edge as input. `refType` 6 is the axis of a face of revolution, with the face as input.
+
 Carrier properties are ordered occurrences. Each property has a length-prefixed ASCII key, a length-prefixed ASCII intrinsic type name, and a value. Keys can be empty or repeated. `IntrinsicMetaTypeuint64` has a u64 value; `IntrinsicMetaTypedouble` has an f64 value.
 
 Two two-reference `WorkAxis` scope forms use direct axis carriers. Their scope frames are:

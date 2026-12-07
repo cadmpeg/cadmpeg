@@ -353,7 +353,19 @@ pub(crate) fn read(
                     points,
                 ));
             } else if reference_type.value().is_some() {
-                losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
+                if let Some(relations) = rule_roles(*reference_type, run, &points)
+                    .filter(|relations| relations.len() == axis.inputs.len())
+                {
+                    for (input, relation) in axis.inputs.iter_mut().zip(relations) {
+                        input.role = Some(InputRole {
+                            subject: Subject::Whole,
+                            relation,
+                        });
+                    }
+                    losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {:?}; it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value())));
+                } else {
+                    losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
+                }
             }
         }
     }
@@ -454,6 +466,46 @@ pub(crate) fn read(
         return Ok(Axis::default());
     }
     Ok(axis)
+}
+
+/// The relations that the inputs of a run take under the rule of
+/// `reference_type`: `16`, the line where two planes meet; `8`, a straight
+/// edge; `6`, the axis of a face of revolution. `None` for another rule, or a
+/// run that does not hold that many distinct recipe-selection inputs read in
+/// full, none of which stores a point.
+fn rule_roles(
+    reference_type: ReadField<u32>,
+    run: &AxisReferenceRun,
+    points: &[Option<[f64; 3]>],
+) -> Option<Vec<Relation>> {
+    const RECIPE_SELECTION_TYPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
+    let relations = match reference_type.value()? {
+        16 => vec![Relation::Coincident, Relation::Coincident],
+        8 => vec![Relation::Coincident],
+        6 => vec![Relation::AxisOf],
+        _ => return None,
+    };
+    let targets = run
+        .references
+        .iter()
+        .map(|reference| {
+            reference
+                .local()
+                .filter(|(_, inline)| {
+                    inline.is_none_or(|guid| guid.eq_ignore_ascii_case(RECIPE_SELECTION_TYPE_GUID))
+                })
+                .map(|(target, _)| target)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let distinct = targets
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    (run.complete()
+        && targets.len() == relations.len()
+        && distinct == targets.len()
+        && points.iter().all(Option::is_none))
+    .then_some(relations)
 }
 
 #[cfg(test)]
