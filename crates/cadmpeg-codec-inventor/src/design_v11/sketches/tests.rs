@@ -2,12 +2,12 @@
 use super::*;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{PlanarCurve, SketchRelation};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::check::Check;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[derive(Clone, Copy)]
 enum Geometry {
@@ -132,12 +132,13 @@ fn project_reads(
     ir: &mut Fixture,
     constraints: Vec<crate::sketch::read::ReadConstraint>,
     change: impl FnOnce(&mut crate::sketch::read::SketchReads),
-) {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::service();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
     let mut sketches = crate::sketch::read::SketchReads {
         sketches: vec![ir.sketch.clone()],
+        partial_sketches: Vec::new(),
         entities: ir.entities.clone(),
         constraints,
     };
@@ -154,7 +155,7 @@ fn project_reads(
     };
     crate::design_v11::project_history(&ctx, &mut ir.document, reads, false, &mut Vec::new())
         .expect("history");
-    project(&ctx, &mut ir.document, reads).expect("sketches");
+    let losses = project(&ctx, &mut ir.document, reads).expect("sketches");
     cadmpeg_ir::design::projection::name_sketch_owners(&mut ir.document.design, "inventor");
     assert_eq!(
         ir.design
@@ -173,6 +174,26 @@ fn project_reads(
             .native_ref
             .clone()
             .and_then(cadmpeg_ir::native::native_record_id)
+    );
+    losses
+}
+
+#[test]
+fn incomplete_sketch_keeps_its_frame_and_marks_missing_members() {
+    let mut ir = fixture();
+    let losses = project_reads(&mut ir, Vec::new(), |reads| {
+        reads.partial_sketches = std::mem::take(&mut reads.sketches);
+    });
+    assert_eq!(
+        ir.design.features[0].unstated,
+        Some(cadmpeg_ir::topology::Unstated::Members)
+    );
+    assert_eq!(ir.design.sketches.len(), 1);
+    assert!(ir.design.sketch_entities.is_empty());
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.design-operation-native"
     );
 }
 
@@ -199,7 +220,7 @@ fn rectangle_on_principal_plane_keeps_frame_and_construction_line() {
         &crate::sketch::read::PendingConstraint {
             decision: crate::sketch::read::RelationDecision::Horizontal(entity_id("a")),
             orientation: None,
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                 "inventor:design:sketch-constraint#horizontal",
             )
             .expect("id"),
@@ -337,35 +358,52 @@ fn spline_keeps_knots_poles_weights_and_periodicity() {
 }
 
 #[test]
-fn unread_placement_states_one_unread_support_input() {
-    let mut ir = fixture();
-    project_reads(&mut ir, Vec::new(), |reads| reads.sketches[0].frame = None);
-    let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
-        panic!("placed")
-    };
-    assert!(frame.resolved.is_none());
-    assert!(frame.after.is_empty());
-    let [input] = frame.inputs.as_slice() else {
-        panic!("one support input");
-    };
-    assert_eq!(input.role, None);
-    assert_eq!(input.value, None);
-    assert!(matches!(
-        &input.reference,
-        Some(InputReference::Picks(Selection {
-            at: Anchor::Input,
-            picks: Picks::Unread,
-            native: None,
-        }))
-    ));
-    let findings = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validation")
-        .findings
-        .into_iter()
-        .filter(|finding| finding.check == Check::Design)
-        .map(|finding| finding.message)
-        .collect::<Vec<_>>();
-    assert!(findings.is_empty(), "{findings:?}");
+fn sketch_placement_keeps_the_frame_and_an_unread_support() {
+    for (has_frame, placed) in [(true, true), (false, true), (true, false), (false, false)] {
+        let mut ir = fixture();
+        ir.node.placed = placed;
+        project_reads(&mut ir, Vec::new(), |reads| {
+            if !has_frame {
+                reads.sketches[0].frame = None;
+            }
+        });
+        let SketchPlane::Placed(frame) = &ir.design.sketches[0].plane else {
+            panic!("placed")
+        };
+        assert_eq!(frame.resolved.is_some(), has_frame);
+        if let Some(resolved) = &frame.resolved {
+            assert_eq!(resolved.origin.get(), Point3::new(0.0, 0.0, 0.0));
+            assert_eq!(*resolved.x_axis.as_raw(), Vector3::new(1.0, 0.0, 0.0));
+            assert_eq!(*resolved.z_axis.as_raw(), Vector3::new(0.0, 0.0, 1.0));
+        }
+        assert!(frame.after.is_empty());
+        let [input] = frame.inputs.as_slice() else {
+            panic!("one support input");
+        };
+        assert_eq!(input.role, None);
+        assert_eq!(input.value, None);
+        let Some(InputReference::Picks(selection)) = &input.reference else {
+            panic!("support");
+        };
+        assert_eq!(
+            selection.at,
+            if placed {
+                Anchor::Input
+            } else {
+                Anchor::Current
+            }
+        );
+        assert!(matches!(selection.picks, Picks::Unread));
+        assert!(selection.native.is_none());
+        let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+            .expect("validation")
+            .findings
+            .into_iter()
+            .filter(|finding| finding.check == Check::Design)
+            .map(|finding| finding.message)
+            .collect::<Vec<_>>();
+        assert!(findings.is_empty(), "{findings:?}");
+    }
 }
 
 #[test]
@@ -738,4 +776,152 @@ fn repeated_block_placements_restate_both_pairs_of_ends() {
             );
         }
     }
+}
+
+#[test]
+fn a_circle_center_record_states_the_center_role_of_its_point() {
+    let mut ir = fixture();
+    let length = |value| Length::new(value).unwrap();
+    let angle = |value| Angle::new(value).unwrap();
+    add_entity(
+        &mut ir,
+        "circle",
+        Geometry::Circle {
+            center: Point2::new(2.0, 1.0),
+            radius: length(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "arc",
+        Geometry::Arc {
+            center: Point2::new(5.0, 0.0),
+            radius: length(1.0),
+            start_angle: angle(0.0),
+            end_angle: angle(1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "center",
+        Geometry::Point {
+            position: Point2::new(2.0, 1.0),
+        },
+        false,
+    );
+    add_entity(
+        &mut ir,
+        "beside",
+        Geometry::Point {
+            position: Point2::new(5.5, 0.0),
+        },
+        false,
+    );
+    let entities = ir.entities.clone();
+    let center = |name: &str, curve: &str, point: &str| {
+        crate::sketch::read::design_constraint(
+            &crate::sketch::read::PendingConstraint {
+                decision: crate::sketch::read::RelationDecision::Native {
+                    native_kind: cadmpeg_core::text::NonBlankString::new(
+                        crate::sketch::read::CIRCLE_CENTER_KIND,
+                    )
+                    .expect("kind"),
+                    native_state: None,
+                    native_flags: None,
+                    entities: vec![entity_id(curve), entity_id(point)],
+                    parameter: None,
+                    operands: Vec::new(),
+                },
+                orientation: None,
+                id: cadmpeg_ir::design::ids::SketchConstraintId::mint(format!(
+                    "inventor:design:sketch-constraint#{name}"
+                ))
+                .expect("id"),
+                sketch: sketch_id(),
+                native_ref: format!("inventor:pmdc:constraint#{name}"),
+            },
+            &entities,
+            &BTreeMap::new(),
+        )
+    };
+    let constraints = vec![
+        center("bound", "circle", "center"),
+        center("beside", "arc", "beside"),
+        center("concentric", "circle", "arc"),
+    ];
+    let held = ["arc", "beside", "center", "circle"]
+        .map(|name| format!("inventor:pmdc:entity#{name}"))
+        .into_iter()
+        .chain(
+            ["bound", "beside", "concentric"]
+                .map(|name| format!("inventor:pmdc:constraint#{name}")),
+        )
+        .chain(["inventor:pmdc:sketch#test".to_owned()])
+        .map(|native| {
+            cadmpeg_ir::native::NativeRecord::new(
+                cadmpeg_ir::ids::Identity::new(&native).expect("native id"),
+                serde_json::Map::new(),
+            )
+            .expect("native record")
+        })
+        .collect::<Vec<_>>();
+    ir.document
+        .native
+        .namespace_mut(cadmpeg_ir::codec_id!("inventor"))
+        .arenas_mut()
+        .insert(cadmpeg_core::nonblank_literal!("records"), held);
+    let losses = project_reads(&mut ir, constraints, |_| {});
+
+    let point = |name: &str| {
+        ir.design
+            .sketch_entities
+            .iter()
+            .find(|entity| entity.id == entity_id(name))
+            .expect("point entity")
+    };
+    assert_eq!(
+        point("center").roles,
+        [EntityRole {
+            of: entity_id("circle"),
+            role: DefiningRole::Center,
+        }]
+    );
+    assert!(point("beside").roles.is_empty());
+    let kept = ir
+        .design
+        .sketch_constraints
+        .iter()
+        .map(|constraint| {
+            constraint
+                .id
+                .as_str()
+                .rsplit('#')
+                .next()
+                .unwrap()
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(kept, ["beside", "concentric"]);
+    assert!(ir
+        .design
+        .sketch_constraints
+        .iter()
+        .all(|constraint| matches!(constraint.relation, SketchRelation::Native { .. })));
+    assert_eq!(
+        losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "sketch.design-constraint-native")
+            .count(),
+        2
+    );
+    let findings = cadmpeg_ir::validate::validate_neutral(&ir)
+        .expect("validation")
+        .findings
+        .into_iter()
+        .filter(|finding| finding.check == Check::Design)
+        .map(|finding| finding.message)
+        .collect::<Vec<_>>();
+    assert!(findings.is_empty(), "{findings:?}");
 }

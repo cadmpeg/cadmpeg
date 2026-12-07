@@ -13,6 +13,12 @@ fuzz_target!(|data: &[u8]| {
     else {
         return;
     };
-    drop(cadmpeg_asm::acis_interned::frame(&ctx, data, 0, data.len(), None));
+    drop(cadmpeg_asm::acis_interned::frame(
+        &ctx,
+        data,
+        0,
+        data.len(),
+        None,
+    ));
     let _ = ctx.finish_session();
 });

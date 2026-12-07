@@ -4,10 +4,11 @@
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
 
+use cadmpeg_ir::eval::admission::EvaluationAdmission;
 use cadmpeg_ir::ids::{CoedgeId, FaceId};
-use cadmpeg_ir::index::StandardIndex;
+use cadmpeg_ir::index::{ModelIndex, StandardIndex};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::topology::{Face, FaceLoops, LoopBoundary, Sense};
+use cadmpeg_ir::topology::{Edge, Face, FaceLoops, LoopBoundary, Sense};
 
 use crate::boundary::{trace, EdgeCache, Sampler, Traced, TracedLoop};
 use crate::domain::{clockwise_on_open_carrier, regions, reversed, Frame, Node, Region, Ring};
@@ -15,7 +16,7 @@ use crate::plane::{cross, distance, dot, length, midpoint, scaled, sub, unit, Uv
 use crate::refine::{Limits, Mesh};
 use crate::surface::Carrier;
 use crate::triangulate::{triangulate, Rings};
-use crate::Tessellator;
+use crate::Options;
 use cadmpeg_core::decode::WorkBudget;
 
 /// Ratio of a parameter gap between two joined coedges to the size of
@@ -149,26 +150,52 @@ fn ring(traced: &TracedLoop<'_>, left: bool) -> Ring {
     }
 }
 
-pub(crate) fn tessellate(
-    tessellator: &mut Tessellator<'_>,
-    face_id: &FaceId,
-) -> Result<FaceMesh, Refusal> {
-    tessellate_within(tessellator, face_id, FACE_WORK)
+/// What the mesh of one face reads.
+#[derive(Clone, Copy)]
+pub(crate) struct Scope<'t, 'ir> {
+    pub(crate) index: &'t ModelIndex<'ir>,
+    pub(crate) options: Options,
+    pub(crate) admission: EvaluationAdmission<'t, 't>,
+    pub(crate) edges: &'t EdgeCache,
+}
+
+/// The edges of the ring loops of `face`, in loop order.
+pub(crate) fn boundary_edges<'ir>(index: &ModelIndex<'ir>, face: &FaceId) -> Vec<&'ir Edge> {
+    let Some(face) = index.faces(face.as_str(), StandardIndex) else {
+        return Vec::new();
+    };
+    face.loops
+        .boundary()
+        .into_iter()
+        .flatten()
+        .filter_map(|loop_id| index.loops(loop_id.as_str(), StandardIndex))
+        .filter_map(|loop_| match &loop_.boundary {
+            LoopBoundary::Ring(ring) => Some(ring.coedges()),
+            LoopBoundary::Vertex { .. } => None,
+        })
+        .flatten()
+        .filter_map(|coedge| index.coedges(coedge.as_str(), StandardIndex))
+        .filter_map(|coedge| index.edges(coedge.edge.as_str(), StandardIndex))
+        .collect()
+}
+
+pub(crate) fn tessellate(scope: Scope<'_, '_>, face_id: &FaceId) -> Result<FaceMesh, Refusal> {
+    tessellate_within(scope, face_id, FACE_WORK)
 }
 
 /// Tessellates `face_id` with `limit` units of evaluation work.
 pub(crate) fn tessellate_within(
-    tessellator: &mut Tessellator<'_>,
+    scope: Scope<'_, '_>,
     face_id: &FaceId,
     limit: usize,
 ) -> Result<FaceMesh, Refusal> {
-    let index = &tessellator.index;
-    let options = tessellator.options;
+    let index = scope.index;
+    let options = scope.options;
     let face = index
         .faces(face_id.as_str(), StandardIndex)
         .ok_or_else(|| Refusal::new(format!("the face {face_id} is not in the model")))?;
     let work = WorkBudget::new(limit);
-    let carrier = Carrier::new(index, &work, tessellator.admission, &face.surface)?;
+    let carrier = Carrier::new(index, &work, scope.admission, &face.surface)?;
     let sense = if face.sense == Sense::Reversed {
         -1.0
     } else {
@@ -178,33 +205,22 @@ pub(crate) fn tessellate_within(
     let sampler = Sampler {
         index,
         work: &work,
-        admission: tessellator.admission,
+        admission: scope.admission,
         chord: options.chord,
         angle: options.angle,
     };
     // Loops that bound no domain in the orientation of the face sense, and
     // bound one in the opposite orientation, orient the face.
-    let (traced_loops, regions) = match layout(
-        &sampler,
-        &mut tessellator.edges,
-        &carrier,
-        face,
-        orientation > 0.0,
-    ) {
-        Err(refusal) if refusal.misoriented => {
-            let laid = layout(
-                &sampler,
-                &mut tessellator.edges,
-                &carrier,
-                face,
-                orientation < 0.0,
-            )
-            .map_err(|_| refusal)?;
-            orientation = -orientation;
-            laid
-        }
-        laid => laid?,
-    };
+    let (traced_loops, regions) =
+        match layout(&sampler, scope.edges, &carrier, face, orientation > 0.0) {
+            Err(refusal) if refusal.misoriented => {
+                let laid = layout(&sampler, scope.edges, &carrier, face, orientation < 0.0)
+                    .map_err(|_| refusal)?;
+                orientation = -orientation;
+                laid
+            }
+            laid => laid?,
+        };
     let mut mesh = Mesh {
         uv: Vec::new(),
         points: Vec::new(),
@@ -311,7 +327,7 @@ pub(crate) fn tessellate_within(
 /// the left of each loop when `left` holds.
 fn layout<'ir>(
     sampler: &Sampler<'_, 'ir>,
-    cache: &mut EdgeCache,
+    cache: &EdgeCache,
     carrier: &Carrier<'_, 'ir>,
     face: &'ir Face,
     left: bool,

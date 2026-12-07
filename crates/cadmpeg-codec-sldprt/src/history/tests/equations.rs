@@ -16,6 +16,8 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 fn parameter<'a>(
     ir: &'a cadmpeg_ir::CadIr,
     name: &str,
@@ -84,7 +86,7 @@ fn decode_projects_every_dimension_as_a_neutral_parameter() {
     ] {
         let parameter = parameter(decoded.ir(), name);
         assert!(
-            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12),
+            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_VALUE),
             "{parameter:?}"
         );
     }
@@ -104,7 +106,7 @@ fn decode_projects_every_dimension_as_a_neutral_parameter() {
     ] {
         assert_eq!(record.parameters[name], value);
     }
-    let report = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
 }
 
@@ -199,9 +201,7 @@ fn decode_evaluates_parameter_dependency_expressions() {
         })
         .expect("uncached equation values are reported");
     assert!(note.message.contains(forward.id.as_str()));
-    let findings = cadmpeg_ir::validate_neutral(ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = cadmpeg_ir::validate_neutral(ir).unwrap().findings;
     assert!(findings.is_empty(), "{findings:#?}");
 }
 
@@ -451,7 +451,7 @@ fn configuration_lanes_state_parameter_values_and_their_dependents() {
         panic!("D2 expression")
     };
     assert!(tokens.iter().any(|token| matches!(token, ExpressionToken::Reference(reference) if reference.target == RefTarget::Parameter(d1.id.clone()))));
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     assert!(report.findings.is_empty(), "{:?}", report.findings);
     let native = sldprt_native(ir);
     let source_feature = &native.feature_histories[0].features[0];

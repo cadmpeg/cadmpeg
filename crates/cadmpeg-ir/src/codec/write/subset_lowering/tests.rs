@@ -237,8 +237,8 @@ fn a_model_without_a_selected_subset_is_borrowed() {
 
 #[test]
 fn a_spline_cache_moves_back_onto_the_source_parameter() {
-    use crate::features::geometry::FinitePoint3;
     use crate::geometry::nurbs::{NurbsCurve, NurbsPoles3};
+    use crate::units::FinitePoint3;
 
     let points = [
         Point3::new(0.0, 0.0, 0.0),

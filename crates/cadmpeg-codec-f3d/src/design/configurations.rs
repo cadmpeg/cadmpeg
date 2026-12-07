@@ -13,9 +13,9 @@ use crate::records::configuration::{DesignConfiguration, DesignConfigurationKind
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::unknown::part::GivenUpPart;
 use serde::Serialize;
@@ -566,8 +566,8 @@ fn read_row(
 /// not of `producers` (f3d.md §1.2). Returns these states by feature.
 pub(crate) fn configure(
     native: &mut crate::native::F3dNative,
-    producers: &HashSet<cadmpeg_ir::features::FeatureId>,
-) -> BTreeMap<cadmpeg_ir::features::FeatureId, bool> {
+    producers: &HashSet<cadmpeg_ir::design::ids::FeatureId>,
+) -> BTreeMap<cadmpeg_ir::design::ids::FeatureId, bool> {
     let mut configured = BTreeMap::new();
     let documents = native.design_configurations.iter().collect::<Vec<_>>();
     let Ok(Some((document, table))) = projected_table(&documents) else {

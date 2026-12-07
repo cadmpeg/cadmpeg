@@ -652,8 +652,7 @@ fn decode_transfers_closed_plane_intersection_brep() {
     };
     assert_eq!(picks.as_slice().len(), 2);
     assert_eq!(native, ["creo:allfeatur:edgs_affected#4:10,11"]);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 

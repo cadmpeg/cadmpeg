@@ -8,15 +8,15 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::construction::InputReference;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::parameter::DimensionDisplay;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::ValueKind;
 use cadmpeg_ir::document::Topology;
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::tessellation::Tessellation;
 
 use super::configurations::definitions::Stated;
@@ -680,7 +680,7 @@ fn loss(sketches: &[(FeatureId, &'static str)]) -> Option<LossNote> {
 #[cfg(test)]
 mod tests {
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::features::FeatureId;
+    use cadmpeg_ir::design::ids::FeatureId;
 
     #[test]
     fn the_unresolved_note_names_every_reason_however_many_features_it_lists() {

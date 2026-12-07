@@ -97,6 +97,7 @@ pub(crate) fn dialect_lines(
         id,
         read,
         write_targets,
+        ..
     } = dialect_provenance(dialects)?;
     let id = id.as_str().to_owned();
 

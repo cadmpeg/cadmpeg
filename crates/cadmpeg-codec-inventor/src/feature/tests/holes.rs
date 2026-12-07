@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole forms, center selections, and extent projection.
 
+use crate::design::{ParameterValue, ReadParameter};
 use crate::feature::hole;
 use crate::feature::operation::{
     operands::{Hole, HoleEnd, HoleHead},
     Operation,
 };
 use crate::feature::tests::{
-    inventory, neutral_parameter, raw_parameter, reference, reference_list, references, segment,
-    test_feature, test_header, test_label, test_projection_index, test_property, with_record,
+    cache, inventory, neutral_parameter, raw_parameter, reference, reference_list, references,
+    segment, test_feature, test_header, test_label, test_projection_index, test_property,
+    with_record,
 };
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
@@ -20,7 +22,6 @@ use crate::record_identity::Located;
 use crate::test_support::test_fixtures::content;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -34,7 +35,7 @@ const DIRECTION_TYPE: [u8; 16] = [
 
 struct HoleFixture {
     parameters: Vec<crate::design::PmDcParameter>,
-    values: Vec<DesignParameter>,
+    values: Vec<ReadParameter>,
     properties: Vec<PmDcFeatureProperty>,
     transform: crate::sketch::PmDcTransform,
     direction: crate::sketch::PmDcDirection,
@@ -380,15 +381,21 @@ fn spotface_uses_a_flat_recess_and_retains_its_form() {
 #[test]
 fn spotface_drill_point_angles_require_an_interior_angle() {
     let mut fixture = HoleFixture::new(3, 11, 1);
-    fixture.values[5].value = Some(ParameterValue::Angle(
-        Angle::new(1.0).expect("finite test angle"),
-    ));
+    cache(
+        &mut fixture.values[5],
+        Some(ParameterValue::Angle(
+            Angle::new(1.0).expect("finite test angle"),
+        )),
+    );
     let hole = fixture.project(&[]).expect("drilled spotface projection");
     assert!(matches!(hole.head, HoleHead::CounterboreDrilled { tip, .. } if tip.get() == 1.0));
     for angle in [-1.0, std::f64::consts::PI] {
-        fixture.values[5].value = Some(ParameterValue::Angle(
-            Angle::new(angle).expect("finite test angle"),
-        ));
+        cache(
+            &mut fixture.values[5],
+            Some(ParameterValue::Angle(
+                Angle::new(angle).expect("finite test angle"),
+            )),
+        );
         assert!(fixture.project(&[]).is_none());
     }
 }
@@ -460,16 +467,22 @@ fn invalid_center_graphs_stay_native() {
 fn invalid_recess_dimensions_and_unresolved_boolean_stay_native() {
     for (parameter, value) in [(3, 0.0), (3, -1.0)] {
         let mut fixture = HoleFixture::new(3, 11, 5);
-        fixture.values[parameter].value = Some(ParameterValue::Length(
-            Length::new(value).expect("finite test length"),
-        ));
+        cache(
+            &mut fixture.values[parameter],
+            Some(ParameterValue::Length(
+                Length::new(value).expect("finite test length"),
+            )),
+        );
         assert!(fixture.project(&[]).is_none());
     }
     // Preserve the invalid pair as read; design admission decides whether it can be expressed.
     let mut fixture = HoleFixture::new(3, 11, 5);
-    fixture.values[2].value = Some(ParameterValue::Length(
-        Length::new(2.0).expect("finite test length"),
-    ));
+    cache(
+        &mut fixture.values[2],
+        Some(ParameterValue::Length(
+            Length::new(2.0).expect("finite test length"),
+        )),
+    );
     let hole = fixture.project(&[]).expect("the hole is stated");
     assert!(
         matches!(hole.head, HoleHead::Counterbore { diameter, .. } if diameter.get() == hole.diameter.get())
@@ -606,9 +619,12 @@ fn fixed_depth_holes_require_positive_depth() {
         let mut fixture = HoleFixture::new(0, extent_type, 1);
         assert!(fixture.project(&[]).is_some());
         for depth in [0.0, -1.0] {
-            fixture.values[1].value = Some(ParameterValue::Length(
-                Length::new(depth).expect("finite test length"),
-            ));
+            cache(
+                &mut fixture.values[1],
+                Some(ParameterValue::Length(
+                    Length::new(depth).expect("finite test length"),
+                )),
+            );
             assert!(fixture.project(&[]).is_none());
         }
     }

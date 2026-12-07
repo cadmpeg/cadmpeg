@@ -8,7 +8,7 @@ use crate::records::{
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 
 fn project_nested_axis_markers_with_policy(policy: &DecodePolicy) -> Result<(), CodecError> {
     let (sketch, feature, mut lane) = planar_fixture();

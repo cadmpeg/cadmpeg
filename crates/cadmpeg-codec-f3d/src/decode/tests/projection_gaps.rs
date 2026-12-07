@@ -136,8 +136,8 @@ fn design_projection_gaps_count_each_retained_selection_family() {
     use crate::design::sketches::{
         Sketch, SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
     };
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
     let mut sketches = Sketches::default();
     sketches.constraints.push(SketchConstraint {
@@ -534,21 +534,21 @@ fn payload_bearing_dimension_companion_uses_the_governing_dimension_frame() {
     sketches
         .constraints
         .push(crate::design::sketches::SketchConstraint {
-            id: cadmpeg_ir::sketches::SketchConstraintId::mint(
+            id: cadmpeg_ir::design::ids::SketchConstraintId::mint(
                 "f3d:model:sketch-constraint#dimension",
             )
             .unwrap(),
-            sketch: cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#1").unwrap(),
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#1").unwrap(),
             definition: crate::design::sketches::SketchConstraintDefinition::Distance {
                 entities: ["first", "second"]
                     .map(|name| {
-                        cadmpeg_ir::sketches::SketchEntityId::mint(format!(
+                        cadmpeg_ir::design::ids::SketchEntityId::mint(format!(
                             "f3d:model:sketch-entity#{name}"
                         ))
                         .unwrap()
                     })
                     .to_vec(),
-                parameter: cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#1")
+                parameter: cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#1")
                     .unwrap(),
             },
             driving: None,
