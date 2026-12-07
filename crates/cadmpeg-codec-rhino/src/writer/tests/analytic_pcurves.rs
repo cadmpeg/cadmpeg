@@ -122,7 +122,13 @@ fn sheet(support: Support, sense: Sense) -> CadIr {
 }
 
 /// The edge `key` on `curve` over `range`, from vertex `ends.0` to `ends.1`.
-fn edge(ir: &mut CadIr, key: &str, curve: SolvedCurveGeometry, range: [f64; 2], ends: (&str, &str)) {
+fn edge(
+    ir: &mut CadIr,
+    key: &str,
+    curve: SolvedCurveGeometry,
+    range: [f64; 2],
+    ends: (&str, &str),
+) {
     ir.geometry.curves.push(Curve {
         parameter_range: None,
         id: id("curve", key),
@@ -209,9 +215,21 @@ fn add_rectangle(ir: &mut CadIr, support: Support, rectangle: &Rectangle<'_>) {
     let (right, right_range) = line(points[1], points[2]);
     let (left, left_range) = line(points[0], points[3]);
     let sides = [
-        ("low", arc(support, low), [start, end], (0, 1), Sense::Forward),
+        (
+            "low",
+            arc(support, low),
+            [start, end],
+            (0, 1),
+            Sense::Forward,
+        ),
         ("right", right, right_range, (1, 2), Sense::Forward),
-        ("high", arc(support, high), [start, end], (3, 2), Sense::Reversed),
+        (
+            "high",
+            arc(support, high),
+            [start, end],
+            (3, 2),
+            Sense::Reversed,
+        ),
         ("left", left, left_range, (0, 3), Sense::Reversed),
     ];
     let mut ring = Vec::new();
@@ -254,7 +272,11 @@ fn face(support: Support, sense: Sense, rectangles: &[Rectangle<'_>]) -> CadIr {
     for rectangle in rectangles {
         add_rectangle(&mut ir, support, rectangle);
     }
-    let loops = ir.geometry.faces[0].loops.stated().cloned().collect::<Vec<_>>();
+    let loops = ir.geometry.faces[0]
+        .loops
+        .stated()
+        .cloned()
+        .collect::<Vec<_>>();
     if let [first, rest @ ..] = loops.as_slice() {
         if !rest.is_empty() {
             ir.geometry.faces[0].loops = FaceLoops::classified(first.clone(), rest.to_vec());
@@ -368,8 +390,8 @@ fn a_full_cylinder_without_pcurves_is_written() {
     let mut ir = cadmpeg_test_support::solids::solid_cylinder();
     for edge in &mut ir.geometry.edges {
         if edge.param_range().is_none() {
-            edge.carrier = EdgeCarrier::new(edge.curve().cloned(), Some([0.0, TAU]))
-                .expect("a bounded edge");
+            edge.carrier =
+                EdgeCarrier::new(edge.curve().cloned(), Some([0.0, TAU])).expect("a bounded edge");
         }
     }
     assert_round_trip("full cylinder", &ir);
