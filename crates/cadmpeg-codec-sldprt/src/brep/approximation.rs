@@ -31,7 +31,8 @@ impl ApproximationCounts {
     pub(super) fn intersection(&mut self, curve: &IndexedCurve) {
         if let IndexedCurve::Derived(chart) = curve {
             match chart.support_data.fit_tolerance_mm {
-                Some(tolerance) => self.intersection.add(tolerance),
+                Some(tolerance) if tolerance > 0.0 => self.intersection.add(tolerance),
+                Some(_) => {}
                 None => self.absent_tolerance += 1,
             }
         }

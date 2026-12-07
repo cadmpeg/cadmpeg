@@ -630,9 +630,16 @@ pub(in super::super) fn build_ir(
         .principal_unit
         .and_then(crate::legacy::PrincipalUnitSystem::length_scale_mm);
     let mut source_carriers = SourceUnitCarriers::new(length_scale_mm);
-    emit_legacy_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    // The native arenas restate scanned records for a design-depth reader; no
+    // stage of the decode reads them back, so a geometry decode omits them.
+    let native_arenas = ctx.depth() >= DecodeDepth::Design;
+    if native_arenas {
+        emit_legacy_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    }
     let unknowns = preserve_passthrough_sections(ctx, scan, &mut annotations)?;
-    emit_reference_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    if native_arenas {
+        emit_reference_arenas(ctx, scan, &mut ir, &mut annotations)?;
+    }
     transfer_reference_lines(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_reference_circles(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
     transfer_reference_ellipses(ctx, scan, &mut ir, &mut annotations, &mut source_carriers)?;
@@ -681,7 +688,9 @@ pub(in super::super) fn build_ir(
         &mut coverage,
         &mut source_carriers,
     )?;
-    attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
+    if native_arenas {
+        attach_expanded_sections(ctx, scan, &mut ir, &mut annotations)?;
+    }
     emit_geometry_arenas(
         ctx,
         scan,
