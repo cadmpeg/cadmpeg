@@ -30,6 +30,7 @@ pub(super) struct Out {
     datums: datum::Losses,
     extrudes: extrude::Losses,
     revolves: revolve::Losses,
+    lofts: swept::LoftLosses,
     /// The sweeps of a generated circle that join the bodies, though no
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
@@ -53,6 +54,7 @@ impl Out {
         let mut notes = self.datums.notes();
         notes.extend(self.extrudes.notes());
         notes.extend(self.revolves.notes());
+        notes.extend(self.lofts.notes());
         for feature in &self.hole_starts {
             notes.push(SldprtLossCode::DesignHoleStartAssumed.note(format!(
                 "{feature}: the sole placement-sketch surface selection supplies the hole start face"
