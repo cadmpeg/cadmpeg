@@ -648,6 +648,7 @@ pub(crate) fn project_in_members(
         protected,
     };
     let mut groups = BTreeMap::<&str, Vec<usize>>::new();
+    let mut unbound = BTreeSet::new();
     for (i, o) in placement.occurrences.iter().enumerate() {
         let Some(key) = o
             .native_ref
@@ -699,8 +700,16 @@ pub(crate) fn project_in_members(
                         && streams.get(r.as_str()) == Some(stream)
                 });
             if !binds {
+                losses.push(F3dLossCode::OperationPoseNative.note(format!(
+                    "occurrence {}: operation table outer placement is not an ancestor; the definition keeps its stored pose",
+                    o.id
+                )));
+                unbound.insert(key);
                 continue;
             }
+        }
+        if unbound.contains(key) {
+            continue;
         }
         groups.entry(key).or_default().push(i);
         placement.candidates.insert(
@@ -710,6 +719,13 @@ pub(crate) fn project_in_members(
                 crate::design::components::neutral_transform(pose.matrix)?,
             ),
         );
+    }
+    for key in &unbound {
+        if let Some(instances) = groups.remove(key) {
+            for i in instances {
+                placement.candidates.remove(&i);
+            }
+        }
     }
     let mut refused = BTreeSet::new();
     loop {
@@ -790,7 +806,7 @@ pub(crate) fn project_in_members(
     }
     for key in poses
         .keys()
-        .filter(|key| !groups.contains_key(key.as_str()))
+        .filter(|key| !groups.contains_key(key.as_str()) && !unbound.contains(key.as_str()))
     {
         losses.push(F3dLossCode::OperationPoseNative.note(format!(
             "occurrence {key}: operation table names no projected occurrence; it stays native"

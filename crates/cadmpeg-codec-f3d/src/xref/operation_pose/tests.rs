@@ -195,6 +195,78 @@ fn version_4_paths_project_the_final_matrix_in_the_named_frame() {
     }
 }
 
+#[test]
+fn version_4_partial_outer_binding_keeps_every_instance_on_its_stored_pose() {
+    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
+    for bound_first in [false, true] {
+        let (mut ir, _) = model();
+        let inner_reference = reference();
+        let mut outer_reference = reference();
+        outer_reference.id = "f3d:xref:reference#outer".into();
+        outer_reference
+            .placement_source
+            .as_mut()
+            .unwrap()
+            .carrier_record_index = 12;
+        let mut member_reference = reference();
+        member_reference.id = "f3d:xref:reference#member".into();
+        member_reference.placement_source.as_mut().unwrap().stream =
+            "f3d:Member/BulkStream.dat".into();
+        for reference in [&outer_reference, &member_reference] {
+            let mut parent = ir.model.occurrences[0].clone();
+            parent.id = format!("{}:parent", reference.id).try_into().unwrap();
+            parent.native_ref = cadmpeg_ir::native::native_record_id(&reference.id);
+            ir.model.occurrences.push(parent);
+        }
+        ir.native
+            .namespace_mut(cadmpeg_ir::codec_id!("f3d"))
+            .set_arena(
+                &ctx,
+                "xref_references",
+                &[inner_reference.clone(), outer_reference, member_reference],
+            )
+            .unwrap();
+        let parents = if bound_first {
+            [Some(2), Some(3), None, None]
+        } else {
+            [Some(3), Some(2), None, None]
+        };
+        ir.model.product_definitions = crate::tree::owned_by(&mut ir.model.occurrences, &parents);
+        ir.model.occurrences[1].prototype = ir.model.occurrences[0].prototype.clone();
+        let before = ir.model.occurrences.clone();
+        let body = path_ordinal_frame(&[12, 10], 2, &[7, 8]);
+        let mut tables = OperationTables::default();
+        register(&ctx, &mut tables, "Design/BulkStream.dat", &body, Some(4)).unwrap();
+        let pose = tables.poses.into_values().next().unwrap().unwrap();
+        let poses = BTreeMap::from([(inner_reference.id, pose)]);
+        let mut losses = Vec::new();
+        assert_eq!(
+            project(&ctx, &mut ir, &poses, &BTreeSet::new(), &mut losses).unwrap(),
+            0
+        );
+        assert_eq!(ir.model.occurrences, before);
+        assert_eq!(
+            losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::OperationPoseNative.kind())
+                .count(),
+            1
+        );
+        assert!(!losses
+            .iter()
+            .any(|loss| loss.code == F3dLossCode::OperationPoseApplied.kind()));
+        let references = ir
+            .native
+            .namespace("f3d")
+            .unwrap()
+            .arena_as::<XrefReference>("xref_references")
+            .unwrap();
+        assert!(references
+            .iter()
+            .all(|reference| reference.operation_pose.is_none()));
+    }
+}
+
 fn reference() -> XrefReference {
     XrefReference {
         id: "f3d:xref:reference#0-occurrence-0".into(),
