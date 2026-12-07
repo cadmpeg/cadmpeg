@@ -1674,6 +1674,7 @@ pub(super) fn convert_scope(
     let unjoined = unjoin_unpaired_uses(&mut unshared);
     let origins = unshare_carriers(&mut unshared);
     let split = split_gapped_edges(ctx, compounds, &mut unshared)?;
+    analytic_pcurves::state(ctx, &mut unshared)?;
     let ir = &unshared;
     let geometry = &ir.geometry;
     let curves = geometry
@@ -2009,6 +2010,8 @@ pub(super) fn convert_scope(
         },
     })
 }
+
+mod analytic_pcurves;
 
 #[cfg(test)]
 mod tests;
