@@ -150,6 +150,7 @@ mod degrade;
 mod dispositions;
 use degrade::{named, naming, Unwritten};
 mod exact;
+mod placed_pcurves;
 mod placement;
 mod rational_support;
 mod source_global;
@@ -5087,9 +5088,10 @@ fn pcurve_entity(
     Ok(entity)
 }
 
-/// The pcurve as a NURBS curve in the plane z = 0 that keeps its
-/// parameterization. A line over `range` is the degree-1 curve between its
-/// points at the range ends.
+/// The pcurve as a NURBS curve in the plane z = 0. A NURBS or a line keeps
+/// its parameterization; a line over `range` is the degree-1 curve between
+/// its points at the range ends. A circle, an ellipse, or a placement of a
+/// pcurve is stated by [`placed_pcurves::lifted`].
 fn lifted_pcurve(pcurve: &Pcurve, range: FiniteVector<2>) -> Result<NurbsCurve, CodecError> {
     let malformed =
         |error: NurbsError| CodecError::malformed(format_args!("pcurve {}: {error}", pcurve.id));
@@ -5117,10 +5119,7 @@ fn lifted_pcurve(pcurve: &Pcurve, range: FiniteVector<2>) -> Result<NurbsCurve, 
             )
             .map_err(malformed)
         }
-        _ => Err(CodecError::NotImplemented(format!(
-            "IGES semantic writer only encodes NURBS and line pcurves ({})",
-            pcurve.id
-        ))),
+        geometry => placed_pcurves::lifted(pcurve.id.as_str(), geometry, range, &|point| point),
     }
 }
 

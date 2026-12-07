@@ -52,6 +52,7 @@ use crate::test_support::test_surface_fixtures::{
 };
 
 mod global_attributes;
+mod conic_pcurves;
 mod measured_geometry;
 mod truncated_fixed_ascii;
 
