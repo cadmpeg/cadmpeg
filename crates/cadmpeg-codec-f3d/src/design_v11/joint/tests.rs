@@ -1494,14 +1494,36 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         (71, DesignFeatureKind::Assemble),
         (81, DesignFeatureKind::Assemble),
         (91, DesignFeatureKind::Assemble),
+        (101, DesignFeatureKind::Assemble),
+        (111, DesignFeatureKind::Assemble),
+        (121, DesignFeatureKind::Assemble),
+        (131, DesignFeatureKind::Extrude),
     ]
     .map(|(ordinal, kind)| {
         let mut scope = DesignParameterScope::empty(&scope(ordinal), kind, ordinal);
         scope.configured_suppression = match ordinal {
-            51 => Some(true),
+            51 | 121 => Some(true),
             61 | 71 => Some(false),
             _ => None,
         };
+        let state = scope.feature_ordinal_offset() + 1;
+        scope.tail_flags = match ordinal {
+            101 | 121 | 131 => Some([false, false]),
+            111 => Some([false, true]),
+            _ => None,
+        }
+        .map(
+            |suppression| crate::records::feature::scope::DesignScopeTailFlags {
+                suppression,
+                unevaluated: false,
+                wide_state: None,
+                state_offset: state,
+                no_result: false,
+                rolled_back: false,
+                no_result_offset: state + 3,
+                envelope_offset: None,
+            },
+        );
         scope.companion_suppressed = match ordinal {
             81 => Some(flag(false)),
             91 => Some(flag(true)),
@@ -1530,6 +1552,10 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
         stated(71, true),
         stated(81, true),
         stated(91, false),
+        stated(101, true),
+        stated(111, false),
+        stated(121, false),
+        stated(131, true),
     ];
     let mut losses = Vec::new();
     motion_suppression(&mut stored, &motions, &mut losses);
@@ -1538,17 +1564,14 @@ fn an_assemble_feature_takes_the_suppression_of_its_motion_record() {
             .iter()
             .map(|feature| feature.suppressed)
             .collect::<Vec<_>>(),
-        [true, false, false, false, true, false, false, true, true]
+        [true, false, false, false, true, false, false, true, true, true, true, true, false]
     );
+    let conflicts = [51, 71, 91, 111, 121];
     assert_eq!(
         crate::test_support::loss_codes(&losses),
-        [
-            crate::loss::F3dLossCode::AssemblyJointSuppressionConflict.kind(),
-            crate::loss::F3dLossCode::AssemblyJointSuppressionConflict.kind(),
-            crate::loss::F3dLossCode::AssemblyJointSuppressionConflict.kind()
-        ]
+        conflicts.map(|_| crate::loss::F3dLossCode::AssemblyJointSuppressionConflict.kind())
     );
-    assert!(losses[0].message.contains(&scope(51)));
-    assert!(losses[1].message.contains(&scope(71)));
-    assert!(losses[2].message.contains(&scope(91)));
+    for (loss, ordinal) in losses.iter().zip(conflicts) {
+        assert!(loss.message.contains(&scope(ordinal)), "{}", loss.message);
+    }
 }
