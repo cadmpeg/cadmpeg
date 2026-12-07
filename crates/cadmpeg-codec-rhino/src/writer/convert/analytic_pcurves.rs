@@ -202,12 +202,16 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), Resou
                     complete = false;
                     break;
                 };
-                let (low, high) = chain.iter().flat_map(Line::ends).fold(
-                    (f64::INFINITY, f64::NEG_INFINITY),
-                    |(low, high), point| (low.min(point.u), high.max(point.u)),
-                );
-                let middle = (low + high) / 2.0;
-                let turns = middles.first().map_or(0.0, |first| turns_to(middle, *first));
+                let (low, high) = chain
+                    .iter()
+                    .flat_map(Line::ends)
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), point| {
+                        (low.min(point.u), high.max(point.u))
+                    });
+                let middle = f64::midpoint(low, high);
+                let turns = middles
+                    .first()
+                    .map_or(0.0, |first| turns_to(middle, *first));
                 for line in &mut chain {
                     line.shift(turns);
                 }
@@ -264,7 +268,9 @@ pub(super) fn state(ctx: &DecodeContext<'_>, ir: &mut CadIr) -> Result<(), Resou
             metadata: PcurveMetadata::general(None, Some(range), None),
         });
     }
-    ir.geometry.pcurves.sort_by(|left, right| left.id.cmp(&right.id));
+    ir.geometry
+        .pcurves
+        .sort_by(|left, right| left.id.cmp(&right.id));
     Ok(())
 }
 
