@@ -41,6 +41,7 @@ use crate::reader::topology::InputState;
 
 mod dressup;
 pub(in crate::reader::design) mod picks;
+mod surface;
 
 use picks::{pick, selection};
 
@@ -122,7 +123,8 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "moveFace" => OperationFamily::MoveFaces,
         "deleteFace" => OperationFamily::DeleteFaces,
         "replaceFace" => OperationFamily::ReplaceFaces,
-        "fill" => OperationFamily::BoundaryFill,
+        "fill" => OperationFamily::Patch,
+        "extendSurface" => OperationFamily::Extend,
         "helix" => OperationFamily::Curve,
         _ => return None,
     })
@@ -206,6 +208,11 @@ pub(super) fn project(
             Some("hole") => Some(dressup::hole(source, context)),
             Some("sweep") => Some(sweep(source, context)),
             Some("shell") => Some(dressup::shell(source, context)),
+            Some("offsetSurface") => Some(surface::offset(source, context)),
+            Some("extendSurface") => Some(surface::extend(source, context)),
+            Some("fill" | "boundarySurface" | "ruledSurface") => {
+                return Err(surface::native(source));
+            }
             Some("booleanBodies") => Some(combine(source, context)),
             Some("importDerived") => Some(linked(source)),
             _ => None,
@@ -687,14 +694,12 @@ fn extrude(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
 }
 
 fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
-    if source.tag("bodyType") != Some("SOLID") {
-        return Err("bodyType is outside the solid revolve form".into());
-    }
+    let sheet = match source.tag("bodyType") {
+        Some("SOLID") => false,
+        Some("SURFACE") => true,
+        _ => return Err("bodyType is outside the solid and surface revolve forms".into()),
+    };
     source.usage.account(&[
-        "surfaceEntities",
-        "surfaceOperationType",
-        "defaultSurfaceScope",
-        "booleanSurfaceScope",
         "wallShape",
         "midplane",
         "flipWall",
@@ -702,7 +707,25 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         "thickness1",
         "thickness2",
     ]);
-    let profile = source_profile(source, "entities", context)?;
+    let output_boolean = if sheet {
+        source
+            .usage
+            .account(&["entities", "operationType", "defaultScope", "booleanScope"]);
+        surface::boolean(source)?
+    } else {
+        source.usage.account(&[
+            "surfaceEntities",
+            "surfaceOperationType",
+            "defaultSurfaceScope",
+            "booleanSurfaceScope",
+        ]);
+        boolean(source)?
+    };
+    let profile = source_profile(
+        source,
+        if sheet { "surfaceEntities" } else { "entities" },
+        context,
+    )?;
     let queries = features::queries(source.record, "axis")?;
     let sketch_axis = queries.iter().any(|query| {
         crate::reader::query::resolved(query)
@@ -811,8 +834,12 @@ fn revolve(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOpe
         span: Some(span),
         fit: None,
         output: SolidOutput {
-            body: Some(BodyForm::Solid),
-            boolean: Some(boolean(source)?),
+            body: Some(if sheet {
+                BodyForm::Sheet
+            } else {
+                BodyForm::Solid
+            }),
+            boolean: Some(output_boolean),
         },
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),

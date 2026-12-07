@@ -1673,7 +1673,10 @@
       "kind": "design",
       "geometry_transferred": true
     },
-    "coverage": {},
+    "coverage": {
+      "f3d/source.brep-bodies": 1,
+      "f3d/source.mesh-bodies": 0
+    },
     "losses": [
       {
         "code": {
