@@ -164,6 +164,7 @@ where
 }
 
 pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
+    "cam_tool_documents",
     "act_component_links",
     "act_entities",
     "act_guids",
@@ -785,6 +786,16 @@ fn emit_asm_history_records(
 }
 
 const F3D_FAMILIES: &[F3dFamilyRow] = &[
+    F3dFamilyRow {
+        arena: "cam_tool_documents",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            namespace.set_arena(ctx, row.arena, &model.cam_tool_documents)
+        },
+        len: |model| model.cam_tool_documents.len(),
+        counts_toward_emptiness: true,
+    },
     F3dFamilyRow {
         arena: "act_entities",
         exactness: (),
@@ -1702,6 +1713,8 @@ const F3D_CATALOGUE: Catalogue<'static, F3dNative, (), cadmpeg_ir::NativeNamespa
 /// Autodesk Fusion records retained outside the format-neutral model.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct F3dNative {
+    #[serde(default)]
+    pub(crate) cam_tool_documents: Vec<crate::records::cam::CamToolDocument>,
     /// Fusion ACT change-tracking table entities.
     #[serde(default)]
     pub(crate) act_entities: Vec<ActEntity>,
@@ -2320,6 +2333,7 @@ impl F3dNative {
         #[cfg(test)]
         LOAD_COUNT.set(LOAD_COUNT.get() + 1);
         Ok(Self {
+            cam_tool_documents: read_arena!("cam_tool_documents"),
             act_entities: read_arena!("act_entities"),
             act_guids: read_arena!("act_guids"),
             act_registry_channels: read_arena!("act_registry_channels"),
