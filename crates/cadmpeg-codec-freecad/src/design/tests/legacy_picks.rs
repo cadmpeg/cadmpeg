@@ -9,6 +9,15 @@ use cadmpeg_ir::design::selection::Picks;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
 
+fn unresolved<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &cadmpeg_ir::design::selection::Selection<O>,
+) -> bool {
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named edges");
+    };
+    picks.as_slice().iter().all(|pick| pick.resolved.is_none())
+}
+
 #[test]
 fn legacy_body_member_picks_use_the_pad_state_and_keep_dress_up_outputs() {
     for (kind, parameter) in [("Fillet", "Radius"), ("Chamfer", "Size")] {
@@ -75,7 +84,10 @@ So 1001000 +2 0 *
             .features
             .iter()
             .find(|feature| {
-                feature.native_ref.as_ref().map(|id| id.as_str())
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     == Some("fcstd:native:object#Fillet")
             })
             .unwrap();
@@ -108,7 +120,11 @@ So 1001000 +2 0 *
             .features
             .iter()
             .find(|feature| {
-                feature.native_ref.as_ref().map(|id| id.as_str()) == Some("fcstd:native:object#Pad")
+                feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("fcstd:native:object#Pad")
             })
             .unwrap();
         let evaluation = ir
@@ -141,5 +157,62 @@ So 1001000 +2 0 *
             .iter()
             .any(|body| body.id == current[0].bodies[0]));
         assert_valid_document(ir);
+        let modern = document.replace("<Document ", "<Document ProgramVersion=\"1.1\" ");
+        let modern_bytes = archive_entries(&[
+            ("Document.xml", modern.as_bytes()),
+            ("Pad.Shape.brp", brep),
+            ("Fillet.Shape.brp", brep),
+            ("Body.Shape.brp", brep),
+        ]);
+        let modern_result = FcstdCodec
+            .decode(&mut Cursor::new(modern_bytes), &DecodeOptions::default())
+            .unwrap();
+        let modern_feature = modern_result
+            .ir()
+            .design
+            .features
+            .iter()
+            .find(|item| item.id == feature.id)
+            .unwrap();
+        let modern_unresolved = match &modern_feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => match &fillet.sets[0] {
+                FilletSet::Edges { edges, .. } => unresolved(edges),
+                other => panic!("{other:?}"),
+            },
+            FeatureOperation::Chamfer(chamfer) => unresolved(&chamfer.sets[0].edges),
+            other => panic!("{other:?}"),
+        };
+        assert!(modern_unresolved);
+        assert_valid_document(modern_result.ir());
+        for remove_state in [false, true] {
+            let mut invalid = ir.clone();
+            if remove_state {
+                invalid
+                    .design
+                    .evaluations
+                    .retain(|item| item.id != evaluation.id);
+            } else {
+                invalid
+                    .design
+                    .evaluations
+                    .iter_mut()
+                    .find(|item| item.id == evaluation.id)
+                    .unwrap()
+                    .of = cadmpeg_ir::design::refs::Evaluated::State(
+                    cadmpeg_ir::design::refs::Position::After(
+                        cadmpeg_ir::design::refs::Member::Feature(feature.id.clone()),
+                    ),
+                );
+            }
+            let findings = cadmpeg_ir::validate_neutral(&invalid).unwrap().findings;
+            assert!(findings.iter().any(|finding| {
+                finding.entity.as_deref() == Some(feature.id.as_str())
+                    && matches!(
+                        finding.rule.as_str(),
+                        "design.resolved-without-stored-state"
+                            | "design.pick-resolved-entity-not-record-anchored"
+                    )
+            }));
+        }
     }
 }

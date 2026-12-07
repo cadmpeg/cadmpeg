@@ -331,7 +331,7 @@ pub(crate) fn state(
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
-                state_ids.extend(snapshot.renamed.iter().cloned());
+                state_ids.extend(snapshot.selection_ids);
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
@@ -746,6 +746,7 @@ struct Snapshot {
     removed: Vec<RecordRef>,
     /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
+    selection_ids: Vec<(String, String)>,
     resolved: Resolved,
 }
 
@@ -774,6 +775,14 @@ fn snapshot(
         .iter()
         .map(|body| (body.id.as_str().to_owned(), in_state(body.id.as_str())))
         .collect::<Vec<_>>();
+
+    let selection_ids = topology
+        .edges
+        .iter()
+        .map(|edge| edge.id.as_str())
+        .chain(topology.faces.iter().map(|face| face.id.as_str()))
+        .map(|id| (id.to_owned(), in_state(id)))
+        .collect();
 
     // The state: every record under its id in the state; a record equal to
     // the base's record of that id but for `source_object` is shared and
@@ -804,6 +813,7 @@ fn snapshot(
         records: stated,
         removed,
         renamed,
+        selection_ids,
         resolved: Resolved {
             records: state,
             bodies,

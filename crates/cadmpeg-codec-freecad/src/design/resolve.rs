@@ -318,12 +318,7 @@ pub(crate) fn resolve_state_picks(
         .filter_map(|feature| {
             Some((
                 feature.id.clone(),
-                feature
-                    .native_ref
-                    .as_ref()?
-                    .as_str()
-                    .strip_prefix("fcstd:native:object#")?
-                    .to_owned(),
+                feature.native_ref.as_ref()?.as_str().to_owned(),
             ))
         })
         .collect::<HashMap<_, _>>();
@@ -343,7 +338,7 @@ pub(crate) fn resolve_state_picks(
                 }
             }
             FeatureOperation::Shell(shell) => {
-                state_selection(&mut shell.removed, &owners, properties, &index, state_ids)?
+                state_selection(&mut shell.removed, &owners, properties, &index, state_ids)?;
             }
             FeatureOperation::Draft(draft) => {
                 for set in &mut draft.sets {
