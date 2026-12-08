@@ -155,6 +155,7 @@ const SCOPE_ARENAS: &[&str] = &[
 /// Native arenas the generator never writes: it has no `MetaStream` record
 /// registry for `ACT`, and a mesh-surface sentinel needs the retained ASM record.
 const UNWRITTEN_ARENAS: &[&str] = &[
+    "cam_tool_documents",
     "act_component_links",
     "act_entities",
     "act_guids",
@@ -609,6 +610,12 @@ impl<'a> Reduction<'a> {
         }) {
             return;
         }
+        let cam = self.remove_native_arenas(|arena| arena == "cam_tool_documents");
+        self.native.drop_records(
+            "f3d",
+            "that the source-less generator has no form for (CAM tool documents have no generator form)",
+            cam,
+        );
         let dropped = self.remove_native_arenas(|arena| UNWRITTEN_ARENAS.contains(&arena));
         self.native.drop_records(
             "f3d",
