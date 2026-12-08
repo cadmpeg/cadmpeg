@@ -599,6 +599,9 @@ pub(crate) enum F3dLossCode {
     HistoricalFilletEdgeCovering,
     /// Sketch relations retain native operands; no unique neutral relation.
     SketchRelationNativeRetained,
+    /// An equal relation on elliptical entities has no neutral form: a sketch
+    /// relation keeps it as native operands, and a dimension locus group that
+    /// takes the relation of its loci withholds it.
     SketchEqualEllipsesNative,
     /// Sketch dimensions retain native operands; no unique neutral dimension.
     SketchDimensionNativeRetained,
