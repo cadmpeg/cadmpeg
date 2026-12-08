@@ -15,7 +15,7 @@ use crate::{
 
 /// Segment major versions with a settled retained-side rule.
 const SIDE_TRUE_VERSION: u8 = 19;
-const SIDE_FALSE_VERSIONS: [u8; 2] = [19, 23];
+const SIDE_FALSE_VERSIONS: [u8; 3] = [16, 19, 23];
 
 pub(super) fn definition<'a>(
     source: &PmDcFeature,

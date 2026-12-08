@@ -122,7 +122,7 @@ fn selected_face_start_requires_unique_sketch_plane_coincidence() {
 }
 
 #[test]
-fn extrude_start_requires_one_active_face_before_coincidence() {
+fn extrude_start_binds_the_one_active_face_coincident_with_the_sketch() {
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:id#start-sketch").unwrap(),
         name: None,
@@ -169,6 +169,13 @@ fn extrude_start_requires_one_active_face_before_coincidence() {
     far.surface = SurfaceId::mint("test:model:surface#far").unwrap();
     surfaces.push(plane(&far.surface, 12.0));
     faces.push(far);
+    assert_eq!(run(&faces, &surfaces), Some(face(10)));
+
+    let mut twin = faces[0].clone();
+    twin.id = face(12);
+    twin.surface = SurfaceId::mint("test:model:surface#twin").unwrap();
+    surfaces.push(plane(&twin.surface, 2.0));
+    faces.push(twin);
     assert_eq!(run(&faces, &surfaces), None);
 }
 

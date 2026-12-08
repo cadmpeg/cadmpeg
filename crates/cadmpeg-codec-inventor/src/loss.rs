@@ -379,6 +379,10 @@ pub(crate) enum InventorLossCode {
     PmiLeaderNative,
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
+    /// A `PmDc` record of a segment major version with class-offset words has
+    /// no class-offset layout, or does not parse without its words; its
+    /// stored bytes are retained unread.
+    RsePmDcRecordUnread,
 }
 }
 
@@ -590,6 +594,7 @@ impl InventorLossCode {
             Self::PmiFrameNative => "pmi.frame-native",
             Self::PmiLeaderNative => "pmi.leader-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
+            Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
         }
     }
 
@@ -616,7 +621,8 @@ impl InventorLossCode {
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::DrawingNativeOnly
             | Self::RseSegmentPairUntyped
-            | Self::RseAuxiliarySectionUntyped => LossTaxonomy::RecordNotTyped,
+            | Self::RseAuxiliarySectionUntyped
+            | Self::RsePmDcRecordUnread => LossTaxonomy::RecordNotTyped,
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
@@ -987,6 +993,7 @@ mod tests {
                 "pmi.frame-native",
                 "pmi.leader-native",
                 "pmi.datum-system-unresolved",
+                "rse.pmdc-record-unread",
             ]
         );
     }
