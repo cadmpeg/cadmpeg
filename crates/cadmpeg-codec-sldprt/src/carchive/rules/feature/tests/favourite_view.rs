@@ -1,4 +1,5 @@
-use super::{favhandle, favourite_handle_head, read_object};
+use super::favourite_handle::favourite_handle_head;
+use super::{favhandle, read_object};
 use crate::test_support::carchive::declaration;
 
 fn view_block(rotated: bool) -> Vec<u8> {
