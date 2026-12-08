@@ -816,7 +816,7 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
         slot.sets = Some(DesignChamferSetList {
             form: DesignChamferSetListForm::Compact,
             corner_type: DesignChamferCornerType::Chamfer,
-            entry_count: 6,
+            entry_keys: (1..=6).collect(),
             sets: vec![DesignChamferSet {
                 record_index: 2,
                 byte_offset: 300,

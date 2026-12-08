@@ -7,7 +7,7 @@ use super::{
 };
 
 rewrite_native_record!(DesignChamferScope, []; {fixed, sets});
-rewrite_native_record!(DesignChamferSetList, []; {form, corner_type, entry_count, sets});
+rewrite_native_record!(DesignChamferSetList, []; {form, corner_type, entry_keys, sets});
 rewrite_native_scalar!(DesignChamferSetListForm);
 rewrite_native_scalar!(DesignChamferCornerType);
 rewrite_native_record!(DesignChamferSet, []; {record_index, byte_offset, frame_length, group_record_index, face_group_record_index, spec, auxiliary_record_index, entry_count, tangent_chain, distance_reversed});
