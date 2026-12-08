@@ -239,6 +239,9 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// An addressed Draft takes its operand roles from the wrapper order
+    /// alone.
+    FeatureDraftAddressedRolesAssumed,
     /// A loft keeps sections unread: the loft record has no object identifier,
     /// its section records are unreadable or its configurations disagree on
     /// them, or a section names no unique preceding sketch of the design.
@@ -771,6 +774,7 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
@@ -1087,6 +1091,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1457,6 +1462,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1734,6 +1740,7 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
                 "feature.loft-guides-unresolved",
