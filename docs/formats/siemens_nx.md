@@ -388,6 +388,7 @@ an unresolved input slot remains absent without reordering the other slots.
 | `/Root/UG_PART/DisplayJT`                 | indexed embedded JT display-model documents                                    |
 | `/Root/UG_PART/LastSavedToggleInfoStream` | saved toggle-information stream                                                |
 | `/Root/images/preview`                    | JPEG preview image                                                             |
+| `/Root/images/model_views/<view>`         | JPEG image of the saved model view `<view>`                                    |
 | `/Root/materialsTif/<name>`               | named TIFF material texture                                                    |
 | `/Root/*/ExternalReferences`              | `EXTREFSTREAM`; child-part names, filesystem paths, occurrence handles         |
 | `/Root/part/attrs`                        | `<UgAttributes>` UTF-8 XML key/value part metadata                             |
@@ -549,6 +550,10 @@ width, and a non-zero component count. Its payload length is exactly
 `6 + 3 * component_count`. The bounded entry length and SHA-256 identify the
 preview asset; malformed marker lengths or a scan/EOI marker before SOF do not
 produce preview metadata.
+
+A `/Root/images/model_views/<view>` stream, where `<view>` is one non-empty
+path component without `/`, is a JPEG marker stream of the same form; it holds
+the image of the saved model view named `<view>`.
 
 Each `/Root/materialsTif/<name>` file entry contains one TIFF stream. The first
 eight bytes are byte-order magic `II`, version `42:u16 LE`, and a little-endian
@@ -2362,6 +2367,9 @@ The operation labels `ASSOCIATIVE_INTERSECTION` and `Intersection Curve`
 identify section constructions producing intersection curves from two source
 shapes. Neutral projection retains unresolved source selections and unresolved
 approximation state until their serialized construction fields are assigned.
+
+The `LINE` operation label identifies an associative line: a line segment
+that a construction builds from references.
 
 A `THICKEN_SHEET` operation with exactly one solid output body has a resolved thickness when that body's complete topology owns one or more `OFFSET_SURF` carriers in one of two forms. In the one-sided form every owned carrier has the same bit-exact finite nonzero signed distance; the absolute distance is the thickness. For resolved support faces, positive distance is forward on a forward-sense face and reverse on a reversed-sense face; negative distance reverses that mapping. The neutral side resolves only when every selected face produces the same result. In the symmetric form the owned carriers divide into positive and negative distances with one common absolute bit pattern and identical nonempty sets of support surfaces; twice the absolute distance is the thickness and the side is both. Other distinct signed distances or unequal positive and negative support sets leave the thickness unresolved. The selected support surfaces retain their native identities. They resolve to neutral faces only under the same one-support-to-one-distinct-face ownership rule as `OFFSET`; otherwise the selection remains native.
 

@@ -259,6 +259,90 @@ fn the_six_zero_separator_needs_three_plain_references() {
     }
 }
 
+/// The long run between the slots: a zero byte, a plain reference, a zero
+/// `u32`, and a second plain reference.
+fn long_run(word: u32) -> Vec<u8> {
+    let mut run = vec![0];
+    run.extend_from_slice(&Reference::Plain.bytes());
+    run.extend_from_slice(&word.to_le_bytes());
+    run.extend_from_slice(&Reference::Plain.bytes());
+    run
+}
+
+#[test]
+fn the_long_run_needs_three_plain_references() {
+    let slots = [Reference::Null, Reference::Plain, Reference::Typed];
+    for unit in [Reference::Plain, Reference::Typed] {
+        for first in slots {
+            for second in slots {
+                let bytes = settings_form(unit, first, &long_run(0), second);
+                let plain = [unit, first, second] == [Reference::Plain; 3];
+                assert_eq!(
+                    read_stream(&bytes),
+                    Some(if plain {
+                        UpAxisRead::Stated(UpAxis::Y)
+                    } else {
+                        UpAxisRead::RecordUnreadable
+                    }),
+                    "{unit:?} {first:?} {second:?}"
+                );
+            }
+        }
+    }
+    let worded = settings_form(
+        Reference::Plain,
+        Reference::Plain,
+        &long_run(1),
+        Reference::Plain,
+    );
+    assert_eq!(read_stream(&worded), Some(UpAxisRead::RecordUnreadable));
+    let mut unmarked = settings_form(
+        Reference::Plain,
+        Reference::Plain,
+        &long_run(0),
+        Reference::Plain,
+    );
+    unmarked[settings::NAMED_VIEWS + PLAIN + 1 + PLAIN + 4] = 2;
+    assert_eq!(read_stream(&unmarked), Some(UpAxisRead::RecordUnreadable));
+    for (at, value) in [(0, 1), (1, 2), (1 + 5, 1), (1 + PLAIN + 4 + 5, 1)] {
+        let mut run = long_run(0);
+        run[at] = value;
+        assert_eq!(
+            read_stream(&plain_form(&run)),
+            Some(UpAxisRead::RecordUnreadable),
+            "run byte {at} = {value}"
+        );
+    }
+}
+
+/// A Y-up record with three plain references and `separator` between the
+/// slots.
+fn plain_form(separator: &[u8]) -> Vec<u8> {
+    settings_form(
+        Reference::Plain,
+        Reference::Plain,
+        separator,
+        Reference::Plain,
+    )
+}
+
+#[test]
+fn the_long_run_form_has_the_offsets_of_its_layout_record() {
+    use crate::layout::asset_settings_v18 as long_form;
+    let bytes = plain_form(&long_run(0));
+    assert_eq!(bytes.len(), long_form::LEN);
+    let mut second = bytes;
+    second[long_form::FRONT_B + 8..long_form::FRONT_B + 16].copy_from_slice(&0.5f64.to_le_bytes());
+    assert_eq!(
+        read_stream(&second),
+        Some(UpAxisRead::Unrecognized {
+            front: Y_UP_PAIR.0,
+            up: Y_UP_PAIR.1,
+            copies_agree: false,
+        })
+    );
+}
+
 #[test]
 fn the_fixed_offsets_supply_agreeing_stored_pairs_where_no_form_closes() {
     let bytes = template_stream(0, Y_UP_PAIR, Y_UP_PAIR);
@@ -329,13 +413,6 @@ fn an_unstored_form_is_unreadable() {
 
     let null_unit = settings_form(Reference::Null, Reference::Plain, &[0], Reference::Plain);
     assert_eq!(read_stream(&null_unit), Some(UpAxisRead::RecordUnreadable));
-
-    let mut run = vec![0];
-    run.extend_from_slice(&Reference::Plain.bytes());
-    run.extend_from_slice(&[0; 4]);
-    run.extend_from_slice(&Reference::Plain.bytes());
-    let long_run = settings_form(Reference::Plain, Reference::Plain, &run, Reference::Plain);
-    assert_eq!(read_stream(&long_run), Some(UpAxisRead::RecordUnreadable));
 
     let mut marker = settings_form(Reference::Plain, Reference::Plain, &[0], Reference::Plain);
     marker[settings::NAMED_VIEWS] = 2;
