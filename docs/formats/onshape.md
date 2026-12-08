@@ -279,12 +279,11 @@ and presentation. `tipAngle` states the blind drill-point angle;
 Boolean `depthToTip` selects the tip rather than the shoulder as the depth
 reference.
 
-Explicit feature and operation provenance refers to the producer of the
-selected geometry revision. Rollback transitions establish that revision's
-producer interval. A query with `historyType: "CREATION"` names the feature
-that created the operand; a later feature may have re-identified the operand,
-and the deterministic ID then belongs to that later feature. The operand
-depends on both features. The final consumed selection includes edges reached by
+With `historyType: "CREATION"`, explicit feature and operation provenance
+refers to the creating feature. A later body feature can produce the selected
+geometry revision. The operand depends on both features. Other history
+queries name the selected revision producer. Rollback transitions establish
+that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 
