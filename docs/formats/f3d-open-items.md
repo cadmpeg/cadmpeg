@@ -1635,7 +1635,7 @@ The first closing reference run identifies a direct contained child by its local
 
 **Question.** Which surface does a `Split` scope cut with when its role-`0x0000002100000000` tool group has one member that selects a Sketch curve?
 
-**Known.** `f3d.md` §3.1 "A `Split` scope has two nonempty counted construction groups that partition its ordered references" gives the member form: the primary identity names one planar Sketch and the secondary identity names a curve in that Sketch. The decoder retains the tool group native and reports `feature.split-tool-face-unresolved`.
+**Known.** `f3d.md` §3.1 "A `Split` scope has two nonempty counted construction groups that partition its ordered references" gives the member form: the primary identity names one planar Sketch and the secondary identity names a curve in that Sketch. The decoder projects the member as a Sketch-entity pick of the splitting tool and reports `feature.split-tool-face-unresolved`, because the pick does not state the surface that the split cuts with.
 
 **Need.** Saves of one Split Body whose tool is a Sketch line, an open Sketch spline, and a closed Sketch profile, each with the stored result bodies and the extension Boolean on and off.
 
