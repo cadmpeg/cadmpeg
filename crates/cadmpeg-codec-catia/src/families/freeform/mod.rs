@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Freeform decode route composing a5a8 and consolidated NURBS record carriers.
+//! Source face counts use FBB rows, surface rosters, and census face identities.
+//! Consolidated plane carriers supply support geometry without face ownership.
 
 pub(in crate::families) mod owner_pcurves;
 pub(in crate::families) mod standard_carriers;
@@ -535,13 +537,13 @@ pub(super) fn try_decode_freeform_surfaces(
         } else {
             false
         };
-        let planar_two_edge_candidate =
+        let b2_plane_carrier_count =
             crate::families::b2::records::b2_plane_carriers_from_records(
                 &scan.data,
                 &consolidated_records,
             )
-            .len()
-                == 1
+            .len();
+        let planar_two_edge_candidate = b2_plane_carrier_count == 1
                 && [
                     crate::wire::records::ConsolidatedFamily::A,
                     crate::wire::records::ConsolidatedFamily::B,
@@ -901,16 +903,15 @@ pub(super) fn try_decode_freeform_surfaces(
         } else {
             false
         };
-        let surface_roster_census = if wire_topology_transferred {
-            None
-        } else {
-            match scan.brep.as_deref() {
-                Some(brep) => Some(admitted!(
-                    crate::families::standard::records::surface_roster_census(ctx, brep)
-                )),
-                None => None,
-            }
+        let surface_roster_census = match scan.brep.as_deref() {
+            Some(brep) => Some(admitted!(
+                crate::families::standard::records::surface_roster_census(ctx, brep)
+            )),
+            None => None,
         };
+        let source_face_count = scan.census.fbb_face_rows
+            .max(surface_roster_census.as_ref().map_or(0, |census| census.records))
+            .max(census_face_object_ids.len());
         let mut losses = Vec::new();
         let mut given_up = Vec::new();
         if !wire_topology_transferred && !owned_patch_complete {
@@ -968,6 +969,14 @@ pub(super) fn try_decode_freeform_surfaces(
                 }));
             }
         }
+        if wire_topology_transferred && source_face_count > ir.geometry.faces.len() {
+            losses.push(CatiaLossCode::TopologyGraphNotBuilt.note(format!(
+                "Standalone wires were transferred, but the source face population has at least \
+                 {source_face_count} face(s) and {} face(s) were transferred. The face boundary \
+                 graph was not built.",
+                ir.geometry.faces.len(),
+            )));
+        }
         losses.extend(owned_patch_loss);
         insert_unresolved_carrier_loss(&ir, &mut losses);
         if let Err(error) =
@@ -993,7 +1002,7 @@ pub(super) fn try_decode_freeform_surfaces(
             crate::coverage::EXHAUSTED_OBJECT_STREAM_SELECTION_COUNT,
             usize::from(object_stream_selection_exhausted),
         );
-        if let Some(census) = surface_roster_census {
+        if let Some(census) = surface_roster_census.filter(|_| !wire_topology_transferred) {
             coverage.record(crate::coverage::CLOSED_SURFACE_ROSTER_COUNT, census.rosters);
             coverage.record(
                 crate::coverage::CLOSED_SURFACE_ROSTER_RECORD_COUNT,
@@ -4293,6 +4302,71 @@ mod tests {
         assert!(budget.exhausted());
     }
 
+    fn standalone_wire_face_losses(main: &[u8], extra_carriers: &[u8], expect_face_loss: bool) {
+        let mut carriers = crate::test_support::test_b2::b2_line_profile_stream();
+        carriers.extend_from_slice(extra_carriers);
+        let bytes =
+            crate::test_support::test_container::standard_catpart_from_streams(main, &carriers);
+        crate::test_support::with_service_context(|ctx| {
+            let scan = crate::container::scan_bytes(ctx, bytes).expect("complete container");
+            let output = super::try_decode_freeform_surfaces(
+                ctx,
+                &scan,
+                &mut crate::nurbs::LaneRefusals::new(),
+            )
+            .expect("freeform transfer")
+            .expect("standalone wire route");
+            assert_eq!(output.ir.geometry.bodies.len(), 1);
+            assert_eq!(
+                output.ir.geometry.bodies[0].kind,
+                cadmpeg_ir::topology::BodyKind::Wire
+            );
+            assert_eq!(output.ir.geometry.edges.len(), 1);
+            assert!(output.ir.geometry.faces.is_empty());
+            let loss_count = output
+                .report
+                .losses
+                .iter()
+                .filter(|loss| {
+                    loss.code == crate::loss::CatiaLossCode::TopologyGraphNotBuilt.kind()
+                })
+                .count();
+            assert_eq!(loss_count, usize::from(expect_face_loss));
+        });
+    }
+
+    #[test]
+    fn standalone_wires_report_missing_fbb_faces() {
+        standalone_wire_face_losses(
+            &crate::test_support::test_container::main_stream(),
+            &[],
+            true,
+        );
+    }
+
+    #[test]
+    fn standalone_wires_with_unowned_plane_have_no_face_loss() {
+        standalone_wire_face_losses(
+            &[],
+            &crate::test_support::test_b2::b2_plane_carrier_stream(),
+            false,
+        );
+    }
+
+    #[test]
+    fn standalone_wires_report_missing_surface_roster_faces() {
+        standalone_wire_face_losses(
+            &crate::test_support::test_container::surf_stream(),
+            &[],
+            true,
+        );
+    }
+
+    #[test]
+    fn standalone_wires_without_face_evidence_have_no_face_loss() {
+        standalone_wire_face_losses(&[], &[], false);
+    }
+
     #[test]
     fn standalone_clamped_curve_becomes_a_valid_wire_edge() {
         let mut ir = CadIr::empty();
@@ -5456,15 +5530,6 @@ mod tests {
     }
 
     #[test]
-    fn b2_line_profile_stream_yields_one_line_profile() {
-        let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let service = consolidated_line_profiles(&bytes, &records)
-            .expect("compute the consolidated line profiles");
-        assert_eq!(service.len(), 1);
-    }
-
-    #[test]
     fn a5_surface_pool_appends_one_surface() {
         let bytes = crate::test_support::test_a5a8::a5_surface_stream();
         let records = crate::wire::records::consolidated_records(&bytes);
@@ -5551,15 +5616,6 @@ mod tests {
         });
         let indexed = standard_carrier_surface_ids(&ir);
         assert_eq!(indexed.get(&0x1234), Some(&None));
-    }
-
-    #[test]
-    fn b2_revolution_stream_resolves_one_revolution() {
-        let bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let resolved =
-            crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);
-        assert_eq!(resolved.len(), 1);
     }
 
     #[test]

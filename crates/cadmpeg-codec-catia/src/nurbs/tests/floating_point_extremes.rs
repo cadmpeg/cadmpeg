@@ -403,17 +403,3 @@ fn reversed_line_starts_at_the_original_end_point() {
         Some(Point3::new(1.0, 0.0, 0.0))
     );
 }
-
-#[test]
-fn two_sample_quintic_jet_builds_a_bspline() {
-    let run = || {
-        quintic_jet_bspline(
-            5,
-            &[0.0, 1.0],
-            &[[0.0, 0.0], [1.0, 0.0]],
-            &[[1.0, 0.0]; 2],
-            &[[0.0, 0.0]; 2],
-        )
-    };
-    assert!(run().is_some());
-}

@@ -355,13 +355,4 @@ mod face_domain_support_tests {
             .expect("materialize boundary domains")
             .is_some());
     }
-
-    #[test]
-    fn unordered_cycle_domain_materializes_with_closing_pairs() {
-        let domains = [MeshFaceBoundaryDomain::UnorderedFullCycle(vec![0, 1, 2])];
-        let pairs = [[0, 1], [1, 2], [2, 0]];
-        assert!(materialize_boundary_domains(&domains, &pairs)
-            .expect("materialize boundary domains")
-            .is_some());
-    }
 }

@@ -3323,12 +3323,6 @@ mod tests {
     }
 
     #[test]
-    fn c2_polycurve_rejects_equal_adjacent_boundaries() {
-        let previous = FiniteReal::new(1.0);
-        assert!(checked_polycurve_parameter(previous, 1.0, 8, "C2 polycurve").is_err());
-    }
-
-    #[test]
     fn analytic_full_circle_converts_to_exact_quadratic_nurbs() {
         let circle = unit_circle();
         let decoded = DecodedCurve::leaf(

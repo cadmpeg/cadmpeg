@@ -235,6 +235,12 @@ fn transfer(
             stats.unknown_surface_faces()
         )));
     }
+    if stats.helix_axes_assumed > 0 {
+        losses.push(IronCadLossCode::HelixAxisAssumed.note(format!(
+            "{} helix curve record(s) store the zero vector as the axis; stored center, major, minor and pitch vectors, apex factor and interval retained; axis stated as the unit vector of the stored major x minor",
+            stats.helix_axes_assumed
+        )));
+    }
     if !unknowns.is_empty() {
         losses.push(IronCadLossCode::BodyRecordsRetained.note(format!(
             "{} ACIS record(s) have no typed projection; source records retained",
@@ -412,7 +418,8 @@ fn classify<'a>(
                     Ok(matched) => {
                         if let Err(error) = layers.insert(matched) {
                             losses.push(
-                                IronCadLossCode::KernelUnverified.note(collision(&error, &carrier)),
+                                IronCadLossCode::DialectLayerCollision
+                                    .note(collision(&error, &carrier)),
                             );
                         }
                     }
@@ -430,16 +437,20 @@ fn classify<'a>(
             }
         }
     }
-    for message in
-        cadmpeg_parasolid::push_extras(layers, cadmpeg_parasolid::extra_layers(parasolid, &[]))
-    {
-        losses.push(IronCadLossCode::KernelUnverified.note(message));
+    for message in cadmpeg_parasolid::push_extras(
+        layers,
+        cadmpeg_parasolid::extra_layers(
+            parasolid,
+            crate::IronCadCodec::VERIFIED_PARASOLID_GRAMMARS,
+        ),
+    ) {
+        losses.push(IronCadLossCode::DialectLayerCollision.note(message));
     }
     for matched in layers.iter() {
         let message = cadmpeg_parasolid::unverified_message(matched)
             .or_else(|| cadmpeg_asm::dialect::unverified_message("ACIS record", matched));
         if let Some(message) = message {
-            losses.push(IronCadLossCode::KernelUnverified.note(message));
+            losses.push(IronCadLossCode::KernelDialectUnverified.note(message));
         }
     }
     settle(ctx, &mut bodies, losses)?;
