@@ -711,12 +711,7 @@ impl Projection<'_> {
             return Ok(None);
         };
         let mut unread = Vec::new();
-        let Some(thickness) = self.length("AD_Thickness", PositiveLength::new, &mut unread) else {
-            losses.push(AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(
-                "the AD_Thickness parameter is no positive length, so the part states no sheet-metal rule",
-            ));
-            return Ok(None);
-        };
+        let thickness = self.length("AD_Thickness", PositiveLength::new, &mut unread);
         let radius = self.length("AD_GlobalBendRadius", NonNegativeLength::new, &mut unread);
         let width = self.length("AD_BendReliefWidth", PositiveLength::new, &mut unread);
         let depth = self.length("AD_BendReliefDepth", PositiveLength::new, &mut unread);
@@ -785,7 +780,7 @@ impl Projection<'_> {
             )?,
             scope: definition.clone(),
             name: None,
-            thickness: Some(thickness),
+            thickness,
             bend: BendSpec {
                 radius,
                 radius_side: None,
