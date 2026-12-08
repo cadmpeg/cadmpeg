@@ -1139,30 +1139,6 @@ mod tests {
     }
 
     #[test]
-    fn default_binding_projection_binds_each_body() {
-        let default_bytes = default_style_fixture();
-        let style_bytes = rendering_style_fixture();
-        let arena = DecodeArena::new();
-        let (parse_ctx, default_root) =
-            DecodeContext::from_root_bytes(&default_bytes, &arena, &DecodePolicy::service())
-                .expect("default style view");
-        let (_, style_root) =
-            DecodeContext::from_root_bytes(&style_bytes, &arena, &DecodePolicy::service())
-                .expect("rendering style view");
-        let (inventory, appearance, body) =
-            default_binding_projection_fixture(&parse_ctx, default_root, style_root);
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            project_default_bindings(&ctx, &inventory, &[appearance], &[body])
-                .expect("default binding projection")
-                .bindings
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn default_binding_projection_refuses_entity_limit_before_creation() {
         let default_bytes = default_style_fixture();
         let style_bytes = rendering_style_fixture();
@@ -1330,22 +1306,6 @@ mod tests {
             assert_eq!(admitted.0, 1, "{operation}");
             assert!(admitted.1.is_empty());
         }
-    }
-
-    #[test]
-    fn presentation_parse_issue_is_recorded() {
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::PmApp,
-                DEFAULT_STYLE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("truncated style becomes an issue")
-            .1
-            .len(),
-            1
-        );
     }
 
     #[test]

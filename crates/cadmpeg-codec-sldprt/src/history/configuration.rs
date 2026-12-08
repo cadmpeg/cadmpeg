@@ -72,12 +72,15 @@ pub(crate) fn enrich_history_parameters_values_only(
 /// sketch-block, split-line, parameter, reference-plane, reference-point,
 /// coordinate-system, PMI, evaluated-parameter, reference-axis, and
 /// revolution-input enrichments; the read path additionally applies
-/// hole-construction enrichment (selected by `mode`). Returns the datums, and
-/// the loss notes of the enrichments.
+/// hole-construction enrichment (selected by `mode`). `supplemental_lanes` are
+/// lanes the caller holds apart from `lanes`; only the sketch-block placement
+/// reader consults them. Returns the datums, and the loss notes of the
+/// enrichments.
 pub(crate) fn enrich_history_semantic(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
     histories: &mut [FeatureHistory],
     lanes: &[crate::records::FeatureInputLane],
+    supplemental_lanes: &[crate::records::FeatureInputLane],
     pmi_dimensions: &[crate::records::PmiDimension],
     mode: HistoryEnrichment,
     length_unit: Option<cadmpeg_ir::design::units::UnitSymbol>,
@@ -91,7 +94,9 @@ pub(crate) fn enrich_history_semantic(
         )?;
     crate::resolved_features::terminations::enrich_history_sweep_profiles(histories, lanes);
     crate::resolved_features::reference_geometry::enrich_history_sketch_block_references(
-        histories, lanes,
+        histories,
+        lanes,
+        supplemental_lanes,
     );
     crate::resolved_features::operations::enrich_history_split_lines(histories, lanes);
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(histories, lanes);
@@ -315,6 +320,7 @@ fn project_configuration_design_states_within(
             ctx,
             &mut projection,
             scoped_lanes,
+            &[],
             pmi_dimensions,
             HistoryEnrichment::Write,
             length_unit,

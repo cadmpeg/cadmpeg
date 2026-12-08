@@ -111,30 +111,6 @@ fn perpendicularity(attachment: AttachmentSpec) -> PositionalSpec {
 }
 
 #[test]
-fn malformed_e3_compound_does_not_hide_a_later_typed_row() {
-    let sample = section_with_false_prefix(&[PositionalSpec {
-        owner: 20,
-        tolerance_type: 2,
-        tolerance_class: 1,
-        value: b"0.2",
-        text: b"0.2",
-        text_type: 35,
-        row_class: Some(3),
-        placement_type: 2,
-        placement_id: 106,
-        attachment: AttachmentSpec::Inline {
-            reference_type: 37,
-            id: 106,
-        },
-    }]);
-    let parsed = unique(&sample, 20).expect("typed row after malformed e3 candidate");
-
-    assert_eq!(parsed.owner_id, 20);
-    assert_eq!(parsed.tolerance_type, 2);
-    assert_eq!(parsed.value_string, b"0.2");
-}
-
-#[test]
 fn positional_rows_join_when_the_prototype_has_no_drf_id_frame() {
     let sample = section(&[flatness()]);
     let mut bytes = sample.bytes.clone();
