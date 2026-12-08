@@ -1107,6 +1107,12 @@ impl ProceduralCurve {
         self.definition.cache_fit_tolerance()
     }
 
+    /// Fit tolerance of the solved cache as the source record states it.
+    #[must_use]
+    pub fn stated_cache_fit_tolerance(&self) -> Option<FitTolerance> {
+        self.definition.stated_cache_fit_tolerance()
+    }
+
     /// Change the effective fit tolerance without permitting a parameterized
     /// cache to acquire one or a solved cache to lose it.
     pub fn set_cache_fit_tolerance(
