@@ -947,10 +947,16 @@ impl<'a> PlannedSketch<'a> {
             if Some(name) == stated {
                 continue;
             }
-            let reason = if storable(name) {
-                "Fusion stores one name for a sketch and its timeline item, and the writer stores the other name"
-            } else {
-                "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores Fusion's default sketch name"
+            let reason = match (stated.is_some(), storable(name)) {
+                (true, true) => {
+                    "Fusion stores one name for a sketch and its timeline item, and the writer stores the other name"
+                }
+                (true, false) => {
+                    "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores the other name"
+                }
+                (false, _) => {
+                    "a sketch display name holds one to 256 UTF-16 code units, not all blank, and no control character, so the writer stores Fusion's default sketch name"
+                }
             };
             notes.omit(format!("its name {name}"), reason);
         }
