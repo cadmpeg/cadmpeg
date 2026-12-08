@@ -20,6 +20,17 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. Container, header, and design records
 
+### DR-1197. Control words of a tapered two-sided through-all Extrude
+
+**Question.** Do the two control words `2` or target option `1` change the through-all termination or the independent side taper laws?
+
+**Known.** The current reference-aware Extrude prologue stores direction `2` and first- and second-side extent words `4`. Relative to the first extent word, the tail stores a zero byte at `+4`, control word `2` at `+5`, target option `1` at `+9`, and the second extent word at `+13`. Two zero bytes at `+17` precede control word `2` at `+19`. A marked reference at `+23` names the `Side2TaperAngle` owner in the scope reference table. A zero byte at `+34` precedes sided measurement word `0` at `+35`. Nullable slot five before the first extent names the `TaperAngle` owner. Extent tag `4` means through all; the measurement word selects a two-sided reading. These tags do not state the effect of the two control words.
+
+**Need.** Controlled saves of a two-sided through-all Extrude with a fixed profile and fixed affected bodies. Vary the first and second taper angles independently through zero, equal, and unequal angles of both signs. Vary each available side termination control separately. Compare the two control words, target option, taper-owner references, termination groups, and resulting side faces to determine which controls change the termination or taper laws.
+
+**Conflict.** None.
+
+**Note.** The decoder assumes target option `1` and the control-word-`2` spelling preserve through-all termination on both sides and the independent side taper angles. It retains the target option as a native option and charges `feature.extrude-through-all-controls-assumed` for this reading.
 ### DR-1244. Pose frame of typed local occurrence paths
 
 **Question.** Which occurrence instance and coordinate frame does a typed operation-table path select, and which saved pose has precedence over a typed local component path?
@@ -30,7 +41,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** The local component-path matrix and the occurrence-envelope parent composition can select different poses. The saved-state relation must identify the current pose.
 
-**Note.** DR-520 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
+**Note.** DR-1253 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
 ### DR-1195. Locator prefix fields and inserted-source member paths
 
 **Question.** What field boundaries and semantics occupy bytes 39 through 55 of the version-four null-construction locator, and is there a stored alias for an old unmatched insertion key after a link is broken?
@@ -155,11 +166,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A field or an order rule that selects the live envelope. The state bytes decide whether the feature is suppressed and the rolled-back flag decides where the timeline marker stands, so the selection changes the evaluated design.
 
-### DR-520. Operation tables with an empty path, a two-reference path, or version two or three
+### DR-1253. Operation tables with an empty path, path ordinals, or version two or three
 
-**Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? In which frame does a version-four table with a two-reference path pose its inner occurrence, and what do the path-ordinal values select? Which pose does the final entry of a version-two or version-three direct table give?
+**Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? What do the path-ordinal values select? Which pose does the final entry of a version-two or version-three direct table give?
 
-**Known.** `f3d.md` §1.4 "**Direct operation-table poses.**" defines the direct table, whose path has one reference, for versions zero through four, and the pose of its final entry for versions zero, one, and four. Version-two and version-three direct tables have the version-one grammar. The decoder applies their final entry as the occurrence pose of a version-one table and reports `assembly.operation-table-version-assumed`. A version-four table can store path count `0`, then byte `03`, a u32 count of `0` or `1`, and that many u32 values before its references. A table with count `0` has entry cursor `FF FF FF FF` and an empty entry run. A table with count `1` has one entry; its matrix equals the matrix of one local occurrence-placement record of the same Design stream, and the values `1` and `2` occur in a Design with two component occurrences. Every reference of such a table names the root component or an operation record. Version-two and version-three tables with an empty path store the component reference directly after the path count. A version-four table with a two-reference path stores the outer occurrence-placement reference first and three u32 values after byte `02`. The decoder reads the path-ordinal value of a one-reference path, applies the table to the occurrence that the path names, and reports `assembly.operation-table-path-ordinal-assumed`. It retains every empty-path table and every two-reference table with `assembly.operation-table-pose-native`.
+**Known.** `f3d.md` §1.4 "**Direct operation-table poses.**" defines the direct table, whose path has one or two references, for versions zero through four, and the pose of its final entry for versions zero, one, and four. Version-two and version-three direct tables have the version-one grammar. The decoder applies their final entry as the occurrence pose of a version-one table and reports `assembly.operation-table-version-assumed`. A version-four table can store path count `0`, then byte `03`, a u32 count of `0` or `1`, and that many u32 values before its references. A table with count `0` has entry cursor `FF FF FF FF` and an empty entry run. A table with count `1` has one entry; its matrix equals the matrix of one local occurrence-placement record of the same Design stream, and the values `1` and `2` occur in a Design with two component occurrences. Every reference of such a table names the root component or an operation record. Version-two and version-three tables with an empty path store the component reference directly after the path count. A version-four table with a two-reference path stores the outer occurrence-placement reference first and three u32 values after byte `02`. The decoder reads the path-ordinal value of a one- or two-reference path, applies the table to the occurrence that the path names, and reports `assembly.operation-table-path-ordinal-assumed`. It retains every empty-path table with `assembly.operation-table-pose-native`.
 
 **Need.** The record that the u32 values after byte `02` or `03` index, and the meaning of the references between the `03` field and the entry cursor. Compare designs with one, two, and nested local occurrences, each saved before and after one position change. Vary suppression and the timeline position separately for the saved-state selector. A design with a version-two or version-three direct table, saved before and after one position change of the occurrence that the path names.
 
@@ -1304,6 +1315,18 @@ The first closing reference run identifies a direct contained child by its local
 **Conflict.** None.
 
 **Note.** Auxiliary metadata remains in the complete source frame with `xref.placement-metadata-native`. Extended control and change-category envelopes remain `xref.placement-undecoded` losses.
+
+### DR-1256. Leading elements of an attributed placement path
+
+**Question.** What does an attributed legacy occurrence placement path name with the elements that precede its target: a null element with discriminator `0xFFFFFFFF`, or a repeat of the target with an ordinary discriminator?
+
+**Known.** `f3d.md` §1.4 "An attributed legacy occurrence placement can store a path count greater than one" gives the element forms. The decoder reads the placement of the last element and keeps the complete frame, with its leading elements, in the source frame. Frames of this form close under the attributed grammar after the leading elements, and each stores a closing owner, a role GUID, and an identity or matrix placement.
+
+**Need.** Saves of an inserted design that a second inserted design contains, and saves that move such an insert, each compared with the single-element frame of the same occurrence.
+
+**Conflict.** None.
+
+**Note.** The leading elements stay in the source frame with `xref.placement-metadata-native`.
 
 ### DR-100. Rigid-group operand forms and root identities
 
@@ -3566,6 +3589,8 @@ A start group with one bounded-face member and a 123-byte primary frame has zero
 | 62 | 5 | 0 | 0 |
 
 The 13-node member has one empty prefix-face lane. The 62-node member has 63 prefix operands, each with a nonempty face lane, and its selected-face candidate lane is empty.
+
+The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
 
 **Need.** The mapping of a saved boundary edge to a chain of preceding edges, and the binding of empty prefix-face lanes (DR-170). Independent selections before and after a boundary split must distinguish a selected face from its adjacent faces.
 

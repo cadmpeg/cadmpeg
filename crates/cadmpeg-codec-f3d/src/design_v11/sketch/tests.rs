@@ -894,6 +894,15 @@ fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center(
     model
         .constraints
         .push(related("open", polygon(&["q0", "q1", "q3", "q2", "q"])));
+    model
+        .constraints
+        .push(related("led", polygon(&["q", "q0", "q1", "q2", "q3"])));
+    model
+        .constraints
+        .push(related("short", polygon(&["q0", "q1", "q"])));
+    model
+        .constraints
+        .push(related("centerless", polygon(&["q0", "q1", "q2", "q3"])));
     let mut features = [unresolved_sketch(OWNER)];
     let mut out = super::Sketches::default();
     let mut losses = Vec::new();
@@ -920,11 +929,14 @@ fn a_polygon_states_the_lines_that_join_its_vertices_as_edges_around_its_center(
             inscribed: None,
         })
     );
-    assert!(
-        matches!(relation("open"), SketchRelation::Native { kind, .. } if kind.as_str() == "f3d:polygon"),
-        "{:#?}",
-        relation("open")
-    );
+    assert_eq!(relation("led"), relation("square"));
+    for key in ["open", "short", "centerless"] {
+        assert!(
+            matches!(relation(key), SketchRelation::Native { kind, .. } if kind.as_str() == "f3d:polygon"),
+            "{key}: {:#?}",
+            relation(key)
+        );
+    }
     assert!(!names(
         &losses,
         F3dLossCode::DesignSketchRelationNative,

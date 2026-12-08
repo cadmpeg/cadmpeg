@@ -70,8 +70,8 @@ pub(crate) struct ReadRevolve {
     pub(super) origin: FinitePoint3,
     /// The axis direction after `Reversed`, where that property is stored.
     pub(super) direction: UnitVector3,
-    /// The axis-link property, where one link names it.
-    pub(super) reference: Option<String>,
+    /// The axis-link selection, where one link names it.
+    pub(super) reference: Option<ReadSelection>,
     pub(super) extent: ReadRevolveExtent,
     pub(super) solid: bool,
     /// Face-maker class, where a part revolution states one.
@@ -183,7 +183,7 @@ pub(super) fn read(
                 if super::singular_reference_link(property).is_none() {
                     return Ok(None);
                 }
-                Some(property.id.clone())
+                Some(links.selection(property))
             } else {
                 None
             }

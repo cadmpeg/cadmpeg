@@ -1003,6 +1003,7 @@ impl RevolutionInput {
         self.profile = self.profile.or(base.profile);
         if self.axis.is_none() {
             self.axis.clone_from(&base.axis);
+            self.sense = base.sense;
         }
     }
 

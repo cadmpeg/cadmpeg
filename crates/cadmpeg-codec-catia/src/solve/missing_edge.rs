@@ -687,6 +687,7 @@ fn standard_mesh_analysis(
 /// flanking boundary segments. FBB `u24be` rows match their complete handle
 /// sequence and cover one fewer segment than handles. A result exists only
 /// when exactly one trim-handle width parses the complete face chain.
+#[cfg(test)]
 pub(crate) fn standard_mesh_edge_runs(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
@@ -717,11 +718,12 @@ pub(crate) fn resolve_standard_edge_faces(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     serialized: &[[usize; 2]],
+    cache: &StandardMeshCache,
 ) -> Result<Option<Vec<[usize; 2]>>, CodecError> {
-    let Some(runs) = standard_mesh_edge_runs(ctx, bytes)? else {
+    let Some(analysis) = cache.analysis(ctx, bytes)? else {
         return Ok(Some(serialized.to_vec()));
     };
-    resolve_edge_faces_from_runs(ctx, serialized, &runs)
+    resolve_edge_faces_from_runs(ctx, serialized, &mesh_edge_runs(analysis))
 }
 
 /// Least number of face visits the repeated-edge trim-handle overlap may take
@@ -1475,12 +1477,14 @@ pub(crate) fn resolve_standard_duplicate_edge_faces(
     bytes: &[u8],
     serialized: &[[usize; 2]],
     allowed_faces: &[Vec<usize>],
+    cache: &StandardMeshCache,
 ) -> Result<Option<Vec<[usize; 2]>>, CodecError> {
     let Some(face_run) = selected_standard_run(ctx, bytes)? else {
         return Ok(None);
     };
     let face_count = face_run.face_count();
-    let context = StandardMeshBoundaryContext::parse(ctx, bytes, serialized)?;
+    let context =
+        StandardMeshBoundaryContext::parse_with_cache(ctx, bytes, serialized, Some(cache))?;
     unique_duplicate_face_assignment(serialized, allowed_faces, face_count, |assignment| {
         if let Some(base) = context.as_ref() {
             let Some(context) = base.with_edge_faces(ctx, assignment)? else {
@@ -1488,7 +1492,10 @@ pub(crate) fn resolve_standard_duplicate_edge_faces(
             };
             Ok(standard_mesh_boundary_assignments_from_context(ctx, &context, None)?.is_some())
         } else {
-            Ok(standard_mesh_boundary_assignments(ctx, bytes, assignment, None)?.is_some())
+            Ok(
+                standard_mesh_boundary_assignments_with_cache(ctx, bytes, assignment, None, cache)?
+                    .is_some(),
+            )
         }
     })
 }
@@ -3013,6 +3020,21 @@ pub(crate) fn standard_mesh_boundary_assignments(
     standard_mesh_boundary_assignments_from_context(ctx, &context, edge_candidates)
 }
 
+fn standard_mesh_boundary_assignments_with_cache(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    edge_faces: &[[usize; 2]],
+    edge_candidates: Option<&[Vec<[usize; 2]>]>,
+    cache: &StandardMeshCache,
+) -> Result<Option<Vec<Vec<MeshFaceBoundaryAssignment>>>, CodecError> {
+    let Some(context) =
+        StandardMeshBoundaryContext::parse_with_cache(ctx, bytes, edge_faces, Some(cache))?
+    else {
+        return Ok(None);
+    };
+    standard_mesh_boundary_assignments_from_context(ctx, &context, edge_candidates)
+}
+
 fn standard_mesh_boundary_assignments_from_context(
     ctx: &DecodeContext<'_>,
     context: &StandardMeshBoundaryContext,
@@ -3355,11 +3377,28 @@ fn boundary_endpoint_support(
 /// A pair survives only when each incident face retains a complete assignment
 /// whose ordered cycles admit a closed head-to-tail traversal using that pair.
 /// Every edge must arrive with a non-empty domain.
+#[cfg(test)]
 pub(crate) fn standard_mesh_prune_endpoint_candidates(
     ctx: &DecodeContext<'_>,
     bytes: &[u8],
     edge_faces: &[[usize; 2]],
     edge_candidates: &[Vec<[usize; 2]>],
+) -> Result<Option<Vec<Vec<[usize; 2]>>>, CodecError> {
+    standard_mesh_prune_endpoint_candidates_with_cache(
+        ctx,
+        bytes,
+        edge_faces,
+        edge_candidates,
+        &StandardMeshCache::new(),
+    )
+}
+
+pub(crate) fn standard_mesh_prune_endpoint_candidates_with_cache(
+    ctx: &DecodeContext<'_>,
+    bytes: &[u8],
+    edge_faces: &[[usize; 2]],
+    edge_candidates: &[Vec<[usize; 2]>],
+    cache: &StandardMeshCache,
 ) -> Result<Option<Vec<Vec<[usize; 2]>>>, CodecError> {
     if edge_faces.len() != edge_candidates.len() || edge_candidates.iter().any(Vec::is_empty) {
         return Ok(None);
@@ -3375,7 +3414,9 @@ pub(crate) fn standard_mesh_prune_endpoint_candidates(
         return Ok(None);
     }
     let mut candidates = edge_candidates.to_vec();
-    let Some(mut faces) = standard_mesh_boundary_assignments(ctx, bytes, edge_faces, None)? else {
+    let Some(mut faces) =
+        standard_mesh_boundary_assignments_with_cache(ctx, bytes, edge_faces, None, cache)?
+    else {
         return Ok(None);
     };
     let budget = WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS);

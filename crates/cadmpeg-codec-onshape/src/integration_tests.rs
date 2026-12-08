@@ -17,6 +17,7 @@ mod loft;
 mod member_isolation;
 mod modify_fillet;
 mod native_constraints;
+mod native_operation;
 mod permissive;
 mod pipeline;
 mod projection;

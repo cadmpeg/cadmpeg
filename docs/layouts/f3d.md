@@ -8740,6 +8740,24 @@ Offsets are relative to the end of the LP-UTF16 Hole kind. The record covers the
 | 12 | 4 | `member_count` | `u32` | little | spec | A Hole scope can have a reciprocal tail. |
 | 16 | 11 | `self_reference` | `bytes[11]` | little | spec | A Hole scope can have a reciprocal tail. |
 
+## `marked_reciprocal_hole_tail_end`
+
+Spec §3.1 · layout: byte offsets · size: 26 B
+
+Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag. · value `1` |
+| 1 | 1 | `second_suppression_flag` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 2 | 1 | `flag_padding` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 3 | 11 | `third_companion` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 14 | 11 | `closing_self_reference` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 25 | 1 | `terminator` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+
 ## `assembly_compact_wide_scope`
 
 Spec §Assembly operands · layout: byte offsets · size: not stated
@@ -16826,6 +16844,28 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `current_extrude_tapered_through_all_tail`
+
+Spec §3.1 · layout: byte offsets · size: 39 B
+
+Offsets are relative to the first-side extent word.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_side_extent` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `4` |
+| 4 | 1 | `separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+| 5 | 4 | `first_control` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `2` |
+| 9 | 4 | `target_option` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `1` |
+| 13 | 4 | `second_side_extent` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `4` |
+| 17 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `[0, 0]` |
+| 19 | 4 | `second_control` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `2` |
+| 23 | 11 | `second_taper_reference` | `bytes[11]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` |
+| 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+| 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+
 ## `geometric_relationship_linear_relation`
 
 Spec §Assembly operands · layout: byte offsets · size: 170 B
@@ -17023,6 +17063,19 @@ Parsed by:
 | 18 | 1 | `separator` | `u8` | little | spec | A cross-document typed reference element follows · value `0` |
 | 19 | 4 | `type_guid_length` | `u32` | little | spec | A cross-document typed reference element follows · value `36` |
 | 23 | 36 | `type_guid_ascii` | `bytes[36]` | little | spec | A cross-document typed reference element follows |
+
+## `operation_table_path_ordinals`
+
+Spec §1.4 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `marker` | `u8` | little | spec | byte `02`, a u32 equal to the path count · value `2` |
+| 1 | `count` | `u32` | little | spec | a u32 equal to the path count |
+| 2 | `ordinals` | `array` | little | spec | that many u32 path ordinals |
 
 ## `cut_paste_identity_frame`
 

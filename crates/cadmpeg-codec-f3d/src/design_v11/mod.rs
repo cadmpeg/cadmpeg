@@ -537,6 +537,9 @@ pub(crate) fn project_with_states(
                 inserted: inserted.as_ref(),
             },
         );
+        if let Some(walk) = walk {
+            read.bind_model_faces(&ir.geometry.faces, walk.scope_histories);
+        }
         read.unordered_sketches.extend(
             scope_sketches
                 .records
@@ -563,6 +566,7 @@ pub(crate) fn project_with_states(
             },
             losses,
         )?;
+        read.report_face_assumptions(losses);
         marks.extend(body_marks);
         incomplete.extend(body_incomplete);
         sketches.append(scope_sketches);

@@ -1916,6 +1916,22 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-195. Blend edge operands and mark references
+
+**Question.** Which edge vectors select the operands of a blend when every vector lies inside a mark record?
+
+**Known.** An edge vector lists the two faces beside its edge and the faces at its ends. Each entry carries an instance cell and a local identifier. Mark records also carry edge vectors. The decoder uses vectors outside mark records as operands when these are present. When all vectors lie inside mark records, it retains them as operands and charges `feature.blend-mark-references-assumed`.
+
+**Need.** A rectangular extrusion with one vertical edge filleted, saved before and after adding a second edge to the selection; compare the edge vectors inside and outside the mark records. Repeat with one top edge chamfered.
+
+### EV-196. Complete generator joins for blend operands
+
+**Question.** How does a blend operand name a sketch generator when a side-face local identifier has no unique profile-line join?
+
+**Known.** An extrusion edge path stores its adjacent faces followed by its endpoint faces. The side-face and end-face classes distinguish equal local identifiers. A class-83 side face stores two integers after its local identifier, and two such faces can store the same local identifier with different integers; the role of those integers is not established, so the decoder gives the faces one name and assigns no index. A side-face local identifier joins to a profile line through the line record's next-side field. An unread line handle supplies no typed sketch entity. The decoder retains the face identifier and reports the selection and unresolved component position with `feature.blend-edge-generator-unstated`.
+
+**Need.** Save a polygon extrusion with each blend operand selected separately. Replace each line handle with a full line record while the profile stays fixed. Compare the side-face identities, next-side fields, and operand paths.
+
 ### EV-165. Extrusion profile ownership across intervening objects
 
 **Question.** Which archive pointer or compact selection binds an extrusion to a profile when no explicit profile property, child list, nested profile stream, or supported adjacency relation resolves it?
