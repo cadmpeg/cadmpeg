@@ -351,8 +351,17 @@ fn a_reference_edge_fixes_the_point_by_its_distance() {
 }
 
 /// A whole-body recipe operand of the hole at `record`, named by the scope
-/// reference at `ordinal`, whose reference has the candidate faces `faces`.
+/// reference at `ordinal`, whose reference has the candidate and preceding
+/// faces `faces`.
 fn body_recipe(record: u32, ordinal: u32, faces: &[u32]) -> DesignBodyRecipeOperand {
+    body_recipe_with(record, ordinal, &[faces])
+}
+
+/// A whole-body recipe operand of the hole at `record`, named by the scope
+/// reference at `ordinal`, with one reference per entry of `references`, each
+/// with those candidate and preceding faces.
+fn body_recipe_with(record: u32, ordinal: u32, references: &[&[u32]]) -> DesignBodyRecipeOperand {
+    let width = 12 * u64::try_from(references.len()).unwrap();
     DesignBodyRecipeOperand::try_new(DesignBodyRecipeOperandDraft {
         id: format!("{STREAM}:body-recipe#{record}"),
         scope_record_index: SCOPE,
@@ -366,24 +375,28 @@ fn body_recipe(record: u32, ordinal: u32, faces: &[u32]) -> DesignBodyRecipeOper
             .to_owned()
             .try_into()
             .unwrap(),
-        asset_id_offset: 56,
+        asset_id_offset: 44 + width,
         context_id: "1b2c3d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
             .to_owned()
             .try_into()
             .unwrap(),
         context_id_offset: 132,
         selector_tail: None,
-        references: vec![DesignBodyRecipeReference {
-            design_reference: 301,
-            design_reference_offset: 25,
-            form: 33,
-            form_offset: 33,
-            candidate_faces: face_ids(faces),
-            preceding_candidate_faces: Vec::new(),
-            preceding_body_slots: vec![1],
-        }],
+        references: references
+            .iter()
+            .zip(0u64..)
+            .map(|(faces, index)| DesignBodyRecipeReference {
+                design_reference: 301 + index,
+                design_reference_offset: 25 + 12 * index,
+                form: 33,
+                form_offset: 33 + 12 * index,
+                candidate_faces: face_ids(faces),
+                preceding_candidate_faces: face_ids(faces),
+                preceding_body_slots: vec![1],
+            })
+            .collect(),
         nested_record_index: u64::from(record + 3),
-        nested_record_index_offset: 38,
+        nested_record_index_offset: 26 + width,
         recipe_id: format!("{STREAM}:recipe#{record}"),
         resolved_face_slot: None,
         resolved_body_state_id: None,
@@ -585,8 +598,11 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
         follower.candidate_faces = face_ids(&body);
         follower.unreferenced_candidate_faces = face_ids(&body);
         follower.preceding_candidate_faces = face_ids(&body);
-        follower.changed_candidate_faces = face_ids(&[13]);
-        follower.historical_support_contexts = vec![support_context(13)];
+        follower.changed_candidate_faces = face_ids(&[13, 19]);
+        follower.historical_support_contexts = body
+            .iter()
+            .map(|&face| support_context(face.into()))
+            .collect();
         edit(&mut follower);
         through_all(
             &references,
@@ -636,11 +652,46 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
         ),
         native
     );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
+            vec![
+                body_recipe_with(21, 1, &[&body, &[]]),
+                body_recipe(29, 9, &body)
+            ]
+        ),
+        native
+    );
+    let mut replaced = body_recipe(21, 1, &body);
+    for reference in replaced.reference_bindings_mut() {
+        *reference.candidate_faces = face_ids(&[8, 19, 40]);
+    }
+    assert_eq!(
+        extent(&|_| {}, &[21], vec![replaced, body_recipe(29, 9, &body)]),
+        assumed
+    );
+    let two_faces = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = face_ids(&[8, 13]);
+        follower.unreferenced_candidate_faces = face_ids(&[8, 13]);
+        follower.preceding_candidate_faces = face_ids(&[8, 13]);
+        follower.changed_candidate_faces = face_ids(&[13]);
+        follower.historical_support_contexts = vec![support_context(8), support_context(13)];
+    };
+    assert_eq!(
+        extent(
+            &two_faces,
+            &[21],
+            vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &[8, 13])]
+        ),
+        assumed
+    );
     let one_face = |follower: &mut DesignFaceOperand| {
         follower.candidate_faces = face_ids(&[8]);
         follower.unreferenced_candidate_faces = face_ids(&[8]);
         follower.preceding_candidate_faces = face_ids(&[8]);
         follower.changed_candidate_faces.clear();
+        follower.historical_support_contexts = vec![support_context(8)];
     };
     assert_eq!(
         extent(
@@ -650,7 +701,17 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
         ),
         native
     );
-    let refused: [&dyn Fn(&mut DesignFaceOperand); 8] = [
+    let refused: [&dyn Fn(&mut DesignFaceOperand); 11] = [
+        &|follower| {
+            follower.candidate_faces = face_ids(&[8, 13, 19, 40]);
+            follower.unreferenced_candidate_faces = face_ids(&[8, 13, 19, 40]);
+        },
+        &|follower| {
+            follower
+                .historical_support_contexts
+                .push(support_context(40));
+        },
+        &|follower| follower.first_reference_support_contexts = vec![support_context(8)],
         &|follower| follower.candidate_faces = face_ids(&[8, 13]),
         &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
         &|follower| follower.preceding_candidate_faces = face_ids(&[8, 40]),

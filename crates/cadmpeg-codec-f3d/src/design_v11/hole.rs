@@ -30,6 +30,7 @@ use super::{read, selections};
 use crate::design::feature_project::hole::{
     hole_start_faces_only, HOLE_TAP_CLEARANCE, HOLE_TAP_SIMPLE,
 };
+use crate::history::body_closures::stable_ref;
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
@@ -424,8 +425,8 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
 
 /// Whether the face operands of a Through All hole name at most its start
 /// face: all of them, or all but the direct operand that follows the
-/// whole-body member of the scope's role-0x5 group where that operand names
-/// no face or the faces of the whole-body member of the role-0x4 group.
+/// whole-body member of the scope's role-0x5 group where that operand's lanes
+/// name no face or the faces of the whole-body member of the role-0x4 group.
 fn through_all(source: &mut Source<'_>) -> bool {
     let faces = source.read.index.face_operands;
     if hole_start_faces_only(source.scope, faces, None) == Some(true) {
@@ -440,7 +441,7 @@ fn through_all(source: &mut Source<'_>) -> bool {
     if follower.names_body {
         source.assume(
             F3dLossCode::HoleThroughAllBodyFaceAssumed,
-            "the face operand after its role-0x5 body names a face of its role-0x4 body that its lanes do not identify, and is read as no extent face (DR-467)",
+            "the face operand after its role-0x5 body names a face of its role-0x4 body that its lanes do not identify, and is read as no start face and no extent face (DR-467)",
         );
     }
     true
@@ -457,9 +458,9 @@ struct BodyFollower {
 
 /// The direct `bounded_face` operand without references, alternate selector
 /// faces or resolved faces that follows the role-0x5 body, where its face
-/// lanes are empty, or its two candidate lanes hold exactly the two or more
-/// candidate faces of the role-0x4 body and its preceding and changed lanes
-/// hold only those faces.
+/// lanes and support contexts are empty, or where its two candidate lanes hold
+/// exactly the two or more preceding faces of the role-0x4 body and its
+/// preceding and changed lanes and support contexts hold only those faces.
 fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     let body = sole_body(source, DesignOperandRole::ROLE_0X5)?;
     let follower = source.read.face(source.scope, body.next_record_index())?;
@@ -469,6 +470,7 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
         || !follower.alternate_selector_candidate_faces.is_empty()
         || !follower.resolved_face_slots.is_empty()
         || follower.resolved_active_face.is_some()
+        || !follower.first_reference_support_contexts.is_empty()
     {
         return None;
     }
@@ -479,27 +481,38 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
         &follower.preceding_candidate_faces,
         &follower.changed_candidate_faces,
     ];
-    if lanes.iter().all(|lane| lane.is_empty())
-        && follower.historical_support_contexts.is_empty()
-        && follower.first_reference_support_contexts.is_empty()
-    {
+    if lanes.iter().all(|lane| lane.is_empty()) && follower.historical_support_contexts.is_empty() {
         return Some(BodyFollower {
             record,
             names_body: false,
         });
     }
-    let faces = sole_body(source, DesignOperandRole::BODIES_A)?
-        .references()
+    let references = sole_body(source, DesignOperandRole::BODIES_A)?.references();
+    if references
         .iter()
-        .flat_map(|reference| &reference.candidate_faces)
+        .any(|reference| reference.preceding_candidate_faces.is_empty())
+    {
+        return None;
+    }
+    let faces = references
+        .iter()
+        .flat_map(|reference| &reference.preceding_candidate_faces)
         .collect::<BTreeSet<_>>();
+    let slots = faces
+        .iter()
+        .map(|face| stable_ref(face.as_str()))
+        .collect::<Option<BTreeSet<_>>>()?;
     let named = |lane: &[FaceId]| lane.iter().collect::<BTreeSet<_>>() == faces;
     let within = |lane: &[FaceId]| lane.iter().all(|face| faces.contains(face));
     (faces.len() > 1
         && named(&follower.candidate_faces)
         && named(&follower.unreferenced_candidate_faces)
         && within(&follower.preceding_candidate_faces)
-        && within(&follower.changed_candidate_faces))
+        && within(&follower.changed_candidate_faces)
+        && follower
+            .historical_support_contexts
+            .iter()
+            .all(|context| slots.contains(&context.active_face_slot)))
     .then_some(BodyFollower {
         record,
         names_body: true,
