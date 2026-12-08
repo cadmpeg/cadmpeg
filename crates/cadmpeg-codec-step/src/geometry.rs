@@ -6,7 +6,7 @@
 //! counterparts. NURBS carriers use `*_WITH_KNOTS`, with complex instances for
 //! rational geometry.
 
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 use cadmpeg_ir::geometry::{
     analytic::ConeSurface,
@@ -435,6 +435,9 @@ impl WrittenChart {
     /// A negative-angle cone is written with its axis reversed, at `(-u, -v)`.
     /// A negative-radius sphere is written with the magnitude, at `(u + π, -v)`.
     /// A negative-minor torus is written with the magnitude, at `(u, v + π)`.
+    /// A torus with a reversed parameter frame is written in the standard
+    /// frame, at `(u + π, π − v)`, and then at `(u + π, 2π − v)` when its
+    /// minor radius is negative.
     pub(crate) fn of(basis: &SolvedSurfaceGeometry) -> Option<Self> {
         let (sign, offset) = match basis {
             SolvedSurfaceGeometry::Cone(cone) if written_half_angle(cone) < 0.0 => {
@@ -442,6 +445,14 @@ impl WrittenChart {
             }
             SolvedSurfaceGeometry::Sphere(sphere) if sphere.radius().get() < 0.0 => {
                 ([1.0, -1.0], [PI, 0.0])
+            }
+            SolvedSurfaceGeometry::Torus(torus) if torus.parameter_frame_reversed() => {
+                let v_offset = if torus.minor_radius().get() < 0.0 {
+                    TAU
+                } else {
+                    PI
+                };
+                ([1.0, -1.0], [PI, v_offset])
             }
             SolvedSurfaceGeometry::Torus(torus) if torus.minor_radius().get() < 0.0 => {
                 ([1.0, 1.0], [0.0, PI])

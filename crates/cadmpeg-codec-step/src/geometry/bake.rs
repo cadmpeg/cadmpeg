@@ -169,12 +169,15 @@ pub(super) fn placed_surface(
             placed_frame(transform, *sphere.frame())?,
             sphere.radius(),
         )),
-        SolvedSurfaceGeometry::Torus(torus) => SolvedSurfaceGeometry::Torus(TorusSurface::new(
-            placed_point(transform, torus.center())?,
-            placed_frame(transform, *torus.frame())?,
-            torus.major_radius(),
-            torus.minor_radius(),
-        )),
+        SolvedSurfaceGeometry::Torus(torus) => {
+            SolvedSurfaceGeometry::Torus(TorusSurface::with_parameter_frame_reversed(
+                placed_point(transform, torus.center())?,
+                placed_frame(transform, *torus.frame())?,
+                torus.major_radius(),
+                torus.minor_radius(),
+                torus.parameter_frame_reversed(),
+            ))
+        }
         SolvedSurfaceGeometry::Nurbs(nurbs) => {
             let mut nurbs = nurbs.clone();
             nurbs

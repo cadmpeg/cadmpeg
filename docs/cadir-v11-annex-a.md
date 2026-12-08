@@ -9427,6 +9427,10 @@ Each type below is given by the JSON Schema of its wire form, generated from the
           "description": "Signed tube radius.",
           "type": "number",
           "format": "double"
+        },
+        "parameter_frame": {
+          "description": "The parameter frame, absent for the standard frame.",
+          "$ref": "#/$defs/TorusParameterFrame"
         }
       },
       "additionalProperties": false,
@@ -10989,6 +10993,21 @@ Each type below is given by the JSON Schema of its wire form, generated from the
   "required": [
     "pcurves",
     "parameter_range"
+  ]
+}
+```
+
+### `TorusParameterFrame`
+
+```json
+{
+  "description": "A torus parameter frame other than the standard one.",
+  "oneOf": [
+    {
+      "description": "The source parameters run in the opposite handedness.",
+      "type": "string",
+      "const": "reversed"
+    }
   ]
 }
 ```

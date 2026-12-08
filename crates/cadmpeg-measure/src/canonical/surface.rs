@@ -76,7 +76,10 @@ pub(crate) struct SphereChart {
     pub(crate) radius: f64,
 }
 
-/// `P = c + (R + r cos v)(cos u·e1 + sin u·e2) + r sin v·a` with signed `r`.
+/// `P = c + (R + r cos v)(cos u·e1 + sin u·e2) + r sin v·a` with signed `r`
+/// at the standard parameters `(u, v)`. A chart with a reversed parameter
+/// frame takes source parameters `(u, v)` at the standard parameters
+/// `(u + π, π − v)`.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TorusChart {
     pub(crate) center: Point3,
@@ -86,10 +89,50 @@ pub(crate) struct TorusChart {
     pub(crate) major: f64,
     pub(crate) minor: f64,
     pub(crate) sheet: Option<bool>,
+    pub(crate) reversed: bool,
 }
 
 impl TorusChart {
+    /// The standard parameters of source parameters `(u, v)`.
+    fn standard(&self, u: f64, v: f64) -> (f64, f64) {
+        if self.reversed {
+            (u + std::f64::consts::PI, std::f64::consts::PI - v)
+        } else {
+            (u, v)
+        }
+    }
+
+    /// The source parameters of standard parameters `[u, v]`, with a
+    /// periodic parameter kept in `(−π, π]`.
+    fn source(&self, [u, v]: [f64; 2]) -> [f64; 2] {
+        use std::f64::consts::{PI, TAU};
+        if !self.reversed {
+            return [u, v];
+        }
+        let u = u - PI;
+        let u = if u <= -PI { u + TAU } else { u };
+        let v = PI - v;
+        let v = if self.standard_sheet_domain().is_none() && v > PI {
+            v - TAU
+        } else {
+            v
+        };
+        [u, v]
+    }
+
+    /// The `v` range of the selected sheet of a spindle torus, in source
+    /// parameters.
     pub(crate) fn sheet_domain(&self) -> Option<[f64; 2]> {
+        self.standard_sheet_domain().map(|[low, high]| {
+            if self.reversed {
+                [std::f64::consts::PI - high, std::f64::consts::PI - low]
+            } else {
+                [low, high]
+            }
+        })
+    }
+
+    fn standard_sheet_domain(&self) -> Option<[f64; 2]> {
         if self.minor <= self.major {
             return None;
         }
@@ -813,6 +856,8 @@ impl Chart<'_> {
                 }
             }
             Self::Torus(torus) => {
+                let (u, v) = torus.standard(u, v);
+                let direction = if torus.reversed { -1.0 } else { 1.0 };
                 let (u_sine, u_cosine) = u.sin_cos();
                 let (v_sine, v_cosine) = v.sin_cos();
                 let ring = torus.major + torus.minor * v_cosine;
@@ -827,9 +872,9 @@ impl Chart<'_> {
                     ),
                     du: combine(&[(-ring * u_sine, torus.e1), (ring * u_cosine, torus.e2)]),
                     dv: combine(&[
-                        (-torus.minor * v_sine * u_cosine, torus.e1),
-                        (-torus.minor * v_sine * u_sine, torus.e2),
-                        (torus.minor * v_cosine, torus.axis),
+                        (-direction * torus.minor * v_sine * u_cosine, torus.e1),
+                        (-direction * torus.minor * v_sine * u_sine, torus.e2),
+                        (direction * torus.minor * v_cosine, torus.axis),
                     ]),
                 }
             }
@@ -886,14 +931,14 @@ impl Chart<'_> {
                 let radial = x * cosine + y * sine - torus.major;
                 let axial = offset.dot(torus.axis);
                 let profile = (axial / torus.minor).atan2(radial / torus.minor);
-                [
+                torus.source([
                     u,
                     if torus.sheet == Some(false) {
                         profile.rem_euclid(std::f64::consts::TAU)
                     } else {
                         profile
                     },
-                ]
+                ])
             }
             Self::Nurbs(_) | Self::Extrusion(_) => return None,
         })
@@ -924,7 +969,13 @@ impl Chart<'_> {
                 } else {
                     1.0
                 };
-                -sign * torus.minor.abs() * (torus.major * v + torus.minor * v.sin())
+                let standard =
+                    |v: f64| -sign * torus.minor.abs() * (torus.major * v + torus.minor * v.sin());
+                if torus.reversed {
+                    -standard(std::f64::consts::PI - v)
+                } else {
+                    standard(v)
+                }
             }
             Self::Nurbs(_) | Self::Extrusion(_) => return None,
         })
@@ -1073,11 +1124,12 @@ impl Chart<'_> {
                                 None => v,
                             };
                             if torus
-                                .sheet_domain()
+                                .standard_sheet_domain()
                                 .is_some_and(|[low, high]| v < low || v > high)
                             {
                                 continue;
                             }
+                            let [u, v] = torus.source([u, v]);
                             if let Some(partials) = self.closed_partials(u, v) {
                                 points.push(([u, v], partials.point));
                             }
@@ -1165,7 +1217,7 @@ mod tests {
         Vector3::new(0.0, 0.0, 1.0)
     }
 
-    fn charts() -> [Chart<'static>; 5] {
+    fn charts() -> [Chart<'static>; 6] {
         let origin = Point3::new(1.0, -2.0, 3.0);
         [
             Chart::Plane(PlaneChart {
@@ -1207,6 +1259,17 @@ mod tests {
                 major: 10.0,
                 minor: -2.0,
                 sheet: None,
+                reversed: false,
+            }),
+            Chart::Torus(TorusChart {
+                center: origin,
+                e1: x(),
+                e2: y(),
+                axis: z(),
+                major: 10.0,
+                minor: -2.0,
+                sheet: None,
+                reversed: true,
             }),
         ]
     }
@@ -1225,6 +1288,7 @@ mod tests {
                 major: 2.0,
                 minor: 5.0,
                 sheet: Some(outer),
+                reversed: false,
             });
             let v = if outer { 0.4 } else { PI + 0.4 };
             let point = chart.closed_partials(0.7, v).unwrap().point;
@@ -1248,6 +1312,47 @@ mod tests {
             }
             assert!((bbox.min[2] + axial).abs() < 1.0e-12);
             assert!((bbox.max[2] - axial).abs() < 1.0e-12);
+        }
+    }
+
+    #[test]
+    fn a_reversed_spindle_sheet_charts_the_standard_sheet_at_reflected_parameters() {
+        use std::f64::consts::{PI, TAU};
+        for outer in [true, false] {
+            let chart = |reversed| {
+                Chart::Torus(TorusChart {
+                    center: Point3::new(0.0, 0.0, 0.0),
+                    e1: x(),
+                    e2: y(),
+                    axis: z(),
+                    major: 2.0,
+                    minor: 5.0,
+                    sheet: Some(outer),
+                    reversed,
+                })
+            };
+            let (standard, reversed) = (chart(false), chart(true));
+            let v_standard = if outer { 0.4 } else { PI + 0.4 };
+            let (u, v) = (0.7 - PI, PI - v_standard);
+            let point = reversed.closed_partials(u, v).unwrap().point;
+            let expected = standard.closed_partials(0.7, v_standard).unwrap().point;
+            assert!(point.distance(expected) < 1.0e-12);
+            let [iu, iv] = reversed.closed_invert(point).unwrap();
+            assert!(((iu - u + PI).rem_euclid(TAU) - PI).abs() < 1.0e-12);
+            assert!((iv - v).abs() < 1.0e-12);
+            let [low, high] = reversed.poles().unwrap().map(|(v, _)| v);
+            assert!(low <= iv && iv <= high);
+            assert!(
+                (reversed.closed_area().unwrap() - standard.closed_area().unwrap()).abs() < 1.0e-10
+            );
+            let (a, b) = (
+                reversed.critical_box().unwrap(),
+                standard.critical_box().unwrap(),
+            );
+            for axis in 0..3 {
+                assert!((a.min[axis] - b.min[axis]).abs() < 1.0e-12);
+                assert!((a.max[axis] - b.max[axis]).abs() < 1.0e-12);
+            }
         }
     }
 
