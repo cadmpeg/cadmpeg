@@ -163,13 +163,6 @@ pub(crate) fn transfer(
         properties_by_owner: &properties_by_owner,
     };
     let expression_objects = ExpressionObjects::new(objects, &properties_by_owner);
-    let mut feature_ids = HashMap::new();
-    for object in objects
-        .iter()
-        .filter(|object| is_design_object(&object.type_name))
-    {
-        feature_ids.insert(object.id().as_str(), feature_id(object)?);
-    }
     let mut parent_by_member = HashMap::new();
     for body in objects.iter().filter(|object| is_body(&object.type_name)) {
         let Some(property) = properties_by_owner
@@ -187,6 +180,12 @@ pub(crate) fn transfer(
         {
             parent_by_member.insert(member, feature_id(body)?);
         }
+    }
+    let mut feature_ids = HashMap::new();
+    for object in objects.iter().filter(|object| {
+        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+    }) {
+        feature_ids.insert(object.id().as_str(), feature_id(object)?);
     }
     let mut sketch_ids = HashMap::new();
     for object in objects.iter().filter(|object| is_sketch(&object.type_name)) {
@@ -250,7 +249,7 @@ pub(crate) fn transfer(
     let mut sketch_losses = SketchLosses::default();
 
     for object in objects {
-        if !is_design_object(&object.type_name) {
+        if !feature_ids.contains_key(object.id().as_str()) {
             continue;
         }
         let source = properties_by_owner
@@ -286,6 +285,26 @@ pub(crate) fn transfer(
                     crate::loss::FreecadLossCode::FeaturePrimitivePlacementUnresolved
                         .note(format!("{} has no resolved primitive frame", object.id())),
                 );
+            }
+        }
+        if let Some(ReadOperation::Body(body)) = &read {
+            if body.tip.is_none() {
+                if let Some(tip) = property(&owned, "Tip") {
+                    if tip
+                        .links()
+                        .iter()
+                        .flatten()
+                        .any(|link| link.object().is_some())
+                    {
+                        losses.push(
+                            crate::loss::FreecadLossCode::FeatureNativeValueOmitted.note(format!(
+                                "Body {} Tip {:?} has no owned feature; rollback is unspecified",
+                                object.id(),
+                                tip.values()
+                            )),
+                        );
+                    }
+                }
             }
         }
         let cyclic = cycle_affected.contains(object.id().as_str());
@@ -582,11 +601,9 @@ fn feature_ordinals<'a>(
     attachment_owners: &HashSet<&str>,
 ) -> Result<(HashMap<&'a str, u64>, BTreeSet<String>), CodecError> {
     let mut design_objects = Vec::new();
-    design_objects.extend(
-        objects
-            .iter()
-            .filter(|object| is_design_object(&object.type_name)),
-    );
+    design_objects.extend(objects.iter().filter(|object| {
+        is_design_object(&object.type_name) || parent_by_member.contains_key(object.id().as_str())
+    }));
     let expression_objects = ExpressionObjects::new(objects, properties_by_owner);
     let mut object_by_feature = HashMap::new();
 

@@ -3670,6 +3670,18 @@ sha256 = "a5935cc2a705931ab603d7382e4a5140b4741dcdb33d0a6c577a97d6bdf00077"
 notes = "CC0 Fusion API save. A 20 x 20 x 10 mm box Extrude1 from z 0 to z 10, then a one-sided Cut Extrude2 of an r 3 mm circle at (10, 10) on a Sketch on the top face (z 10), sketch normal +Z, distance expression 'neg', with user parameter neg = '-6 mm' (PositiveExtentDirection), value -6 mm. The cut removes z 4 to z 10; the box is 3830.354 mm³."
 
 [[file]]
+filename = "f3d/joint_record_freedom_lanes.f3d"
+format = "f3d"
+dialect = "f3d:manifest-3-2-0-0"
+author = "tommrazek"
+authoring_app = "Autodesk Fusion"
+authoring_app_version = "unknown"
+acquisition_date = "2026-11-28"
+license = "CC0-1.0"
+sha256 = "db694f0f4489d8494e91ffd38701c775031868b964e7114596d744ef7c615f27"
+notes = "CC0 Hybrid Design. Ten box components (Component2..Component11 under Component1); Component4 is the 50 mm base. Nine joints in timeline order: Rigid, Revolute (about z), Slider (along z), Cylindrical (z), Pin-Slot (rotate z, slide x), Planar (normal z, slide x), Ball, Revolute with limits -30..60 degrees and rest 15 degrees, Slider with limits -5..20 mm and rest 8 mm. No joint has a motion record with freedom entries; each joint record stores one freedom lane per degree of freedom."
+
+[[file]]
 filename = "f3d/thin_extrude_open_far_end_side1.f3d"
 format = "f3d"
 dialect = "f3d:manifest-3-2-0-0"
