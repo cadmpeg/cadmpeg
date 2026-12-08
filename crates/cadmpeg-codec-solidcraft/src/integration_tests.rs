@@ -1772,3 +1772,50 @@ fn the_relation_joints_parallel_perpendicular_and_angle_have_neutral_families() 
     assert_eq!(kinds, ["parallel", "perpendicular", "angle"]);
     assert_eq!(joints[2]["kind"]["value"]["angle"], literal(0.5));
 }
+
+#[test]
+fn bare_parameter_reference_expressions_validate_and_write_back() {
+    use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
+
+    let mut document = box_document("solidcraft/57");
+    document["params"] = json!([
+        {"name": "w", "expr": "20 mm", "unit": "mm", "model": false},
+        {"name": "n", "expr": "5", "unit": "", "model": false},
+        {"name": "d1", "expr": "w", "unit": "mm", "model": true},
+        {"name": "d2", "expr": "n", "unit": "mm", "model": true}
+    ]);
+    let bytes = serde_json::to_vec(&document).unwrap();
+    let decoded = EditableDecodeResult::from(
+        SolidcraftCodec
+            .decode(
+                &mut Cursor::new(&bytes),
+                &DecodeOptions {
+                    depth: cadmpeg_core::decode::DecodeDepth::Design,
+                    ..DecodeOptions::default()
+                },
+            )
+            .unwrap(),
+    );
+    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir()).unwrap();
+    assert!(
+        validation.is_ok(),
+        "bare parameter references failed IR validation: {:?}",
+        validation.findings
+    );
+    let mut source_less = decoded.ir().clone();
+    source_less.source = None;
+    let plan = SolidcraftCodec
+        .plan(
+            EncodeInput::new(&source_less, None)
+                .with_target(TargetRequest::Explicit("solidcraft:json-v57")),
+        )
+        .unwrap();
+    let mut generated = Vec::new();
+    plan.write_to(&mut generated).unwrap();
+    let parsed: serde_json::Value = serde_json::from_slice(&generated).unwrap();
+    let params = parsed["params"].as_array().unwrap();
+    let d1 = params.iter().find(|p| p["name"] == "d1").unwrap();
+    assert_eq!(d1["expr"], "w");
+    let d2 = params.iter().find(|p| p["name"] == "d2").unwrap();
+    assert_eq!(d2["expr"], "n");
+}

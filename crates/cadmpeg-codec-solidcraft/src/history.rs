@@ -594,8 +594,16 @@ fn value_kind(kind: Kind) -> ValueKind {
 }
 
 /// The source expression text, with each name of a parameter in
-/// `references` as a reference.
-fn expression(text: &str, references: &BTreeSet<String>) -> Result<Expression, CodecError> {
+/// `references` as a reference. A bare parameter reference whose target has the
+/// same quantity kind becomes a neutral reference node; when the kinds differ
+/// or are unknown, it keeps its source text with the reference in `unplaced`,
+/// because a `Source` expression must carry at least one text token.
+fn expression(
+    text: &str,
+    references: &BTreeSet<String>,
+    kind: Option<Kind>,
+    scope: &Scope,
+) -> Result<Expression, CodecError> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     let mut tokens = Vec::new();
     let mut literal = String::new();
@@ -623,12 +631,23 @@ fn expression(text: &str, references: &BTreeSet<String>) -> Result<Expression, C
     if !literal.is_empty() {
         tokens.push(ExpressionToken::Text(literal));
     }
+    let mut unplaced = Vec::new();
+    if matches!(tokens.as_slice(), [ExpressionToken::Reference(_)]) {
+        if let Some(ExpressionToken::Reference(reference)) = tokens.pop() {
+            let target_kind = scope.parameter_value(text).map(|(_, target)| target);
+            if kind.is_some() && target_kind == kind {
+                return Ok(Expression::Neutral(Neutral(Node::Reference(reference))));
+            }
+            tokens.push(ExpressionToken::Text(text.to_owned()));
+            unplaced.push(reference);
+        }
+    }
     Ok(Expression::Source {
         dialect: ExpressionDialect::Native(
             make::text("solidcraft").ok_or_else(|| malformed("the dialect name is blank"))?,
         ),
         tokens,
-        unplaced: Vec::new(),
+        unplaced,
     })
 }
 
@@ -722,7 +741,12 @@ impl Walk<'_, '_> {
                 name: make::text(name),
                 kind: value.map(|(_, kind)| value_kind(kind)),
                 unit: value.and_then(|(_, kind)| unit_of(kind, declared)),
-                definition: ParameterDefinition::Expression(expression(text, &references)?),
+                definition: ParameterDefinition::Expression(expression(
+                    text,
+                    &references,
+                    value.map(|(_, kind)| kind),
+                    &self.scope,
+                )?),
                 value: value
                     .and_then(|(value, _)| FiniteReal::new(value))
                     .map(ParameterValue::Number),
@@ -759,7 +783,12 @@ impl Walk<'_, '_> {
                         value,
                         unit: unit.clone(),
                     })),
-                    None => expression(&parameter.value.to_string(), &BTreeSet::new())?,
+                    None => expression(
+                        &parameter.value.to_string(),
+                        &BTreeSet::new(),
+                        None,
+                        &self.scope,
+                    )?,
                 })
             };
             self.ir.design.parameters.push(DesignParameter {

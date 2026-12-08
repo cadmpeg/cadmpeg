@@ -144,6 +144,19 @@ fn parameter_text(ir: &CadIr, parameter: &DesignParameter) -> Result<(String, St
                 value.get(),
                 single_unit(unit).ok_or_else(|| refuse("has a compound unit"))?
             ),
+            Node::Reference(reference) => {
+                let RefTarget::Parameter(id) = &reference.target else {
+                    return Err(refuse("refers outside the design"));
+                };
+                ir.design
+                    .parameters
+                    .iter()
+                    .find(|other| other.id == *id)
+                    .and_then(|other| other.name.as_ref())
+                    .ok_or_else(|| refuse("refers to an unnamed parameter"))?
+                    .as_str()
+                    .to_owned()
+            }
             _ => return Err(refuse("has a computed neutral expression")),
         },
     };
