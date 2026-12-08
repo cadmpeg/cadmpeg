@@ -1147,6 +1147,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
 
+### EV-175. Split operands after the surface-reference prefix
+
+**Question.** Which surface references select tools, which body records select targets, and which operands assign the resulting bodies?
+
+**Known.** `moSplit_c` holds a u16 count followed by surface-identity references. The count can occupy the common tail's word-60 position or follow four zero bytes. A reference can declare `moEndFace3IntSurfIdRep_c` or repeat a surface-identity class. The short first surface identity holds a leading word, `moFR_c` class and producer tokens, a feature identifier, a stamp and three identity words. The decoder retains up to eight scalar words in `SplitFirstSurfaceIdentityWords`; an extended reference contributes its full u32 tag value. It retains the count, first token and bound class as native properties and charges `feature.split-surface-prefix-assumed`. It retains the remaining operands in the native payload and charges `feature.split-operands-unread`.
+
+**Need.** A part with one solid and one splitting plane, saved before and after a Split, then saved with a second splitting tool and with each resulting body selected in turn. Compare the reference lists, body records and result assignments.
+
 ### DR-1173. Count in a flat pattern's 269-byte block
 
 **Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
@@ -2140,6 +2148,26 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
 
 **Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
+
+### EV-205. Base-body geometry scope and trailer fields
+
+**Question.** Which records select the stored output bodies of a base-body feature, and what do the first trailer string and trailer word mean?
+
+**Known.** A `moBaseBody_c` object holds a feature-object block, a feature body head and a `moPMarkRecord_c`. Its optional trailer holds a `CString`, a little-endian u32 and a final `CString` with the feature name. The head has a counted list of object pointers and a separate counted list of u32 values. The object back-reference indices belong to the archive map; they are separate from partition body identities. The head scalars include `h`, `n`, `f`, `m`, `t`, `g`, `e` and `x`; the *m* list and trailer word are separate fields.
+
+**Note.** The decoder retains the fields in native feature properties and charges `feature.native-kind-retained` while the output-body scope is unknown. Fields after a read head that stop the reader charge `feature.imported-tail-unread`.
+
+**Need.** Save a part with one imported solid body, then with two imported solid bodies. Change the import link and body names separately. Compare the body-head lists, mark records, trailer fields and partition body identities.
+
+### EV-206. Class maps for standalone imported-head reads
+
+**Question.** Which class-map start and named-header layout establish every object reference and body-head boundary of an imported feature when its resolved-feature stream states no map count?
+
+**Known.** A resolved-feature stream can start with a class declaration or with a u16 followed by a class declaration. The latter form continues the configuration map without its ending count. A class and the object it opens consume separate map entries. A named-object header starts with a `moNodeName_c` object; a base-body head is followed by a `moPMarkRecord_c`. A compact body head can hold a `moAtom_c` in place. The compact atom has a null name pointer, fourteen header bytes and a separate 64-byte data region. Its body-head closing words have ten bytes between them. A base-body head form has `h=1`, `f=0`, `t=0`, `g=0` and `x=0`.
+
+**Note.** A standalone read takes the named-object and mark field classes as its reading, uses the first checked short or compact block tail when the named header is unread, checks these head values and reports `feature.imported-head-layout-assumed`. A unique matching name attaches the fields to the native history feature when its archive readings agree.
+
+**Need.** Save one imported solid body, then insert a datum before it and add a second imported body. Rename the imported features separately. Compare the configuration's class declarations and object count with the resolved-feature class tags, named-object headers and mark records. Repeat with a declared header version and with each count-free stream opening. Compare the atom header and data regions as the imported body and its link change.
 
 ### DR-1168. Exact thickness and bend radius of older sheet-metal templates
 

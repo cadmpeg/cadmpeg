@@ -1136,8 +1136,18 @@ holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolutio
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in its shape
-payload record. A persistent element name binds a record of the current geometry only. A
-legacy edge or face selection of a Body member resolves to the records held by that member's state evaluation when its shape is outside the current geometry and the program version is before 1.1 or absent. A selection in version 1.1 or later keeps its source property for state topology. An unresolved selection keeps its source property. A free feature
+payload record. A persistent element name binds a record of the current geometry only. At
+`DecodeDepth::Design`, mapped element-map names (including child-map chains)
+project as native `fcstd` entries in `Design.names` for current-geometry faces,
+edges, and vertices, and in each stored Body evaluation's `delta.names`. An
+edge or face selection of a Body dress-up, pipe/sweep spine, geometry-limited
+extrude or revolve, or sketch/datum attachment resolves to the records held by
+the Body state entering that feature when the selection names the immediately
+preceding member and that member's state is stored (as a state evaluation or as
+the Body's current state). When no stored entering state holds the pick, the
+selection keeps its anchor and carries fallback `Witness` geometry from the
+referenced shape payload when available. An unresolved selection keeps its
+source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
 An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.

@@ -233,6 +233,16 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// Split operands after the surface-reference prefix remain native.
+    FeatureSplitOperandsUnread,
+    /// Split prefix is read as a counted surface-reference list.
+    FeatureSplitSurfacePrefixAssumed,
+    /// Configuration lanes read different Split prefixes; the fields they disagree on are dropped.
+    FeatureSplitSurfacePrefixConflict,
+    FeatureImportedHeadLayoutAssumed,
+    FeatureImportedTailUnread,
+    /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
+    FeatureImportedHeadLaneDisagreement,
     /// The attribute feature has no complete design operation.
     FeatureAttributeNativeRetained,
     /// The sketch-picture feature has no complete design operation.
@@ -845,9 +855,15 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::FeatureSplitSurfacePrefixAssumed => "feature.split-surface-prefix-assumed",
+            Self::FeatureSplitSurfacePrefixConflict => "feature.split-surface-prefix-conflict",
+            Self::FeatureSplitOperandsUnread => "feature.split-operands-unread",
             Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
             Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
+            Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
             Self::FeatureAnnotationsNativeRetained => "feature.annotations-native-retained",
@@ -1200,9 +1216,15 @@ impl SldprtLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureSplitSurfacePrefixAssumed
+            | Self::FeatureSplitSurfacePrefixConflict
+            | Self::FeatureSplitOperandsUnread
             | Self::FeatureWrapScalarRetained
             | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureImportedHeadLayoutAssumed
+            | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
             | Self::FeatureAnnotationsNativeRetained
@@ -1619,9 +1641,15 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureSplitSurfacePrefixAssumed
+            | Self::FeatureSplitSurfacePrefixConflict
+            | Self::FeatureSplitOperandsUnread
             | Self::FeatureWrapScalarRetained
             | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureImportedHeadLayoutAssumed
+            | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
             | Self::FeatureAnnotationsNativeRetained
@@ -1924,6 +1952,12 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.split-operands-unread",
+                "feature.split-surface-prefix-assumed",
+                "feature.split-surface-prefix-conflict",
+                "feature.imported-head-layout-assumed",
+                "feature.imported-tail-unread",
+                "feature.imported-head-lane-disagreement",
                 "feature.attribute-native-retained",
                 "feature.sketch-picture-native-retained",
                 "feature.annotations-native-retained",
