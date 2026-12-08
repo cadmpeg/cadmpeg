@@ -89,6 +89,29 @@ The manifest can carry document identity, names, fetch time, API version,
 fetcher identity, request counts, member path labels and configuration
 selection text. The canonical member paths above bind the Part Studio.
 
+### FeatureScript snapshot
+
+The manifest label `files.featurescript` selects the optional Part Studio snapshot
+response. The canonical member is `partstudios/<id>/featurescript.json`. The
+response retains the POST FeatureScript REST envelope. Its `result` is a typed
+Map. Typed values have `typeName` and `value`. A Map value is an array of typed
+`key` and `value` pairs. An Array value is an array of typed values. Other types
+carry their payload in `value`.
+
+The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
+`createdBy`, `variables` and `sketchPlanes`. Each entity has `ids` and
+`entityType` (`BODY`, `FACE`, `EDGE` or `VERTEX`). Optional fields carry `box`,
+`point`, `plane`, `surface`, `curve` and the body `name`. Coordinates use metres.
+`createdBy` maps feature identities to final entity identities from the
+created-by query. `variables` maps variable names to values. `sketchPlanes`
+maps feature identities to owner sketch planes, with origin, normal and x axis.
+The snapshot describes final topology. The rollback index continues to identify
+captured input states for consumed selections. The reader uses snapshot topology
+when the input rollback response is absent, created-by identities for producer
+resolution, variable values for stored quantities and owner planes for sketch
+placement. An unreadable or unsupported snapshot charges `snapshot.unreadable`
+and selects the legacy responses.
+
 ## 3. Features and consistency
 
 The feature response has a `features` array in timeline order and can have
@@ -564,6 +587,33 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Face edit controls
+
+`moveFace` stores `outputType` (`MOVE`, default; `CREATE`) and
+`moveFaceType` (`OFFSET`, default; `TRANSLATE`; `ROTATE`). `moveFaces` is
+the face query list for `MOVE`. `surfacesAndFaces` is the face or sheet-body
+query list for `CREATE`. Both query lists default to empty.
+
+`limitType` is `BLIND` (default) or `UP_TO_ENTITY` for offset and
+translation. `translationDistance` and `offsetDistance` are length
+quantities with defaults of 0.005 meter. `angle` is an angle quantity with a default of zero degree.
+`oppositeDirection` defaults to false and reverses the signed amount.
+`direction` is a single query for translation; `axis` is a single query
+for rotation. Their defaults are empty query lists. Direction references
+include lines, circular geometry, surfaces of revolution, mate connectors,
+and planes. Axis references exclude planes.
+
+`limitEntity` selects a plane or vertex for translation to an entity.
+`limitQuery` selects the offset limit. `hasOffset` defaults to false;
+`offset` defaults to zero meter; `oppositeOffsetDirection` defaults to true.
+`reFillet` defaults to true for `MOVE`.
+
+`modifyFillet` stores the face query list `faces`, initially empty, and
+`modifyFilletType` (`CHANGE_RADIUS`, default; `REMOVE_FILLET`).
+`CHANGE_RADIUS` uses the length quantity `radius`, default 0.005 meter,
+and the boolean `reFillet`, default true. The selected faces are modifiable,
+non-planar faces outside sketches and construction geometry.
 
 ### Loft parameters
 

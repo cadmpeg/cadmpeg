@@ -241,15 +241,20 @@ where
             }
             (Family::B, 0x2c) => {
                 let ext = extrusion::DirectExtrusion::read(bytes)?;
-                let wrapper_idx = (self.resolve)(support, ext.directrix)?;
-                let wrapper = self.records.get(wrapper_idx)?;
-                if !matches!(wrapper.class(), 0x23..=0x25) {
+                let directrix_idx = (self.resolve)(support, ext.directrix)?;
+                let directrix_rec = self.records.get(directrix_idx)?;
+                if directrix_rec.class() == 0x16 {
+                    let curve = extrusion::compact_3d_curve(payload(self.bytes, directrix_rec)?)?;
+                    let surface = ext.nurbs_curve_surface(&curve)?;
+                    return Some(Carrier::OwnedTensor(Box::new(surface)));
+                }
+                if !matches!(directrix_rec.class(), 0x23..=0x25) {
                     return None;
                 }
                 let pcurve_idx = if let Some((pcurve_ref, _)) =
-                    extrusion::DirectExtrusion::wrapper_curve(payload(self.bytes, wrapper)?)
+                    extrusion::DirectExtrusion::wrapper_curve(payload(self.bytes, directrix_rec)?)
                 {
-                    (self.resolve)(wrapper_idx, pcurve_ref)?
+                    (self.resolve)(directrix_idx, pcurve_ref)?
                 } else {
                     return None;
                 };
@@ -283,6 +288,20 @@ where
                 };
                 let surface = ext.planar_nurbs_surface(&nurbs, |uv| plane.evaluate(uv))?;
                 Some(Carrier::OwnedTensor(Box::new(surface)))
+            }
+            (Family::B, 0x2d) => {
+                let (profile_ref, chart) =
+                    super::sheet_carrier::RevolvedSphere::read_revolution(bytes)?;
+                let profile_idx = (self.resolve)(support, profile_ref)?;
+                let profile_rec = self.records.get(profile_idx)?;
+                if profile_rec.family() != Family::B || profile_rec.class() != 0x0f {
+                    return None;
+                }
+                let sphere = super::sheet_carrier::RevolvedSphere::from_arc_profile(
+                    &chart,
+                    payload(self.bytes, profile_rec)?,
+                )?;
+                Some(Carrier::RevolvedSphere(sphere))
             }
             (Family::B, 0x38) => {
                 if let Some(([guide, profile], bounds)) = ruled::bridge(bytes) {
@@ -735,6 +754,17 @@ where
                     if full != range {
                         extended_spline_range = Some(full);
                     }
+                    let mut distinct = Vec::new();
+                    for &k in nurbs.knots() {
+                        if distinct.last().copied() != Some(k) {
+                            distinct.push(k);
+                        }
+                    }
+                    extrapolation_sites = distinct
+                        .iter()
+                        .position(|&k| super::near(k, range[0]))
+                        .unwrap_or(0);
+                    knots = Some(distinct);
                 }
                 (pcurve, range, range)
             }
@@ -807,8 +837,11 @@ where
         let domain = stations::Domain {
             range: source_range,
             knots: knots.as_deref().and_then(|knots| {
-                let first_arc =
-                    stations::spline_first_arc(payload(self.bytes, &records[0])?, knots)?;
+                let first_arc = if self.records[p].class() == 0x21 {
+                    1
+                } else {
+                    stations::spline_first_arc(payload(self.bytes, &records[0])?, knots)?
+                };
                 Some((knots, first_arc, extrapolation_sites))
             }),
             line: matches!(pcurve, PcurveGeometry::Line(_)),
@@ -969,6 +1002,79 @@ where
             alternate_line,
             inferred_accuracy,
         })
+    }
+
+    pub(super) fn record_referenced_tensors(&self, face: usize, out: &mut BTreeSet<usize>) {
+        let Some(record) = self.records.get(face) else {
+            return;
+        };
+        let Some(bytes) = payload(self.bytes, record) else {
+            return;
+        };
+        let mut at = match bytes.first().copied() {
+            Some(0x08) => 2,
+            Some(lead) if lead >= 0x81 => 1,
+            _ => return,
+        };
+        let Some(support_ref) = allocation_reference(bytes, &mut at) else {
+            return;
+        };
+        let Some(support) = (self.resolve)(face, support_ref) else {
+            return;
+        };
+        self.record_support_tensors(support, out, 0);
+    }
+
+    fn record_support_tensors(&self, support: usize, out: &mut BTreeSet<usize>, depth: u8) {
+        if depth > 4 {
+            return;
+        }
+        let Some(record) = self.records.get(support) else {
+            return;
+        };
+        let Some(bytes) = payload(self.bytes, record) else {
+            return;
+        };
+        match (record.family(), record.class()) {
+            (Family::A, 0x34) => {
+                if let Some(pos) = (self.physical)(record.byte_offset()) {
+                    out.insert(pos);
+                }
+            }
+            (Family::B, 0x2e) => {
+                let mut at = 0;
+                if let Some(reference) = allocation_reference(bytes, &mut at) {
+                    if at == bytes.len() {
+                        if let Some(target) = (self.resolve)(support, reference) {
+                            self.record_support_tensors(target, out, depth + 1);
+                        }
+                    }
+                }
+            }
+            (Family::B, 0x30) => {
+                if let Some(bridge) = offset_bridge(bytes) {
+                    if let Some(index) = (self.resolve)(support, bridge.result) {
+                        if bridge.kind == 0x01 {
+                            if let Some(target) = self.records.get(index) {
+                                if target.family() == Family::B && target.class() == 0x31 {
+                                    if let Some((base_ref, _)) = payload(self.bytes, target)
+                                        .and_then(|b| offset_cache(b, bridge.bounds))
+                                    {
+                                        if let Some(base_idx) = (self.resolve)(index, base_ref) {
+                                            self.record_support_tensors(base_idx, out, depth + 1);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(base_support) = (self.resolve)(support, bridge.support) {
+                        self.record_support_tensors(base_support, out, depth + 1);
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 
     fn extrusion_ring_carrier(
@@ -1669,7 +1775,7 @@ fn oblique_line(
     Some((
         ends(1.0),
         range,
-        matches!(control, 0x40 | 0x80).then(|| ends(-1.0)),
+        matches!(control, 0x40 | 0x48 | 0x80 | 0x88).then(|| ends(-1.0)),
     ))
 }
 
@@ -2325,16 +2431,23 @@ fn fit_ring(
                     .get();
             Some([p.x, p.y, p.z])
         };
-        let curve = fit_edge_with_error(trim.range, evaluate, GAP_MM / 4.0)
-            .or_else(|| fit_lifted_edge(trim.range, evaluate))?;
-        for step in 0..=TRIM_STEPS {
-            let t = trim.sample(step, true);
-            let [u, v] = chart(trim.uv(t)?)?;
-            let p = native_point([u, v])?;
-            if p.distance(curve_point(&curve, t)?) > GAP_MM {
-                return None;
-            }
-        }
+        let curve_within_gap = |curve: &cadmpeg_ir::geometry::nurbs::NurbsCurve| {
+            (0..=TRIM_STEPS).all(|step| {
+                let t = trim.sample(step, true);
+                let Some([u, v]) = trim.uv(t).and_then(chart) else {
+                    return false;
+                };
+                let Some(p) = native_point([u, v]) else {
+                    return false;
+                };
+                curve_point(curve, t).is_some_and(|c| p.distance(c) <= GAP_MM)
+            })
+        };
+        let curve = [GAP_MM / 4.0, GAP_MM / 16.0, GAP_MM / 2.0]
+            .into_iter()
+            .filter_map(|tol| fit_edge_with_error(trim.range, evaluate, tol))
+            .chain(std::iter::once_with(|| fit_lifted_edge(trim.range, evaluate)).flatten())
+            .find(|curve| curve_within_gap(curve))?;
         let vertices = if topological[index] == chart_order[index] {
             trim.vertices
         } else {
@@ -2632,5 +2745,24 @@ mod tests {
                 model: [[-2.0, 2.0], [-3.0, 3.0], [0.0, 1.0]],
             }))
         );
+    }
+
+    #[test]
+    fn symmetric_implicit_axis_oblique_lines_emit_reversed_alternate() {
+        use super::oblique_line;
+        for (control, expected, expected_alt) in [
+            (0x48u8, [[5.0, 1.0], [5.0, 9.0]], [[5.0, 9.0], [5.0, 1.0]]),
+            (0x88u8, [[1.0, 5.0], [9.0, 5.0]], [[9.0, 5.0], [1.0, 5.0]]),
+        ] {
+            let mut bytes = vec![0x05, control];
+            for v in [-4.0_f64, 5.0, 5.0] {
+                bytes.extend(v.to_le_bytes());
+            }
+            let (pts, range, alt) =
+                oblique_line(&bytes, [[0.0, 10.0], [0.0, 10.0]]).expect("symmetric oblique line");
+            assert_eq!(pts, expected);
+            assert_eq!(range, [-4.0, 4.0]);
+            assert_eq!(alt, Some(expected_alt));
+        }
     }
 }
