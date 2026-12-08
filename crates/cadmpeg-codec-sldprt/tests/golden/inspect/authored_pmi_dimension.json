@@ -25,14 +25,14 @@
       },
       "expanded": 114,
       "kind": "deflate",
-      "name": "Contents/Keywords",
+      "name": "swXmlContents/KeyWords",
       "role": "block",
       "stored": 100
     },
     {
       "attributes": {
         "family": "unqlite",
-        "offset": "495",
+        "offset": "500",
         "sha256": "23fe8ad82b26a6239a6c55db9a8a19151226214bc13d2c9cc11cba30363d5066",
         "type_id": "0x00000049"
       },
@@ -45,7 +45,7 @@
     {
       "attributes": {
         "family": "unknown",
-        "offset": "767",
+        "offset": "772",
         "sha256": "a607e8d2c83c2f7280e62dfab609d47a3f5b4b72f22062db57ce0dcbbfc6f870",
         "type_id": "0x00000043"
       },
@@ -57,7 +57,7 @@
     },
     {
       "attributes": {
-        "offset": "969",
+        "offset": "974",
         "type_id": "0x00000020"
       },
       "kind": "none",
@@ -70,11 +70,11 @@
     },
     {
       "attributes": {
-        "offset": "1042",
+        "offset": "1047",
         "type_id": "0x00000042"
       },
       "kind": "none",
-      "name": "Contents/Keywords",
+      "name": "swXmlContents/KeyWords",
       "role": "directory-entry",
       "size": {
         "kind": "payload_only",
@@ -83,7 +83,7 @@
     },
     {
       "attributes": {
-        "offset": "1105",
+        "offset": "1115",
         "type_id": "0x00000049"
       },
       "kind": "none",
@@ -96,7 +96,7 @@
     },
     {
       "attributes": {
-        "offset": "1177",
+        "offset": "1187",
         "type_id": "0x00000043"
       },
       "kind": "none",

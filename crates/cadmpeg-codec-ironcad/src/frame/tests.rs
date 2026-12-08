@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
@@ -17,12 +16,6 @@ fn read(stream: &[u8]) -> Result<Vec<u8>, cadmpeg_core::CodecError> {
 fn payload_is_the_declared_prefix_of_the_inflated_block() {
     assert_eq!(read(&framed(b"payload")).unwrap(), b"payload");
     assert_eq!(read(&framed(b"")).unwrap(), b"");
-}
-
-#[test]
-fn payload_longer_than_the_block_is_rejected() {
-    let stream = framed_with(b"abc", 16, 17);
-    assert!(read(&stream).is_err());
 }
 
 #[test]

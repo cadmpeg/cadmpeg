@@ -24,6 +24,10 @@ use super::transforms::{
 };
 use super::typed_relations::marker_curve_endpoint_markers;
 use super::{LEGACY_EXTENDED_SKETCH_MARKER, LEGACY_SKETCH_MARKER, SKETCH_ANGLE_TOLERANCE};
+use crate::design_read::nodes::Node;
+use crate::design_read::sketches::{
+    Sketch, SketchEntity, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
+};
 use crate::records::operand_tag::NativeOperandTag;
 use crate::records::{
     FeatureInputLane, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
@@ -31,14 +35,9 @@ use crate::records::{
 };
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchEntityId, SketchEntityUse, SketchGeometry, SketchGeometryDefinition,
-};
-use cadmpeg_ir::{
-    features::{FeatureDefinition, FeatureOperation},
-    scalar::{Angle, Length},
-};
+use cadmpeg_ir::scalar::{Angle, Length};
 use std::collections::{HashMap, HashSet};
 
 const EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8: f64 = 1.0e-8;
@@ -717,32 +716,25 @@ fn transformed_dimensioned_arc(
 /// Materialize dimensioned circular sketch geometry omitted by a selected-profile stream.
 pub(crate) fn project_dimensioned_sketch_geometry(
     entities: &mut Vec<SketchEntity>,
-    sketches: &[cadmpeg_ir::sketches::Sketch],
+    sketches: &[crate::design_read::sketches::Sketch],
     surfaces: &[cadmpeg_ir::geometry::Surface],
-    features: &[cadmpeg_ir::features::Feature],
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    nodes: &[Node],
+    parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = 1.0e-8;
 
     let mut sketches_by_feature = HashMap::<&str, _>::new();
-    for feature in features {
-        let cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-            },
-        ) = feature.evaluation.definition()
-        else {
+    for node in nodes {
+        let Some(sketch) = node.sketch() else {
             continue;
         };
-        let Some(native) = feature.native_ref.as_deref() else {
-            continue;
-        };
+        let native = node.native_ref.as_str();
         sketches_by_feature.insert(native, sketch);
     }
-    let ownership = owned_relation_parameters(features, parameters, lanes);
-    let mut parameters_by_id = HashMap::<&cadmpeg_ir::features::ParameterId, _>::new();
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
+    let mut parameters_by_id = HashMap::<&cadmpeg_ir::design::ids::ParameterId, _>::new();
     let mut parameter_key_bytes = 0usize;
     for parameter in parameters {
         parameter_key_bytes = parameter_key_bytes.max(parameter.id.as_str().len());
@@ -760,7 +752,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         markers_by_id.insert(marker.id(), marker);
     }
     let marker_transforms =
-        marker_transform_candidates_by_feature(features, sketches, entities, lanes);
+        marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let mut transforms = HashMap::<&str, _>::new();
     for (feature, sketch_id) in &sketches_by_feature {
         let mut circles = Vec::new();
@@ -776,14 +768,14 @@ pub(crate) fn project_dimensioned_sketch_geometry(
             let Some(parameter) = relation_parameter(relation) else {
                 continue;
             };
-            let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(value)) =
+            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
                 parameter.value.as_ref()
             else {
                 continue;
             };
             let radius = match parameter.display {
-                Some(cadmpeg_ir::features::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter) => {
+                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
+                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
                     value.get() * 0.5
                 }
                 None => continue,
@@ -822,7 +814,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         };
         let candidates =
             if let Some(sketch) = sketches.iter().find(|sketch| sketch.id == **sketch_id) {
-                marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, features)
+                marker_transforms_with_frame_fallback(candidates, sketch, QUANTUM, nodes)
             } else {
                 candidates
             };
@@ -850,14 +842,14 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let parameter = relation_parameter(relation);
-            let Some(cadmpeg_ir::features::parameters::ParameterValue::Length(value)) =
+            let Some(crate::design_read::parameters::ParameterValue::Length(value)) =
                 parameter.and_then(|parameter| parameter.value.as_ref())
             else {
                 continue;
             };
             let radius = match parameter.and_then(|parameter| parameter.display) {
-                Some(cadmpeg_ir::features::parameters::DimensionDisplay::Radius) => value.get(),
-                Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter) => {
+                Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
+                Some(crate::design_read::parameters::DimensionDisplay::Diameter) => {
                     value.get() * 0.5
                 }
                 None => continue,
@@ -956,7 +948,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let sketch_text = sketch.as_str().to_owned();
-            let Ok(sketch_id) = cadmpeg_ir::sketches::SketchId::mint(sketch_text) else {
+            let Ok(sketch_id) = cadmpeg_ir::design::ids::SketchId::mint(sketch_text) else {
                 continue;
             };
             let native_ref = carrier.marker.id().to_string();
@@ -986,26 +978,21 @@ pub(crate) fn project_dimensioned_sketch_geometry(
 /// ambiguous or missing witnesses remain native.
 pub(crate) fn project_relation_point_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
-    features: &[cadmpeg_ir::features::Feature],
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    nodes: &[Node],
+    parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
     let mut sketches_by_feature = HashMap::<&str, _>::new();
-    for feature in features {
-        let FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch)),
-        }) = feature.evaluation.definition()
-        else {
+    for node in nodes {
+        let Some(sketch) = node.sketch() else {
             continue;
         };
-        let Some(native_ref) = feature.native_ref.as_deref() else {
-            continue;
-        };
+        let native_ref = node.native_ref.as_str();
         sketches_by_feature.contains_key(native_ref);
         sketches_by_feature.insert(native_ref, sketch);
     }
-    let ownership = owned_relation_parameters(features, parameters, lanes);
-    let mut parameters_by_id = HashMap::<&cadmpeg_ir::features::ParameterId, _>::new();
+    let ownership = owned_relation_parameters(nodes, parameters, lanes);
+    let mut parameters_by_id = HashMap::<&cadmpeg_ir::design::ids::ParameterId, _>::new();
     for parameter in parameters {
         parameters_by_id.contains_key(&parameter.id);
         parameters_by_id.insert(&parameter.id, parameter);
@@ -1150,7 +1137,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
                 continue;
             };
             let sketch_id = sketch.as_str().to_owned();
-            let Ok(sketch_id) = cadmpeg_ir::sketches::SketchId::mint(sketch_id) else {
+            let Ok(sketch_id) = cadmpeg_ir::design::ids::SketchId::mint(sketch_id) else {
                 continue;
             };
             let native_ref = marker.id().to_string();
@@ -1326,17 +1313,14 @@ pub(super) fn extended_radial_circle_index(payload: &[u8], offset: usize) -> Opt
     supported.then_some(usize::from(index))
 }
 
-fn radial_dimension_radius(
-    parameter: &cadmpeg_ir::features::parameters::DesignParameter,
-) -> Option<f64> {
-    let cadmpeg_ir::features::parameters::ParameterValue::Length(value) =
-        parameter.value.as_ref()?
+fn radial_dimension_radius(parameter: &crate::design_read::parameters::Parameter) -> Option<f64> {
+    let crate::design_read::parameters::ParameterValue::Length(value) = parameter.value.as_ref()?
     else {
         return None;
     };
     let radius = match parameter.display {
-        Some(cadmpeg_ir::features::parameters::DimensionDisplay::Radius) => value.get(),
-        Some(cadmpeg_ir::features::parameters::DimensionDisplay::Diameter) => value.get() * 0.5,
+        Some(crate::design_read::parameters::DimensionDisplay::Radius) => value.get(),
+        Some(crate::design_read::parameters::DimensionDisplay::Diameter) => value.get() * 0.5,
         None => return None,
     };
     (radius.is_finite() && radius > 0.0).then_some(radius)
@@ -1353,7 +1337,7 @@ fn radial_dimension_radius(
 fn reconcile_direct_circle_dimension_carriers(
     entities: &mut Vec<SketchEntity>,
     sketch: Option<&mut Sketch>,
-    sketch_id: &cadmpeg_ir::sketches::SketchId,
+    sketch_id: &cadmpeg_ir::design::ids::SketchId,
     feature: &str,
     inputs: &MarkerCircleInputs<'_>,
 ) {
@@ -1462,7 +1446,7 @@ fn reconcile_direct_circle_dimension_carriers(
                 profiles.push(updated);
             }
         }
-        let Ok(profiles) = cadmpeg_ir::sketches::SketchProfiles::try_from(profiles) else {
+        let Ok(profiles) = crate::design_read::sketches::SketchProfiles::try_from(profiles) else {
             return;
         };
         sketch.profiles = profiles;
@@ -1508,7 +1492,7 @@ fn unique_marker_circle_center(
 
 fn marker_circle_one_to_one(
     markers: &[(&SketchInputEntity, [f64; 2])],
-    dimensions: &[(&cadmpeg_ir::features::parameters::DesignParameter, f64)],
+    dimensions: &[(&crate::design_read::parameters::Parameter, f64)],
     center: [f64; 2],
 ) -> bool {
     if markers.len() != dimensions.len() {
@@ -1554,10 +1538,10 @@ fn append_marker_circle(
 }
 
 fn copy_marker_circle_sketch_id(
-    id: &cadmpeg_ir::sketches::SketchId,
-) -> Result<cadmpeg_ir::sketches::SketchId, cadmpeg_core::CodecError> {
+    id: &cadmpeg_ir::design::ids::SketchId,
+) -> Result<cadmpeg_ir::design::ids::SketchId, cadmpeg_core::CodecError> {
     let text = id.as_str().to_owned();
-    cadmpeg_ir::sketches::SketchId::mint(text).map_err(|_| {
+    cadmpeg_ir::design::ids::SketchId::mint(text).map_err(|_| {
         cadmpeg_core::CodecError::malformed("invalid SLDPRT marker circle sketch identity")
     })
 }
@@ -1573,8 +1557,8 @@ struct FeatureLaneMarkers<'a> {
 /// each sketch feature, gathered once in parameter, lane and stream order.
 struct MarkerCircleInputs<'a> {
     radial_dimensions: HashMap<
-        &'a cadmpeg_ir::features::FeatureId,
-        Vec<(&'a cadmpeg_ir::features::parameters::DesignParameter, f64)>,
+        &'a cadmpeg_ir::design::ids::FeatureId,
+        Vec<(&'a crate::design_read::parameters::Parameter, f64)>,
     >,
     markers: HashMap<&'a str, Vec<FeatureLaneMarkers<'a>>>,
     circle_diameters: HashMap<&'a str, Vec<&'a FeatureInputRelationInstance>>,
@@ -1584,7 +1568,7 @@ struct MarkerCircleInputs<'a> {
 
 impl<'a> MarkerCircleInputs<'a> {
     fn new(
-        parameters: &'a [cadmpeg_ir::features::parameters::DesignParameter],
+        parameters: &'a [crate::design_read::parameters::Parameter],
         lanes: &'a [FeatureInputLane],
     ) -> Self {
         let mut radial_dimensions = HashMap::<_, Vec<_>>::new();
@@ -1639,8 +1623,8 @@ impl<'a> MarkerCircleInputs<'a> {
 
     fn radial_dimensions(
         &self,
-        feature: &cadmpeg_ir::features::FeatureId,
-    ) -> &[(&'a cadmpeg_ir::features::parameters::DesignParameter, f64)] {
+        feature: &cadmpeg_ir::design::ids::FeatureId,
+    ) -> &[(&'a crate::design_read::parameters::Parameter, f64)] {
         self.radial_dimensions
             .get(feature)
             .map_or(&[], Vec::as_slice)
@@ -1694,8 +1678,8 @@ impl<'a> MarkerCircleInputs<'a> {
 /// The first sketch with this id.
 fn sketch_at<'s>(
     sketches: &'s mut [Sketch],
-    positions: &HashMap<cadmpeg_ir::sketches::SketchId, usize>,
-    id: &cadmpeg_ir::sketches::SketchId,
+    positions: &HashMap<cadmpeg_ir::design::ids::SketchId, usize>,
+    id: &cadmpeg_ir::design::ids::SketchId,
 ) -> Option<&'s mut Sketch> {
     sketches.get_mut(*positions.get(id)?)
 }
@@ -1705,14 +1689,14 @@ fn sketch_at<'s>(
 pub(crate) fn project_marker_dimensioned_circles(
     entities: &mut Vec<SketchEntity>,
     sketches: &mut [Sketch],
-    features: &[cadmpeg_ir::features::Feature],
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    nodes: &[Node],
+    parameters: &[crate::design_read::parameters::Parameter],
     lanes: &[FeatureInputLane],
 ) -> Result<(), cadmpeg_core::CodecError> {
     const NATIVE_TO_IR: f64 = 1000.0;
     const QUANTUM: f64 = 1.0e-8;
 
-    let transforms = marker_transform_candidates_by_feature(features, sketches, entities, lanes);
+    let transforms = marker_transform_candidates_by_feature(nodes, sketches, entities, lanes);
     let inputs = MarkerCircleInputs::new(parameters, lanes);
     let mut sketch_positions = HashMap::new();
     for (position, sketch) in sketches.iter().enumerate() {
@@ -1720,19 +1704,11 @@ pub(crate) fn project_marker_dimensioned_circles(
             .entry(sketch.id.clone())
             .or_insert(position);
     }
-    'feature: for feature in features {
-        let (
-            Some(native_ref),
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-            }),
-        ) = (
-            feature.native_ref.as_deref(),
-            feature.evaluation.definition(),
-        )
-        else {
+    'feature: for node in nodes {
+        let Some(sketch_id) = node.sketch() else {
             continue;
         };
+        let native_ref = node.native_ref.as_str();
         reconcile_direct_circle_dimension_carriers(
             entities,
             sketch_at(sketches, &sketch_positions, sketch_id),
@@ -1740,15 +1716,15 @@ pub(crate) fn project_marker_dimensioned_circles(
             native_ref,
             &inputs,
         );
-        let radial_dimensions = inputs.radial_dimensions(&feature.id).to_vec();
+        let radial_dimensions = inputs.radial_dimensions(&node.id).to_vec();
         if radial_dimensions.is_empty() {
             continue;
         }
-        let feature_key = feature
+        let feature_key = node
             .id
             .as_str()
             .rsplit_once('#')
-            .map_or(feature.id.as_str(), |(_, key)| key);
+            .map_or(node.id.as_str(), |(_, key)| key);
         let feature_markers = inputs.markers(native_ref);
         let mut markers = Vec::new();
         for marker in feature_markers

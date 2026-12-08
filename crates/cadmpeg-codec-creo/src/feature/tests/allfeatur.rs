@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::allfeatur_row;
 use crate::test_support::assert_annotation;
 use crate::test_support::build_prt;
+use crate::test_support::test_design as design;
 use crate::test_support::visibgeom_payload;
 use std::io::Cursor;
 
@@ -72,27 +72,10 @@ fn scan_binds_allfeatur_mixed_entity_table_to_known_feature() {
             .decode(&mut Cursor::new(data), &DecodeOptions::default())
             .expect("decode"),
     );
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("feature 4");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native { parameters, .. },
-    ) = feature.evaluation.definition()
-    else {
-        panic!("native feature");
-    };
+    let feature = design::feature(result.ir(), 4);
     assert_eq!(
-        parameters["generated_entity.7.source_section_entity_id"],
-        "1"
-    );
-    assert_eq!(parameters["generated_entity.7.entry_class"], "200");
-    assert_eq!(
-        parameters["generated_entity.9.source_section_entity_id"],
-        "2"
+        design::integers(feature, "generated_entities"),
+        [7, 1, 200, 9, 2, 200]
     );
     let tables = &result.ir().native.namespace("creo").unwrap().arenas()["feature_entity_tables"];
     assert_eq!(tables.len(), 1);
@@ -258,27 +241,10 @@ fn scan_decodes_allfeatur_root_featdefs_schema_class() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert_eq!(
-        result.ir().model.features[0]
-            .source_properties
-            .get("featdefs_schema_class")
-            .map(String::as_str),
-        Some("917")
-    );
-    assert_eq!(
-        result.ir().model.features[0]
-            .source_properties
-            .get("recipe")
-            .map(String::as_str),
-        Some("protrevolve")
-    );
-    assert_eq!(
-        result.ir().model.features[1]
-            .source_properties
-            .get("featdefs_schema_class")
-            .map(String::as_str),
-        Some("913")
-    );
+    let rows = &result.ir().native.namespace("creo").unwrap().arenas()["feature_rows"];
+    assert_eq!(rows[0].fields().unwrap()["root_schema_class"], 917);
+    assert_eq!(rows[1].fields().unwrap()["root_schema_class"], 913);
+    design::revolve(&result.ir().design.features[0]);
 }
 
 #[test]
@@ -395,22 +361,12 @@ fn scan_decodes_allfeatur_choice_field_wrappers() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let feature = &result.ir().model.features[0];
-    assert!(matches!(
-        feature.evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            ref groups,
-        }) if matches!(groups.as_slice(), [group]
-            if matches!(group.edges, cadmpeg_ir::features::selections::EdgeSelection::Unresolved)
-                && group.radius.is_unresolved())
-    ));
+    let feature = &result.ir().design.features[0];
+    design::assert_unread_round(feature);
+    assert_eq!(design::integers(feature, "choice.blend_choice.count"), [7]);
     assert_eq!(
-        feature.source_properties["native_parameter.choice.blend_choice.count"],
-        "7"
-    );
-    assert_eq!(
-        feature.source_properties["native_parameter.choice.blend_choice.refs"],
-        "3,4"
+        design::integers(feature, "choice.blend_choice.refs"),
+        [3, 4]
     );
 }
 
@@ -685,15 +641,9 @@ fn scan_partitions_allfeatur_positional_round_operands() {
     let result = CreoCodec
         .decode(&mut Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    assert!(matches!(
-        result.ir().model.features[0].evaluation.definition(),
-        cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::Fillet {
-            groups,
-        }) if matches!(groups.as_slice(), [group]
-            if matches!(&group.edges, cadmpeg_ir::features::selections::EdgeSelection::Native(selection)
-                if selection == "creo:allfeatur:replay_edgs_affected#4:9")
-                && group.radius.is_unresolved())
-    ));
+    let (_, native, size) = design::round(&result.ir().design.features[0]);
+    assert_eq!(native, ["creo:allfeatur:replay_edgs_affected#4:9"]);
+    assert_eq!(size, None);
     let records =
         &result.ir().native.namespace("creo").unwrap().arenas()["feature_replay_affected_ids"];
     assert_eq!(records[0].fields().unwrap()["geometry_extent"], "explicit");
@@ -726,22 +676,9 @@ fn scan_decodes_allfeatur_loop_restore_direction_compact_integers() {
     assert_eq!(records[0].fields().unwrap()["value"], 0);
     assert_eq!(records[1].fields().unwrap()["value"], 167);
     assert_eq!(records[2].fields().unwrap()["value"], 1);
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.id.as_str() == "creo:model:feature#4")
-        .expect("feature");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native { parameters, .. },
-    ) = feature.evaluation.definition()
-    else {
-        panic!("native feature");
-    };
-    assert_eq!(parameters["loop_restore.direction"], "0");
-    assert_eq!(parameters["loop_restore.direction#2"], "1");
-    assert_eq!(parameters["loop_restore.direction2"], "167");
+    let feature = design::feature(result.ir(), 4);
+    assert_eq!(design::integers(feature, "loop_restore.direction"), [0, 1]);
+    assert_eq!(design::integers(feature, "loop_restore.direction2"), [167]);
     assert_eq!(
         wire::coverage_count(
             result.report(),
@@ -896,10 +833,6 @@ fn scan_distinguishes_null_and_referenced_family_tables() {
     assert_eq!(configuration[0].fields().unwrap()["pointer_kind"], "null");
     assert!(configuration[0].fields().unwrap()["table_entity_id"].is_null());
     assert_eq!(
-        decoded.ir().source.as_ref().unwrap().attributes["configuration_state"],
-        "none"
-    );
-    assert_eq!(
         wire::coverage_count(
             decoded.report(),
             crate::coverage::DECODED_CONFIGURATION_DRIVER_TABLE_REFERENCE_COUNT.as_str()
@@ -941,10 +874,6 @@ fn scan_distinguishes_null_and_referenced_family_tables() {
     assert_eq!(
         configuration[0].fields().unwrap()["table_entity_id"],
         0x0123
-    );
-    assert_eq!(
-        decoded.ir().source.as_ref().unwrap().attributes["configuration_state"],
-        "driver_table_unresolved"
     );
     assert_eq!(
         wire::coverage_count(

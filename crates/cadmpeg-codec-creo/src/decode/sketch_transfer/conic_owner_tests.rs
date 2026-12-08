@@ -2,12 +2,11 @@
 //! Independently authored owner/admission and incidence-fallback fixtures.
 
 use super::entities::{transfer_section_entities, SectionEntityTransfer};
+use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
+use crate::decode::section::{SectionEntity, SectionGeometry};
 use crate::feature::definitions::*;
 use crate::feature::segment_rows::SegmentRow;
-use cadmpeg_ir::sketches::{
-    SketchConstraint, SketchConstraintDefinitionInput, SketchEntity, SketchGeometryDefinition,
-    SketchId,
-};
+use cadmpeg_ir::design::ids::SketchId;
 use std::collections::{BTreeMap, BTreeSet};
 
 fn opaque_owner(id: u32, selector: u32, offset: usize) -> SegmentRow {
@@ -108,7 +107,7 @@ fn definition(circles: bool, selector: u32) -> FeatureDefinition {
     }
 }
 
-fn emit(definition: &FeatureDefinition) -> Vec<SketchEntity> {
+fn emit(definition: &FeatureDefinition) -> Vec<SectionEntity> {
     let scan = crate::container::scan_bytes_ok(crate::test_support::build_prt("conic-owner", &[]));
     let mut ir = cadmpeg_ir::document::CadIr::empty();
     let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
@@ -156,18 +155,96 @@ fn emit(definition: &FeatureDefinition) -> Vec<SketchEntity> {
     assert!(profiles.is_empty());
     assert!(ir.geometry.curves.is_empty());
     assert!(ir.geometry.surfaces.is_empty());
-    assert!(entities.iter().all(|entity| entity.geometry_ref.is_none()));
     entities
 }
 
-fn emitted_kind(entity: &SketchEntity) -> &str {
-    let SketchGeometryDefinition::Native { native_kind } = entity.geometry.definition() else {
+#[test]
+fn unplaced_section_keeps_local_line_and_reports_missing_model_curve() {
+    let mut definition = definition(false, 3);
+    definition.section_3d = Some(FeatureSection3d {
+        sketch_plane_entity_id: Some(2),
+        sketch_plane_flip: None,
+        reference_planes: ReferencePlanes::Named(Vec::new()),
+        reference_plane_datum_geometry_id: None,
+        orientation: FeatureSectionOrientation::default(),
+        dimension_ids: Vec::new(),
+        offset: 500,
+    });
+    let segment = FeatureSegment {
+        kind: FeatureSegmentKind::Line([1, 2]),
+        directions: [None; 3],
+        center_id: None,
+        arc_orientation: None,
+        vertical_horizontal: None,
+        radius_ref: None,
+        radius2_ref: None,
+        external_id: 7,
+        body: Vec::new(),
+        offset: 600,
+    };
+    let geometry = SectionGeometry::line(
+        cadmpeg_ir::math::Point2::new(0.0, 0.0),
+        cadmpeg_ir::math::Point2::new(2.0, 0.0),
+    )
+    .expect("valid source line");
+    let geometries = BTreeMap::from([(segment.offset, Some(geometry))]);
+    let empty_geometries = BTreeMap::new();
+    let empty_ids = BTreeSet::new();
+    let unique = BTreeSet::from([7]);
+    let scan = crate::test_support::empty_container_scan();
+    let mut ir = cadmpeg_ir::document::CadIr::empty();
+    let sketch = SketchId::mint("creo:model:sketch#71").expect("valid sketch");
+    let mut losses = Vec::new();
+    let mut carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
+    let (entities, _) = crate::decode::with_service_context(|ctx| {
+        transfer_section_entities(
+            ctx,
+            SectionEntityTransfer {
+                scan: &scan,
+                ir: &mut ir,
+                annotations: &mut cadmpeg_ir::AnnotationBuilder::new(),
+                definition: &definition,
+                transform: None,
+                sketch_id: &sketch,
+                segments: &[&segment],
+                unique_segment_ids: &unique,
+                unique_saved_ids: &empty_ids,
+                ambiguous_segment_ids: &empty_ids,
+                complete_segment_table: true,
+                solved: &empty_ids,
+                segment_geometries: &geometries,
+                resolved_segment_geometries: &geometries,
+                circle_geometries: &empty_geometries,
+                point_geometries: &empty_geometries,
+                centered_line_geometries: &empty_geometries,
+                reference_line_geometries: &empty_geometries,
+                materialized_saved_section_external_ids: &empty_ids,
+                profiles: Vec::new(),
+                profile_entities: &BTreeSet::new(),
+                losses: &mut losses,
+                source_carriers: &mut carriers,
+            },
+        )
+    })
+    .expect("transfer section");
+    assert!(entities
+        .iter()
+        .any(|entity| matches!(entity.geometry, SectionGeometry::Line { .. })));
+    assert!(ir.geometry.curves.is_empty());
+    assert!(losses
+        .iter()
+        .any(|note| note.message.contains("section placement")
+            && note.message.contains("model-space section curves")));
+}
+
+fn emitted_kind(entity: &SectionEntity) -> &str {
+    let SectionGeometry::Native { native_kind } = &entity.geometry else {
         panic!("no numerical carrier is established by this fixture");
     };
     native_kind.as_str()
 }
 
-pub(in crate::decode) fn authored_conic_incidence() -> Vec<SketchConstraint> {
+pub(in crate::decode) fn authored_conic_incidence() -> Vec<SectionRelation> {
     let definition = definition(false, 3);
     let entities = emit(&definition);
     assert_eq!(entities.len(), 2);
@@ -176,7 +253,7 @@ pub(in crate::decode) fn authored_conic_incidence() -> Vec<SketchConstraint> {
         .all(|entity| emitted_kind(entity) == "conic"));
     let geometry = entities
         .into_iter()
-        .map(|entity| (entity.id().clone(), entity.geometry))
+        .map(|entity| (entity.id, entity.geometry))
         .collect();
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     crate::decode::with_service_context(|ctx| {
@@ -248,7 +325,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
         .all(|entity| emitted_kind(entity) == "circle"));
     let geometry = entities
         .into_iter()
-        .map(|entity| (entity.id().clone(), entity.geometry))
+        .map(|entity| (entity.id, entity.geometry))
         .collect();
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     let constraints = crate::decode::with_service_context(|ctx| {
@@ -261,9 +338,7 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
     })
     .expect("explicit circular owner control");
     assert_eq!(constraints.len(), 1);
-    let SketchConstraintDefinitionInput::Concentric { first, second } =
-        constraints[0].0.definition.kind()
-    else {
+    let SectionRelationKind::Concentric { first, second } = &constraints[0].0.kind else {
         panic!("typed circle owners support the original concentric contract");
     };
     assert_eq!(
@@ -277,28 +352,23 @@ fn explicit_circle_owner_still_allows_source_backed_concentric_constraint() {
 }
 
 #[test]
-fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
+fn conic_incidence_retains_its_entities_instead_of_false_concentric() {
     let constraints = authored_conic_incidence();
     assert_eq!(constraints.len(), 1);
     let constraint = &constraints[0];
     assert!(constraint.id.as_str().ends_with(":skamp:9"));
     assert_eq!(constraint.active, Some(true));
-    let SketchConstraintDefinitionInput::Native {
+    let SectionRelationKind::Native {
         native_kind,
-        native_state,
-        native_flags,
-        native_properties,
         entities,
         parameter,
-        operands,
-    } = constraint.definition.kind()
+        indexed,
+    } = &constraint.kind
     else {
         panic!("conic coefficients do not prove circularity");
     };
     assert_eq!(native_kind, "creo:skamp:0");
-    assert_eq!(*native_state, Some(35));
-    assert_eq!(*native_flags, Some(0));
-    assert!(native_properties.is_empty());
+    assert!(*indexed);
     assert!(parameter.is_none());
     let sketch = SketchId::mint("creo:model:sketch#offset:731").expect("authored sketch");
     assert_eq!(
@@ -308,18 +378,4 @@ fn conic_incidence_retains_exact_native_items_instead_of_false_concentric() {
             crate::decode::sketch_ids::sketch_entity_id(&sketch, 41).expect("second"),
         ]
     );
-    assert_eq!(
-        operands.len(),
-        2,
-        "no unowned equation reference is invented"
-    );
-    let reference = crate::decode::sketch_ids::sketch_native_ref(&sketch);
-    for (operand, id) in operands.iter().zip([52, 41]) {
-        assert_eq!(operand.native_kind, "skamp_ptr");
-        let field = operand.field.as_ref().expect("source field role");
-        assert_eq!(field.name, "items.entity_id");
-        assert_eq!(field.role, Some(4));
-        assert_eq!(operand.object_index, Some(id));
-        assert_eq!(operand.native_ref.as_ref(), Some(&reference));
-    }
 }

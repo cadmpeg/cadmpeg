@@ -39,14 +39,12 @@ fn rational_edge_bound(
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         parameter_range: None,
         source_object: None,
-        native_ref: None,
     };
     let edge = Edge {
         id: EdgeId::mint("test:brep:edge#1").unwrap(),
         carrier: EdgeCarrier::new(Some(curve.id.clone()), range).unwrap(),
         ends: None,
         tolerance: None,
-        native_ref: None,
     };
     let curves = HashMap::from([(&curve.id, Some(&curve))]);
     super::edge_envelope(&edge, &curves, &mut HashMap::new(), None)

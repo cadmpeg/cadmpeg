@@ -4,12 +4,12 @@
 use cadmpeg_core::CodecError;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::decode::section::relation::{SectionRelation, SectionRelationKind};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::sketches::{SketchConstraint, SketchConstraintDefinitionInput};
 
 use crate::container::ContainerScan;
 
@@ -306,19 +306,19 @@ impl DesignConstraintTransferCoverage {
     }
 }
 
-pub(super) fn design_constraint_transfer_coverage(
-    constraints: &[SketchConstraint],
+pub(super) fn design_constraint_transfer_coverage<'a>(
+    relations: impl IntoIterator<Item = &'a SectionRelation>,
     id_marker: &str,
     native_kind_prefix: &str,
 ) -> DesignConstraintTransferCoverage {
     let mut coverage = DesignConstraintTransferCoverage::default();
-    for constraint in constraints
-        .iter()
+    for constraint in relations
+        .into_iter()
         .filter(|constraint| constraint.id.as_str().contains(id_marker))
     {
         coverage.transferred += 1;
-        let native_kind_text = match constraint.definition.kind() {
-            SketchConstraintDefinitionInput::Native { native_kind, .. }
+        let native_kind_text = match &constraint.kind {
+            SectionRelationKind::Native { native_kind, .. }
                 if native_kind.as_str().starts_with(native_kind_prefix) =>
             {
                 Some(native_kind.as_str())

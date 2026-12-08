@@ -101,6 +101,9 @@ record identifiers do not.
 | `DefaultAngleTertiary` | Third angle unit code of a compound display |
 | `DefaultAnglePrecision` | Displayed decimal places of an angle |
 
+Outer version fields remain open in
+[DR-1011](solidedge-open-items.md#dr-1011-governing-versions).
+
 The primary code is the document unit. A secondary or tertiary code of
 `345` selects no unit.
 

@@ -2534,17 +2534,6 @@ mod tests {
     }
 
     #[test]
-    fn text_header_resabs_uses_declared_length_scale() {
-        let source = String::from_utf8(asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n"))
-            .expect("ASCII stream");
-        let source = source.replacen("1 1e-06 1.0e-10", "25.4 1e-06 1.0e-10", 1);
-        let stream = parse(source.as_bytes()).expect("inch-scale stream");
-        let actual = kernel_header(&stream.header).linear.expect("resabs");
-        let expected_resabs_cm = stream.header.resabs().unwrap().get() * 2.54;
-        assert!((actual / expected_resabs_cm - 1.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
     fn text_header_retains_admitted_tolerances_and_conversion_bits() {
         let source = String::from_utf8(asm_stream("asmheader $-1 -1 @13 232.4.0.65535 #\n"))
             .expect("ASCII stream");

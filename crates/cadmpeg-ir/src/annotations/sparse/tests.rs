@@ -55,7 +55,7 @@ fn sparse_provenance_edits_leave_unselected_entries_unchanged() {
     transaction.note(ID, &stream, 11, Some("replacement"));
     transaction.prepare().apply(&mut annotations);
     assert_eq!(annotations.provenance["test:model:point#untouched"], before);
-    assert_eq!(annotations.provenance[ID].offset, 11);
+    assert_eq!(annotations.provenance[ID].offset, Some(11));
     assert_eq!(
         annotations.provenance[ID].tag.as_deref(),
         Some("replacement")

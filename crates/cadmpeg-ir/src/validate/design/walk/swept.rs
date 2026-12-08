@@ -17,13 +17,10 @@ use super::{Collect, Walk};
 
 impl Walk for AreaStation {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
-        let Self {
-            at,
-            area,
-            driving: _,
-        } = self;
-        at.walk(into)?;
-        area.walk(into)?;
+        let Self { at, area, driving } = self;
+        into.operand(driving.as_ref(), "AreaStation.driving")?;
+        into.operand(at.as_ref(), "AreaStation.at")?;
+        into.operand(area.as_ref(), "AreaStation.area")?;
         Ok(())
     }
 }
@@ -194,18 +191,18 @@ impl Walk for HelixLaw {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::PitchHeight { pitch, height } => {
-                pitch.walk(into)?;
-                height.walk(into)?;
+                into.operand(pitch.as_ref(), "HelixLaw::PitchHeight.pitch")?;
+                into.operand(height.as_ref(), "HelixLaw::PitchHeight.height")?;
                 Ok(())
             }
             Self::PitchTurns { pitch, turns } => {
-                pitch.walk(into)?;
-                turns.walk(into)?;
+                into.operand(pitch.as_ref(), "HelixLaw::PitchTurns.pitch")?;
+                into.operand(turns.as_ref(), "HelixLaw::PitchTurns.turns")?;
                 Ok(())
             }
             Self::HeightTurns { height, turns } => {
-                height.walk(into)?;
-                turns.walk(into)?;
+                into.operand(height.as_ref(), "HelixLaw::HeightTurns.height")?;
+                into.operand(turns.as_ref(), "HelixLaw::HeightTurns.turns")?;
                 Ok(())
             }
             Self::Native(_) => Ok(()),
@@ -232,7 +229,7 @@ impl Walk for HelixStart {
             Self::Point(f0) => f0.walk(into),
             Self::Circle(f0) => f0.walk(into),
             Self::Radius { radius, angle } => {
-                radius.walk(into)?;
+                into.operand(radius.as_ref(), "HelixStart::Radius.radius")?;
                 angle.walk(into)?;
                 Ok(())
             }
@@ -254,7 +251,7 @@ impl Walk for HoleDraft {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Angles { end, start } => {
-                end.walk(into)?;
+                into.operand(end.as_ref(), "HoleDraft::Angles.end")?;
                 start.walk(into)?;
                 Ok(())
             }
@@ -377,14 +374,16 @@ impl Walk for Primitive {
 impl Walk for PrimitiveShape {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
-            Self::Box { size } => size.walk(into),
+            Self::Box { size } => size
+                .iter()
+                .try_for_each(|size| into.operand(size.as_ref(), "PrimitiveShape::Box.size")),
             Self::Cylinder {
                 radius,
                 height,
                 angle,
             } => {
-                radius.walk(into)?;
-                height.walk(into)?;
+                into.operand(radius.as_ref(), "PrimitiveShape::Cylinder.radius")?;
+                into.operand(height.as_ref(), "PrimitiveShape::Cylinder.height")?;
                 angle.walk(into)?;
                 Ok(())
             }
@@ -393,8 +392,10 @@ impl Walk for PrimitiveShape {
                 height,
                 angle,
             } => {
-                radii.walk(into)?;
-                height.walk(into)?;
+                for radii in radii {
+                    into.operand(radii.as_ref(), "PrimitiveShape::Cone.radii")?;
+                }
+                into.operand(height.as_ref(), "PrimitiveShape::Cone.height")?;
                 angle.walk(into)?;
                 Ok(())
             }
@@ -403,8 +404,10 @@ impl Walk for PrimitiveShape {
                 latitudes,
                 longitude,
             } => {
-                radius.walk(into)?;
-                latitudes.walk(into)?;
+                into.operand(radius.as_ref(), "PrimitiveShape::Sphere.radius")?;
+                latitudes.iter().flatten().try_for_each(|entry| {
+                    into.operand(entry.as_ref(), "PrimitiveShape::Sphere.latitudes")
+                })?;
                 longitude.walk(into)?;
                 Ok(())
             }
@@ -413,8 +416,12 @@ impl Walk for PrimitiveShape {
                 latitudes,
                 longitude,
             } => {
-                radii.walk(into)?;
-                latitudes.walk(into)?;
+                for radii in radii {
+                    into.operand(radii.as_ref(), "PrimitiveShape::Torus.radii")?;
+                }
+                latitudes.iter().flatten().try_for_each(|entry| {
+                    into.operand(entry.as_ref(), "PrimitiveShape::Torus.latitudes")
+                })?;
                 longitude.walk(into)?;
                 Ok(())
             }
@@ -423,8 +430,12 @@ impl Walk for PrimitiveShape {
                 latitudes,
                 longitude,
             } => {
-                radii.walk(into)?;
-                latitudes.walk(into)?;
+                for radii in radii {
+                    into.operand(radii.as_ref(), "PrimitiveShape::Ellipsoid.radii")?;
+                }
+                latitudes.iter().flatten().try_for_each(|entry| {
+                    into.operand(entry.as_ref(), "PrimitiveShape::Ellipsoid.latitudes")
+                })?;
                 longitude.walk(into)?;
                 Ok(())
             }
@@ -433,18 +444,26 @@ impl Walk for PrimitiveShape {
                 circumradius,
                 height,
             } => {
-                sides.walk(into)?;
-                circumradius.walk(into)?;
-                height.walk(into)?;
+                into.operand(sides.as_ref(), "PrimitiveShape::Prism.sides")?;
+                into.operand(circumradius.as_ref(), "PrimitiveShape::Prism.circumradius")?;
+                into.operand(height.as_ref(), "PrimitiveShape::Prism.height")?;
                 Ok(())
             }
             Self::Wedge { y, base, top } => {
-                y.walk(into)?;
-                base.walk(into)?;
-                top.walk(into)?;
+                for y in y {
+                    into.operand(y.as_ref(), "PrimitiveShape::Wedge.y")?;
+                }
+                for base in base {
+                    into.operand(base.as_ref(), "PrimitiveShape::Wedge.base")?;
+                }
+                for top in top {
+                    into.operand(top.as_ref(), "PrimitiveShape::Wedge.top")?;
+                }
                 Ok(())
             }
-            Self::Plane { size } => size.walk(into),
+            Self::Plane { size } => size
+                .iter()
+                .try_for_each(|entry| into.operand(entry.as_ref(), "PrimitiveShape::Plane.size")),
             Self::Native(_) => Ok(()),
         }
     }
@@ -613,12 +632,14 @@ impl Walk for SectionShape {
                 diameter,
                 inner_diameter,
             } => {
-                diameter.walk(into)?;
+                into.operand(diameter.as_ref(), "SectionShape::Circle.diameter")?;
                 inner_diameter.walk(into)?;
                 Ok(())
             }
-            Self::Square { size } => size.walk(into),
-            Self::Triangle { size, apex: _ } => size.walk(into),
+            Self::Square { size } => into.operand(size.as_ref(), "SectionShape::Square.size"),
+            Self::Triangle { size, apex: _ } => {
+                into.operand(size.as_ref(), "SectionShape::Triangle.size")
+            }
             Self::Native(_) => Ok(()),
         }
     }
@@ -659,18 +680,18 @@ impl Walk for SpiralLaw {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::PitchTurns { pitch, turns } => {
-                pitch.walk(into)?;
-                turns.walk(into)?;
+                into.operand(pitch.as_ref(), "SpiralLaw::PitchTurns.pitch")?;
+                into.operand(turns.as_ref(), "SpiralLaw::PitchTurns.turns")?;
                 Ok(())
             }
             Self::EndRadiusTurns { end, turns } => {
-                end.walk(into)?;
-                turns.walk(into)?;
+                into.operand(end.as_ref(), "SpiralLaw::EndRadiusTurns.end")?;
+                into.operand(turns.as_ref(), "SpiralLaw::EndRadiusTurns.turns")?;
                 Ok(())
             }
             Self::EndRadiusPitch { end, pitch } => {
-                end.walk(into)?;
-                pitch.walk(into)?;
+                into.operand(end.as_ref(), "SpiralLaw::EndRadiusPitch.end")?;
+                into.operand(pitch.as_ref(), "SpiralLaw::EndRadiusPitch.pitch")?;
                 Ok(())
             }
         }

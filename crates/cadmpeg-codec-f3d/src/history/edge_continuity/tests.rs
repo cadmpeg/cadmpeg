@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
-use cadmpeg_ir::features::evaluation::HistoricalFaceSurface;
+use crate::history_records::HistoricalFaceSurface;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, PlaneSurface};
 use cadmpeg_ir::math::{Point3, Vector3};
 

@@ -5,6 +5,7 @@ use super::{
     ParasolidAttributeDefinition, ParasolidEntity51Record, ParasolidEntity52IntegerRecord,
 };
 
+#[derive(Clone, Copy, serde::Serialize)]
 pub(in crate::native) struct BodyIdMatch<'a> {
     pub(in crate::native) stream: u32,
     pub(in crate::native) body_xmt: u32,
@@ -14,7 +15,7 @@ pub(in crate::native) struct BodyIdMatch<'a> {
 }
 
 /// The operation family fixes the declared field and identity convention.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(in crate::native) enum BodyIdEncoding {
     CurveMeshIgnored,
     BrepInteger,

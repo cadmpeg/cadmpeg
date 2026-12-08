@@ -25,11 +25,8 @@ fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, primary, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect();
@@ -39,15 +36,14 @@ fn x_braced_square() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>) {
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     (sketch, entities, identities)
@@ -99,7 +95,7 @@ fn loop_selection(
 fn resolve_with_work(
     primaries: &[u64],
     work: &ProfileGeometryWork,
-) -> Option<cadmpeg_ir::features::profiles::ProfileRef> {
+) -> Option<crate::design::profiles::ProfileRef> {
     let (sketch, entities, identities) = x_braced_square();
     let group = group();
     let placements = [placement()];
@@ -136,8 +132,8 @@ fn a_split_self_crossing_loop_reports_the_assumed_interpretation() {
     // Four triangles: each side once, each diagonal piece once per triangle.
     let profile =
         resolve_with_work(&[1, 6, 5, 2, 5, 6, 3, 6, 5, 4, 5, 6], &work).expect("four triangles");
-    let cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { regions, .. },
+    let crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     ) = profile
     else {
         panic!("sketch regions");
@@ -187,11 +183,8 @@ fn square_with_island() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>)
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch.id, primary, 0),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect();
@@ -233,7 +226,7 @@ fn holed_selection(record_index: u32, ordinal: u32, hole_flag: u32) -> DesignPro
 fn resolve_holed(
     hole_flag: u32,
     work: &ProfileGeometryWork,
-) -> Option<cadmpeg_ir::features::profiles::ProfileRef> {
+) -> Option<crate::design::profiles::ProfileRef> {
     let (sketch, entities, identities) = square_with_island();
     let group = group();
     let placements = [placement()];
@@ -298,20 +291,12 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
     let circle = SketchEntity::new(
         neutral_sketch_curve_id(&sketch.id, 1, 0),
         sketch.id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-            center: Point2::new(0.0, 0.0),
-            radius: Length::new(2.0).unwrap(),
-        })
-        .unwrap(),
+        SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(2.0).unwrap()).unwrap(),
     );
     let line = SketchEntity::new(
         neutral_sketch_curve_id(&sketch.id, 2, 0),
         sketch.id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(-5.0, 0.0),
-            end: Point2::new(5.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(-5.0, 0.0), Point2::new(5.0, 0.0)).unwrap(),
     );
     let corners = [(-3.0, -3.0), (3.0, -3.0), (3.0, 3.0), (-3.0, 3.0)];
     let square = corners
@@ -322,11 +307,8 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch.id, primary, 0),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -339,11 +321,7 @@ fn line_divided_circle() -> (Sketch, Vec<SketchEntity>, Vec<SketchCurveIdentity>
             })
             .collect::<Vec<_>>()
     };
-    sketch.profiles = cadmpeg_ir::sketches::SketchProfiles::try_from(vec![
-        uses(&square.iter().collect::<Vec<_>>()),
-        uses(&[&circle]),
-    ])
-    .unwrap();
+    sketch.profiles = vec![uses(&square.iter().collect::<Vec<_>>()), uses(&[&circle])];
     let identities = [1u32, 2, 4, 5, 6, 7]
         .into_iter()
         .map(|primary| curve(30 + primary, u64::from(primary), 0))
@@ -430,8 +408,8 @@ fn a_group_whose_first_region_is_the_union_of_its_further_regions_selects_the_fu
     })
     .unwrap()
     .expect("the two halves");
-    let cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { regions, .. },
+    let crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     ) = profile
     else {
         panic!("sketch regions");
@@ -459,11 +437,7 @@ fn a_holed_profile_reports_pruned_crossing_runs_and_obeys_the_assumption_policy(
     entities.push(SketchEntity::new(
         neutral_sketch_curve_id(&sketch.id, 9, 0),
         sketch.id.clone(),
-        SketchGeometry::try_from(SketchGeometryDefinition::Line {
-            start: Point2::new(5.0, -3.0),
-            end: Point2::new(5.0, 2.0),
-        })
-        .unwrap(),
+        SketchGeometry::line(Point2::new(5.0, -3.0), Point2::new(5.0, 2.0)).unwrap(),
     ));
     identities.push(curve(39, 9, 0));
     let group = group();
@@ -534,11 +508,8 @@ fn divided_square(extra: &[LineEnds]) -> (Sketch, Vec<SketchEntity>, Vec<SketchC
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch.id, primary, 0),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -655,8 +626,8 @@ fn resolve_divided_square(
         super::super::resolve_profile_curve_arrangement_regions(&group, &resolution, scoped)
     })
     .unwrap()?;
-    let cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { regions, .. },
+    let crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     ) = profile
     else {
         panic!("sketch regions");

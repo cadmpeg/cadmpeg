@@ -67,7 +67,7 @@ fn binary_product_encoding_recovery_keeps_geometry_and_exact_header() {
                     .data(),
                 Some(&bytes[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -104,7 +104,7 @@ fn text_record_count_metadata_recovery_keeps_geometry_and_exact_header() {
                     .data(),
                 Some(&source.as_bytes()[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .is_ok());
         }
@@ -140,7 +140,7 @@ fn text_header_metadata_recovery_preserves_geometry_and_exact_header() {
                     .data(),
                 Some(&source.as_bytes()[..header_end])
             );
-            assert!(cadmpeg_ir::validate_neutral(recovered.ir(), Vec::new())
+            assert!(cadmpeg_ir::validate_neutral(recovered.ir())
                 .unwrap()
                 .findings
                 .iter()
@@ -351,7 +351,7 @@ fn known_sphere_record_retains_source_offset_tag_and_derived_fields() {
     assert_eq!(provenance.stream(), "sat:stream");
     assert_eq!(
         provenance.offset,
-        cadmpeg_core::decode::u64_from_index(expected_offset)
+        Some(cadmpeg_core::decode::u64_from_index(expected_offset))
     );
     assert_eq!(provenance.tag.as_deref(), Some("sphere-surface"));
     let fields = fidelity.annotations.exactness()[surface_id.as_str()].fields();
@@ -680,7 +680,7 @@ fn sat_container_only_ignores_malformed_entity_payload() {
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .expect("container scope does not parse entities");
     assert!(result.ir().geometry.surfaces.is_empty());
-    options.depth = cadmpeg_core::decode::DecodeDepth::Full;
+    options.depth = cadmpeg_core::decode::DecodeDepth::Design;
     assert!(SatCodec
         .decode(&mut Cursor::new(source.as_bytes()), &options)
         .is_err());
@@ -696,7 +696,7 @@ fn sat_header_conversion_keeps_geometry_with_default_tolerance() {
             1,
         );
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -742,7 +742,7 @@ fn sat_unusable_header_values_keep_independent_records() {
             SatLossCode::HeaderLengthUnitUnresolved
         };
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -1003,9 +1003,7 @@ plane-surface $-1 0 0 0 0 0 1 1 0 0 forward_v I I I I #\nEnd-of-ACIS-data\n";
             .data(),
         Some(source.as_slice())
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
 #[test]
@@ -1157,6 +1155,53 @@ fn omitted_use_curve_interval_has_a_sat_loss_code() {
 }
 
 #[test]
+fn an_assumed_helix_axis_has_a_sat_loss_code() {
+    use cadmpeg_asm::brep::AsmBrep;
+    use cadmpeg_asm::kernel_header::KernelHeader;
+    use std::collections::BTreeMap;
+    let bytes = text_sphere_stream(1.0);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &bytes,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let stream = cadmpeg_asm::sat::parse(&ctx, &bytes).unwrap();
+    let header: KernelHeader = stream.header.as_kernel_header();
+    let evidence = super::StreamEvidence::Text(Some(super::TextEvidence {
+        branch: stream.terminator,
+        header: &header,
+    }));
+    for (assumed, reported) in [(0, false), (3, true)] {
+        let mut graph = AsmBrep::default();
+        graph.stats.helix_axes_assumed = assumed;
+        let result = super::build_result(
+            &ctx,
+            cadmpeg_ir::hash::digest::Sha256Digest::digest(&bytes),
+            Some((
+                graph,
+                super::Unprojected {
+                    whole_stream: false,
+                    face_children: BTreeMap::new(),
+                },
+            )),
+            BTreeMap::new(),
+            &header,
+            Some(stream.terminator),
+            super::layers(&evidence),
+        )
+        .unwrap();
+        assert_eq!(
+            result.body.losses.iter().any(|loss| loss.code
+                == SatLossCode::GeometryHelixAxisAssumed.kind()
+                && loss.message.starts_with("3 helix curve record(s) ")),
+            reported
+        );
+    }
+}
+
+#[test]
 fn invalid_edge_tolerance_has_a_loss_and_retains_its_source_record() {
     for tolerance in [0, -1] {
         let record = format!(
@@ -1230,7 +1275,7 @@ fn conic_extrusion_unbound_support_has_one_loss_per_native_pcurve() {
                 ProceduralCurveId::mint("test:model:construction#0").unwrap(),
                 ProceduralCurveDefinition::Intersection {
                     context,
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ));

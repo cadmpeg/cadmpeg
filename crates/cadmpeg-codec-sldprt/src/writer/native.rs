@@ -14,7 +14,7 @@ mod block;
 mod config;
 mod detailing;
 pub(super) mod extrude;
-pub(super) mod from_ir;
+pub(super) mod plan;
 pub(super) mod sketch;
 pub(crate) mod streams;
 pub(super) mod tree;
@@ -71,9 +71,7 @@ pub(crate) mod ids {
     pub(super) const FAVORITES: u32 = 20;
     pub(super) const HISTORY: u32 = 21;
     pub(super) const SELECTION_SETS: u32 = 22;
-    /// The identifier of the first user feature. The history summary
-    /// numbers a generated part's features from it, and the tree writes a
-    /// user feature with the summary's identifier.
+    /// The identifier of the first user feature.
     pub(crate) const FIRST_USER: u32 = 23;
 }
 
@@ -96,24 +94,16 @@ pub(super) struct Numbering {
 }
 
 impl Numbering {
-    /// The numbering of a part whose history summary's largest identifier
-    /// is `last_feature`, with `bodies` stored bodies and the user features
-    /// `features`.
-    pub(super) fn new(
-        last_feature: Option<u32>,
-        bodies: usize,
-        features: &[Feature],
-    ) -> Result<Self, CodecError> {
+    /// The numbering of a part with `bodies` stored bodies and the user
+    /// features `features`, numbered from [`ids::FIRST_USER`].
+    pub(super) fn new(bodies: usize, features: &[Feature]) -> Result<Self, CodecError> {
         let after = |id: u32, count: usize| {
             u32::try_from(count)
                 .ok()
                 .and_then(|count| id.checked_add(count))
         };
         let parameters = features.iter().map(Feature::parameters).sum();
-        let first_body = last_feature
-            .unwrap_or_default()
-            .max(ids::FIRST_USER - 1)
-            .checked_add(1);
+        let first_body = after(ids::FIRST_USER, features.len());
         let first_parameter = first_body.and_then(|id| after(id, bodies));
         let notes = first_parameter.and_then(|id| after(id, parameters));
         let notes_end = notes.and_then(|id| id.checked_add(1));
