@@ -120,3 +120,45 @@ fn a_type_122_hyperbola_directrix_whose_minor_cosh_alone_overflows_has_finite_en
         .parameter_text()
         .ends_with(written_end.as_bytes()));
 }
+
+#[test]
+fn absent_record_bounds_keep_the_extrusion_directrix_interval() {
+    test_ctx!(ctx);
+    let directrix = CurveId::mint("test:iges:curve#circle").expect("identity");
+    let construction =
+        ProceduralSurfaceId::mint("test:iges:procedural#extrusion").expect("identity");
+    let mut ir = CadIr::empty();
+    ir.geometry.curves.push(Curve {
+        parameter_range: None,
+        id: directrix.clone(),
+        geometry: CurveGeometry::Solved(SolvedCurveGeometry::Circle(
+            cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
+                Point3::new(0.0, 0.0, 0.0),
+                Vector3::new(0.0, 0.0, 1.0),
+                Vector3::new(1.0, 0.0, 0.0),
+                1.0,
+            )
+            .expect("circle"),
+        )),
+        source_object: None,
+    });
+    ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
+        construction.clone(),
+        ProceduralSurfaceDefinition::Extrusion(
+            ExtrusionSurfaceConstruction::try_new(
+                directrix,
+                Some([0.0, std::f64::consts::FRAC_PI_2]),
+                Vector3::new(0.0, 0.0, 1.0),
+                None,
+                None,
+            )
+            .expect("extrusion"),
+        ),
+        Some(cadmpeg_ir::geometry::RecordBounds::try_new([None; 4]).expect("bounds")),
+    ));
+    let entities =
+        extrusion_surface_entities(&ctx, &ir, &construction, 0, crate::IgesVersion::V5_3)
+            .expect("the stated extrusion interval supplies the directrix range");
+    assert_eq!(entities[0].type_code, 100);
+    assert_eq!(entities[1].type_code, 122);
+}

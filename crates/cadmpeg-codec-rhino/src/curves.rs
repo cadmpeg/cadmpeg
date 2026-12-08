@@ -7,11 +7,11 @@ use std::ops::Range;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal, PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::OrthonormalFrame3;
 
 use crate::chunks::{ArchiveVersion, BoundedReader, FramingError};
@@ -2480,11 +2480,11 @@ mod tests {
     use crate::loss::Diagnostics;
     use crate::settings::MillimeterScale;
 
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::{CircleCurve, DegenerateCurve, LineCurve};
     use cadmpeg_ir::geometry::{nurbs::NurbsCurve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
     const EPS_EXACT_ARC: f64 = 1.0e-12;
@@ -3320,12 +3320,6 @@ mod tests {
     fn top_level_polycurve_rejects_equal_adjacent_boundaries() {
         let previous = FiniteReal::new(1.0);
         assert!(checked_polycurve_parameter(previous, 1.0, 8, "polycurve").is_err());
-    }
-
-    #[test]
-    fn c2_polycurve_rejects_equal_adjacent_boundaries() {
-        let previous = FiniteReal::new(1.0);
-        assert!(checked_polycurve_parameter(previous, 1.0, 8, "C2 polycurve").is_err());
     }
 
     #[test]

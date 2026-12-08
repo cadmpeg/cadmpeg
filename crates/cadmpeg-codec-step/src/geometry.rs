@@ -198,8 +198,8 @@ pub(crate) fn point2(e: &mut Emitter, p: Point2) -> Ref {
 }
 
 fn direction2(e: &mut Emitter, v: Point2) -> Option<Ref> {
-    let unit = cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?
-        .unit_nonzero()?;
+    let unit =
+        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(v.u, v.v, 0.0))?.unit_nonzero()?;
     Some(e.emit_interned(
         "DIRECTION",
         &format!("'',({},{})", Emitter::real(unit.x), Emitter::real(unit.y)),
@@ -530,6 +530,9 @@ pub(crate) fn states_similarity(transform: &Transform) -> bool {
 /// including one with a zero column, has no operator, and nothing is
 /// emitted for it.
 pub(crate) fn transformation_operator(e: &mut Emitter, transform: Transform) -> Option<Ref> {
+    if !e.supports_operator_3d() {
+        return None;
+    }
     let SimilarityColumns {
         directions: [x, y, z],
         scale,

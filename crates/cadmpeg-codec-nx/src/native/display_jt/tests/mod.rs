@@ -1282,11 +1282,9 @@ fn jt_scene_binding_transfers_visible_triangles_in_document_units() {
 
     // Each node path retains its own copy of the mesh lanes.
     let mesh = &tessellations[0].0;
-    let copy = mesh.vertex_count()
-        * std::mem::size_of::<cadmpeg_ir::features::geometry::FinitePoint3>()
+    let copy = mesh.vertex_count() * std::mem::size_of::<cadmpeg_ir::units::FinitePoint3>()
         + mesh.triangle_count() * std::mem::size_of::<[u32; 3]>()
-        + mesh.vertex_normals().len()
-            * std::mem::size_of::<cadmpeg_ir::features::geometry::FiniteVector3>()
+        + mesh.vertex_normals().len() * std::mem::size_of::<cadmpeg_ir::units::FiniteVector3>()
         + mesh
             .channels()
             .iter()
@@ -1380,7 +1378,7 @@ fn jt9_lane_search_probes_past_the_lanes_mark_the_bound_only_on_failure() {
     crate::test_support::with_decode_context(|ctx| {
         let probe = crate::jt::ArithmeticWorkBound::default();
         assert!(
-            crate::jt::frame_int32_cdp2(ctx, &probe, &representation[96..], 0)
+            crate::jt::frame_int32_cdp2(ctx, &probe, &representation[96..])
                 .unwrap()
                 .is_none()
         );

@@ -106,7 +106,7 @@ fn f30_insertions_follow_the_captured_owner_subtree_move() {
             let wire = json::to_value(display).unwrap();
             assert_eq!(wire["binding"]["state"], "bound");
         }
-        let validation = cadmpeg_ir::validate_neutral(ir, result.report().losses.clone()).unwrap();
+        let validation = cadmpeg_ir::validate_neutral(ir).unwrap();
         assert!(validation.is_ok(), "{validation:#?}");
     }
 }

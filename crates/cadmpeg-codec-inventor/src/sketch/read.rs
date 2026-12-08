@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use cadmpeg_ir::design::construction::FrameValue;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     DistanceAxis, Operand, Planar, PlanarCurve, RadialMeasure,
@@ -17,15 +19,13 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::regions::ArrangedEntity;
 use cadmpeg_ir::design::selection::{Anchor, Members, OrderedSelection, PickTarget, Picked, Picks};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbsPoles;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use crate::design::PmDcUnitDimension;
 use crate::loss::InventorLossCode;
@@ -136,11 +136,59 @@ pub(crate) struct ReadSketch {
 pub(crate) struct ReadConstraint {
     pub(crate) design: DesignConstraint<Planar>,
     pub(crate) loss: Option<LossNote>,
+    /// The circle-center binding the record states, which takes the place of
+    /// the native relation where the point lies at the circle's center.
+    pub(crate) center: Option<CenterBinding>,
+}
+
+/// The native kind of a record that binds a circular entity to its
+/// center-point entity.
+pub(crate) const CIRCLE_CENTER_KIND: &str = "circle_center_alignment";
+
+/// A point entity that a circle-center record names as the center of a
+/// circle or an arc.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CenterBinding {
+    pub(crate) curve: SketchEntityId,
+    pub(crate) point: SketchEntityId,
+}
+
+/// The circle-center binding of `decision`: a native circle-center record whose
+/// first entity is a circle or an arc and whose second is a point.
+fn center_binding(decision: &RelationDecision, entities: &[ReadEntity]) -> Option<CenterBinding> {
+    let RelationDecision::Native {
+        native_kind,
+        entities: named,
+        ..
+    } = decision
+    else {
+        return None;
+    };
+    let [curve, point] = named.as_slice() else {
+        return None;
+    };
+    let planar = |id: &SketchEntityId| {
+        entities
+            .iter()
+            .find(|entity| &entity.id == id)
+            .and_then(|entity| entity.curve.planar.as_ref())
+    };
+    (native_kind.as_str() == CIRCLE_CENTER_KIND
+        && matches!(
+            planar(curve),
+            Some(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+        )
+        && matches!(planar(point), Some(PlanarCurve::Point(_))))
+    .then(|| CenterBinding {
+        curve: curve.clone(),
+        point: point.clone(),
+    })
 }
 
 /// The curves, sketches, and constraints read from one inventory.
 pub(crate) struct SketchReads {
     pub(crate) sketches: Vec<ReadSketch>,
+    pub(crate) partial_sketches: Vec<ReadSketch>,
     pub(crate) entities: Vec<ReadEntity>,
     pub(crate) constraints: Vec<ReadConstraint>,
 }
@@ -148,6 +196,7 @@ pub(crate) struct SketchReads {
 impl SketchReads {
     pub(crate) const EMPTY: Self = Self {
         sketches: Vec::new(),
+        partial_sketches: Vec::new(),
         entities: Vec::new(),
         constraints: Vec::new(),
     };
@@ -231,6 +280,7 @@ pub(crate) enum RelationDecision {
         first: SketchEntityId,
         second: SketchEntityId,
         parameter: ParameterId,
+        doubled: bool,
     },
     Fixed(SketchEntityId),
     SameCoordinate {
@@ -390,6 +440,7 @@ pub(crate) fn design_constraint(
             native_ref: native_record_id(pending.native_ref.clone()),
         },
         loss: constraint_loss(&pending.decision, &pending.id, kinds),
+        center: center_binding(&pending.decision, entities),
     }
 }
 
@@ -465,11 +516,12 @@ fn design_relation(
             first,
             second,
             parameter,
+            doubled,
         } => SketchRelation::Distance {
             a: entity(first),
             b: entity(second),
             along: Some(DistanceAxis::Aligned),
-            doubled: None,
+            doubled: doubled.then_some(true),
             value: Dimension::Parameter(parameter.clone()),
         },
         RelationDecision::HorizontalDistance {
@@ -933,6 +985,57 @@ mod tests {
             NativeNameValue::Integers(vec![0])
         );
         assert!(operands.contains(&Operand::Entity(entity_id("kept"))));
+    }
+
+    #[test]
+    fn a_circle_center_record_binds_a_circular_curve_to_a_point() {
+        use cadmpeg_ir::scalar::PositiveLength;
+        let sketch = sketch();
+        let with = |name: &str, curve: PlanarCurve| {
+            let mut entity = read_entity(name, &sketch);
+            entity.curve = ReadCurve::geometric(curve);
+            entity
+        };
+        let at = |u, v| {
+            cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(u, v))
+                .expect("finite")
+        };
+        let circle = PlanarCurve::Circle {
+            center: at(0.0, 0.0),
+            radius: PositiveLength::new(1.0).expect("radius"),
+        };
+        let entities = [
+            with("circle", circle.clone()),
+            with("other", circle),
+            with("point", PlanarCurve::Point(at(0.0, 0.0))),
+        ];
+        let decision = |kind: &str, first: &str, second: &str| RelationDecision::Native {
+            native_kind: cadmpeg_core::text::NonBlankString::new(kind).expect("kind"),
+            native_state: None,
+            native_flags: None,
+            entities: vec![entity_id(first), entity_id(second)],
+            parameter: None,
+            operands: Vec::new(),
+        };
+        let center = |decision| {
+            design_constraint(&pending(decision, None), &entities, &BTreeMap::new()).center
+        };
+        assert_eq!(
+            center(decision(CIRCLE_CENTER_KIND, "circle", "point")),
+            Some(CenterBinding {
+                curve: entity_id("circle"),
+                point: entity_id("point"),
+            })
+        );
+        assert_eq!(
+            center(decision(CIRCLE_CENTER_KIND, "point", "circle")),
+            None
+        );
+        assert_eq!(
+            center(decision(CIRCLE_CENTER_KIND, "circle", "other")),
+            None
+        );
+        assert_eq!(center(decision("spline_point", "circle", "point")), None);
     }
 
     #[test]

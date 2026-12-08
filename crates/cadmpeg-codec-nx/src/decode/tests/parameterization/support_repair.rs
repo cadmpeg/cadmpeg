@@ -197,10 +197,8 @@ fn analytic_uv_completion_replaces_a_finite_mismatched_support_lane() {
         )
         .unwrap();
 
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert!(cadmpeg_ir::validate::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     });
 }

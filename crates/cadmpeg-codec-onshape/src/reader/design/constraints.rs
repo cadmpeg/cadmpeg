@@ -13,18 +13,20 @@ use std::collections::BTreeMap;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
-    RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
+    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
+    PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
-use super::super::sketch::{self, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch};
+use super::super::sketch::{
+    self, Aligned, Locus, LocusKind, Relation, SolvedRelation, SolvedSketch,
+};
 use super::options;
 
 /// The design constraints of one sketch, with the point entities they mint.
@@ -190,6 +192,28 @@ impl Points<'_> {
             .ok_or("a constraint entity is not stated in the design")
     }
 
+    fn is_line_operand(&self, operand: &Operand<Planar>) -> bool {
+        matches!(operand, Operand::Entity(id) if self.is_line(id))
+    }
+
+    fn is_point_operand(&self, operand: &Operand<Planar>) -> bool {
+        match operand {
+            Operand::Entity(id) => self
+                .curves
+                .get(id.as_str())
+                .copied()
+                .or_else(|| self.minted.values().find(|point| point.id == *id))
+                .is_some_and(|entity| {
+                    matches!(
+                        entity.definition,
+                        EntityDefinition::Free(PlanarCurve::Point(_))
+                    )
+                }),
+            Operand::Frame(PrincipalEntity::Origin) => true,
+            _ => false,
+        }
+    }
+
     fn is_line(&self, id: &SketchEntityId) -> bool {
         self.curves.get(id.as_str()).is_some_and(|entity| {
             matches!(
@@ -244,6 +268,32 @@ fn position(curve: &SketchEntity<Planar>, role: &DefiningRole) -> Option<FiniteP
     }
 }
 
+/// The operands of a Horizontal or Vertical relation: one line, or two points.
+/// An operand that is not a point or line of that count stays native.
+fn aligned(
+    points: &mut Points<'_>,
+    of: &Locus,
+    with: Option<&Aligned>,
+) -> Result<(Operand<Planar>, Option<Operand<Planar>>), &'static str> {
+    let first = points.operand(of)?;
+    let Some(with) = with else {
+        return if points.is_line_operand(&first) {
+            Ok((first, None))
+        } else {
+            Err("a horizontal or vertical constraint on one entity needs a line")
+        };
+    };
+    let second = match with {
+        Aligned::Locus(locus) => points.operand(locus)?,
+        Aligned::Origin => Operand::Frame(PrincipalEntity::Origin),
+    };
+    if points.is_point_operand(&first) && points.is_point_operand(&second) {
+        Ok((first, Some(second)))
+    } else {
+        Err("a horizontal or vertical constraint on two entities needs two points")
+    }
+}
+
 /// The relation `stated` in the design.
 fn relation(
     stated: &Relation,
@@ -254,14 +304,14 @@ fn relation(
         Relation::Fixed { of } => SketchRelation::Fixed {
             of: entity(points, of)?,
         },
-        Relation::Horizontal { of } => SketchRelation::Horizontal {
-            a: entity(points, of)?,
-            b: None,
-        },
-        Relation::Vertical { of } => SketchRelation::Vertical {
-            a: entity(points, of)?,
-            b: None,
-        },
+        Relation::Horizontal { of, with } => {
+            let (a, b) = aligned(points, of, with.as_ref())?;
+            SketchRelation::Horizontal { a, b }
+        }
+        Relation::Vertical { of, with } => {
+            let (a, b) = aligned(points, of, with.as_ref())?;
+            SketchRelation::Vertical { a, b }
+        }
         Relation::Parallel { first, second } => SketchRelation::Parallel {
             a: entity(points, first)?,
             b: entity(points, second)?,
@@ -321,14 +371,24 @@ fn relation(
                 }
             }
         }
+        Relation::UnsupportedDistance => {
+            return Err("the distance carrier or direction has no exact design relation")
+        }
         Relation::Distance {
+            axis,
             first,
             second,
             value,
         } => SketchRelation::Distance {
             a: points.operand(first)?,
             b: points.operand(second)?,
-            along: None,
+            along: axis.map(|horizontal| {
+                if horizontal {
+                    DistanceAxis::Horizontal
+                } else {
+                    DistanceAxis::Vertical
+                }
+            }),
             doubled: None,
             value: Dimension::Parameter(value.clone()),
         },
@@ -341,6 +401,16 @@ fn relation(
             sector: None,
             value: Dimension::Parameter(value.clone()),
         },
+        Relation::Radius { of, .. } | Relation::Diameter { of, .. }
+            if !points.curves.get(of.as_str()).is_some_and(|entity| {
+                matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+                )
+            }) =>
+        {
+            return Err("a radial measure requires a circular curve")
+        }
         Relation::Radius { of, value } => SketchRelation::Radial {
             of: points.curve(of)?,
             measure: RadialMeasure::Radius,

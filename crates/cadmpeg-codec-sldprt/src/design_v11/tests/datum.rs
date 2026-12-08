@@ -9,13 +9,13 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::ops::datum::DatumElement;
 use cadmpeg_ir::design::selection::{Anchor, NativeOwner, PickTarget, Picked, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::super::configurations::Configurations;

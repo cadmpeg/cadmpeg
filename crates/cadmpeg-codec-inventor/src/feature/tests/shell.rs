@@ -79,7 +79,7 @@ fn generated_shell_with(
     thickness: f64,
     slot_count: usize,
     policy: DecodePolicy,
-    configure: impl FnOnce(&mut PmDcFeature, &mut [PmDcFeatureProperty], &mut [DesignParameter]),
+    configure: impl FnOnce(&mut PmDcFeature, &mut [PmDcFeatureProperty], &mut [ReadParameter]),
 ) -> Option<Result<(Operation, FeatureResult), CodecError>> {
     let mut properties = [
         test_property(
@@ -229,10 +229,10 @@ fn shell_requires_a_resolved_length_and_a_nonempty_distinct_body_result() {
     policy.limits.max_entities = 0;
     for value in [None, Some(ParameterValue::Angle(Angle::ZERO))] {
         assert!(
-            generated_shell_with(&[20], &[], 2.0, 10, policy, |_, _, parameters| parameters
-                [0]
-            .value =
-                value,)
+            generated_shell_with(&[20], &[], 2.0, 10, policy, |_, _, parameters| cache(
+                &mut parameters[0],
+                value
+            ),)
             .is_none()
         );
     }

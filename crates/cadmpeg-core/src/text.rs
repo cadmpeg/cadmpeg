@@ -217,7 +217,7 @@ impl std::error::Error for NamedEntryError {}
 /// This is the route for a reader that keeps the properties it can key and
 /// reports the rest. A reader that refuses the whole set uses
 /// [`named_entries`].
-pub fn named_entries_reporting<V>(
+pub(crate) fn named_entries_reporting<V>(
     record: impl std::fmt::Display,
     entries: impl IntoIterator<Item = (String, V)>,
 ) -> (BTreeMap<NonBlankString, V>, Vec<NamedEntryError>) {
@@ -293,15 +293,6 @@ macro_rules! nonblank_const {
         };
         $crate::text::NonBlankString::prefixed(NONBLANK_CONST_LEADING, &$constant[1..])
     }};
-}
-
-/// Source text as a source-attribute value.
-///
-/// The value holds the characters of `text` that are not control
-/// characters. It is `None` when no non-whitespace character remains.
-#[must_use]
-pub fn attribute_text(text: &str) -> Option<String> {
-    attribute_text_checked(text).0
 }
 
 /// Source text as a source-attribute value, reporting whether any control
@@ -505,25 +496,30 @@ macro_rules! codec_id {
 mod tests {
 
     use super::{
-        attribute_text, named_entries, named_entries_reporting, NamedEntryError, NonBlankString,
-        NonWhitespaceChar,
+        attribute_text_checked, named_entries, named_entries_reporting, NamedEntryError,
+        NonBlankString, NonWhitespaceChar,
     };
 
     #[test]
     fn attribute_text_drops_control_characters_and_keeps_the_rest() {
         assert_eq!(
-            attribute_text("a\u{0}b\nc\u{7f}d\u{9b}e").as_deref(),
+            attribute_text_checked("a\u{0}b\nc\u{7f}d\u{9b}e")
+                .0
+                .as_deref(),
             Some("abcde")
         );
         assert_eq!(
-            attribute_text("\u{e9}\u{e9}\u{e9}").as_deref(),
+            attribute_text_checked("\u{e9}\u{e9}\u{e9}").0.as_deref(),
             Some("\u{e9}\u{e9}\u{e9}")
         );
         let long = "x".repeat(5000);
-        assert_eq!(attribute_text(&long).as_deref(), Some(long.as_str()));
-        assert_eq!(attribute_text(" ab ").as_deref(), Some(" ab "));
-        assert_eq!(attribute_text(""), None);
-        assert_eq!(attribute_text(" \t\r\n"), None);
+        assert_eq!(
+            attribute_text_checked(&long).0.as_deref(),
+            Some(long.as_str())
+        );
+        assert_eq!(attribute_text_checked(" ab ").0.as_deref(), Some(" ab "));
+        assert_eq!(attribute_text_checked("").0, None);
+        assert_eq!(attribute_text_checked(" \t\r\n").0, None);
     }
 
     #[test]

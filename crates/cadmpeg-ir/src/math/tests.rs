@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Point2, Point3, Vector3};
-use crate::features::geometry::FiniteVector3;
 use crate::scalar::FiniteReal;
+use crate::units::FiniteVector3;
 
 const EPS_UNIT_RESULT: f64 = 8.0 * f64::EPSILON;
 

@@ -23,9 +23,9 @@ use crate::records::sketch_placement::{DesignSketchPlacement, DesignSketchVisibi
 use crate::records::sketch_relations::{
     SketchConstraintKind, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
 };
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 const EPS_POINT_PROJECTION: f64 = 1.0e-6;
 
@@ -1553,6 +1553,7 @@ fn shared_curve_identity_pairs_project_distinct_entities() {
 const EPS_CONTAINMENT_DISTANCE: f64 = 1.0e-9;
 
 mod capped_search;
+mod ellipse_projection;
 mod line_projection;
 mod spline_projection;
 

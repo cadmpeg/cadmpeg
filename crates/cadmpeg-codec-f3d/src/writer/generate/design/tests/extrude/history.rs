@@ -10,6 +10,7 @@ use cadmpeg_ir::design::container::{Container, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{Evaluation, EvaluationStatus, StateBase, StateDelta};
 use cadmpeg_ir::design::feature::{FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::design::options::{Boolean, BooleanOp};
@@ -18,7 +19,6 @@ use cadmpeg_ir::design::refs::{Evaluated, Member, Position, RecordRef};
 use cadmpeg_ir::design::selection::{Members, PickTarget, Picked, Picks, PrincipalEntity};
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::topology::Unstated;
 
 use crate::loss::F3dLossCode;
@@ -1078,9 +1078,9 @@ fn a_history_true_write_charges_no_evaluation_that_its_history_restates() {
 fn a_patched_write_keeps_the_stored_states_and_charges_no_evaluation() {
     use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::report::export::WritePath;
+    use cadmpeg_ir::units::FinitePoint3;
     use std::io::Cursor;
 
     let (ir, _) = with_a_second_extrude(Boolean::NewBody);
