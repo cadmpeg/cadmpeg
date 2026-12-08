@@ -333,12 +333,12 @@ size = 6
 note = "§3.2 states no field after the value."
 
 [[record]]
-name = "part_feature_object"
+name = "function_object"
 kind = "byte"
 parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
-section = "4.3"
+section = "4.2"
 anchor = "The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word."
-size = 12
+size = 136
 
 [[record.gap]]
 offset = 0
@@ -351,6 +351,44 @@ offset = 8
 type = "u32"
 source = "spec"
 anchor = "The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word."
+
+[[record.gap]]
+offset = 12
+size = 120
+note = "The prefix between the state word and the function block count."
+
+[[record.field]]
+name = "block_count"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "132 is a byte count `L`"
+
+[[record]]
+name = "navigator_prefix"
+kind = "byte"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/features.rs"
+section = "4.1"
+anchor = "object offset 12."
+size = 28
+
+[[record.gap]]
+offset = 0
+size = 12
+note = "The object frame and flag word."
+
+[[record.field]]
+name = "guid"
+offset = 12
+type = "bytes[16]"
+source = "spec"
+anchor = "object offset 12."
+
+[[not_applicable]]
+area = "Navigator entry grammar"
+section = "4.1"
+anchor = "The rest of the object has this sequence."
+reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed; their object offsets are variable."
 
 [[record]]
 name = "group_feature_object"

@@ -1710,3 +1710,27 @@ fn full_decode_reports_a_folder_that_is_not_a_run_of_features() {
         );
     }
 }
+
+#[test]
+fn full_decode_reports_each_unreadable_feature_when_none_decode() {
+    let objects = [test_support::Object {
+        id: 5,
+        form: 0,
+        flags: 0,
+        body: test_support::navigator_body([1, 2, 3], &[44, 45]),
+    }];
+    let (cluster, map) = test_support::cluster_and_map(&objects);
+    let result = decode(test_support::document(&[
+        ("PSMcluster0", cluster),
+        ("PSMspacemap/0x00000000", map),
+        ("PSMtypetable", test_support::type_table(&["Nav"], &[])),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert_eq!(
+        loss_codes(&result)
+            .iter()
+            .filter(|code| *code == "feature.storage-unread")
+            .count(),
+        2
+    );
+}

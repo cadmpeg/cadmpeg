@@ -290,6 +290,9 @@ items in order. A feature is an object of class `CLSID_JMPart` or
 
 ### 4.2 Feature kind
 
+The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
+Bit `0x10` set states that the feature is suppressed.
+
 A `CLSID_JMPart` object stores its function name. The `u32` at object offset
 132 is a byte count `L`, and `L` bytes follow it. A `u32` byte count `s`
 follows them, then `s` bytes of ASCII function name ending with one zero
@@ -314,9 +317,6 @@ A `CLSID_JMGroup` feature is a mirror copy or a pattern.
 
 ### 4.3 Feature state and folders
 
-The `u32` at object offset 8 of a `CLSID_JMPart` object is its state word.
-Bit `0x10` set states that the feature is suppressed.
-
 The `u32` at object offset 12 of a `CLSID_JMGroup` object is its suppressed
 state. The value `1` states that the feature is suppressed and the value `0`
 states that it is not.
@@ -324,7 +324,9 @@ states that it is not.
 The last-feature identifier of the navigator (§4.1) is the rollback
 position. The features up to and including that feature are built. The
 listed features after it are rolled back. When the identifier is the last
-listed feature, no feature is rolled back. The `CLSID_JMPartOwner` object
+listed feature, no feature is rolled back. The navigator order gives this
+position even when the referenced object is unreadable: decoded features
+after that entry are rolled back. The `CLSID_JMPartOwner` object
 stores the same position: after the ASCII text
 `JMTransmigrateAssocFunction` and its zero byte, the `u32` values at offsets
 60, 64 and 68 are `16`, `0x80000000` and the identifier of the last built

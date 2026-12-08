@@ -124,12 +124,22 @@ pub(crate) mod type_compact_record {
     pub(crate) const LINK: usize = 18;
 }
 
-/// Byte offsets for the `part_feature_object` record.
+/// Byte offsets for the `function_object` record.
 ///
-/// Spec §4.3. Record length 12 B.
-pub(crate) mod part_feature_object {
-    /// Offset of `state` (`u32`, little-endian). Spec §4.3.
+/// Spec §4.2. Record length 136 B.
+pub(crate) mod function_object {
+    /// Offset of `state` (`u32`, little-endian). Spec §4.2.
     pub(crate) const STATE: usize = 8;
+    /// Offset of `block_count` (`u32`, little-endian). Spec §4.2.
+    pub(crate) const BLOCK_COUNT: usize = 132;
+}
+
+/// Byte offsets for the `navigator_prefix` record.
+///
+/// Spec §4.1. Record length 28 B.
+pub(crate) mod navigator_prefix {
+    /// Offset of `guid` (`bytes[16]`). Spec §4.1.
+    pub(crate) const GUID: usize = 12;
 }
 
 /// Byte offsets for the `group_feature_object` record.
