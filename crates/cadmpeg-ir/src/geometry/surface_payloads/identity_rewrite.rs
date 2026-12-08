@@ -46,3 +46,5 @@ rewrite_record!(SweepSurfacePayload, []; {profile, spine, native});
 rewrite_record!(TaperSurfaceConstruction, []; {support, reference, pcurve, parameter, taper, cache});
 rewrite_record!(VariableBlendSurfacePayload, []; {construction, slice_range});
 rewrite_record!(VertexBlendSurfacePayload, []; {construction});
+
+one_zero_wrapper!(OrderedOptionalRange);

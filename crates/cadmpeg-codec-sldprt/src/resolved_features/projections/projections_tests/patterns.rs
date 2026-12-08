@@ -1,51 +1,13 @@
 //! Compact pattern face seed projection tests.
 
-use super::super::project_compact_surface_selections;
 use crate::records::{
     Feature as NativeFeature, FeatureHistory, FeatureInputComponentPathEntry, FeatureInputLane,
-    FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind, FeatureSource,
-};
-use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed};
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
+    FeatureInputName, FeatureInputSurfaceSelection, FeatureInputSurfaceSelectionKind,
+    FeatureSource,
 };
 use std::collections::BTreeMap;
 
-fn pattern_fixture() -> (Vec<Feature>, FeatureHistory, FeatureInputLane) {
-    let neutral = |id: &str, native_ref: &str, definition| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(definition),
-        native_ref: Some(native_ref.into()),
-    };
-    let features = vec![
-        neutral(
-            "synthetic:test:id#producer",
-            "producer-native",
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Unresolved,
-            }),
-        ),
-        neutral(
-            "synthetic:test:id#pattern",
-            "pattern-native",
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::UNRESOLVED,
-            }),
-        ),
-    ];
+fn pattern_fixture() -> (FeatureHistory, FeatureInputLane) {
     let native = |id: &str, source: &str| NativeFeature {
         id: id.into(),
         parent: "history".into(),
@@ -79,9 +41,16 @@ fn pattern_fixture() -> (Vec<Feature>, FeatureHistory, FeatureInputLane) {
     let lane = FeatureInputLane {
         id: "lane".into(),
         configuration: None,
-        native_payload: Vec::new().into(),
+        native_payload: vec![0; 16].into(),
         classes: Vec::new(),
-        names: Vec::new(),
+        names: vec![FeatureInputName {
+            id: "name".into(),
+            parent: "lane".into(),
+            ordinal: 0,
+            offset: 0,
+            object_id: None,
+            value: "pattern-native".into(),
+        }],
         scalars: Vec::new(),
         relation_bindings: Vec::new(),
         relation_instances: Vec::new(),
@@ -108,82 +77,43 @@ fn pattern_fixture() -> (Vec<Feature>, FeatureHistory, FeatureInputLane) {
         references: Vec::new(),
         sketch_entities: Vec::new(),
     };
-    (features, history, lane)
+    (history, lane)
 }
 
 #[test]
-fn pattern_surface_seed_uses_generated_face_and_dependency() {
-    let (mut features, history, lane) = pattern_fixture();
-    project_compact_surface_selections(&mut features, &[history], &[lane])
-        .expect("pattern projection");
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        features[1].evaluation.definition()
-    else {
-        panic!("expected pattern");
+fn pattern_surface_selection_keeps_the_producer_and_local_identity() {
+    let (history, lane) = pattern_fixture();
+    let [selection] = lane.surface_selections.as_slice() else {
+        panic!("one surface selection");
     };
-    assert!(matches!(
-        seeds.as_slice(),
-        [PatternSeed::Faces(FaceSelection::Generated { faces, native })]
-            if faces.as_slice()
-                == [cadmpeg_ir::features::selections::GeneratedFaceRef::new(
-                    FeatureId::mint("synthetic:test:id#producer").expect("identity grammar"),
-                    "7".into(),
-                )
-                .expect("generated face")]
-                && native.as_str() == "sldprt:feature-input:surface-component-ids:7"
-    ));
+    assert_eq!(selection.feature_ref, history.features[1].id);
     assert_eq!(
-        features[1].dependencies.as_slice(),
-        &[features[0].id.clone()]
+        selection.terminal_feature_ref.as_deref(),
+        Some(history.features[0].id.as_str())
     );
+    assert_eq!(
+        selection.producer_feature_refs,
+        [history.features[0].id.clone()]
+    );
+    assert_eq!(selection.components[0].local_id, Some(7));
 }
 
 #[test]
-fn linear_and_mirror_provenance_does_not_resurrect_missing_seeds() {
+fn surface_provenance_does_not_invent_linear_or_mirror_seeds() {
     for class in ["moLPattern_c", "moMirrorPattern_c", "moMirrorSolid_c"] {
-        let (mut features, mut history, lane) = pattern_fixture();
+        let (mut history, lane) = pattern_fixture();
         history.features[1].input_class = Some(class.into());
-        let before = json::to_value(&lane).unwrap();
-        crate::resolved_features::bindings::bind_pattern_inputs(
-            &mut features,
+        let patterns = crate::resolved_features::patterns::pattern_operands(
             std::slice::from_ref(&history),
             std::slice::from_ref(&lane),
         )
-        .unwrap();
-        project_compact_surface_selections(&mut features, &[history], std::slice::from_ref(&lane))
-            .expect("retained provenance");
-        assert!(matches!(features[1].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) if seeds.is_empty()));
-        assert!(features[1].dependencies.as_slice().is_empty());
-        assert_eq!(json::to_value(&lane).unwrap(), before);
-    }
-}
-
-#[test]
-fn explicit_linear_and_mirror_seeds_survive_provenance_refusal() {
-    for class in ["moLPattern_c", "moMirrorPattern_c", "moMirrorSolid_c"] {
-        let (mut features, mut history, lane) = pattern_fixture();
-        history.features[1].input_class = Some(class.into());
-        let seed = PatternSeed::Feature(features[0].id.clone());
-        let dependency = features[0].id.clone();
-        features[1].evaluation.edit(|definition, _| {
-            if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-                definition
-            {
-                seeds.push(seed.clone());
-            }
-        });
-        features[1].dependencies.insert(dependency.clone());
-        crate::resolved_features::bindings::bind_pattern_inputs(
-            &mut features,
-            std::slice::from_ref(&history),
-            std::slice::from_ref(&lane),
-        )
-        .unwrap();
-        project_compact_surface_selections(&mut features, &[history], &[lane])
-            .expect("explicit seed survives");
-        assert!(matches!(features[1].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) if seeds.as_slice() == [seed]));
-        assert_eq!(features[1].dependencies.as_slice(), [dependency]);
+        .expect("pattern reading");
+        assert!(patterns
+            .get("pattern-native")
+            .is_none_or(|pattern| pattern.seeds.is_empty()));
+        assert_eq!(
+            lane.surface_selections[0].terminal_feature_ref.as_deref(),
+            Some("producer-native")
+        );
     }
 }

@@ -162,3 +162,157 @@ date = 2026-11-24
 level = 4
 files = 23
 result = "decode and validation clean; every feature of every file decodes as a typed operation: sketches, extrudes, revolves, sweeps, offset planes, holes and shells"
+
+[[evaluation]]
+dialect = "sldprt:sw-version-pre-12000"
+date = 2026-12-05
+level = 4
+files = 153
+result = "sampled parts decode and validate with no errors; all transfer connected Parasolid B-rep, sketches, parameters, and typed feature operations with appearances; unresolved appearance scopes and remaining carriers block L5"
+
+[[evaluation]]
+dialect = "sldprt:sw-version-12000-plus"
+date = 2026-12-05
+level = 4
+files = 36
+result = "sampled parts decode and validate with no errors; all transfer connected Parasolid B-rep, sketches, parameters, and typed feature operations with appearances; unresolved appearance scopes and remaining carriers block L5"
+
+[[evaluation]]
+dialect = "alibre:cfb-acis-binary"
+date = 2026-12-05
+level = 4
+files = 7
+result = "part and sheet-metal files decode and validate cleanly with no warnings; all transfer connected ACIS B-rep, sketches, parameters, and typed feature operations; open loft skinning carriers and appearance bindings block L5"
+
+[[evaluation]]
+dialect = "rhino:archive-2"
+date = 2026-12-05
+level = 3
+files = 33
+result = "all 33 archives decode and validate with no errors; 23 transfer connected B-rep bodies and the remainder carry placed curves, points, or meshes"
+
+[[evaluation]]
+dialect = "rhino:archive-3"
+date = 2026-12-05
+level = 3
+files = 34
+result = "all 34 archives decode and validate with no errors; 25 transfer connected B-rep bodies and the remainder carry placed curves, points, or meshes"
+
+[[evaluation]]
+dialect = "rhino:archive-4"
+date = 2026-12-05
+level = 3
+files = 15
+result = "all 15 archives decode and validate with no errors; 12 transfer connected B-rep bodies and the remainder carry placed curves, points, or meshes"
+
+[[evaluation]]
+dialect = "rhino:archive-50"
+date = 2026-12-05
+level = 3
+files = 28
+result = "all 28 archives decode and validate with no errors; 19 transfer connected B-rep bodies and the remainder carry placed geometry or meshes"
+
+[[evaluation]]
+dialect = "rhino:archive-60"
+date = 2026-12-05
+level = 3
+files = 25
+result = "all 25 archives decode and validate with no errors; 10 transfer connected B-rep bodies and the remainder carry placed geometry or meshes"
+
+[[evaluation]]
+dialect = "rhino:archive-70"
+date = 2026-12-05
+level = 3
+files = 31
+result = "all 31 archives decode and validate with no errors; 10 transfer connected B-rep bodies and the remainder carry placed geometry, meshes, or SubD control cages"
+
+[[evaluation]]
+dialect = "rhino:archive-80"
+date = 2026-12-05
+level = 3
+files = 19
+result = "all 19 archives decode and validate with no errors; 5 transfer connected B-rep bodies and the remainder carry placed geometry, meshes, or SubD control cages"
+
+[[evaluation]]
+dialect = "nx:splmsstr"
+date = 2026-12-05
+level = 3
+files = 205
+result = "199 of 205 files validate with no errors and 190 transfer connected Parasolid B-rep bodies; six files raise parameter-domain or design findings; unresolved feature suppression and unprojected sketches block L4"
+
+[[evaluation]]
+dialect = "nx:legacy-cfb"
+date = 2026-12-05
+level = 2
+files = 19
+result = "all 19 files transfer Parasolid geometry and bodies; 11 validate with no errors and 8 raise edge parameter-domain findings"
+
+[[evaluation]]
+dialect = "ironcad:cfb"
+date = 2026-12-05
+level = 3
+files = 31
+result = "all 31 admitted scenes validate cleanly; 11 current-generation scenes transfer connected ACIS and Parasolid B-rep bodies, units, and assembly placements; 20 older scenes decode container framing with unrecognized kernel record tags"
+
+[[evaluation]]
+dialect = "catia:standard-nested"
+date = 2026-12-05
+level = 3
+files = 65
+result = "all 65 fast-tier parts decode and validate with no errors and transfer connected B-rep topology; unread features and sketches block L4"
+
+[[evaluation]]
+dialect = "catia:fbb-only"
+date = 2026-12-05
+level = 3
+files = 13
+result = "all 13 fast-tier parts decode and validate with no errors and transfer connected B-rep topology; unread features and sketches block L4"
+
+[[evaluation]]
+dialect = "catia:e5-stream"
+date = 2026-12-05
+level = 3
+files = 5
+result = "all 5 fast-tier parts decode and validate with no errors and transfer connected B-rep topology; unread features and sketches block L4"
+
+[[evaluation]]
+dialect = "catia:zero-entity"
+date = 2026-12-05
+level = 3
+files = 2
+result = "both fast-tier parts decode and validate with no errors and transfer B-rep topology; unread features and sketches block L4"
+
+[[evaluation]]
+dialect = "inventor:cfb3-rse31-meta8"
+date = 2026-12-05
+level = 3
+files = 152
+result = "144 of 152 parts and assemblies validate with no errors and 125 transfer connected B-rep bodies; 8 raise native-record or geometric-consistency errors; partial sketch coverage blocks L4"
+
+[[evaluation]]
+dialect = "sat:text"
+date = 2026-12-05
+level = 3
+files = 200
+result = "197 of 200 sampled streams validate with no errors and 183 transfer connected B-rep bodies; untyped procedural surfaces and framed streams without carriers block L5"
+
+[[evaluation]]
+dialect = "f3d:manifest-3-2-0-0"
+date = 2026-12-05
+level = 5
+files = 147
+result = "143 of 147 sampled designs validate with no errors, 145 transfer geometry and appearances, and 4 raise native-constant or flange-datum findings; incomplete feature definitions and native sketch relations block L6"
+
+[[evaluation]]
+dialect = "creo:legacy-ascii"
+date = 2026-12-05
+level = 1
+files = 98
+result = "all 98 sampled parts decode and validate with no errors; incomplete model-space carrier coverage blocks L2"
+
+[[evaluation]]
+dialect = "usd:usdz"
+date = 2026-12-05
+level = 2
+files = 7
+result = "all 7 packages validate cleanly with placed tessellations, product occurrences, and bound appearances"

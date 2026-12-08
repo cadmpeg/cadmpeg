@@ -2,10 +2,10 @@
 //! Edge, face, and size operands of the dress-up, drilling, and face kinds.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{FeatureInputTopologyId, HistoricalEdgeId, HistoricalFaceId};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::ids::{HistoricalEdgeId, HistoricalFaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, NonNegativeLength, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::feature::edge_selection::geometry::EdgeGeometry;
@@ -35,7 +35,6 @@ pub(crate) enum EdgeRead {
         native: String,
     },
     Historical {
-        state: FeatureInputTopologyId,
         edges: Vec<InputEdge>,
         native: String,
     },
@@ -67,7 +66,6 @@ pub(crate) enum FaceRead {
     Native(String),
     /// Joined input faces, and the face items that did not join.
     Historical {
-        state: FeatureInputTopologyId,
         faces: Vec<InputFace>,
         unresolved: Vec<String>,
         native: String,

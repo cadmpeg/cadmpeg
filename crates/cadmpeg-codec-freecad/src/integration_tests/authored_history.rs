@@ -2,17 +2,12 @@
 
 use std::io::Cursor;
 
-use cadmpeg_ir::features::edge_treatments::RadiusSpec;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::selections::EdgeSelection;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchPlane};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::geometry::SolvedCurveGeometry;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::sketches::{SketchConstraintDefinitionInput, SketchGeometryDefinition};
 use cadmpeg_ir::{Codec, DecodeOptions};
 
 use crate::FcstdCodec;
@@ -36,22 +31,22 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
     let decoded = FcstdCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    let model = &decoded.ir().model;
-    assert_eq!(model.sketches.len(), 2);
+    let design = &decoded.ir().design;
+    assert_eq!(design.sketches.len(), 2);
     let sketch = |name: &str| {
-        model
+        design
             .sketches
             .iter()
-            .find(|sketch| sketch.name.as_deref() == Some(name))
+            .find(|sketch| sketch.id.as_str() == format!("fcstd:design:sketch#{name}"))
             .unwrap()
     };
     let pad = sketch("PadSketch");
     let pocket = sketch("PocketSketch");
-    let entities = |sketch: &cadmpeg_ir::sketches::Sketch| {
-        model
+    let entities = |sketch: &cadmpeg_ir::design::ops::sketch::Sketch| {
+        design
             .sketch_entities
             .iter()
-            .filter(|entity| entity.sketch == sketch.id)
+            .filter(|entity| entity.sketch == sketch.id && entity.native_ref.is_some())
             .collect::<Vec<_>>()
     };
     let rectangle = entities(pad);
@@ -62,12 +57,12 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
         ([24.0, 16.0], [0.0, 16.0]),
         ([0.0, 16.0], [0.0, 0.0]),
     ]) {
-        let SketchGeometryDefinition::Line {
+        let EntityDefinition::Free(PlanarCurve::Line {
             start: actual_start,
             end: actual_end,
-        } = entity.geometry.definition()
+        }) = &entity.definition
         else {
-            panic!("rectangle side");
+            panic!("rectangle side")
         };
         for (actual, expected) in [
             actual_start.get().u,
@@ -84,65 +79,98 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
     let circle = entities(pocket);
     assert_eq!(circle.len(), 1);
     assert!(
-        matches!(circle[0].geometry.definition(), SketchGeometryDefinition::Circle { center, radius }
-        if (center.get().u - 12.0).abs() < LENGTH_TOLERANCE
-        && (center.get().v - 8.0).abs() < LENGTH_TOLERANCE
-        && (radius.get() - 3.0).abs() < LENGTH_TOLERANCE)
+        matches!(&circle[0].definition, EntityDefinition::Free(PlanarCurve::Circle { center, radius }) if (center.get().u - 12.0).abs() < LENGTH_TOLERANCE && (center.get().v - 8.0).abs() < LENGTH_TOLERANCE && (radius.get() - 3.0).abs() < LENGTH_TOLERANCE)
     );
-    let (origin, _, _) = pocket.placement.resolved().unwrap();
-    assert!((origin.get().z - 10.0).abs() < LENGTH_TOLERANCE);
-    let pad_constraints: Vec<_> = model
-        .sketch_constraints
-        .iter()
-        .filter(|constraint| constraint.sketch == pad.id)
-        .collect();
-    let pocket_constraints: Vec<_> = model
-        .sketch_constraints
-        .iter()
-        .filter(|constraint| constraint.sketch == pocket.id)
-        .collect();
+    let SketchPlane::Placed(plane) = &pocket.plane else {
+        panic!("placed")
+    };
+    assert!((plane.resolved.as_ref().unwrap().origin.get().z - 10.0).abs() < LENGTH_TOLERANCE);
+    let constraints = |sketch: &cadmpeg_ir::design::ops::sketch::Sketch| {
+        design
+            .sketch_constraints
+            .iter()
+            .filter(|c| c.sketch == sketch.id)
+            .map(|c| json::to_value(&c.relation).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let pad_constraints = constraints(pad);
+    let pocket_constraints = constraints(pocket);
     assert_eq!(pad_constraints.len(), 4);
     assert_eq!(pocket_constraints.len(), 1);
-    assert!(pad_constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Horizontal { entity } if entity == rectangle[0].id())));
-    assert!(pad_constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Vertical { entity } if entity == rectangle[1].id())));
-    let value = |parameter: &cadmpeg_ir::features::ParameterId| {
-        let parameter = model
-            .parameters
-            .iter()
-            .find(|candidate| candidate.id == *parameter)
-            .unwrap();
-        let Some(ParameterValue::Length(value)) = &parameter.value else {
-            panic!("length parameter")
-        };
-        value.get()
-    };
-    for (entity, expected) in [(rectangle[0], 24.0), (rectangle[1], 16.0)] {
-        assert!(pad_constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Distance { entities, parameter } if entities.as_slice() == [entity.id().clone()] && (value(parameter) - expected).abs() < LENGTH_TOLERANCE)));
+    for (index, direction) in [(0, "horizontal"), (1, "vertical")] {
+        assert_eq!(pad_constraints[index]["kind"], direction);
+        assert_eq!(
+            pad_constraints[index]["value"]["a"]["value"],
+            rectangle[index].id.as_str()
+        );
     }
+    let value = |id: &str| match &design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str() == id)
+        .unwrap()
+        .value
+    {
+        Some(ParameterValue::Number(value)) => value.get(),
+        _ => panic!("number"),
+    };
+    for (index, expected) in [(2, 24.0), (3, 16.0)] {
+        let relation = &pad_constraints[index];
+        assert_eq!(relation["kind"], "distance");
+        assert_eq!(
+            relation["value"]["a"]["value"],
+            format!("{}:start", rectangle[index - 2].id.as_str())
+        );
+        assert_eq!(
+            relation["value"]["b"]["value"],
+            format!("{}:end", rectangle[index - 2].id.as_str())
+        );
+        assert!(
+            (value(relation["value"]["value"]["value"].as_str().unwrap()) - expected).abs()
+                < LENGTH_TOLERANCE
+        );
+    }
+    let radial = &pocket_constraints[0];
+    assert_eq!(radial["kind"], "radial");
+    assert_eq!(radial["value"]["of"], circle[0].id.as_str());
+    assert_eq!(radial["value"]["measure"], "diameter");
     assert!(
-        matches!(pocket_constraints[0].definition.kind(), SketchConstraintDefinitionInput::Diameter { entity, parameter } if entity == circle[0].id() && (value(parameter) - 6.0).abs() < LENGTH_TOLERANCE)
+        (value(radial["value"]["value"]["value"].as_str().unwrap()) - 6.0).abs() < LENGTH_TOLERANCE
     );
-
     let operation = |name: &str| {
-        let definition = model
-            .features
-            .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
-            .unwrap()
-            .evaluation
-            .definition();
-        match definition {
-            FeatureDefinition::Operation(operation)
-            | FeatureDefinition::PostProcess { operation, .. } => operation,
-        }
+        json::to_value(
+            &design
+                .features
+                .iter()
+                .find(|f| crate::test_support::of_object(f, name))
+                .unwrap()
+                .definition
+                .operation,
+        )
+        .unwrap()
     };
     for (name, expected_sketch, expected_op, expected_length) in [
-        ("Pad", &pad.id, BooleanOp::NewBody, 10.0),
-        ("Pocket", &pocket.id, BooleanOp::Cut, 6.0),
+        ("Pad", &pad.id, "new_body", 10.0),
+        ("Pocket", &pocket.id, "apply", 6.0),
     ] {
+        let op = operation(name);
+        assert_eq!(op["kind"], "extrude");
+        assert_eq!(
+            op["value"]["profile"]["picks"]["value"][0]["target"]["value"],
+            expected_sketch.as_str()
+        );
+        assert_eq!(op["value"]["output"]["boolean"]["kind"], expected_op);
+        if name == "Pocket" {
+            assert_eq!(op["value"]["output"]["boolean"]["op"]["kind"], "cut");
+        }
         assert!(
-            matches!(operation(name), FeatureOperation::Extrude { profile: ProfileRef::Planar(PlanarProfileRef::Sketch(sketch)), op, extent: ExtrudeExtent::OneSided { side }, .. } if sketch == expected_sketch && *op == expected_op && matches!(side.termination, LinearTermination::Blind { length } if (length.get() - expected_length).abs() < LENGTH_TOLERANCE)),
-            "{name}"
+            (value(
+                op["value"]["span"]["end"]["value"]["value"]
+                    .as_str()
+                    .unwrap()
+            ) - expected_length)
+                .abs()
+                < LENGTH_TOLERANCE
         );
     }
     for (name, expected_volume, expected_area, bounds) in [
@@ -223,8 +251,16 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
             );
         }
     }
+    let fillet = operation("Fillet");
+    assert_eq!(fillet["kind"], "fillet");
     assert!(
-        matches!(operation("Fillet"), FeatureOperation::Fillet { groups } if matches!(groups.as_slice(), [group] if matches!(group.radius, RadiusSpec::Constant { radius } if (radius.get() - 1.0).abs() < LENGTH_TOLERANCE)))
+        (value(
+            fillet["value"]["sets"][0]["section"]["size"]["value"]["value"]
+                .as_str()
+                .unwrap()
+        ) - 1.0)
+            .abs()
+            < LENGTH_TOLERANCE
     );
     let properties = decoded
         .ir()
@@ -247,19 +283,14 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
     let pocket_id = crate::native::native_id("object", "Pocket");
     assert_eq!(link.object(), Some(pocket_id.as_str()));
     assert_eq!(link.subelements(), ["Edge1"]);
-    let FeatureOperation::Fillet { groups } = operation("Fillet") else {
-        panic!("Fillet operation")
-    };
-    let [group] = groups.as_slice() else {
-        panic!("Fillet group")
-    };
-    // The Pocket is a member of the Fillet's Body: its edges are records of
-    // the state after it, an evaluation, so the selection keeps its source
-    // token, and the state holds the edge the source names (§5.4).
-    let EdgeSelection::Native(native) = &group.edges else {
-        panic!("Fillet.Edge1 names an edge of a Body state")
-    };
-    assert_eq!(native, &base.id);
+    assert_eq!(
+        fillet["value"]["sets"][0]["edges"]["native"][0],
+        base.id.as_str()
+    );
+    assert_eq!(
+        fillet["value"]["sets"][0]["edges"]["picks"]["value"][0]["native"]["value"]["value"],
+        "Edge1"
+    );
     let pocket = crate::test_support::state_of(decoded.ir(), "Pocket", false).unwrap();
     let geometry = &pocket.geometry;
     let vertex_position = |id: &cadmpeg_ir::ids::VertexId| {
@@ -316,8 +347,6 @@ fn authored_design_history_keeps_sketches_constraints_and_operations() {
 
 #[test]
 fn authored_core_product_keeps_primitive_dimensions_and_results() {
-    use cadmpeg_ir::features::operation_settings::BooleanKind;
-    use cadmpeg_ir::features::primitives::PrimitiveSolidKind;
     use cadmpeg_measure::report::RowPlacement;
 
     let bytes =
@@ -326,59 +355,74 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     let model = &decoded.ir().model;
+    let design = &decoded.ir().design;
     let feature = |name: &str| {
-        model
+        design
             .features
             .iter()
-            .find(|feature| feature.name.as_deref() == Some(name))
+            .find(|feature| crate::test_support::of_object(feature, name))
             .unwrap()
     };
-    let operation = |name: &str| match feature(name).evaluation.definition() {
-        FeatureDefinition::Operation(operation)
-        | FeatureDefinition::PostProcess { operation, .. } => operation,
-    };
-    let FeatureOperation::Primitive { solid, .. } = operation("Box") else {
-        panic!("box primitive")
-    };
-    assert!(
-        matches!(solid.kind(), PrimitiveSolidKind::Box { length, width, height } if (length.get() - 30.0).abs() < LENGTH_TOLERANCE && (width.get() - 20.0).abs() < LENGTH_TOLERANCE && (height.get() - 10.0).abs() < LENGTH_TOLERANCE)
-    );
-    let FeatureOperation::Primitive {
-        solid,
-        placement: Some(placement),
-        ..
-    } = operation("Cylinder")
-    else {
-        panic!("cylinder primitive and frame")
-    };
-    assert!(
-        matches!(solid.kind(), PrimitiveSolidKind::Cylinder { radius, height, angle } if (radius.get() - 4.0).abs() < LENGTH_TOLERANCE && (height.get() - 16.0).abs() < LENGTH_TOLERANCE && (angle.get() - std::f64::consts::TAU).abs() < LENGTH_TOLERANCE)
-    );
-    for (actual, expected) in [
-        placement.rows()[0][3],
-        placement.rows()[1][3],
-        placement.rows()[2][3],
-    ]
-    .into_iter()
-    .zip([15.0, 10.0, 0.0])
+    let operation = |name: &str| json::to_value(&feature(name).definition.operation).unwrap();
+    let value = |id: &str| match &design
+        .parameters
+        .iter()
+        .find(|p| p.id.as_str() == id)
+        .unwrap()
+        .value
     {
-        assert!((actual - expected).abs() < LENGTH_TOLERANCE);
-    }
-    assert!(matches!(
-        operation("Cut"),
-        FeatureOperation::Combine {
-            op: BooleanKind::Cut,
-            ..
+        Some(ParameterValue::Number(value)) => value.get(),
+        _ => panic!("number"),
+    };
+    for (name, shape, dimensions) in [
+        (
+            "Box",
+            "box",
+            vec![("Length", 30.0), ("Width", 20.0), ("Height", 10.0)],
+        ),
+        (
+            "Cylinder",
+            "cylinder",
+            vec![
+                ("Radius", 4.0),
+                ("Height", 16.0),
+                ("Angle", std::f64::consts::TAU),
+            ],
+        ),
+    ] {
+        let op = operation(name);
+        assert_eq!(op["kind"], "primitive");
+        assert_eq!(op["value"]["shape"]["kind"], shape);
+        for (field, expected) in dimensions {
+            assert!(
+                (value(&format!("fcstd:design:parameter#{name}:{field}")) - expected).abs()
+                    < LENGTH_TOLERANCE
+            );
         }
-    ));
+    }
+    let cylinder = operation("Cylinder");
+    for (axis, expected) in [("x", 15.0), ("y", 10.0), ("z", 0.0)] {
+        assert!(
+            (cylinder["value"]["placement"]["resolved"]["origin"][axis]
+                .as_f64()
+                .unwrap()
+                - expected)
+                .abs()
+                < LENGTH_TOLERANCE
+        );
+    }
+    let cut = operation("Cut");
+    assert_eq!(cut["kind"], "combine");
+    assert_eq!(cut["value"]["op"]["kind"], "cut");
     assert_eq!(
-        feature("Cut").dependencies.iter().collect::<Vec<_>>(),
-        [&feature("Box").id, &feature("Cylinder").id]
+        cut["value"]["target"]["picks"]["value"][0]["target"]["value"],
+        feature("Box").id.as_str()
     );
-    assert!(matches!(
-        operation("DesignedFeature"),
-        FeatureOperation::StoredGeometry {}
-    ));
+    assert_eq!(
+        cut["value"]["tools"]["picks"]["value"][0]["target"]["value"],
+        feature("Cylinder").id.as_str()
+    );
+    assert_eq!(operation("DesignedFeature")["kind"], "stored");
     let properties = decoded
         .ir()
         .native
@@ -393,20 +437,20 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
                 && property.name == "Length"
         })
         .unwrap();
-    let [value] = length.values() else {
+    let [stored_value] = length.values() else {
         panic!("one authored feature length")
     };
-    let length = value.attributes["value"].parse::<f64>().unwrap();
+    let length = stored_value.attributes["value"].parse::<f64>().unwrap();
     assert!((length - 5.0).abs() < LENGTH_TOLERANCE);
-    let [profile] = model.sketches.as_slice() else {
-        panic!("expected one profile sketch");
+    let [profile] = design.sketches.as_slice() else {
+        panic!("one profile")
     };
-    assert_eq!(profile.name.as_deref(), Some("Profile"));
-    let geometry: Vec<_> = model
+    assert_eq!(profile.id.as_str(), "fcstd:design:sketch#Profile");
+    let geometry = design
         .sketch_entities
         .iter()
-        .filter(|entity| entity.sketch == profile.id)
-        .collect();
+        .filter(|entity| entity.sketch == profile.id && entity.native_ref.is_some())
+        .collect::<Vec<_>>();
     assert_eq!(geometry.len(), 4);
     for (entity, (start, end)) in geometry.iter().zip([
         ([0.0, 0.0], [12.0, 0.0]),
@@ -414,12 +458,12 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
         ([12.0, 8.0], [0.0, 8.0]),
         ([0.0, 8.0], [0.0, 0.0]),
     ]) {
-        let SketchGeometryDefinition::Line {
+        let EntityDefinition::Free(PlanarCurve::Line {
             start: actual_start,
             end: actual_end,
-        } = entity.geometry.definition()
+        }) = &entity.definition
         else {
-            panic!("profile side");
+            panic!("profile side")
         };
         for (actual, expected) in [
             actual_start.get().u,
@@ -433,21 +477,50 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
             assert!((actual - expected).abs() < LENGTH_TOLERANCE);
         }
     }
-    let constraints: Vec<_> = model
+    let constraints = design
         .sketch_constraints
         .iter()
         .filter(|constraint| constraint.sketch == profile.id)
-        .collect();
+        .map(|constraint| json::to_value(&constraint.relation).unwrap())
+        .collect::<Vec<_>>();
     assert_eq!(constraints.len(), 4);
-    assert!(constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Horizontal { entity } if entity == geometry[0].id())));
-    assert!(constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Vertical { entity } if entity == geometry[1].id())));
-    for (entity, expected) in [(geometry[0], 12.0), (geometry[1], 8.0)] {
-        assert!(constraints.iter().any(|constraint| matches!(constraint.definition.kind(), SketchConstraintDefinitionInput::Distance { entities, parameter } if entities.as_slice() == [entity.id().clone()] && model.parameters.iter().any(|candidate| candidate.id == *parameter && matches!(&candidate.value, Some(ParameterValue::Length(value)) if (value.get() - expected).abs() < LENGTH_TOLERANCE)))));
+    for (index, direction) in [(0, "horizontal"), (1, "vertical")] {
+        assert_eq!(constraints[index]["kind"], direction);
+        assert_eq!(
+            constraints[index]["value"]["a"]["value"],
+            geometry[index].id.as_str()
+        );
     }
-    assert!(feature("DesignedFeature")
-        .dependencies
-        .iter()
-        .any(|id| id == &feature("Profile").id));
+    for (index, expected) in [(2, 12.0), (3, 8.0)] {
+        assert_eq!(constraints[index]["kind"], "distance");
+        assert_eq!(
+            constraints[index]["value"]["a"]["value"],
+            format!("{}:start", geometry[index - 2].id.as_str())
+        );
+        assert_eq!(
+            constraints[index]["value"]["b"]["value"],
+            format!("{}:end", geometry[index - 2].id.as_str())
+        );
+        assert!(
+            (value(
+                constraints[index]["value"]["value"]["value"]
+                    .as_str()
+                    .unwrap()
+            ) - expected)
+                .abs()
+                < LENGTH_TOLERANCE
+        );
+    }
+    let source = properties.iter().find(|p| {
+        p.owner == crate::native::native_id("object", "DesignedFeature") && p.name == "Profile"
+    });
+    if let Some(source) = source {
+        assert!(source
+            .links()
+            .iter()
+            .flatten()
+            .any(|link| link.object() == Some("fcstd:native:object#Profile")));
+    }
     let product = model
         .product_definitions
         .iter()
@@ -468,7 +541,10 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
             .occurrences
             .iter()
             .find(|occurrence| {
-                occurrence.native_ref.as_deref()
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
                     == Some(crate::native::native_id("object", name).as_str())
             })
             .unwrap()
@@ -494,7 +570,8 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
         .find(|occurrence| {
             occurrence
                 .native_ref
-                .as_deref()
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
                 .is_some_and(|id| id.ends_with("#Occurrence"))
         })
         .unwrap();
@@ -522,14 +599,12 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
             .iter()
             .find(|cell| cell.address.a1() == address)
             .unwrap();
-        let parameter = model
+        let parameter = design
             .parameters
             .iter()
             .find(|parameter| parameter.id == cell.parameter)
             .unwrap();
-        assert!(
-            matches!(&parameter.value, Some(ParameterValue::String(value)) if value == expected)
-        );
+        assert!(matches!(&parameter.value, Some(ParameterValue::Text(value)) if value == expected));
     }
     for (address, expected) in [("B1", 30.0), ("B2", 20.0)] {
         let cell = sheet
@@ -537,16 +612,16 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
             .iter()
             .find(|cell| cell.address.a1() == address)
             .unwrap();
-        let parameter = model
+        let parameter = design
             .parameters
             .iter()
             .find(|parameter| parameter.id == cell.parameter)
             .unwrap();
-        let Some(ParameterValue::Length(value)) = &parameter.value else {
+        let Some(ParameterValue::Number(value)) = &parameter.value else {
             panic!("{address}: length")
         };
         if address == "B1" {
-            assert_eq!(parameter.name, "ProductLength");
+            assert_eq!(parameter.name.as_ref().unwrap().as_str(), "ProductLength");
         }
         assert!((value.get() - expected).abs() < LENGTH_TOLERANCE);
     }
@@ -580,7 +655,16 @@ fn authored_core_product_keeps_primitive_dimensions_and_results() {
             [0.0, 0.0, 0.0, 12.0, 8.0, 5.0],
         ),
     ] {
-        let [body] = feature(name).evaluation.outputs().as_slice() else {
+        let at = cadmpeg_ir::design::refs::Position::After(
+            cadmpeg_ir::design::refs::Member::Feature(feature(name).id.clone()),
+        );
+        let current = design
+            .scopes
+            .iter()
+            .flat_map(|scope| &scope.current)
+            .find(|state| state.at == at)
+            .unwrap();
+        let [body] = current.bodies.as_slice() else {
             panic!("{name}: expected one body")
         };
         let row = report

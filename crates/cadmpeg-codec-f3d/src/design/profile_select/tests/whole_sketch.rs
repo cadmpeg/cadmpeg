@@ -2,8 +2,8 @@
 
 use crate::design::profiles::SketchProfileRegion;
 use crate::design::sketches::{Sketch, SketchEntityUse};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn whole_sketch_test_sketch(profile_count: u32) -> Sketch {
     let mut sketch = Sketch {

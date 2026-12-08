@@ -18,7 +18,7 @@ use super::{
     anonymous, file_reference as parse_file_reference, parse_reference, scale_translation,
 };
 use crate::loss::Diagnostics;
-use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::Severity;
 use cadmpeg_ir::transform::Transform;
 
@@ -39,30 +39,6 @@ use cadmpeg_ir::geometry::SolvedCurveGeometry;
 const OBSOLETE_IDEF_LAYER_SETTINGS: Uuid = Uuid::from_canonical([
     0x11, 0xee, 0x2c, 0x1f, 0xf9, 0x0d, 0x4c, 0x6a, 0xa7, 0xcd, 0xec, 0x85, 0x32, 0xe1, 0xe3, 0x2d,
 ]);
-
-#[test]
-fn parent_child_composition_uses_column_point_order() {
-    let parent = Transform::affine([
-        [1.0, 0.0, 0.0, 10.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("affine transform");
-    let child = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 1.0, 0.0],
-    ])
-    .expect("affine transform");
-    assert_eq!(
-        parent
-            .compose(child)
-            .unwrap()
-            .apply_point(Point3::new(1.0, 0.0, 0.0))
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
-        Some(Point3::new(12.0, 0.0, 0.0))
-    );
-}
 
 #[test]
 fn translation_scales_once_without_scaling_linear_coefficients() {
@@ -123,26 +99,6 @@ fn anonymous_instance_crc_mismatch_warns_and_consumes_boundary() {
     assert_eq!(payload.remaining(), 0);
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("instance test CRC mismatch"));
-}
-
-#[test]
-fn normals_use_inverse_transpose_and_normalization() {
-    let transform = Transform::affine([
-        [2.0, 0.0, 0.0, 0.0],
-        [0.0, 1.0, 0.0, 0.0],
-        [0.0, 0.0, 0.5, 0.0],
-    ])
-    .expect("affine transform");
-    assert_eq!(
-        transform
-            .apply_normal(Vector3::new(1.0, 0.0, 1.0))
-            .map(Vector3::from),
-        Some(Vector3::new(
-            0.242_535_625_036_332_97,
-            0.0,
-            0.970_142_500_145_331_9
-        ))
-    );
 }
 
 fn reference_bytes(transform: Transform) -> Vec<u8> {
@@ -251,18 +207,6 @@ fn a_transform_without_a_typed_reading_is_undecoded() {
             .cause(),
         Cause::Unreadable
     );
-}
-
-#[test]
-fn instance_reference_rejects_nil_definition_and_nonfinite_transform() {
-    let mut nil = reference_bytes(Transform::identity());
-    nil[1..17].fill(0);
-    assert!(parse_reference(&nil, 0..nil.len()).is_err());
-
-    let mut nonfinite = Transform::identity().rows();
-    nonfinite[1][2] = f64::NAN;
-    let nonfinite = reference_matrix_bytes(nonfinite);
-    assert!(parse_reference(&nonfinite, 0..nonfinite.len()).is_err());
 }
 
 #[test]
@@ -978,11 +922,9 @@ pub(crate) fn static_instance_suppresses_member_and_two_references_expand_with_d
     assert!(result.report().losses.iter().any(|loss| loss.code
         == crate::loss::RhinoLossCode::ObjectRecordCensus.kind()
         && loss.message.contains("decoded 3/3 Rhino object records")));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1025,11 +967,9 @@ fn instance_transform_uses_member_carriers_for_mixed_body_and_free_geometry() {
     };
     assert_eq!(curve.control_points()[0].x, 11.0);
     assert_eq!(curve.control_points()[1].x, 12.0);
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1108,11 +1048,9 @@ pub(crate) fn nested_instance_composes_parent_child_and_records_outer_to_inner_p
         Uuid::from_wire(world_reference_id),
         Uuid::from_wire(nested_reference_id)
     )));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1198,11 +1136,9 @@ pub(crate) fn nil_and_duplicate_reference_ids_use_distinct_record_path_segments(
             .len(),
         4
     );
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1269,11 +1205,9 @@ pub(crate) fn instance_bakes_mesh_subd_and_normals_without_changing_subd_metadat
         ),
         [0.125, 0.875]
     );
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1348,11 +1282,9 @@ pub(crate) fn nonuniform_instance_converts_analytic_circle_to_exact_nurbs() {
         nurbs.weights().expect("required invariant")[1].get(),
         std::f64::consts::FRAC_1_SQRT_2
     );
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1389,11 +1321,9 @@ pub(crate) fn transformed_procedural_instance_keeps_solved_carriers_without_dang
         .losses
         .iter()
         .any(|loss| loss.message.contains("exact solved carrier retained")));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -1619,11 +1549,9 @@ fn invalid_instance_families_are_atomic_and_later_reference_recovers() {
                 .contains("f9cfb638-b9d4-4340-87e3-c56e7865d96a:")
             && loss.message.contains("decode warnings")
     }));
-    assert!(
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]

@@ -2,11 +2,11 @@
 //! Endpoint frames and fitted offset distance for sketch NURBS curves.
 
 use super::nurbs_pcurve_parameter_domain;
-use crate::features::geometry::FiniteVector3;
 use crate::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
 use crate::math::portable::Portable;
 use crate::math::{Point2, Vector3};
 use crate::scalar::FiniteReal;
+use crate::units::FiniteVector3;
 
 const EPS_EVAL_CLAMPED_NURBS_PCURVE_ENDPOINT_FRAMES_E12: f64 = 1.0e-12;
 const EPS_EVAL_FITTED_NURBS_OFFSET_CANDIDATE_E12: f64 = 1.0e-12;

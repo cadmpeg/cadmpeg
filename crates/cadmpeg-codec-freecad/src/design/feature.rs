@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
@@ -30,7 +30,8 @@ pub(crate) struct ReadFeature {
     pub(super) object: String,
     /// The class of the object.
     pub(super) kind: String,
-    pub(super) name: String,
+    /// The object's `Label`.
+    pub(super) name: Option<String>,
     /// The place of the object in dependency order.
     pub(super) ordinal: u64,
     pub(super) suppressed: Option<bool>,

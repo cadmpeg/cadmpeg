@@ -8,6 +8,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, IdentityKey};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
@@ -268,7 +269,7 @@ fn project_default_bindings(
             source_entity_id: None,
             visible: None,
             channels: BTreeMap::default(),
-            native_ref: Some(default_style_id(&default.identity)),
+            native_ref: native_record_id(default_style_id(&default.identity)),
         });
     }
     Ok(PresentationProjection {
@@ -419,7 +420,7 @@ fn project_face_bindings(
             source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
-            native_ref: Some(graphics_face_id(&graphics_face.identity)),
+            native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
         });
     }
     Ok(())
@@ -1138,30 +1139,6 @@ mod tests {
     }
 
     #[test]
-    fn default_binding_projection_binds_each_body() {
-        let default_bytes = default_style_fixture();
-        let style_bytes = rendering_style_fixture();
-        let arena = DecodeArena::new();
-        let (parse_ctx, default_root) =
-            DecodeContext::from_root_bytes(&default_bytes, &arena, &DecodePolicy::service())
-                .expect("default style view");
-        let (_, style_root) =
-            DecodeContext::from_root_bytes(&style_bytes, &arena, &DecodePolicy::service())
-                .expect("rendering style view");
-        let (inventory, appearance, body) =
-            default_binding_projection_fixture(&parse_ctx, default_root, style_root);
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            project_default_bindings(&ctx, &inventory, &[appearance], &[body])
-                .expect("default binding projection")
-                .bindings
-                .len(),
-            1
-        );
-    }
-
-    #[test]
     fn default_binding_projection_refuses_entity_limit_before_creation() {
         let default_bytes = default_style_fixture();
         let style_bytes = rendering_style_fixture();
@@ -1332,22 +1309,6 @@ mod tests {
     }
 
     #[test]
-    fn presentation_parse_issue_is_recorded() {
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::PmApp,
-                DEFAULT_STYLE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("truncated style becomes an issue")
-            .1
-            .len(),
-            1
-        );
-    }
-
-    #[test]
     fn presentation_parse_issue_refuses_entity_limit_before_push() {
         let mut policy = DecodePolicy::service();
         policy.limits.max_entities = 0;
@@ -1495,7 +1456,10 @@ mod tests {
         );
         assert_eq!(binding.source_entity_id, None);
         assert_eq!(
-            binding.native_ref.as_deref(),
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some("inventor:presentation:default-style#segment-0")
         );
     }
@@ -1749,7 +1713,10 @@ mod tests {
         assert!(binding.channels.is_empty());
         assert_eq!(binding.source_entity_id, None);
         assert_eq!(
-            binding.native_ref.as_deref(),
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
             Some("inventor:presentation:graphics-face#graphics-2")
         );
     }

@@ -4,9 +4,12 @@
 mod act_links;
 mod align;
 mod archive_session;
+mod archive_states;
 mod attribute_colors;
 mod body_reference_tails;
+mod cam;
 mod cc0_controller;
+mod component_insert_moved;
 mod configuration_parameters;
 pub(crate) mod configuration_wire;
 mod design_containment;
@@ -18,7 +21,6 @@ mod encode_sets;
 mod external_placement;
 mod f30_placements;
 mod feature_input_geometry;
-mod fillet_projection;
 mod fusion_circular_patterns;
 mod fusion_combine_middle_lists;
 mod fusion_combine_patterns;
@@ -27,9 +29,11 @@ mod fusion_combine_tools;
 mod fusion_copy_paste;
 mod fusion_cylinder_489;
 mod fusion_extrude_start_offset;
+mod fusion_hidden_contained;
 mod fusion_join_participants;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
+mod fusion_occurrence_placements;
 mod fusion_patterns;
 mod fusion_profile_regions;
 mod fusion_reverse_normal;
@@ -56,11 +60,9 @@ mod scan;
 mod scene;
 mod sidecarless_routes;
 mod sketch_regions;
-mod split_face_binding;
 mod split_face_secondary_proof;
 mod tracking_path_headers;
 mod treatment_losses;
-mod work_planes;
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
@@ -104,9 +106,26 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 
+#[test]
+fn fusion_documents_and_archives_leave_legacy_design_arenas_empty() {
+    use crate::test_support::assembly_fixture::{f3d_without_brep, f3z_archive, XREF_ROLE};
+    let child =
+        crate::test_support::zip_fixture::f3d_with_smbh_and_protein_with_generated_sketch_dimension(
+            &crate::test_support::smbh_geometry_fixture::synthetic_geometry_with_history_smbh(),
+        );
+    let root = f3d_without_brep("root", "root.f3d", &[("child.f3d", XREF_ROLE)]);
+    let archive = f3z_archive("root.f3d", &[("root.f3d", &root), ("child.f3d", &child)]);
+    for (case, source) in [child, archive].into_iter().enumerate() {
+        let decoded = decode(source);
+        assert!(
+            !decoded.ir().design.features.is_empty(),
+            "case {case} has no design features"
+        );
+    }
+}
+
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -243,11 +262,14 @@ fn design_pipeline_correlates_protein_properties_history_sketches_and_configurat
         f3d_with_configuration(&synthetic_geometry_smbh(), name, &payload),
         root_record(*b"256", ROOT_RECORD, "1", "wide"),
     ));
-    assert_eq!(configured.ir().model.configurations.len(), 1);
-    assert!(configured.ir().model.configurations[0].active);
+    let native = f3d_native(configured.ir());
+    assert!(native
+        .design_configurations
+        .iter()
+        .any(|table| table.active_row().is_some_and(|row| row.row_id == "wide")));
     assert_eq!(
-        configured.ir().model.configurations[0].properties["property:Part Number"],
-        "W-1"
+        configuration_wire::property_cell(configured.ir(), name, "wide", "Part Number").as_deref(),
+        Some("W-1")
     );
     assert_valid(&configured);
 }
@@ -291,10 +313,8 @@ fn preserved_source_pipeline_applies_semantic_geometry_edits_without_losing_arch
     let mut edited = decoded.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            2.5, moved.y, moved.z,
-        ))
-        .expect("a finite position is a point"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(2.5, moved.y, moved.z))
+            .expect("a finite position is a point"),
     );
     edited.geometry.faces[0].sense = cadmpeg_ir::topology::Sense::Reversed;
     let mut bytes = Vec::new();
@@ -683,7 +703,7 @@ fn the_patch_path_names_the_preserved_dialect() {
     let mut edited = result.ir().clone();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,

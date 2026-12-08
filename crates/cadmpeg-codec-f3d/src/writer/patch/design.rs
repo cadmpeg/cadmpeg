@@ -263,7 +263,7 @@ fn by_id<T: ArenaRecord>(records: &[T]) -> BTreeMap<&str, &T> {
 }
 
 /// The active configuration of each scope.
-fn active(design: &Design) -> BTreeMap<&str, Option<&cadmpeg_ir::features::ConfigurationId>> {
+fn active(design: &Design) -> BTreeMap<&str, Option<&cadmpeg_ir::design::ids::ConfigurationId>> {
     design
         .scopes
         .iter()

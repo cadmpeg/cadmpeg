@@ -91,7 +91,7 @@ fn assert_constraints(result: &cadmpeg_ir::codec::DecodeResult) {
         .losses
         .iter()
         .any(|loss| loss.code.local_code() == "pmi.zone-unresolved"));
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(result.ir())
         .expect("validate")
         .is_ok());
 }

@@ -23,6 +23,7 @@ use cadmpeg_ir::design::ids::{ProgramId, SetupId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::process::groups::ProcessOwner;
 use cadmpeg_ir::process::setup::{
     AxisClass, FunctionStep, JobKind, NcFunction, Program, ProgramOutput, ProgramStep, Setup, Step,
@@ -472,7 +473,7 @@ impl<'a> Job<'a> {
             work_offsets,
             machine: None,
             unstated: unstated.then_some(Unstated::Members),
-            native_ref: Some(self.object.id().clone()),
+            native_ref: native_record_id(self.object.id().clone()),
         });
         ir.process.programs.push(Program {
             id: self.program,
@@ -482,7 +483,7 @@ impl<'a> Job<'a> {
             machine: None,
             output,
             unstated: None,
-            native_ref: Some(self.object.id().clone()),
+            native_ref: native_record_id(self.object.id().clone()),
         });
         Ok(())
     }
@@ -599,7 +600,7 @@ fn function(fields: &mut Fields<'_, '_>) -> Option<FunctionStep> {
     Some(FunctionStep {
         function: function?,
         suppressed,
-        native_ref: Some(fields.object.id().clone()),
+        native_ref: native_record_id(fields.object.id().clone()),
     })
 }
 

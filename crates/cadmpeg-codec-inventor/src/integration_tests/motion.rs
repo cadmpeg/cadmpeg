@@ -6,9 +6,9 @@ use crate::test_support::test_fixtures::{
 use crate::InventorCodec;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::direct_edit::FaceMotion;
-use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::body::{TransformMode, TransformStep};
 use cadmpeg_ir::math::Vector3;
 
 fn guid(value: &str) -> [u8; 16] {
@@ -114,24 +114,24 @@ fn face_motion_records_keep_native_topology_indices_and_validate_their_selection
         )
         .expect("valid synthetic motion");
     let (ir, _, _) = decoded.into_parts();
-    assert_eq!(ir.model.features.len(), 1);
-    assert_eq!(ir.model.feature_result_topologies.len(), 1);
-    let FeatureDefinition::Operation(FeatureOperation::MoveFace {
-        faces: FaceSelection::Native(faces),
-        motion: FaceMotion::Translate {
-            direction,
-            distance,
-        },
-    }) = ir.model.features[0].evaluation.definition()
-    else {
+    assert_eq!(ir.design.features.len(), 1);
+    let FeatureOperation::MoveFaces(motion) = &ir.design.features[0].definition.operation else {
         panic!("face translation")
     };
-    assert_eq!(direction.get(), Vector3::new(1.0, 0.0, 0.0));
-    assert_eq!(distance.get(), 20.0);
-    assert_ne!(
-        Some(faces.as_str()),
-        ir.model.feature_result_topologies[0].native_ref.as_deref()
+    let [TransformStep::Translate {
+        direction,
+        distance: Some(Dimension::Literal(distance)),
+    }] = motion.transformation.steps.as_slice()
+    else {
+        panic!("translation")
+    };
+    assert_eq!(
+        *direction.resolved.expect("direction").as_raw(),
+        Vector3::new(1.0, 0.0, 0.0)
     );
+    assert_eq!(distance.get(), 20.0);
+    let faces = serde_json::to_string(&motion.faces).expect("face selection");
+    assert!(faces.contains("inventor:pmdc:feature-property#dc-2"));
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service())
         .expect("valid synthetic motion");
@@ -209,28 +209,27 @@ fn body_motion_records_project_and_validate_their_rigid_transform_and_result() {
             )
             .expect("valid synthetic motion");
         let (ir, _, _) = decoded.into_parts();
-        assert_eq!(ir.model.features.len(), 1);
-        assert_eq!(ir.model.feature_result_topologies.len(), 1);
-        let FeatureDefinition::Operation(FeatureOperation::MoveBody {
-            bodies: BodySelection::Local { bodies, .. },
-            translation,
-            rotation: Some(rotation),
-            copies: 0,
-        }) = ir.model.features[0].evaluation.definition()
+        assert_eq!(ir.design.features.len(), 1);
+        let FeatureOperation::TransformBodies(motion) = &ir.design.features[0].definition.operation
         else {
             panic!("body motion")
         };
-        assert_eq!(bodies.len(), 1);
-        assert_eq!(translation.get(), Vector3::new(10.0, -20.0, 30.0));
-        assert!((rotation.angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-        assert_eq!(
-            ir.model.feature_result_topologies[0]
-                .bodies()
-                .iter()
-                .map(cadmpeg_core::text::NonBlankString::as_str)
-                .collect::<Vec<_>>(),
-            bodies.iter().map(String::as_str).collect::<Vec<_>>()
-        );
+        assert!(matches!(motion.mode, Some(TransformMode::Move)));
+        let [TransformStep::Rotate {
+            angle: Some(Dimension::Literal(angle)),
+            ..
+        }, TransformStep::Components { delta, .. }] = motion.transformation.steps.as_slice()
+        else {
+            panic!("rigid motion")
+        };
+        assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
+        for (component, expected) in delta.iter().zip([10.0, -20.0, 30.0]) {
+            assert!(
+                matches!(component, Some(Dimension::Literal(value)) if value.get() == expected)
+            );
+        }
+        let bodies = serde_json::to_string(&motion.bodies).expect("body selection");
+        assert!(bodies.contains("inventor:pmdc:feature-property#dc-4"));
         let arena = DecodeArena::new();
         let (ctx, _) = DecodeContext::from_root_bytes(&source, &arena, &DecodePolicy::service())
             .expect("valid synthetic motion");

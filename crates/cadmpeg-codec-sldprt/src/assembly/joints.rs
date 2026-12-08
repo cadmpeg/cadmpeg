@@ -16,7 +16,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::ops::shared::{Alignment, Joint, JointConnector, JointKind};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
@@ -26,8 +26,7 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OccurrencePath, PathStep, PickContext, PickTarget, Picked, Picks, Selection,
     StepRef,
 };
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
+use cadmpeg_ir::ids::{Identity, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::CadIr;
 
@@ -97,6 +96,7 @@ pub(super) fn project(
     let container_id = ContainerId::mint("sldprt:assembly:container#joints")
         .map_err(|_| CodecError::malformed("the joint container id is not an id"))?;
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: container_id.clone(),
         kind: OrderedKind::Timeline,
         members: features
@@ -108,6 +108,17 @@ pub(super) fn project(
         placement: None,
     });
     ir.design.features.extend(features);
+    // A scope that the component mirrors of the root already state takes this
+    // timeline as one more root; a definition holds at most one scope.
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| scope.definition == root)
+    {
+        scope.roots.push(container_id);
+        return Ok(count);
+    }
     let spanned = ir.spanned_definitions(&root);
     let unproduced = ir
         .model
@@ -127,6 +138,11 @@ pub(super) fn project(
         unstated: None,
     });
     Ok(count)
+}
+
+/// The identity of the native mate record `id`.
+fn identity(id: &str) -> Result<Identity, CodecError> {
+    Identity::new(id).map_err(CodecError::malformed)
 }
 
 /// The definition that holds `occurrence`.
@@ -160,7 +176,7 @@ fn feature(stated: Stated<'_>) -> Result<Feature, CodecError> {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(stated.record.id.clone()),
+        native_ref: Some(identity(&stated.record.id)?),
     })
 }
 

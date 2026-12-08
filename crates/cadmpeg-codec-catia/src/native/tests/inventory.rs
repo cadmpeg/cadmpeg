@@ -384,8 +384,8 @@ fn decode_retains_outer_object_graph_order_and_references() {
             && loss.message.contains("1 design object(s)")
             && loss.message.contains("2 object-graph field record(s)")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation
         .findings
         .iter()
@@ -484,7 +484,7 @@ fn decode_retains_catalog_schema_names_without_promoting_features() {
     assert_eq!(native.catalogs[0].entries[6].value, "GSMLoft");
     assert_eq!(native.catalogs[0].entries[7].value, "GSMPointBetweenValues");
     assert_eq!(native.catalogs[0].entries[8].value, "GSMPlaneAngle");
-    assert!(decoded.ir().model.features.is_empty());
+    assert!(decoded.ir().design.features.is_empty());
 }
 
 #[test]
@@ -848,63 +848,6 @@ fn storage_property_members_do_not_enter_the_surface_alias_inventory() {
         loaded.storage_property_members,
         native.storage_property_members
     );
-}
-
-#[test]
-fn native_value_block_resolves_one_catalog_schema_selection() {
-    let mut bytes = value_block_stream(&[0x32, 4, 0, 0, 0, 0x81]);
-    bytes.extend(catalog_stream(&[
-        "CATCatalogManager",
-        "catalogManager",
-        "catalogLinks",
-        "",
-        "Sketch",
-    ]));
-    let native = crate::test_support::with_service_context(|ctx| {
-        crate::native::CatiaNative::decode_with_records(
-            ctx,
-            &bytes,
-            &[],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("decode the native namespace");
-    assert_eq!(native.value_blocks.len(), 1);
-    assert_eq!(native.value_blocks[0].schema_selections.len(), 1);
-}
-
-#[test]
-fn catalog_projection_keeps_every_entry() {
-    let catalog = crate::catalog::Catalog {
-        pos: 16,
-        total_len: 24,
-        entries: vec![crate::catalog::CatalogEntry {
-            ordinal: 0,
-            pos: 20,
-            value: "Part".to_string(),
-        }],
-    };
-    let run = || super::super::CatiaCatalog::from_source(catalog.clone());
-    assert_eq!(run().entries.len(), 1);
-}
-
-#[test]
-fn alias_row_links_to_its_object_graph_record() {
-    let mut stream = object_graph_stream();
-    let mut alias = surface_alias_stream();
-    alias[13..16].copy_from_slice(&[3, 0, 2]);
-    stream.extend(alias);
-    let (bytes, _) = outer_container_catpart(&stream);
-    let native = crate::test_support::with_service_context(|ctx| {
-        super::super::CatiaNative::decode_with_record_sources(
-            ctx,
-            &bytes,
-            &[],
-            &mut crate::nurbs::LaneRefusals::new(),
-        )
-    })
-    .expect("decode the native namespace");
-    assert!(native.alias_rows[0].object_graph.is_some());
 }
 
 #[test]

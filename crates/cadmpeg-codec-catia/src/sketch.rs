@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::unique_index::UniqueIndex;
 
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchId};
 
 use record::{ConstraintOperand, ConstraintRecord};
 
@@ -343,8 +343,8 @@ mod tests {
     use crate::native::CatiaObjectRecord;
     use crate::operation::{Operation, Record};
     use crate::sketch::record::SketchRecord;
-    use cadmpeg_ir::features::FeatureId;
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SketchId;
     use std::collections::HashSet;
 
     use crate::design_feature::DesignFeatureTransfer;
@@ -423,9 +423,7 @@ mod tests {
             id,
             native_ref: native_ref.to_string(),
             ordinal: 0,
-            class: "Sketch".to_string(),
             operation,
-            owner: None,
             parents: Vec::new(),
         }
     }
