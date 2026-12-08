@@ -393,6 +393,8 @@ fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusa
     let operation = family_operation(source, family);
     let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
         OnshapeLossCode::DesignOperationUnresolved
+    } else if source.kind() == Some("hole") && refusal.reason.starts_with("versioned hole row ") {
+        OnshapeLossCode::HoleVersionUnsupported
     } else if source.kind() == Some("cPlane") {
         OnshapeLossCode::PlaneNotSupported
     } else if source.kind() == Some("loft") {

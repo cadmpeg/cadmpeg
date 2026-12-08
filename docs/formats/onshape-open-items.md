@@ -164,11 +164,11 @@ Note: The decoder reads the first setback on the face whose loop runs along the 
 
 ## ONSHAPE-031 — Versioned hole dimensions and table paths
 
-Question: How do the REST lookup table path rows resolve sizes, classes, diameters and depths for V2 and V3 hole definitions?
+Question: How do unresolved REST lookup paths select table entries for V2 and V3 hole definitions?
 
 Known: The hole feature stores `isV2` and `holeVersion`. The standard library selects versioned rows such as `styleV2`, `endStyleV2`, `holeDiameterV2`, `holeDiameterV3`, `tapDrillDiameterV2` and `tapDrillDiameterV3`. ANSI and ISO tables carry separate lookup paths for clearance, threaded and thread-class controls. A path selects an entry from a standard and style.
 
-Need: The public REST representation of each lookup path and the public table entries it identifies, including the version that takes each entry's dimensions.
+Need: The lookup path encoding and table entries for paths that omit resolved dimensions, and the geometry semantics of V3-specific rows.
 
 ## ONSHAPE-032 — Face selection witnesses
 
