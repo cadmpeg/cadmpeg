@@ -85,6 +85,8 @@ impl Inc {
 
 struct Config {
     name: String,
+    /// The position written at attribute 1; the list index where `None`.
+    position: Option<u32>,
 }
 
 /// One constraint of a synthetic assembly: a `DESIGNMATING` over a mate
@@ -150,6 +152,7 @@ impl Synth {
             inclusions,
             configurations: vec![Config {
                 name: "Config<1>".to_owned(),
+                position: None,
             }],
             active: Some(0),
             entities: Vec::new(),
@@ -193,8 +196,10 @@ impl Synth {
             };
             writeln!(
                 out,
-                "#{}=DESIGNASSEMBLYCONFIGURATION('{}',0,0,2,3326,1,-1,-1,({suppressed}),(),());",
-                config_ids[at], config.name
+                "#{}=DESIGNASSEMBLYCONFIGURATION('{}',{},0,2,3326,1,-1,-1,({suppressed}),(),());",
+                config_ids[at],
+                config.name,
+                config.position.unwrap_or(u32::try_from(at).unwrap())
             )
             .unwrap();
         }
@@ -629,6 +634,7 @@ fn the_configuration_loss_names_only_what_is_lost() {
     let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
     synth.configurations.push(Config {
         name: "Config<2>".to_owned(),
+        position: None,
     });
     synth.active = Some(1);
     let result = decode_synth(&synth, &Beside::parts());
@@ -648,6 +654,27 @@ fn the_configuration_loss_names_only_what_is_lost() {
 }
 
 #[test]
+fn a_configuration_takes_its_position_from_attribute_1_not_its_place_in_the_list() {
+    let mut synth = Synth::new(vec![Inc::new("a/asm_box", BOX_GUID)]);
+    synth.configurations[0].position = Some(1);
+    synth.configurations.push(Config {
+        name: "Config<2>".to_owned(),
+        position: Some(0),
+    });
+    synth.active = Some(1);
+    let result = decode_synth(&synth, &Beside::parts());
+    assert_valid(&result, "positions out of list order");
+    let positions: Vec<_> = result
+        .ir()
+        .design
+        .configurations
+        .iter()
+        .map(|configuration| configuration.position)
+        .collect();
+    assert_eq!(positions, [Some(1), Some(0)]);
+}
+
+#[test]
 fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
     // The first configuration suppresses the second inclusion; the second
     // configuration is active and suppresses nothing.
@@ -658,6 +685,7 @@ fn a_configuration_states_the_occurrences_that_differ_from_the_active_one() {
     synth.suppressed = vec![1];
     synth.configurations.push(Config {
         name: "Config<2>".to_owned(),
+        position: None,
     });
     synth.active = Some(1);
     let result = decode_synth(&synth, &Beside::parts());

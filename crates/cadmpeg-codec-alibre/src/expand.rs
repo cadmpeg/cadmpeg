@@ -303,7 +303,7 @@ pub(crate) fn decode_assembly<'a>(
 /// States the design scope of the root definition: its occurrences with their
 /// grounding, the group of its joint features, the `active` configuration, and as unproduced bodies the bodies
 /// of the definitions the scope spans, which no member produces. An assembly
-/// with no anchored inclusion and no configuration has no scope.
+/// with one configuration, no anchored inclusion, and no joint has no scope.
 fn scope(build: &mut Build, active: Option<ConfigurationId>) {
     if build.grounded.is_empty() && active.is_none() && build.joints.is_none() {
         return;
@@ -1428,9 +1428,9 @@ fn configure(
     let namespace = cadmpeg_ir::identity_namespace!("alibre", "model", "configuration");
     let base = &model.configurations[active];
     let mut records = Vec::new();
-    for (position, configuration) in model.configurations.iter().enumerate() {
+    for (at, configuration) in model.configurations.iter().enumerate() {
         let mut overrides = Overrides::default();
-        if position != active {
+        if at != active {
             for (inclusion, occurrence) in model.inclusions.iter().zip(owned) {
                 let (suppressed, visible) = state(configuration, inclusion);
                 let (base_suppressed, base_visible) = state(base, inclusion);
@@ -1462,7 +1462,7 @@ fn configure(
             id: ConfigurationId::compose(&namespace, configuration.id),
             scope: root.clone(),
             name: cadmpeg_core::text::NonBlankString::new(configuration.name.clone()),
-            position: u32::try_from(position).ok(),
+            position: configuration.position,
             parent: None,
             comment: None,
             overrides,

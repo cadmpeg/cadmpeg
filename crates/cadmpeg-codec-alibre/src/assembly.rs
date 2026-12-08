@@ -236,6 +236,9 @@ pub(crate) struct Inclusion {
 pub(crate) struct Configuration {
     pub(crate) id: u32,
     pub(crate) name: String,
+    /// The position that attribute 1 states, or `None` where it is no
+    /// non-negative integer.
+    pub(crate) position: Option<u32>,
     /// The suppressed inclusions.
     pub(crate) suppressed: BTreeSet<u32>,
     /// The hidden members.
@@ -500,6 +503,10 @@ fn configuration(part: &Part21, id: u32) -> Option<Configuration> {
     Some(Configuration {
         id,
         name: record.arg(0)?.as_str()?.to_owned(),
+        position: record
+            .arg(1)
+            .and_then(Value::as_int)
+            .and_then(|position| u32::try_from(position).ok()),
         suppressed: set(8)?,
         hidden: set(9)?,
     })
