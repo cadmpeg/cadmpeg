@@ -450,30 +450,41 @@ pub(crate) fn project<'a>(
         rollback: None,
         placement: None,
     };
-    ir.design.scopes.push(DesignScope {
-        unstated: None,
-        definition: definition.clone(),
-        roots: vec![id],
-        active_configuration: None,
-        active_arrangements: BTreeSet::new(),
-        occurrences: BTreeMap::new(),
-        current: Vec::new(),
-        unproduced: ir
-            .model
-            .product_definitions
-            .iter()
-            .filter(|product| &product.id == definition)
-            .flat_map(|product| {
-                product.bodies.iter().chain(
-                    product
-                        .instance_bodies
-                        .iter()
-                        .flat_map(|entry| &entry.bodies),
-                )
-            })
-            .cloned()
-            .collect(),
-    });
+    let unproduced: BTreeSet<_> = ir
+        .model
+        .product_definitions
+        .iter()
+        .filter(|product| &product.id == definition)
+        .flat_map(|product| {
+            product.bodies.iter().chain(
+                product
+                    .instance_bodies
+                    .iter()
+                    .flat_map(|entry| &entry.bodies),
+            )
+        })
+        .cloned()
+        .collect();
+    if let Some(scope) = ir
+        .design
+        .scopes
+        .iter_mut()
+        .find(|scope| &scope.definition == definition)
+    {
+        scope.roots.push(id);
+        scope.unproduced.extend(unproduced);
+    } else {
+        ir.design.scopes.push(DesignScope {
+            unstated: None,
+            definition: definition.clone(),
+            roots: vec![id],
+            active_configuration: None,
+            active_arrangements: BTreeSet::new(),
+            occurrences: BTreeMap::new(),
+            current: Vec::new(),
+            unproduced,
+        });
+    }
     ir.design.containers.push(container);
     ir.design.features.extend(features);
     crate::sketches::project(ctx, &cluster, &types, &listed, ir, losses)?;
