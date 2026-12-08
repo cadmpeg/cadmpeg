@@ -4613,6 +4613,27 @@ Parsed by:
 | 18 | 4 | `first_code` | `u32` | little | spec | The little-endian u32 first-direction termination code is at anchor +18 |
 | 22 | 4 | `second_code` | `u32` | little | spec | the little-endian u32 second-direction termination code is at anchor +22 |
 
+## `extrusion_depth_dimension_travel`
+
+Spec §2 · layout: byte offsets · size: 129 B
+
+Offsets from the f64 value of an extrusion depth dimension. The points and the direction are in model coordinates; the points are in metres.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/terminations.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `value` | `f64` | little | spec | Offsets count from the f64 value |
+| 8 | 3 | `trailer_zero_prefix` | `bytes[3]` | little | spec | The value is followed by three zero bytes |
+| 11 | 4 | `object_id` | `u32` | little | spec | the scalar object identifier at +11 |
+| 15 | 16 | `zero_before_points` | `bytes[16]` | little | spec | sixteen zero bytes at +15 |
+| 31 | 24 | `start_point` | `f64[3]` | little | spec | the start point at +31 |
+| 55 | 24 | `end_point` | `f64[3]` | little | spec | the end point at +55 |
+| 79 | 24 | `zero_after_points` | `bytes[24]` | little | spec | twenty-four zero bytes at +79 |
+| 103 | 2 | `direction_marker` | `u16` | little | spec | the u16 `1` at +103 · value `1` |
+| 105 | 24 | `direction` | `f64[3]` | little | spec | the unit direction at +105 |
+
 ## `pmark_record_head`
 
 Spec §3.4 · layout: byte offsets · size: 12 B
