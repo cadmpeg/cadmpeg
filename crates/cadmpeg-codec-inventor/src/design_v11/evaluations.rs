@@ -386,6 +386,7 @@ fn name_body(ir: &mut CadIr, body: &HeldBody, write: bool) -> bool {
         body.role,
         &mut ir.design.features[index].definition.operation,
     ) {
+        (Role::Result, _) => true,
         (Role::Split, FeatureOperation::Split(_)) => true,
         (Role::Base, FeatureOperation::Stored { bodies, .. }) => {
             if write {
@@ -459,7 +460,7 @@ fn place<'a>(
         .position(|candidate| candidate == &member)
         .ok_or("the feature is no member of the timeline")?;
     let ordinal = body.ordinal;
-    if body.role == Role::Base {
+    if matches!(body.role, Role::Base | Role::Result) {
         if stateless(ir, feature) {
             return Err("the feature is stateless");
         }
@@ -526,8 +527,14 @@ fn has_state(ir: &CadIr, member: &Member) -> bool {
 /// or consumes it where the feature's operation does not name it, and the
 /// identifier of its state where no `recorded` state holds it.
 fn charge_unnamed(body: &HeldBody, named: bool, recorded: bool, losses: &mut Vec<LossNote>) {
+    if body.role == Role::Result {
+        losses.push(InventorLossCode::FeatureResultBodyAssumed.note(format!(
+            "Feature {} result is read as the sole body {} of naming-bound history state {}.",
+            body.feature, body.slot, body.ordinal
+        )));
+    }
     let role = match body.role {
-        Role::Base => "result",
+        Role::Base | Role::Result => "result",
         Role::Split => "input",
     };
     let cut = match (named, recorded) {
