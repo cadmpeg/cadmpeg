@@ -112,6 +112,9 @@ pub(crate) enum F3dLossCode {
     WorkPlaneConstructionUnread,
     /// An offset work plane states its offset but not the plane it offsets.
     WorkPlaneOffsetParentUnread,
+    /// A work plane states the roles of its inputs from its placement rule
+    /// without resolving the inputs.
+    WorkPlaneInputRolesUnchecked,
     /// A cylinder primitive has no unique checked solved placement.
     CylinderPlacementUnbound,
     CylinderLocalFrameAssumed,
@@ -231,6 +234,8 @@ pub(crate) enum F3dLossCode {
     /// Design assembly joint scopes whose operands, frames, limits, or alignment values do not
     /// project.
     AssemblyJointUnprojected,
+    /// A linked member has no unique decoded source insertion and occurrence.
+    AssemblyLinkedMemberUnjoined,
     /// Partial assembly alignments with unresolved motion binding or operand paths.
     AssemblyAlignmentPartial,
     /// An `Assemble` copy differs from the solved `JointOrigin` carrier matrix.
@@ -263,6 +268,10 @@ pub(crate) enum F3dLossCode {
     /// where a record of freedom entries binds no joint record of its
     /// stream.
     AssemblyJointMotionAssumedRigid,
+    /// Design assembly joints whose freedom code 6 is read as a translation
+    /// along the joint's local x axis; the stored value does not settle x
+    /// over y.
+    AssemblyJointSlideAxisAssumed,
     /// Rotation limits retained natively because the zero-lane freedom value is unsettled.
     AssemblyJointAngularLimitsNative,
     /// Projected Design assembly joints whose operand paths carry occurrence
@@ -291,6 +300,9 @@ pub(crate) enum F3dLossCode {
     /// A projected joint reads an occurrence path with a nonzero identity-pair
     /// word as though the word were zero.
     AssemblyOperandPathWordAssumed,
+    /// A version-four wide locator takes its matrix as the operand frame and
+    /// assumes that its unread prefix leaves that frame unchanged.
+    AssemblyLocatorPrefixFrameAssumed,
     /// An F3Z drawing root was omitted while its derived 3D model transferred.
     DrawingDocumentOmitted,
     /// ASM history estimated retained size exceeded the session's remaining retained-byte allowance.
@@ -395,6 +407,8 @@ pub(crate) enum F3dLossCode {
     FeatureDesignOperandNative,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// The Extrude prologue fails admission of its controls or extent.
+    FeatureExtrudePrologueUnparsed,
     /// A single linear rectangular-pattern direction record disagrees with
     /// the generated-instance run; the run direction is kept.
     FeatureRectangularPatternDirectionRecordDisagrees,
@@ -539,6 +553,9 @@ pub(crate) enum F3dLossCode {
     /// head that the current geometry omits and that no timeline item
     /// consumes.
     HistoryStateBodyOmitted,
+    /// A historical face slot of an extent or start pick is read as the
+    /// unique model face with that slot in the bound BREP source.
+    HistoricalFaceSlotIdentityAssumed,
     /// A history stores states after the state of its last timeline item;
     /// the current state holds their change.
     HistoryStateTailAssumed,
@@ -561,6 +578,10 @@ pub(crate) enum F3dLossCode {
     /// history that the walk places it in, which its scope tail does not
     /// state.
     HistoryStateInferred,
+    /// A sketch whose owner no timeline item lists takes the first place of
+    /// the history order because the scope tail stores no state of a listed
+    /// item that places it.
+    HistorySketchOwnerAssumed,
     /// An archive member's feature does not name the component that owns it, because the member's scope does not span the owner's definition.
     HistoryMemberComponentUnstated,
     /// A coordinate frame retains its source construction references and expressions.
@@ -571,6 +592,9 @@ pub(crate) enum F3dLossCode {
     HistoricalFilletEdgeInferred,
     /// An edge-treatment edge is read from the faces its recipe names; it bounds no candidate face.
     HistoricalEdgeSelectionInferred,
+    /// A one-side edge recipe is read with its two values as zero-based
+    /// prefix-reference ordinals after the one-based readings select no edge.
+    HistoricalEdgeOneSideBaseAssumed,
     /// A two-face treatment group takes the edges its transition deletes; the
     /// treated set is assumed to equal the deleted set.
     HistoricalEdgeSelectionDeletedSetAssumed,
@@ -641,6 +665,9 @@ pub(crate) enum F3dLossCode {
     SketchPatternStateUnprojected,
     /// Sketch Geometry members set the byte-34 flag, which has no neutral sketch field.
     SketchGeometryFlagUnprojected,
+    /// Planar sketch curves store the tail pad byte of a fixed line, and the
+    /// reader emits no Fixed relation for them.
+    SketchFixedLineUnprojected,
     /// A spatial sketch's closed-profile search stopped at a local cap.
     SketchProfileSearchCapped,
     /// Non-construction sketch curves form no closed profile loop.
@@ -667,6 +694,8 @@ pub(crate) enum F3dLossCode {
     FeatureExtrudeAuxiliarySelectionNative,
     FeatureExtrudeFaceControlAssumed,
     FeatureExtrudeTargetOptionAssumed,
+    /// The through-all control reading assumes independent side taper laws (DR-1197).
+    FeatureExtrudeThroughAllControlsAssumed,
     FeatureExtrudeOpaqueDistanceWordAssumed,
     FeatureExtrudeStartFaceAbsentAssumed,
     /// An Extrude assumes the travel reading of its stored start-face offset.
@@ -695,6 +724,10 @@ pub(crate) enum F3dLossCode {
     FeatureStateByteAboveOne,
     /// A reciprocal Hole stores conflicting suppression flags. Read it as suppressed.
     FeatureHoleSuppressionConflict,
+    /// A Hole-owned Thread stores a suppression state that differs from the Thread flag of the Hole's reciprocal tail. Read the Thread by its own state.
+    FeatureThreadSuppressionConflict,
+    /// A reciprocal Hole stores a Thread suppression flag for a record that has no decoded Thread scope.
+    FeatureThreadSuppressionUnbound,
     /// Extrude profile selections skipped the sketch arrangement search at a local cap.
     FeatureProfileArrangementCapped,
     FeatureProfileJoinEnvelopeCapped,
@@ -1099,6 +1132,7 @@ pub(crate) enum F3dLossCode {
     VertexToleranceWidened,
     /// A cache-first spring support pcurve has no admitted endpoint relation.
     SpringSupportPcurveUnresolved,
+    LineEndpointOffCarrier,
     /// A native support pcurve has no surface in its construction chart.
     ProceduralSupportChartUnresolved,
     /// Coedges carry a UV pcurve reference with no decodable 2D carrier.
@@ -1303,6 +1337,7 @@ impl F3dLossCode {
             Self::WorkPlaneInferredAxisAssumed => "work-plane.inferred-axis-assumed",
             Self::WorkPlaneConstructionUnread => "work-plane.construction-unread",
             Self::WorkPlaneOffsetParentUnread => "work-plane.offset-parent-unread",
+            Self::WorkPlaneInputRolesUnchecked => "work-plane.input-roles-unchecked",
             Self::CylinderPlacementUnbound => "feature.cylinder-placement-unbound",
             Self::CylinderLocalFrameAssumed => "feature.cylinder-local-frame-assumed",
             Self::SpherePrefixFramingAssumed => "feature.sphere-prefix-framing-assumed",
@@ -1379,6 +1414,7 @@ impl F3dLossCode {
             Self::AssemblyJointOriginEnvelopeMatrixDiscarded => {
                 "assembly.joint-origin-envelope-matrix-discarded"
             }
+            Self::AssemblyLinkedMemberUnjoined => "assembly.linked-member-unjoined",
             Self::AssemblyJointUnprojected => "assembly.joint-unprojected",
             Self::AssemblyJointMotionUndecoded => "assembly.joint-motion-undecoded",
             Self::AssemblyJointRestUnprojected => "assembly.joint-rest-unprojected",
@@ -1387,6 +1423,7 @@ impl F3dLossCode {
             Self::AssemblyJointStateNative => "assembly.joint-state-native",
             Self::AssemblyJointSuppressionConflict => "assembly.joint-suppression-conflict",
             Self::AssemblyJointMotionAssumedRigid => "assembly.joint-motion-assumed-rigid",
+            Self::AssemblyJointSlideAxisAssumed => "assembly.joint-slide-axis-assumed",
             Self::AssemblyJointAngularLimitsNative => "assembly.joint-angular-limits-native",
             Self::AssemblyOperandPathPairsNative => "assembly.operand-path-pairs-native",
             Self::AssemblyRootPathIdentitiesNative => "assembly.root-path-identities-native",
@@ -1403,6 +1440,7 @@ impl F3dLossCode {
             Self::AssemblyExtendedTailAssumed => "assembly.extended-tail-assumed",
             Self::AssemblyExtendedTypedTailAssumed => "assembly.extended-typed-tail-assumed",
             Self::AssemblyOperandNestedPathRetained => "assembly.operand-nested-path-retained",
+            Self::AssemblyLocatorPrefixFrameAssumed => "assembly.locator-prefix-frame-assumed",
             Self::AssemblyOperandPathWordAssumed => "assembly.operand-path-word-assumed",
             Self::DrawingDocumentOmitted => "drawing.document-omitted",
             Self::HistoryBindingBudgetExceeded => "history.binding-budget-exceeded",
@@ -1493,6 +1531,7 @@ impl F3dLossCode {
             Self::FeatureDesignOperandOmitted => "feature.design-operand-omitted",
             Self::FeatureDesignOperandNative => "feature.design-operand-native",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureExtrudePrologueUnparsed => "feature.extrude-prologue-unparsed",
             Self::FeatureRectangularPatternDirectionRecordDisagrees => {
                 "feature.rectangular-pattern-direction-record-disagrees"
             }
@@ -1592,6 +1631,7 @@ impl F3dLossCode {
             Self::HistoryStateUnread => "history.state-unread",
             Self::HistoryStatesUnread => "history.states-unread",
             Self::HistoryStateBodyOmitted => "history.state-body-omitted",
+            Self::HistoricalFaceSlotIdentityAssumed => "history.face-slot-identity-assumed",
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
@@ -1599,6 +1639,7 @@ impl F3dLossCode {
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
             Self::HistoryStateInferred => "history.state-inferred",
+            Self::HistorySketchOwnerAssumed => "history.sketch-owner-assumed",
             Self::HistoryMemberComponentUnstated => "history.member-component-unstated",
             Self::CoordinateSystemConstructionNative => {
                 "feature.coordinate-system-construction-native"
@@ -1606,6 +1647,9 @@ impl F3dLossCode {
             Self::CoordinateSystemFrameUnresolved => "feature.coordinate-system-frame-unresolved",
             Self::HistoricalFilletEdgeInferred => "history.fillet-edge-inferred",
             Self::HistoricalEdgeSelectionInferred => "history.edge-selection-inferred",
+            Self::HistoricalEdgeOneSideBaseAssumed => {
+                "feature.edge-recipe-one-side-zero-based-assumed"
+            }
             Self::HistoricalEdgeSelectionDeletedSetAssumed => {
                 "history.edge-selection-deleted-set-assumed"
             }
@@ -1642,6 +1686,7 @@ impl F3dLossCode {
             Self::SketchRelationUnprojected => "sketch.relation-unprojected",
             Self::SketchPatternStateUnprojected => "sketch.pattern-state-unprojected",
             Self::SketchGeometryFlagUnprojected => "sketch.geometry-flag-unprojected",
+            Self::SketchFixedLineUnprojected => "sketch.fixed-line-unprojected",
             Self::SketchProfileSearchCapped => "sketch.profile-search-capped",
             Self::SketchCurveUnprofiled => "sketch.curve-unprofiled",
             Self::SketchCurveUnprofiledSelected => "sketch.curve-unprofiled-selected",
@@ -1653,6 +1698,8 @@ impl F3dLossCode {
             Self::FeatureNoResultActiveAssumed => "feature.no-result-active-assumed",
             Self::FeatureStateByteAboveOne => "feature.state-byte-above-one",
             Self::FeatureHoleSuppressionConflict => "feature.hole-suppression-conflict",
+            Self::FeatureThreadSuppressionConflict => "feature.thread-suppression-conflict",
+            Self::FeatureThreadSuppressionUnbound => "feature.thread-suppression-unbound",
             Self::FeatureExtrudeProfileGroupNative => "feature.extrude-profile-group-native",
             Self::FeatureExtrudeSketchTextSkipped => "feature.extrude-sketch-text-skipped",
             Self::FeatureExtrudeProfileGroupUnionAssumed => {
@@ -1668,6 +1715,9 @@ impl F3dLossCode {
             }
             Self::FeatureExtrudeFaceControlAssumed => "feature.extrude-face-control-assumed",
             Self::FeatureExtrudeTargetOptionAssumed => "feature.extrude-target-option-assumed",
+            Self::FeatureExtrudeThroughAllControlsAssumed => {
+                "feature.extrude-through-all-controls-assumed"
+            }
             Self::FeatureExtrudeOpaqueDistanceWordAssumed => {
                 "feature.extrude-opaque-distance-word-assumed"
             }
@@ -2018,6 +2068,7 @@ impl F3dLossCode {
                 "geometry.procedural-support-chart-unresolved"
             }
             Self::SpringSupportPcurveUnresolved => "geometry.spring-support-pcurve-unresolved",
+            Self::LineEndpointOffCarrier => "geometry.line-endpoint-off-carrier",
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
             Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
@@ -2200,6 +2251,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::SpherePrefixFramingAssumed
@@ -2262,6 +2314,7 @@ impl F3dLossCode {
             | Self::ComponentNamingSpaceUnbound
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
@@ -2271,6 +2324,7 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
+            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -2281,6 +2335,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyOperandNestedPathRetained
+            | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyMemberJointPlacementBound
             | Self::AssemblyOperandDescentAmbiguous
@@ -2326,6 +2381,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeaturePipePathParameterizationAssumed
@@ -2396,6 +2452,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
@@ -2403,11 +2460,13 @@ impl F3dLossCode {
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
+            | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
+            | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
@@ -2436,6 +2495,7 @@ impl F3dLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchPatternStateUnprojected
             | Self::SketchGeometryFlagUnprojected
+            | Self::SketchFixedLineUnprojected
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
@@ -2448,6 +2508,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
+            | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -2464,6 +2525,8 @@ impl F3dLossCode {
             | Self::FeatureNoResultActiveAssumed
             | Self::FeatureStateByteAboveOne
             | Self::FeatureHoleSuppressionConflict
+            | Self::FeatureThreadSuppressionConflict
+            | Self::FeatureThreadSuppressionUnbound
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -2650,6 +2713,7 @@ impl F3dLossCode {
             | Self::SurfaceShapeNotDecoded
             | Self::ProceduralCurveUndecoded
             | Self::ProceduralSupportChartUnresolved
+            | Self::LineEndpointOffCarrier
             | Self::SpringSupportPcurveUnresolved
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
@@ -2882,6 +2946,7 @@ impl F3dLossCode {
             | Self::FeatureDesignOperandOmitted
             | Self::FeatureDesignOperandNative
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureExtrudePrologueUnparsed
             | Self::FeatureRectangularPatternDirectionRecordDisagrees
             | Self::FeatureSweepResultModeInferred
             | Self::FeaturePipePathParameterizationAssumed
@@ -2899,6 +2964,7 @@ impl F3dLossCode {
             | Self::WorkPlaneInferredAxisAssumed
             | Self::WorkPlaneConstructionUnread
             | Self::WorkPlaneOffsetParentUnread
+            | Self::WorkPlaneInputRolesUnchecked
             | Self::CylinderPlacementUnbound
             | Self::CylinderLocalFrameAssumed
             | Self::SpherePrefixFramingAssumed
@@ -2960,6 +3026,7 @@ impl F3dLossCode {
             | Self::HistoryStateUnread
             | Self::HistoryStatesUnread
             | Self::HistoryStateBodyOmitted
+            | Self::HistoricalFaceSlotIdentityAssumed
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
@@ -2967,11 +3034,13 @@ impl F3dLossCode {
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
+            | Self::HistorySketchOwnerAssumed
             | Self::HistoryMemberComponentUnstated
             | Self::CoordinateSystemConstructionNative
             | Self::CoordinateSystemFrameUnresolved
             | Self::HistoricalFilletEdgeInferred
             | Self::HistoricalEdgeSelectionInferred
+            | Self::HistoricalEdgeOneSideBaseAssumed
             | Self::HistoricalEdgeSelectionDeletedSetAssumed
             | Self::HistoricalEdgeSelectionLeftoverAssumed
             | Self::HistoricalEdgeSelectionFirstSidePairAssumed
@@ -2995,6 +3064,7 @@ impl F3dLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchPatternStateUnprojected
             | Self::SketchGeometryFlagUnprojected
+            | Self::SketchFixedLineUnprojected
             | Self::SketchProfileSearchCapped
             | Self::SketchCurveUnprofiled
             | Self::DimensionUnprojected
@@ -3007,6 +3077,7 @@ impl F3dLossCode {
             | Self::FeatureExtrudeAuxiliarySelectionNative
             | Self::FeatureExtrudeFaceControlAssumed
             | Self::FeatureExtrudeTargetOptionAssumed
+            | Self::FeatureExtrudeThroughAllControlsAssumed
             | Self::FeatureExtrudeOpaqueDistanceWordAssumed
             | Self::FeatureExtrudeStartFaceAbsentAssumed
             | Self::FeatureExtrudeStartOffsetDirectionAssumed
@@ -3023,6 +3094,8 @@ impl F3dLossCode {
             | Self::FeatureNoResultActiveAssumed
             | Self::FeatureStateByteAboveOne
             | Self::FeatureHoleSuppressionConflict
+            | Self::FeatureThreadSuppressionConflict
+            | Self::FeatureThreadSuppressionUnbound
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -3171,6 +3244,7 @@ impl F3dLossCode {
             | Self::FeaturePatternInstanceSearchCapped
             | Self::AssemblyAlignmentPartial
             | Self::AssemblyJointOriginEnvelopeMatrixDiscarded
+            | Self::AssemblyLinkedMemberUnjoined
             | Self::AssemblyJointUnprojected
             | Self::AssemblyJointMotionUndecoded
             | Self::AssemblyJointAngularLimitsNative
@@ -3180,6 +3254,7 @@ impl F3dLossCode {
             | Self::AssemblyJointStateNative
             | Self::AssemblyJointSuppressionConflict
             | Self::AssemblyJointMotionAssumedRigid
+            | Self::AssemblyJointSlideAxisAssumed
             | Self::AssemblyOperandPathPairsNative
             | Self::AssemblyOperandDescentUnresolved
             | Self::AssemblyJointSourceBindingAssumed
@@ -3190,6 +3265,7 @@ impl F3dLossCode {
             | Self::AssemblyExtendedTailAssumed
             | Self::AssemblyExtendedTypedTailAssumed
             | Self::AssemblyOperandNestedPathRetained
+            | Self::AssemblyLocatorPrefixFrameAssumed
             | Self::AssemblyOperandPathWordAssumed
             | Self::AssemblyOperandDescentAmbiguous
             | Self::AssemblyRootPathIdentitiesNative
@@ -3285,6 +3361,7 @@ impl F3dLossCode {
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
             Self::ProceduralCurveUndecoded
             | Self::ProceduralSupportChartUnresolved
+            | Self::LineEndpointOffCarrier
             | Self::SpringSupportPcurveUnresolved
             | Self::BlendSupportPartial => LossTaxonomy::ProceduralReduced,
             Self::MaterialNotTransferred => LossTaxonomy::MaterialNotTransferred,
@@ -3435,6 +3512,7 @@ mod tests {
                 "work-plane.inferred-axis-assumed",
                 "work-plane.construction-unread",
                 "work-plane.offset-parent-unread",
+                "work-plane.input-roles-unchecked",
                 "feature.cylinder-placement-unbound",
                 "feature.cylinder-local-frame-assumed",
                 "feature.sphere-prefix-framing-assumed",
@@ -3496,6 +3574,7 @@ mod tests {
                 "assembly.local-occurrence-source-unregistered",
                 "assembly.saved-free-edge-body-unowned",
                 "assembly.joint-unprojected",
+                "assembly.linked-member-unjoined",
                 "assembly.alignment-partial",
                 "assembly.joint-origin-envelope-matrix-discarded",
                 "assembly.joint-motion-undecoded",
@@ -3505,6 +3584,7 @@ mod tests {
                 "assembly.joint-state-native",
                 "assembly.joint-suppression-conflict",
                 "assembly.joint-motion-assumed-rigid",
+                "assembly.joint-slide-axis-assumed",
                 "assembly.joint-angular-limits-native",
                 "assembly.operand-path-pairs-native",
                 "assembly.root-path-identities-native",
@@ -3520,6 +3600,7 @@ mod tests {
                 "assembly.extended-typed-tail-assumed",
                 "assembly.operand-nested-path-retained",
                 "assembly.operand-path-word-assumed",
+                "assembly.locator-prefix-frame-assumed",
                 "drawing.document-omitted",
                 "history.binding-budget-exceeded",
                 "history.binding-work-exceeded",
@@ -3577,6 +3658,7 @@ mod tests {
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
                 "feature.native-value-omitted",
+                "feature.extrude-prologue-unparsed",
                 "feature.rectangular-pattern-direction-record-disagrees",
                 "feature.output-state-chain-unbound",
                 "feature.output-body-unbound",
@@ -3649,6 +3731,7 @@ mod tests {
                 "history.state-unread",
                 "history.states-unread",
                 "history.state-body-omitted",
+                "history.face-slot-identity-assumed",
                 "history.state-tail-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
@@ -3656,11 +3739,13 @@ mod tests {
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
                 "history.state-inferred",
+                "history.sketch-owner-assumed",
                 "history.member-component-unstated",
                 "feature.coordinate-system-construction-native",
                 "feature.coordinate-system-frame-unresolved",
                 "history.fillet-edge-inferred",
                 "history.edge-selection-inferred",
+                "feature.edge-recipe-one-side-zero-based-assumed",
                 "history.edge-selection-deleted-set-assumed",
                 "history.edge-selection-leftover-assumed",
                 "history.edge-selection-first-side-pair-assumed",
@@ -3689,6 +3774,7 @@ mod tests {
                 "sketch.relation-unprojected",
                 "sketch.pattern-state-unprojected",
                 "sketch.geometry-flag-unprojected",
+                "sketch.fixed-line-unprojected",
                 "sketch.profile-search-capped",
                 "sketch.curve-unprofiled",
                 "sketch.curve-unprofiled-selected",
@@ -3704,6 +3790,7 @@ mod tests {
                 "feature.extrude-auxiliary-selection-native",
                 "feature.extrude-face-control-assumed",
                 "feature.extrude-target-option-assumed",
+                "feature.extrude-through-all-controls-assumed",
                 "feature.extrude-opaque-distance-word-assumed",
                 "feature.extrude-start-face-absent-assumed",
                 "feature.extrude-start-offset-direction-assumed",
@@ -3720,6 +3807,8 @@ mod tests {
                 "feature.no-result-active-assumed",
                 "feature.state-byte-above-one",
                 "feature.hole-suppression-conflict",
+                "feature.thread-suppression-conflict",
+                "feature.thread-suppression-unbound",
                 "feature.profile-arrangement-capped",
                 "feature.profile-join-envelope-capped",
                 "feature.profile-crossing-runs-capped",
@@ -3931,6 +4020,7 @@ mod tests {
                 "geometry.procedural-curve-undecoded",
                 "geometry.vertex-tolerance-widened",
                 "geometry.spring-support-pcurve-unresolved",
+                "geometry.line-endpoint-off-carrier",
                 "geometry.procedural-support-chart-unresolved",
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",

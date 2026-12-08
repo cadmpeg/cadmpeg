@@ -192,6 +192,43 @@ pub(super) fn project<'a>(
     source: &Source<'a>,
     context: &Context<'_, 'a>,
 ) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
+    let mut projected = read(source, context);
+    if let Read::Frozen(snapshot) = &source.read {
+        let operation = match &mut projected {
+            Ok((operation, _)) => operation,
+            Err(fallback) => &mut fallback.operation,
+        };
+        keep_snapshot(operation, snapshot);
+    }
+    projected
+}
+
+/// Add the rollback state a custom feature left to the native options of its
+/// operation, under `onshape:bodydetails`.
+fn keep_snapshot(operation: &mut FeatureOperation, snapshot: &Value) {
+    let (FeatureOperation::Native { native_options, .. }
+    | FeatureOperation::Unresolved { native_options, .. }) = operation
+    else {
+        return;
+    };
+    if let (Some(key), Some(value)) = (
+        cadmpeg_ir::design::names::CodecName::new(
+            &cadmpeg_ir::codec_id!(crate::dialect::registry_ids::FORMAT),
+            "bodydetails",
+        ),
+        cadmpeg_core::text::NonBlankString::new(snapshot.to_string()),
+    ) {
+        native_options.insert(
+            key,
+            cadmpeg_ir::design::options::NativeOption::Text(Dimension::Literal(value)),
+        );
+    }
+}
+
+fn read<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
+) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
         return thin(wall, source, context)
@@ -290,7 +327,7 @@ pub(super) fn project<'a>(
             operation: native(source, source.unread()),
             refusal: None,
         }),
-        Read::Refused | Read::Thin(_) => Err(Fallback {
+        Read::Refused | Read::Thin(_) | Read::Frozen(_) => Err(Fallback {
             operation: family_operation(source, source.kind().and_then(family)),
             refusal: None,
         }),
