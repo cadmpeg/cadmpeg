@@ -1314,9 +1314,9 @@ The edgeuses of a loop are head to tail. An edgeuse with `edgeuse:orientationTyp
 
 This codec writes an edge that has no curve and one vertex at both ends as a degenerate edge: its curve has order 2 and two control vertices at the vertex, on the range `[0, 1]`. It writes this curve only when all of these are true:
 
-- The edge has an edgeuse, and each edgeuse has a pcurve.
-- Each pcurve has positive weights. It keeps one parameter at a clamped end of the domain of its face surface, and its other parameter stays inside the domain.
-- The surface control points at that end all have positive weights and lie within the larger of the B-rep tolerance and the edge tolerance of the vertex. The image of the pcurve is then a convex combination of these control points.
+- The edge has an edgeuse, and each edgeuse has a pcurve with positive weights.
+- On a sphere or cone face, each pcurve keeps one `v` on all its control points. Its image is then on the circle of that latitude or height. The radius of that circle plus the distance from its center to the vertex is at most the larger of the B-rep tolerance and the edge tolerance.
+- On a NURBS face, each pcurve keeps one parameter at a clamped end of the domain of the surface, and its other parameter stays inside the domain. The surface control points at that end all have positive weights and lie within the larger of the B-rep tolerance and the edge tolerance of the vertex. The image of the pcurve is then a convex combination of these control points.
 - The B-rep has a trim curve for each edgeuse.
 
 Otherwise it writes no `BrepArray` prim for the body.

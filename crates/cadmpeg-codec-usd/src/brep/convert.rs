@@ -1670,9 +1670,10 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
 
 /// Whether edge `index` of `brep`, which has no curve and one vertex at both
 /// ends, is degenerate (spec §17.2): it has at least one oriented edge, and
-/// the pcurve of each one lies on a side of its face surface whose control
-/// points all lie within the B-rep tolerance, or the edge's when that is
-/// larger, of the vertex.
+/// the pcurve of each one maps to within the B-rep tolerance, or the edge's
+/// when that is larger, of the vertex on the surface of its face, by
+/// [`on_pole_circle`] on a sphere or cone and by [`on_collapsed_side`] on a
+/// NURBS surface.
 fn stays_at_vertex(
     brep: &Brep,
     out: &Brep,
@@ -1698,21 +1699,82 @@ fn stays_at_vertex(
         return false;
     }
     uses.all(|(at, oriented)| {
-        let on_side = || {
+        let stays = || {
             let face = owners.get(at).copied().flatten()?;
-            let (_, surface_maps) = maps.get(face)?;
             let curve = match oriented.pcurve? {
                 (Catalog::Nurbs, pcurve) => brep.nurbs_pcurves.get(pcurve)?.clone(),
                 (Catalog::Analytic, pcurve) => {
                     analytic_pcurve(brep.analytic_pcurves.get(pcurve)?).ok()?.0
                 }
             };
-            let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
-            let surface = out.nurbs_surfaces.get(face)?;
-            Some(on_collapsed_side(surface, &curve, vertex, reach))
+            match brep.faces.get(face)?.surface {
+                (Catalog::Analytic, surface) => Some(on_pole_circle(
+                    brep.analytic_surfaces.get(surface)?,
+                    &curve,
+                    vertex,
+                    reach,
+                )),
+                (Catalog::Nurbs, _) => {
+                    let (_, surface_maps) = maps.get(face)?;
+                    let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
+                    Some(on_collapsed_side(
+                        out.nurbs_surfaces.get(face)?,
+                        &curve,
+                        vertex,
+                        reach,
+                    ))
+                }
+            }
         };
-        on_side() == Some(true)
+        stays() == Some(true)
     })
+}
+
+/// Whether every point of `curve`, in the record parameters of a sphere or
+/// cone, maps to within `reach` of `vertex`: the curve has positive weights
+/// and one `v` on all its control points, so its image lies on the circle of
+/// that latitude or height. That circle lies within its radius of its center
+/// on the axis, and the radius plus the distance from the center to `vertex`
+/// is at most `reach`.
+fn on_pole_circle(
+    surface: &AnalyticSurface,
+    curve: &NurbsCurveRecord<2>,
+    vertex: V3,
+    reach: f64,
+) -> bool {
+    let Some(v) = curve.points.first().map(|point| point[1]) else {
+        return false;
+    };
+    if !curve.weights.iter().all(|weight| *weight > 0.0)
+        || !curve.points.iter().all(|point| point[1] == v)
+    {
+        return false;
+    }
+    let (origin, _, _, axis) = axes(&surface.frame);
+    let Some(radius) = surface.params.first().copied() else {
+        return false;
+    };
+    let (center, ring) = match surface.kind {
+        SurfaceKind::Sphere => {
+            let (sin, cos) = v.portable_sin_cos();
+            (
+                add(origin, scaled(axis, radius * sin)),
+                (radius * cos).abs(),
+            )
+        }
+        SurfaceKind::Cone => {
+            let Some(angle) = surface.params.get(1).copied() else {
+                return false;
+            };
+            (
+                add(origin, scaled(axis, v)),
+                (radius + v * angle.portable_tan()).abs(),
+            )
+        }
+        _ => return false,
+    };
+    let gap = sub(center, vertex);
+    ring + dot(gap, gap).sqrt() <= reach
 }
 
 /// Whether every point of `curve` maps to within `reach` of `vertex` on

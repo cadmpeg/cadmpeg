@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, project, revolved, surface_point, traced,
-    ParamMap,
+    elliptic_arc, evaluate, hyperbolic_arc, nurbs_only, on_pole_circle, project, revolved,
+    surface_point, traced, ParamMap,
 };
 use crate::brep::{
-    Brep, Catalog, EdgeRecord, FaceRecord, Form, LoopRecord, NurbsCurveRecord, NurbsSurfaceRecord,
-    OrientedEdgeRecord, ShellRecord,
+    AnalyticSurface, Brep, Catalog, EdgeRecord, FaceRecord, Form, Frame, LoopRecord,
+    NurbsCurveRecord, NurbsSurfaceRecord, OrientedEdgeRecord, ShellRecord, SurfaceKind,
 };
 
 /// Distance within which an exact rational form reproduces its analytic
@@ -338,4 +338,92 @@ fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
     brep.oriented_edges[0].pcurve = None;
     let refused = nurbs_only(&brep);
     assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+/// A line pcurve between two record-parameter points.
+fn line_pcurve(from: [f64; 2], to: [f64; 2]) -> NurbsCurveRecord<2> {
+    NurbsCurveRecord {
+        order: 2,
+        points: vec![from, to],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    }
+}
+
+/// A cone about +Z through the origin, of radius 1 at `v = 0` and half
+/// angle 45 degrees: its apex is at `v = -1`, the point `(0, 0, -1)`.
+fn unit_cone() -> AnalyticSurface {
+    AnalyticSurface {
+        kind: SurfaceKind::Cone,
+        frame: Frame {
+            position: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            ref_direction: [1.0, 0.0, 0.0],
+        },
+        params: vec![1.0, std::f64::consts::FRAC_PI_4],
+        profile: None,
+    }
+}
+
+/// A sphere of radius 2 about the origin with its poles on Z.
+fn sphere_of_two() -> AnalyticSurface {
+    AnalyticSurface {
+        kind: SurfaceKind::Sphere,
+        frame: Frame {
+            position: [0.0; 3],
+            axis: [0.0, 0.0, 1.0],
+            ref_direction: [1.0, 0.0, 0.0],
+        },
+        params: vec![2.0],
+        profile: None,
+    }
+}
+
+#[test]
+fn a_pcurve_at_the_apex_of_a_cone_stays_at_the_apex() {
+    let tau = std::f64::consts::TAU;
+    let apex = line_pcurve([tau, -1.0], [0.0, -1.0]);
+    assert!(on_pole_circle(&unit_cone(), &apex, [0.0, 0.0, -1.0], 1e-9));
+    let below = line_pcurve([tau, -0.5], [0.0, -0.5]);
+    assert!(!on_pole_circle(
+        &unit_cone(),
+        &below,
+        [0.0, 0.0, -1.0],
+        1e-9
+    ));
+    let slanted = line_pcurve([tau, -1.0], [0.0, -0.9]);
+    assert!(!on_pole_circle(
+        &unit_cone(),
+        &slanted,
+        [0.0, 0.0, -1.0],
+        1e-9
+    ));
+    assert!(!on_pole_circle(&unit_cone(), &apex, [0.0, 0.0, -0.9], 1e-9));
+}
+
+#[test]
+fn a_pcurve_at_the_pole_of_a_sphere_stays_at_the_pole() {
+    let (tau, quarter) = (std::f64::consts::TAU, std::f64::consts::FRAC_PI_2);
+    let pole = line_pcurve([0.0, quarter], [tau, quarter]);
+    assert!(on_pole_circle(
+        &sphere_of_two(),
+        &pole,
+        [0.0, 0.0, 2.0],
+        1e-9
+    ));
+    let south = line_pcurve([0.0, -quarter], [tau, -quarter]);
+    assert!(on_pole_circle(
+        &sphere_of_two(),
+        &south,
+        [0.0, 0.0, -2.0],
+        1e-9
+    ));
+    let latitude = line_pcurve([0.0, 1.5], [tau, 1.5]);
+    assert!(!on_pole_circle(
+        &sphere_of_two(),
+        &latitude,
+        [0.0, 0.0, 2.0],
+        1e-9
+    ));
 }
