@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 cadmpeg_core::named_optional_field!(deserialize_limits, DesignJointLimitLanes, "limits");
 cadmpeg_core::named_optional_field!(deserialize_entry_value, f64, "value");
 cadmpeg_core::named_optional_field!(deserialize_rest, DesignJointRest, "rest");
+cadmpeg_core::named_optional_field!(deserialize_activation, DesignJointActivation, "activation");
 
 /// The freedoms and limits of one assembly joint, read from its motion record
 /// and its joint record. A joint without freedom entries has no motion record
@@ -37,6 +38,26 @@ pub(crate) struct DesignJointMotion {
         deserialize_with = "deserialize_limits"
     )]
     pub(crate) limits: Option<DesignJointLimitLanes>,
+    /// The lock, suppression, and light-bulb bytes of a motion record whose
+    /// layout states them.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_activation"
+    )]
+    pub(crate) activation: Option<DesignJointActivation>,
+}
+
+/// The lock byte of a joint's freedom entries and the suppression and
+/// light-bulb bytes of its motion record's suffix.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct DesignJointActivation {
+    /// The joint is locked, at the lock byte of the first freedom entry.
+    pub(crate) locked: Located<bool>,
+    /// The joint is suppressed.
+    pub(crate) suppressed: Located<bool>,
+    /// The joint's light bulb is on.
+    pub(crate) light_bulb: Located<bool>,
 }
 
 /// The two limit flags and the maximum and minimum after a joint record's

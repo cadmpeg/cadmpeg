@@ -6,6 +6,7 @@
     clippy::uninlined_format_args
 )]
 
+mod conic;
 mod curves;
 mod index;
 mod lost_edge;
