@@ -43,6 +43,7 @@ pub(super) enum Carrier<'a> {
         chart_end: f64,
         native_v_upper: Option<f64>,
         variable_radius: bool,
+        result_bounds: Option<[[f64; 2]; 2]>,
         max_rail_shift_mm: f64,
     },
     Cylinder(SpatialCylinder),
@@ -60,6 +61,10 @@ pub(super) enum Carrier<'a> {
 }
 
 impl Carrier<'_> {
+    pub(super) fn has_cropped_rolling_result(&self) -> bool {
+        matches!(self, Self::OwnedRollingBall { result_bounds: Some([_, [lo, _]]), .. } if *lo != 0.0)
+    }
+
     pub(super) fn rolling_ball_at_radius(
         jet: A5FreeformCurve,
         radius: f64,
@@ -72,8 +77,16 @@ impl Carrier<'_> {
             chart_end,
             native_v_upper,
             variable_radius: false,
+            result_bounds: None,
             max_rail_shift_mm,
         })
+    }
+
+    pub(super) fn with_result_bounds(mut self, bounds: [[f64; 2]; 2]) -> Self {
+        if let Self::OwnedRollingBall { result_bounds, .. } = &mut self {
+            *result_bounds = Some(bounds);
+        }
+        self
     }
 
     pub(super) fn extended_rolling_ball(jet: &A5FreeformCurve) -> Option<Self> {
@@ -87,6 +100,7 @@ impl Carrier<'_> {
                 chart_end,
                 native_v_upper: Some(upper),
                 variable_radius: true,
+                result_bounds: None,
                 max_rail_shift_mm: 0.0,
             })
         })

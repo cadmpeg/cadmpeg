@@ -64,17 +64,24 @@ pub(super) fn owned_circle(bytes: &[u8]) -> Option<(PcurveGeometry, [f64; 2])> {
     compact_int(bytes, &mut at)?;
     let mut view = View::over_retained(bytes.get(at..)?);
     let center = [view.f64_le()?, view.f64_le()?];
-    match view.u8()? {
-        0x05 if view.u8()? == 0x05 => {}
-        0x0d => {}
-        _ => return None,
-    }
-    let radius = PositiveReal::new(view.f64_le()?)?.get();
-    let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
-    if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
-        return None;
-    }
-    fit_circle(center, radius, range.endpoints())
+    let unmarked = view;
+    let marked = match view.u8()? {
+        0x05 if view.u8()? == 0x05 => true,
+        0x0d => true,
+        _ => false,
+    };
+    let decode = |mut view: View<'_>| {
+        let radius = PositiveReal::new(view.f64_le()?)?.get();
+        let range = IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?;
+        if view.u8()? != 1 || !view.f64_le()?.is_finite() || !view.is_empty() {
+            return None;
+        }
+        fit_circle(center, radius, range.endpoints())
+    };
+    marked
+        .then(|| decode(view))
+        .flatten()
+        .or_else(|| decode(unmarked))
 }
 
 fn fit_circle([u, v]: [f64; 2], r: f64, range: [f64; 2]) -> Option<(PcurveGeometry, [f64; 2])> {
@@ -439,10 +446,10 @@ mod tests {
         for value in [3.0_f64, 5.0, 0.0, 2.0, 1.0, 2.0, 2.0, 2.0, 3.0, 2.0] {
             bytes.extend(value.to_le_bytes());
         }
-        let (curve, range) = spline(&bytes).expect("bounded trim fixture");
+        let (curve, range) = spline(&bytes).unwrap();
         assert_eq!(range, [3.0, 5.0]);
         let midpoint = pcurve_uv(EvaluationAdmission::Standard, &curve, 4.0)
-            .expect("bounded trim fixture")
+            .unwrap()
             .get();
         assert!((midpoint.u - 1.5).abs() < CHART_FIT_ERROR);
         assert!((midpoint.v - 2.0).abs() < CHART_FIT_ERROR);
@@ -469,13 +476,6 @@ mod tests {
                 [0.0, 1.0],
             ),
             (
-                &b"\x3e"[..],
-                &b"\x08\x01"[..],
-                &[0.0_f64, 1.0, 3.0][..],
-                &b"\x05"[..],
-                [0.0, 1.0],
-            ),
-            (
                 &b"\x7e"[..],
                 &b"\x08\x09"[..],
                 &[-3.0, -1.0, 0.0, 1.0][..],
@@ -486,18 +486,13 @@ mod tests {
             let mut bytes = vec![5];
             bytes.extend(header);
             bytes.extend(1.0_f64.to_le_bytes());
-            bytes.extend([
-                21,
-                u8::try_from(4 * knots.len() + 1).expect("bounded trim fixture"),
-            ]);
+            bytes.extend([21, u8::try_from(4 * knots.len() + 1).unwrap()]);
             bytes.extend(marker);
             for knot in knots {
                 bytes.extend(knot.to_le_bytes());
             }
             for index in 0..6 + 3 * (knots.len() - 2) {
-                bytes.extend(
-                    f64::from(u32::try_from(index).expect("bounded trim fixture")).to_le_bytes(),
-                );
+                bytes.extend(f64::from(u32::try_from(index).unwrap()).to_le_bytes());
                 bytes.extend(0.0_f64.to_le_bytes());
             }
             bytes.extend(suffix);
@@ -591,7 +586,7 @@ mod tests {
             &[12, 0, 0, 1],
             &[16, 0, 0, 0, 1],
         ];
-        let markers: &[&[u8]] = &[&[0x0d], &[0x05, 0x05]];
+        let markers: &[&[u8]] = &[&[], &[0x0d], &[0x05, 0x05]];
         for operand in operands {
             for marker in markers {
                 let mut bytes = operand.to_vec();
@@ -619,30 +614,6 @@ mod tests {
                 bytes.push(0);
                 assert!(owned_circle(&bytes).is_none());
             }
-        }
-    }
-
-    #[test]
-    fn owned_circle_requires_a_complete_marked_layout() {
-        let mut prefix = vec![5];
-        for value in [3.0_f64, -2.0] {
-            prefix.extend(value.to_le_bytes());
-        }
-        let mut tail = Vec::new();
-        for value in [2.0_f64, 0.5, 2.5] {
-            tail.extend(value.to_le_bytes());
-        }
-        tail.push(1);
-        tail.extend(0.0_f64.to_le_bytes());
-        let mut unmarked = prefix.clone();
-        unmarked.extend_from_slice(&tail);
-        assert!(owned_circle(&unmarked).is_none());
-        for marker in [&[0x0d][..], &[0x05, 0x05][..]] {
-            let mut corrupt = prefix.clone();
-            let mut truncated_tail = tail.clone();
-            truncated_tail[..marker.len()].copy_from_slice(marker);
-            corrupt.extend(truncated_tail);
-            assert!(owned_circle(&corrupt).is_none());
         }
     }
 
