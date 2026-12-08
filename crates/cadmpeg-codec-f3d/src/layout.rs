@@ -14377,6 +14377,16 @@ pub(crate) mod external_derive_element {
     pub(crate) const TYPE_GUID_LENGTH: usize = 19;
 }
 
+/// Byte offsets for the `paste_typed_context_owner_tail` record.
+///
+/// Spec §3.1. Record length 172 B.
+pub(crate) mod paste_typed_context_owner_tail {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 172;
+    /// Offset of `paired_header` (`bytes[11]`). Spec §3.1.
+    pub(crate) const PAIRED_HEADER: usize = 102;
+}
+
 /// Byte offsets for the `end_anchored_scope_tail_suffix` record.
 ///
 /// Spec §Records of a sketch-and-extrude design. Record length 15 B.
