@@ -84,6 +84,12 @@ fn body_unprojected_fields(primary: &PrimaryRecords<'_>) -> BTreeMap<u32, Vec<&'
         .collect()
 }
 
+/// The kind, XMT, and byte range of each supported node of a sequence.
+type SupportedNodes = Vec<(NodeKind, u32, std::ops::Range<usize>)>;
+
+/// The child BODY nodes, in list order, of each BODY by XMT.
+type ChildParts = BTreeMap<u32, Vec<u32>>;
+
 /// The link fields of a BODY node that its `child` list reads.
 #[derive(Default, Clone)]
 pub(super) struct BodyLinks {
@@ -102,28 +108,38 @@ fn is_null(xmt: u32) -> bool {
     NonNullXmt::try_from(xmt).is_err()
 }
 
-/// The child BODY nodes of each of `parents`, in list order, when its whole
-/// `child` list reads as the parts of its regions: the list runs from
-/// `child` through `next` to null with no repeat, and each member names the
-/// parent as `owner` and the member before it, or null, as `previous`, and
-/// owns a REGION whose `body` is the parent and whose `shell` is the
-/// member's `shell`.
+/// The child BODY nodes of each BODY that a SHELL names, in list order, when
+/// its whole `child` list reads as the parts of its regions. The parent, each
+/// member, and the REGION of each member are `selected` nodes, and no member
+/// is the parent or a BODY that a SHELL names. The list runs from `child`
+/// through `next` to null with no repeat. Each member names the parent as
+/// `owner` and the member before it, or null, as `previous`, and its
+/// `region` names a REGION whose `owner` is the member, whose `body` is the
+/// parent, and whose non-null `shell` is the member's `shell`.
 pub(super) fn child_parts(
     bodies: &BTreeMap<u32, BodyLinks>,
     regions: &BTreeMap<u32, RegionLinks>,
-    parents: &BTreeSet<u32>,
-) -> BTreeMap<u32, Vec<u32>> {
-    parents
+    named: &BTreeSet<u32>,
+    selected: &BTreeSet<u32>,
+) -> ChildParts {
+    named
         .iter()
+        .filter(|parent| selected.contains(parent))
         .filter_map(|parent| {
             let mut at = bodies.get(parent)?.child.filter(|xmt| !is_null(*xmt))?;
             let mut members: Vec<u32> = Vec::new();
             loop {
-                if members.len() >= bodies.len() || members.contains(&at) {
+                if members.len() >= bodies.len()
+                    || members.contains(&at)
+                    || at == *parent
+                    || named.contains(&at)
+                    || !selected.contains(&at)
+                {
                     return None;
                 }
                 let member = bodies.get(&at)?;
-                let [owner, body, shell] = *regions.get(&member.region?)?;
+                let region = member.region.filter(|region| selected.contains(region))?;
+                let [owner, body, shell] = *regions.get(&region)?;
                 let previous = match members.last() {
                     Some(before) => member.previous == Some(*before),
                     None => member.previous.is_some_and(is_null),
@@ -366,11 +382,7 @@ impl Graph {
 fn node_selection(
     stream: &[u8],
     primary: &PrimaryRecords<'_>,
-) -> (
-    FixedRecordSelection,
-    Vec<(NodeKind, u32, std::ops::Range<usize>)>,
-    BTreeMap<u32, Vec<u32>>,
-) {
+) -> (FixedRecordSelection, SupportedNodes, ChildParts) {
     let mut typed = Vec::new();
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
@@ -467,8 +479,13 @@ fn node_selection(
         .filter_map(|candidate| candidate.materialize(stream)?.shell_fields()?.body)
         .map(u32::from)
         .collect();
-    let parts = child_parts(&bodies, &regions, &named_bodies);
-    let ownership: Vec<NodeCandidate> = valid(ownership)
+    let ownership: Vec<NodeCandidate> = valid(ownership);
+    let selected: BTreeSet<u32> = ownership
+        .iter()
+        .map(|candidate| u32::from(candidate.xmt))
+        .collect();
+    let parts = child_parts(&bodies, &regions, &named_bodies, &selected);
+    let ownership: Vec<NodeCandidate> = ownership
         .into_iter()
         .filter(|candidate| {
             let xmt = u32::from(candidate.xmt);
