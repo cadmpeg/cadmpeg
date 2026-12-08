@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::design_v11::body::tests::{
-    group, names, reference, scope, Document, Stated, SCOPE, STREAM,
+    group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
 };
 use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
 use crate::records::feature::scope::{
@@ -288,6 +288,72 @@ fn a_hole_to_a_face_names_the_face_of_its_extent() {
     let unread = build(extent());
     assert!(!unread.marked && unread.lost("the extent"));
     assert_eq!(hole(&unread).extent, Some(Limit::Unread));
+}
+
+#[test]
+fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
+    let thread = |major: f64, pitch_diameter: f64, minor: f64| {
+        let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+            json::from_value(cadmpeg_core::json!({
+                "form": "standard_extended", "designation_offset": 100,
+                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+                "profile": "ISO Metric profile", "major_diameter": major,
+                "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
+                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+                "extended": {"class": "6H", "external": false, "right_handed": true}
+            }))
+            .unwrap();
+        thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+            std::num::NonZeroU32::new(SCOPE).unwrap(),
+        ));
+        thread
+    };
+    let tapped =
+        |tap, thread: Option<crate::records::feature::thread::DesignThreadConstruction>| {
+            let mut document = document(DesignHoleExtent {
+                leading_word: Some(located(tap)),
+                ..extent()
+            });
+            if let Some(thread) = thread {
+                document.records.design_parameter_scopes.push(scope_at(
+                    crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+                    40,
+                ));
+            }
+            document.stated()
+        };
+    let m4 = || Some(thread(0.41095, 0.3645, 0.3332));
+    let drill = Some(Dimension::Parameter(
+        ParameterId::mint("f3d:model:parameter#0").unwrap(),
+    ));
+    let minor = |stated: &Stated| {
+        hole(stated)
+            .thread
+            .as_ref()
+            .and_then(|thread| match thread.minor_diameter {
+                Some(Dimension::Literal(minor)) => Some(minor.get()),
+                _ => None,
+            })
+    };
+
+    let stated = tapped(HOLE_TAP_TAPPED, m4());
+    assert_eq!(bore(&stated).diameter, drill);
+    assert!(minor(&stated).is_some_and(|minor| (minor - 3.332).abs() < 1e-9));
+    assert!(!stated.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    let unthreaded = tapped(HOLE_TAP_TAPPED, None);
+    assert_eq!(bore(&unthreaded).diameter, drill);
+    assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    // Centimetre values whose millimetre values exceed the f64 range.
+    let unread_minor = tapped(HOLE_TAP_TAPPED, Some(thread(1.7e308, 1.6e308, 1.5e308)));
+    assert!(hole(&unread_minor).thread.is_some() && minor(&unread_minor).is_none());
+    assert!(unread_minor.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    let taper = tapped(HOLE_TAP_TAPER_TAPPED, m4());
+    assert_eq!(bore(&taper).diameter, drill);
+    assert!(!taper.noted(F3dLossCode::HoleTappedDiameterStored));
+    assert!(taper.noted(F3dLossCode::HoleTaperTappedBoreCylindrical));
 }
 
 #[test]
