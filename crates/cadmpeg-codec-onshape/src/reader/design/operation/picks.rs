@@ -22,7 +22,7 @@ use crate::reader::derived::BooleanBody;
 use crate::reader::design::Source;
 use crate::reader::refusal::{Cause, Reading, Refusal};
 use crate::reader::selection::{Entities, Profile};
-use crate::reader::topology::{EdgeSample, InputState};
+use crate::reader::topology::{EdgeSample, FaceSample, InputState};
 use crate::reader::{features, query, rows};
 
 pub(in crate::reader::design) type Mapping<T> = Result<T, &'static str>;
@@ -130,6 +130,49 @@ pub(super) fn edge_picks(
             Ok(picked)
         })
         .collect()
+}
+
+/// A selection of the ids under `key`; each id that names a face of `state`
+/// with a plane or cylinder surface carries that surface's origin and
+/// direction as its witness.
+pub(super) fn selected_in<O: MemberOrder>(
+    source: &Source<'_>,
+    key: &'static str,
+    state: Option<&InputState>,
+) -> Reading<Selection<O>> {
+    let ids = ids(source, key)?;
+    if ids.is_empty() {
+        return Err(Refusal::new(
+            Cause::Parameter(key.to_owned()),
+            format!("{key} has no selected ids"),
+        ));
+    }
+    Ok(selection(face_picks(source, key, &ids, state)?)?)
+}
+
+pub(super) fn face_picks(
+    source: &Source<'_>,
+    key: &str,
+    ids: &[&str],
+    state: Option<&InputState>,
+) -> Mapping<Vec<Picked>> {
+    ids.iter()
+        .map(|id| {
+            let mut picked = native(id, source.producer(key, id).map(NativeOwner::Feature))?;
+            picked.witness = state
+                .and_then(|state| state.faces.iter().find(|sample| sample.face == *id))
+                .and_then(face_witness);
+            Ok(picked)
+        })
+        .collect()
+}
+
+fn face_witness(sample: &FaceSample) -> Option<Witness> {
+    Some(Witness {
+        point: Some(FinitePoint3::new(sample.origin.into())?),
+        direction: Some(UnitVector3::new(sample.direction.into())?),
+        ..Witness::default()
+    })
 }
 
 fn witness(sample: &EdgeSample) -> Witness {

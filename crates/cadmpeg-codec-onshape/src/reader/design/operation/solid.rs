@@ -121,7 +121,7 @@ pub(super) fn transform(
     )))
 }
 
-pub(super) fn mirror(source: &Source<'_>) -> Reading<FeatureOperation> {
+pub(super) fn mirror(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     let seeds = match required_tag(source, "patternType")? {
         Some("PART") => {
             if required_tag(source, "operationType")? != Some("NEW") {
@@ -135,7 +135,7 @@ pub(super) fn mirror(source: &Source<'_>) -> Reading<FeatureOperation> {
                 join: Some(false),
             }
         }
-        Some("FACE") => PatternSeeds::Faces(picks::selected(source, "faces")?),
+        Some("FACE") => PatternSeeds::Faces(picks::selected_in(source, "faces", context.state(source).as_deref())?),
         _ => return Err(Refusal::form("patternType is outside part and face mirror")),
     };
     let plane = Construction {
@@ -208,7 +208,7 @@ pub(super) fn thicken(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
         required_flag(source, "defaultScope")?;
     }
     Ok(FeatureOperation::Thicken(Box::new(Thicken {
-        faces: picks::selected(source, "entities")?,
+        faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
         thickness: Some(thickness),
         boolean: Some(boolean(source)?),
         native_options: NativeOptions::new(),

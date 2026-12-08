@@ -204,7 +204,7 @@ pub(super) fn project(
         }
         let typed = match kind {
             Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
-            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source, context)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -224,7 +224,7 @@ pub(super) fn project(
             Some("booleanBodies") => Some(combine(source, context)),
             Some("deleteBodies") => Some(solid::delete(source)),
             Some("transform") => Some(solid::transform(source, context)),
-            Some("mirror") => Some(solid::mirror(source)),
+            Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),

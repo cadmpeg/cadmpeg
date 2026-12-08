@@ -73,11 +73,22 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) tangent: [f64; 3],
 }
 
+/// The analytic frame of one face of a stored state, in millimetres: a point
+/// of its surface and the direction that fixes its orientation. A plane gives
+/// its origin and normal; a cylinder gives a point of its axis and the axis.
+#[derive(Debug, Clone)]
+pub(in crate::reader) struct FaceSample {
+    pub(in crate::reader) face: String,
+    pub(in crate::reader) origin: [f64; 3],
+    pub(in crate::reader) direction: [f64; 3],
+}
+
 /// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
+    pub(in crate::reader) faces: Vec<FaceSample>,
     pub(in crate::reader) edges: BTreeSet<String>,
 }
 
@@ -732,16 +743,38 @@ fn load(
         }
     }
     text(feature, "featureId")?;
+    let faces_sampled = faces
+        .iter()
+        .filter_map(|(id, face)| face_sample(id, face))
+        .collect();
     Ok(State {
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
+            faces: faces_sampled,
             edges: edges.keys().cloned().collect(),
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
+    })
+}
+
+/// The witness frame of a face whose surface is a plane or a cylinder. Any
+/// other surface, or a surface with a missing or non-finite frame, has none.
+fn face_sample(id: &str, face: &Value) -> Option<FaceSample> {
+    let surface = face.get("surface")?;
+    let origin = vector(surface.get("origin")?, 1000.0).ok()?;
+    let direction = match text(surface, "type").ok()? {
+        "PLANE" => surface.get("normal")?,
+        "CYLINDER" => surface.get("axis").or_else(|| surface.get("normal"))?,
+        _ => return None,
+    };
+    Some(FaceSample {
+        face: id.to_owned(),
+        origin,
+        direction: unit(vector(direction, 1.0).ok()?).ok()?,
     })
 }
 
@@ -1005,6 +1038,7 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
+                faces: Vec::new(),
                 edges: edges
                     .iter()
                     .filter_map(|edge| edge.get("id")?.as_str().map(str::to_owned))

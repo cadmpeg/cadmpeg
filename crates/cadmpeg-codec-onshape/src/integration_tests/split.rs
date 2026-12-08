@@ -413,3 +413,50 @@ fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
         }
     }
 }
+
+fn with_face(surface: Value) -> Vec<u8> {
+    let parameters = json!([
+        query("entities", "opening"), {"parameterId":"deleteFaceType","value":"HEAL"}
+    ]);
+    review::edit(&bundle("deleteFace", &parameters), |path, value| {
+        if path.ends_with("bodydetails/2.json") {
+            value["bodies"][0]["faces"] =
+                json!([{"id":"opening","loops":[],"surface":surface.clone()}]);
+        }
+    })
+}
+
+fn face_pick(bytes: &[u8]) -> Value {
+    let result = review::decode(bytes);
+    let operation = review::design_operation(result.ir(), "Corner round");
+    operation["value"]["faces"]["picks"]["value"][0].clone()
+}
+
+#[test]
+fn plane_face_witness_is_its_origin_and_normal_in_millimetres() {
+    let pick = face_pick(&with_face(json!({"type":"PLANE",
+        "origin":{"x":0.0,"y":0.0,"z":0.002},"normal":{"x":0.0,"y":0.0,"z":1.0}})));
+    assert_eq!(pick["witness"]["point"], json!({"x":0.0,"y":0.0,"z":2.0}));
+    assert_eq!(pick["witness"]["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
+    assert!(pick["witness"].get("surface").is_none());
+}
+
+#[test]
+fn cylinder_face_witness_is_a_point_and_direction_of_its_axis() {
+    let pick = face_pick(&with_face(json!({"type":"CYLINDER","radius":0.001,
+        "origin":{"x":0.001,"y":0.0,"z":0.0},"axis":{"x":0.0,"y":0.0,"z":2.0}})));
+    assert_eq!(pick["witness"]["point"], json!({"x":1.0,"y":0.0,"z":0.0}));
+    assert_eq!(pick["witness"]["direction"], json!({"x":0.0,"y":0.0,"z":1.0}));
+}
+
+#[test]
+fn unsupported_face_surface_has_no_witness_and_no_loss() {
+    let supported = review::decode(&with_face(json!({"type":"PLANE",
+        "origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}})));
+    let other = review::decode(&with_face(json!({"type":"TORUS",
+        "origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}})));
+    let operation = review::design_operation(other.ir(), "Corner round");
+    let pick = &operation["value"]["faces"]["picks"]["value"][0];
+    assert!(pick.get("witness").is_none());
+    assert_eq!(supported.report().losses.len(), other.report().losses.len());
+}

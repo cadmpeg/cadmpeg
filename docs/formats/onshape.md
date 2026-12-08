@@ -98,6 +98,16 @@ resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
 
+A face selection that names a face of the consuming feature's rollback
+response carries the face surface as a witness. The surface `origin` in
+metres is the witness point in millimetres. A `PLANE` surface gives its unit
+`normal` as the witness direction. A `CYLINDER` surface gives its unit axis,
+the `axis` vector or else the `normal` vector, as the witness direction. A
+plane has no stored in-plane axis and a cylinder has no stored reference
+direction, so the witness holds no frame and no surface. A face with another
+surface type, a missing or non-finite origin or direction, or an id that is
+absent from the response has no witness and no loss.
+
 ### 3.1 Referenced Part Studios
 
 An `importDerived` feature inserts the bodies of another Part Studio. Its

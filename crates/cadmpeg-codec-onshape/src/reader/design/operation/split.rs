@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::{picks, FeatureOperation, NativeOptions, Reading, Source, Value};
+use super::{picks, Context, FeatureOperation, NativeOptions, Reading, Source, Value};
 use cadmpeg_ir::design::ops::body::{
     DeleteFaces, Heal, Kept, Split, SplitMethod, SplitMode, SplitTool, ToolExtension,
 };
@@ -32,7 +32,7 @@ fn controls(source: &Source<'_>, allowed: &[&str]) -> Reading<()> {
     Ok(())
 }
 
-pub(super) fn project(source: &Source<'_>) -> Reading<FeatureOperation> {
+pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
     match source.kind() {
         Some("deleteFace") => {
             controls(source, &["deleteFaceType", "entities", "includeFillet"])?;
@@ -46,7 +46,7 @@ pub(super) fn project(source: &Source<'_>) -> Reading<FeatureOperation> {
                 _ => return Err("deleteFace: gap closure mode is unresolved".into()),
             };
             Ok(FeatureOperation::DeleteFaces(Box::new(DeleteFaces {
-                faces: picks::selected(source, "entities")?,
+                faces: picks::selected_in(source, "entities", context.state(source).as_deref())?,
                 heal: Some(heal),
                 native_options: NativeOptions::new(),
                 source_settings: NativeOptions::new(),
@@ -71,9 +71,9 @@ pub(super) fn project(source: &Source<'_>) -> Reading<FeatureOperation> {
             }
             Ok(FeatureOperation::Split(Box::new(Split {
                 mode: SplitMode::ByTools {
-                    targets: Some(picks::selected(source, "targets")?),
+                    targets: Some(picks::selected_in(source, "targets", context.state(source).as_deref())?),
                     tools: SplitTool::Geometry {
-                        tools: picks::selected(source, "tool")?,
+                        tools: picks::selected_in(source, "tool", context.state(source).as_deref())?,
                         extend: Some(if source.flag("extendToCompletion")? {
                             ToolExtension::Extended { method: None }
                         } else {

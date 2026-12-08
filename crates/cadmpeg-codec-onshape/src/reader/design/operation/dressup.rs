@@ -700,6 +700,7 @@ mod tests {
         InputState {
             bodies: Vec::new(),
             samples: Vec::new(),
+            faces: Vec::new(),
             edges: edges.iter().map(|edge| (*edge).to_owned()).collect(),
         }
     }
