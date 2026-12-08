@@ -213,6 +213,29 @@ fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
     }
 }
 
+fn table_orientation_matches(body: &[u8], view: &DrawingView) -> bool {
+    use crate::layout::drawing_curve_table as ct;
+    [
+        (
+            &view.direction,
+            [ct::DIRECTION_X, ct::DIRECTION_Y, ct::DIRECTION_Z],
+        ),
+        (
+            &view.x_direction,
+            [ct::X_DIRECTION_X, ct::X_DIRECTION_Y, ct::X_DIRECTION_Z],
+        ),
+    ]
+    .into_iter()
+    .all(|(vector, offsets)| {
+        vector.as_ref().is_none_or(|vector| {
+            offsets
+                .into_iter()
+                .zip(vector.as_raw())
+                .all(|(at, expected)| View::f64_le_at(body, at) == Some(*expected))
+        })
+    })
+}
+
 fn views(
     cluster: &Cluster<'_>,
     types: &TypeTable,
@@ -220,10 +243,18 @@ fn views(
     ir: &mut CadIr,
     losses: &mut Vec<LossNote>,
 ) {
-    for object in cluster
+    let mut ordered_views: Vec<_> = cluster
         .objects()
         .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDrawingView3d"))
-    {
+        .collect();
+    let mut tables: Vec<_> = cluster
+        .objects()
+        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_ViewTable"))
+        .collect();
+    ordered_views.sort_by_key(|o| o.id);
+    tables.sort_by_key(|o| o.id);
+    let paired = ordered_views.len() == tables.len();
+    for (ordinal, object) in ordered_views.into_iter().enumerate() {
         for code in [
             Loss::DrawingViewDirectionUnread,
             Loss::DrawingViewXDirectionUnread,
@@ -234,23 +265,33 @@ fn views(
         }
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
-        let table = View::u32_le_at(body, link::TABLE)
+        let direct = View::u32_le_at(body, link::TABLE)
             .and_then(|target| cluster.object(target))
             .filter(|target| {
                 types.class_name(target.form, target.flags) == Some("CLSID_ViewTable")
             });
+        let table = direct.or_else(|| paired.then(|| tables[ordinal]));
         if let Some(table) = table {
             if let Some(body) = table.bytes.get(crate::layout::object_frame::LEN..) {
-                view.curves = table_curves(body, losses);
-                losses.push(
-                    Loss::DrawingCurveAssumed
-                        .note("class-qualified direct reference selects curve table owner"),
-                );
+                if table_orientation_matches(body, &view) {
+                    view.curves = table_curves(body, losses);
+                    losses.push(if direct.is_some() {
+                        Loss::DrawingCurveAssumed.note("class-qualified direct reference selects curve table owner")
+                    } else {
+                        Loss::DrawingCurveOwnerAssumed.note("equal document counts pair the i-th ViewTable with the i-th drawing view in object-index order")
+                    });
+                } else {
+                    losses.push(
+                        Loss::DrawingCurveOwnerUnread
+                            .note("curve table orientation differs from view orientation"),
+                    );
+                }
             }
         } else {
             losses.push(
-                Loss::DrawingCurveOwnerUnread
-                    .note("direct curve table reference is absent or has another class"),
+                Loss::DrawingCurveOwnerUnread.note(
+                    "direct curve table reference is absent and document object counts differ",
+                ),
             );
         }
         let mut position = None;

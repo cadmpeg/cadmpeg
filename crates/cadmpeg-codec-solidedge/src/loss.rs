@@ -20,6 +20,7 @@ pub(crate) enum SolidEdgeLossCode {
     DrawingCurveEdgeUnread,
     DrawingCurveAssumed,
     DrawingCurveOwnerUnread,
+    DrawingCurveOwnerAssumed,
 
     DrawingDimensionUnread,
     DrawingDimensionAssumed,
@@ -168,6 +169,10 @@ impl SolidEdgeLossCode {
                 ("drawing.curve-edge-unread", LossTaxonomy::DecodeDiagnostic)
             }
             Self::DrawingCurveAssumed => ("drawing.curve-assumed", LossTaxonomy::DecodeDiagnostic),
+            Self::DrawingCurveOwnerAssumed => (
+                "drawing.curve-owner-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::DrawingCurveOwnerUnread => {
                 ("drawing.curve-owner-unread", LossTaxonomy::DecodeDiagnostic)
             }

@@ -1239,7 +1239,12 @@ identifier. Coordinates and lengths use view-local metres before placement
 and scale. IR drawing curves use millimetres.
 
 A class-qualified direct reference from a drawing view can select a curve
-table. The decoder charges an ownership assumption for this route. An unknown
+table. If that reference is absent and document counts match, the decoder
+pairs tables and drawing views in object-index order. This route charges
+`drawing.curve-owner-assumed`. A decoded view direction or X direction must
+equal the corresponding table vector before curves attach. Unequal counts
+or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
+The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
 The remaining declared entries are counted as skipped. Auxiliary scalar and
 flag semantics remain unresolved. The circle kind selects a complete circle

@@ -522,3 +522,71 @@ fn view_table_lines_circle_and_unknown() {
     body.truncate(ct::LEN + cl::LEN - 1);
     assert!(super::table_curves(&body, &mut Vec::new()).is_empty());
 }
+
+#[test]
+fn curve_owners_pair_counts_and_keep_direct_route() {
+    use crate::layout::{drawing_curve_line as cl, drawing_curve_table as ct};
+    for (view_count, direct, expected) in [(1, false, 1), (2, false, 0), (2, true, 1)] {
+        let mut table = vec![0; ct::LEN + cl::LEN];
+        table[ct::COUNT..ct::COUNT + 4].copy_from_slice(&1u32.to_le_bytes());
+        table[ct::LEN] = 0x67;
+        table[ct::LEN + cl::DX..ct::LEN + cl::DX + 8].copy_from_slice(&1f64.to_le_bytes());
+        table[ct::LEN + cl::LENGTH..ct::LEN + cl::LENGTH + 8].copy_from_slice(&1f64.to_le_bytes());
+        let mut objects = vec![Object {
+            id: 9,
+            form: 1,
+            flags: 0,
+            body: table,
+        }];
+        for index in 0..view_count {
+            let mut body = vec![0; link::LEN];
+            if direct && index == 0 {
+                body[link::TABLE..link::TABLE + 4].copy_from_slice(&9u32.to_le_bytes());
+            }
+            objects.push(Object {
+                id: index + 1,
+                form: 0,
+                flags: 0,
+                body,
+            });
+        }
+        let (bytes, map) = cluster_and_map(&objects);
+        let map = SpaceMap::parse(&map).expect("map");
+        let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+        let types = TypeTable::parse(&type_table(
+            &["CLSID_JDrawingView3d", "CLSID_ViewTable"],
+            &[],
+        ))
+        .expect("types");
+        let mut ir = CadIr::empty();
+        let mut losses = Vec::new();
+        views(&cluster, &types, &Default::default(), &mut ir, &mut losses);
+        let count: usize = ir
+            .model
+            .drawings
+            .iter()
+            .map(|d| match &d.definition {
+                DrawingDefinition::View(v) => v.curves.len(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(count, expected);
+        assert_eq!(
+            loss_count(&losses, "drawing.curve-owner-assumed"),
+            usize::from(!direct && view_count == 1)
+        );
+    }
+}
+
+#[test]
+fn curve_owner_orientation_must_match_when_decoded() {
+    use crate::layout::drawing_curve_table as ct;
+    let body = vec![0; ct::LEN];
+    let mut view = DrawingView::default();
+    assert!(table_orientation_matches(&body, &view));
+    view.direction = cadmpeg_ir::units::NonzeroVector::new([0., 0., 1.]);
+    assert!(!table_orientation_matches(&body, &view));
+    let mut body = body;
+    body[ct::DIRECTION_Z..ct::DIRECTION_Z + 8].copy_from_slice(&1f64.to_le_bytes());
+    assert!(table_orientation_matches(&body, &view));
+}
