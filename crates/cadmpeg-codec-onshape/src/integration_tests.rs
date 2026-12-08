@@ -14,6 +14,7 @@ mod face_frames;
 mod face_sketch;
 mod member_isolation;
 mod native_constraints;
+mod native_operation;
 mod permissive;
 mod pipeline;
 mod projection;
