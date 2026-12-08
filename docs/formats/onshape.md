@@ -19,18 +19,20 @@ snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
 microversion across all responses that declare a microversion.
 
-The decoder refuses a bundle whose root manifest states `"consistent": false`
-with the message `Onshape bundle is marked inconsistent: its files do not
-reflect one microversion; fetch it again, or use a version link`. A
+A root manifest that states `"consistent": false` charges `record.malformed`.
+The decoder decodes the bundle. Each response is admitted against the pin of
+the manifest that owns it, and a member whose `sourceMicroversion` or
+`microversionId` differs from that pin is given up with `member.unreadable`. A
 `consistent` value that is not Boolean makes the manifest malformed.
 
 The decoder refuses an intact bundle that it does not decode as an
 unsupported dialect, not as a malformed container. These refusals are a
 `schema` other than `dutchman.onshape-bundle/1` or `onshape-bundle/1`
-(dialect `onshape:unknown`),
-a root manifest with `"consistent": false`, an archive over its directory
-bound, a manifest over its admission bound or with an unsupported compression method, and a root Part Studio with
-no feature history and no `export.step` (dialect `onshape:bundle-1`). Bytes
+(dialect `onshape:unknown`), an archive over its directory bound, a
+manifest over its admission bound or with an unsupported compression method,
+and a root Part Studio with no feature history and no `export.step` (dialect
+`onshape:bundle-1`). Each refusal identifies its dialect with the admission
+`Refused` and, when the decoder read the manifest, the declared `schema`. Bytes
 that break the bundle form stay malformed: a ZIP directory that does not
 read, a missing `manifest.json`, or a manifest that is not JSON.
 
