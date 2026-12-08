@@ -4543,6 +4543,10 @@ pub(crate) mod cam_tool_crib_prefix {
 /// Byte offsets for the `cam_machine_label` record.
 ///
 /// Spec §13. Record length 32 B.
+///
+/// ```text
+/// The window of a machine declaration body that holds its label.
+/// ```
 pub(crate) mod cam_machine_label {
     /// Record length in bytes. Spec §13.
     pub(crate) const LEN: usize = 32;
