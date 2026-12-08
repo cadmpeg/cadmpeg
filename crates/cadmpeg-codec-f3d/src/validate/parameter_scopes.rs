@@ -368,6 +368,9 @@ pub(super) fn validate_parameter_scopes(
                                 design_stream(binding.id()) == native_stream
                                     && binding.entity_suffix == u64::from(suffix)
                                     && (binding.body.is_some() || binding.history_only)
+                            }) || native.design_body_members.iter().any(|member| {
+                                design_stream(member.id()) == native_stream
+                                    && member.entity_suffix == u64::from(suffix)
                             })
                         })
             }

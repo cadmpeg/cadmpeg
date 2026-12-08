@@ -2723,6 +2723,38 @@ pub(crate) mod revolution_line_reference_record_tail {
     pub(crate) const ZERO_VALUE: [u8; 1] = [0x00];
 }
 
+/// Byte offsets for the `revolution_line_reference_addressed_prefix` record.
+///
+/// Spec §2. Record length 32 B.
+///
+/// ```text
+/// Offsets begin at the end of the three handles; the axis tail follows at +32.
+/// ```
+pub(crate) mod revolution_line_reference_addressed_prefix {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `zero_word` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_WORD: usize = 0;
+    /// Stated value of `zero_word` (`bytes[4]`). Spec §2.
+    pub(crate) const ZERO_WORD_VALUE: [u8; 4] = [0x00, 0x00, 0x00, 0x00];
+    /// Offset of `address` (`u32`, little-endian). Spec §2.
+    pub(crate) const ADDRESS: usize = 4;
+    /// Offset of `zero_run` (`bytes[12]`). Spec §2.
+    pub(crate) const ZERO_RUN: usize = 8;
+    /// Stated value of `zero_run` (`bytes[12]`). Spec §2.
+    pub(crate) const ZERO_RUN_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `marker` (`bytes[4]`). Spec §2.
+    pub(crate) const MARKER: usize = 20;
+    /// Stated value of `marker` (`bytes[4]`). Spec §2.
+    pub(crate) const MARKER_VALUE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+    /// Offset of `zero_scalar` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_SCALAR: usize = 24;
+    /// Stated value of `zero_scalar` (`bytes[8]`). Spec §2.
+    pub(crate) const ZERO_SCALAR_VALUE: [u8; 8] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
 /// Byte offsets for the `blend_options_block` record.
 ///
 /// Spec §Extrusion feature objects. Record length 201 B.
@@ -4923,4 +4955,26 @@ pub(crate) mod split_body_single_input_head {
     pub(crate) const END_WORD: usize = 62;
     /// Stated value of `end_word` (`u32`). Spec §2.3.
     pub(crate) const END_WORD_VALUE: u32 = 0x0000_0001;
+}
+
+/// Byte offsets for the `component_mirror_plane` record.
+///
+/// Spec §11.7. Record length 153 B.
+///
+/// ```text
+/// The form with the flag 1.
+/// ```
+pub(crate) mod component_mirror_plane {
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const POINT: usize = 0;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const NORMAL: usize = 24;
+    /// Offset of `flag` (`u8`). Spec §11.7.
+    pub(crate) const FLAG: usize = 48;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §11.7.
+    pub(crate) const ROTATION: usize = 49;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const TRANSLATION: usize = 121;
+    /// Offset of `scale` (`f64`, little-endian). Spec §11.7.
+    pub(crate) const SCALE: usize = 145;
 }

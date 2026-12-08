@@ -3002,9 +3002,22 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
-Cross-checked against code:
+## `revolution_line_reference_addressed_prefix`
 
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs` — The three-handle addressed prefix also applies to moCompRefAxis_c references.
+Spec §2 · layout: byte offsets · size: 32 B
+
+Offsets begin at the end of the three handles; the axis tail follows at +32.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_word` | `bytes[4]` | little | spec | a zero u32 at +0 · value `[0, 0, 0, 0]` |
+| 4 | 4 | `address` | `u32` | little | spec | a nonzero stream address at +4 |
+| 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
+| 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `blend_options_block`
 
@@ -5461,6 +5474,24 @@ Parsed by:
 | 28 | 16 | `suffix` | `bytes[16]` | little | spec | The `moSplitBody_c` single-input head · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]` |
 | 44 | 18 | `state` | `bytes[18]` | little | spec | The `moSplitBody_c` single-input head |
 | 62 | 4 | `end_word` | `u32` | little | spec | The `moSplitBody_c` single-input head · value `1` |
+
+## `component_mirror_plane`
+
+Spec §11.7 · layout: byte offsets · size: 153 B
+
+The form with the flag 1.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `point` | `f64[3]` | little | spec | a point (three f64) |
+| 24 | 24 | `normal` | `f64[3]` | little | spec | a unit normal (three f64) |
+| 48 | 1 | `flag` | `u8` | n/a | spec | a flag byte |
+| 49 | 72 | `rotation` | `f64[9]` | little | spec | three rows of a rotation (nine f64) |
+| 121 | 24 | `translation` | `f64[3]` | little | spec | a translation (three f64) |
+| 145 | 8 | `scale` | `f64` | little | spec | a frame, and f64 `1` |
 
 ## `sketch_block_instance`
 

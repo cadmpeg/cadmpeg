@@ -11342,10 +11342,54 @@ source = "spec"
 anchor = "one zero byte at tail offset `+56`"
 value = [0x0]
 
-[[record.code]]
-path = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
-contains = "let addressed_gap = gap == 32"
-note = "The three-handle addressed prefix also applies to moCompRefAxis_c references."
+[[record]]
+name = "revolution_line_reference_addressed_prefix"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs"
+kind = "byte"
+section = "2"
+anchor = "A three-handle addressed prefix stores"
+size = 32
+endianness = "little"
+note = "Offsets begin at the end of the three handles; the axis tail follows at +32."
+
+[[record.field]]
+name = "zero_word"
+offset = 0
+type = "bytes[4]"
+source = "spec"
+anchor = "a zero u32 at +0"
+value = [0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "address"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "a nonzero stream address at +4"
+
+[[record.field]]
+name = "zero_run"
+offset = 8
+type = "bytes[12]"
+source = "spec"
+anchor = "twelve zero bytes at +8"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
+
+[[record.field]]
+name = "marker"
+offset = 20
+type = "bytes[4]"
+source = "spec"
+anchor = "four `ff` bytes at +20"
+value = [0xff, 0xff, 0xff, 0xff]
+
+[[record.field]]
+name = "zero_scalar"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "a zero f64 at +24"
+value = [0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0, 0x0]
 
 [[record]]
 name = "blend_options_block"
@@ -18562,6 +18606,59 @@ type = "u32"
 source = "spec"
 anchor = "The `moSplitBody_c` single-input head"
 value = 1
+
+[[record]]
+name = "component_mirror_plane"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/assembly/mirror.rs"
+kind = "byte"
+section = "11.7"
+anchor = "It holds the plane as a point (three f64) and a unit normal"
+size = 153
+endianness = "little"
+note = "The form with the flag 1."
+
+[[record.field]]
+name = "point"
+offset = 0
+type = "f64[3]"
+source = "spec"
+anchor = "a point (three f64)"
+
+[[record.field]]
+name = "normal"
+offset = 24
+type = "f64[3]"
+source = "spec"
+anchor = "a unit normal (three f64)"
+
+[[record.field]]
+name = "flag"
+offset = 48
+type = "u8"
+source = "spec"
+anchor = "a flag byte"
+endianness = "n/a"
+
+[[record.field]]
+name = "rotation"
+offset = 49
+type = "f64[9]"
+source = "spec"
+anchor = "three rows of a rotation (nine f64)"
+
+[[record.field]]
+name = "translation"
+offset = 121
+type = "f64[3]"
+source = "spec"
+anchor = "a translation (three f64)"
+
+[[record.field]]
+name = "scale"
+offset = 145
+type = "f64"
+source = "spec"
+anchor = "a frame, and f64 `1`"
 
 [[record]]
 name = "sketch_block_instance"
