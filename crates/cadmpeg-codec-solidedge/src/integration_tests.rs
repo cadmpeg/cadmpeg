@@ -1357,7 +1357,7 @@ fn full_decode_states_the_feature_order_as_one_timeline() {
                 .operation
         })
         .collect();
-    let family = |family| FeatureOperation::Unresolved { family };
+    let family = FeatureOperation::unresolved;
     assert_eq!(ordered.len(), 6);
     assert_eq!(*ordered[0], family(OperationFamily::Extrude));
     assert_eq!(*ordered[1], family(OperationFamily::Revolve));
