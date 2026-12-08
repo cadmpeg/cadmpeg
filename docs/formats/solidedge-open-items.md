@@ -202,70 +202,20 @@ oblique view with known model axes if all candidate matrices remain identity.
 
 **Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
 
-### DR-1255. Stored drawing curve bodies and view membership
+### DR-1255. Additional drawing curve kinds and table ownership
 
-**Question.** Which object body fields store view curves, and which references
-select each curve's owning view and coordinate frame?
+**Question.** Which records store arcs, ellipses, splines, hidden lines and
+other styles, and which reference routes select their owning view?
 
-**Known.** The drawing view stores a sheet position and dimensionless scale.
-Sheet member lists can name line objects. A curve in the drawing IR requires
-view-local coordinates before view scale and rotation. A sheet member reference
-alone does not assign that curve to a view.
+**Known.** View tables store counted line and circle records. Lines contain
+start, direction and length; circles contain centre and radius. Both retain
+model edge identifiers. Coordinates use view-local metres before placement
+and scale. A direct class-qualified view reference is an ownership candidate.
+Other routes and the auxiliary scalar and flag semantics remain unresolved.
+The bytes after the curve sequence contain additional nonzero fields.
 
-The endpoint-pair coverage counts are below. Each count requires both
-endpoint pairs in one object, in disjoint byte spans. The raw test uses DXF
-coordinates directly. Each translated test subtracts one decoded view position.
-The divided and multiplied tests then divide or multiply by that view's scale.
-Counts are distinct entities within each frame; counts across views can overlap.
-
-| Drawing | DXF block LINE count | Raw block matches | Translated matches per candidate view | Divided matches per candidate view | Multiplied matches per candidate view | Raw sheet matches / sheet LINE count |
-| --- | ---: | ---: | --- | --- | --- | --- |
-| 1 | 155 | 0 | 40, 12, 12, 10, 10, 20, 20, 2, 1 | 40, 12, 12, 10, 10, 20, 20, 2, 1 | 40, 12, 12, 10, 10, 20, 20, 2, 1 | 0 / 0 |
-| 2 | 615 | 0 | 485 | 485 | 485 | 0 / 0 |
-| 3 | 1056 | 4 | 216, 396 | 216, 396 | 216, 396 | 27 / 27 |
-
-Translated block matches occur in `CLSID_ViewTable` bodies. Their endpoint
-pairs occupy variable byte positions. A fixed start/end offset pair matches
-at most one entity per candidate frame in each of the first two drawings and
-three in the third. The sheet matches use consecutive endpoint pairs in
-`Line Object` bodies. The third drawing also has endpoint-pair candidates in
-`CLSID_JDim` bodies. These matches do not define a repeated line record grammar.
-
-Candidate ownership routes include a direct view reference to `CLSID_ViewTable`
-and a route through another `CLSID_ViewTable`. Byte-scanned references require
-record-boundary validation. The ownership output omits 12796 rows at its output
-cap. The failure output omits 7262 rows. All 23258 retained failure rows are
-`owner-fan-in-cap` notices; no other failure kind occurs in the retained rows.
-Coverage output omits no rows. Equal counts for the three transformed frames
-leave the scale operation unresolved. Raw block-local coordinates do not explain
-most lines. The stored frame and the mapping to the sheet remain unresolved.
-
-The position-only and scale-only controls retain identical `CLSID_ViewTable`
-bodies. The retained complete-component matches select that class and the
-view-metre frame. These counts support a local metric carrier. They do not
-establish curve entry boundaries, kinds or ownership. The complete-component
-test accepts one occurrence for more than one component and accepts overlapping
-spans. Its count is a candidate count, not a decoded curve count.
-
-The control probe retains 11077 match rows and omits 283411 match rows at its
-output cap. All 160 retained complete-component rows name `CLSID_ViewTable`.
-The reference table has zero result rows and omits zero rows. The failure table
-contains 635 double-scan-cap notices. The work budget is shared across elements
-and views. A zero candidate count can therefore result from an incomplete scan.
-Two candidate objects can contain equal component values without containing
-two distinct curve records. Neither count establishes the projected-edge
-mapping. The circle and later-view match locators are absent from the retained
-complete-component rows.
-
-**Need.** Repeat the control read with aggregate output reserved for complete
-records and ownership. Give each element an independent bounded scan; report
-examined and skipped bytes by object and frame. Require distinct, disjoint
-coordinate spans and retain ordered endpoint pairs. Read the table entry
-count, entry boundaries, kind fields and edge references. Compare the same
-entry across the position-only and scale-only controls. Retain the circle
-centre and radius locators. Resolve direct view references and table references
-at parsed field boundaries, including references outside counted member lists.
-Use the second view to distinguish repeated coordinates from shared model
-edges. Confirm that the complete scan accounts for every projected element.
-Then change one arc, polyline and spline at a time to determine their entry
-kinds and fields.
+**Need.** Save each additional curve kind and each visibility or style change
+separately. Compare entry counts, boundaries, auxiliary fields and references.
+Compare direct and indirect reference routes with separate views that have
+repeated geometry. Change the circle normal and sweep independently to
+resolve its auxiliary scalars and flag bytes.

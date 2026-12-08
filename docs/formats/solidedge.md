@@ -1224,3 +1224,24 @@ placement with absent position and rotation. This sheet attachment does not
 select an owning view. Missing or multiple owners
 charge `drawing.dimension-owner-unread`. Unread fields charge
 `drawing.dimension-unread`.
+
+### 14.6. View curve tables
+
+The view curve table stores a counted sequence of variable-size records in
+`CLSID_ViewTable`. The layout tables define the count and record fields.
+The prefix stores three model-box half-extents in model axes, then two
+three-component vectors: view direction and view X direction.
+A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
+scalar, length, one flag byte and a model edge identifier. Its end is start
+plus direction times length. A circle record has kind `0x73`, centre
+coordinates, radius, two auxiliary scalars, two flag bytes and a model edge
+identifier. Coordinates and lengths use view-local metres before placement
+and scale. IR drawing curves use millimetres.
+
+A class-qualified direct reference from a drawing view can select a curve
+table. The decoder charges an ownership assumption for this route. An unknown
+kind ends the readable sequence because its record length is unresolved.
+The remaining declared entries are counted as skipped. Auxiliary scalar and
+flag semantics remain unresolved. The circle kind selects a complete circle
+with an assumption loss. Model edge identifiers have no IR drawing curve
+identity field and produce a separate loss.

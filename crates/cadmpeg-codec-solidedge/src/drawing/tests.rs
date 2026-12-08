@@ -472,3 +472,53 @@ fn dimension_types_units_and_reference_stride() {
         }
     }
 }
+
+#[test]
+fn view_table_lines_circle_and_unknown() {
+    use crate::layout::{
+        drawing_curve_circle as cc, drawing_curve_line as cl, drawing_curve_table as ct,
+    };
+    use cadmpeg_ir::drawings::DrawingCurveGeometry;
+    let mut body = vec![0u8; ct::LEN + 2 * cl::LEN + cc::LEN + 1];
+    body[ct::COUNT..ct::COUNT + 4].copy_from_slice(&4u32.to_le_bytes());
+    for at in [ct::LEN, ct::LEN + cl::LEN] {
+        body[at] = 0x67;
+        for (offset, value) in [
+            (cl::X, 0.1f64),
+            (cl::Y, 0.2),
+            (cl::DX, 1.0),
+            (cl::LENGTH, 0.3),
+        ] {
+            body[at + offset..at + offset + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    let at = ct::LEN + 2 * cl::LEN;
+    body[at] = 0x73;
+    body[at + cc::RADIUS..at + cc::RADIUS + 8].copy_from_slice(&0.025f64.to_le_bytes());
+    body[at + cc::LEN] = 0xff;
+    let mut losses = Vec::new();
+    let curves = super::table_curves(&body, &mut losses);
+    assert_eq!(curves.len(), 3);
+    let DrawingCurveGeometry::Line { start, end } = &curves.first().expect("first line").geometry
+    else {
+        panic!("line kind")
+    };
+    assert_eq!(
+        *start,
+        cadmpeg_ir::units::FiniteVector::new([100.0, 200.0]).expect("finite start")
+    );
+    assert_eq!(
+        *end,
+        cadmpeg_ir::units::FiniteVector::new([400.0, 200.0]).expect("finite end")
+    );
+    let DrawingCurveGeometry::Circle { radius, .. } = &curves[2].geometry else {
+        panic!("circle kind")
+    };
+    assert_eq!(
+        *radius,
+        cadmpeg_ir::scalar::PositiveLength::new(25.0).expect("positive radius")
+    );
+    assert!(!losses.is_empty());
+    body.truncate(ct::LEN + cl::LEN - 1);
+    assert!(super::table_curves(&body, &mut Vec::new()).is_empty());
+}

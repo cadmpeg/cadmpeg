@@ -821,3 +821,53 @@ pub(crate) mod drawing_dimension_value {
     /// Offset of `linear_copy` (`f64`, little-endian). Spec §14.5.
     pub(crate) const LINEAR_COPY: usize = 89;
 }
+
+/// Byte offsets for the `drawing_curve_table` record.
+///
+/// Spec §14.6. Record length 206 B.
+pub(crate) mod drawing_curve_table {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 206;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.6.
+    pub(crate) const COUNT: usize = 202;
+}
+
+/// Byte offsets for the `drawing_curve_line` record.
+///
+/// Spec §14.6. Record length 54 B.
+pub(crate) mod drawing_curve_line {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 54;
+    /// Offset of `x` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const X: usize = 1;
+    /// Offset of `y` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const Y: usize = 9;
+    /// Offset of `dx` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const DX: usize = 17;
+    /// Offset of `dy` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const DY: usize = 25;
+    /// Offset of `length` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const LENGTH: usize = 41;
+    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
+    pub(crate) const EDGE: usize = 50;
+}
+
+/// Byte offsets for the `drawing_curve_circle` record.
+///
+/// Spec §14.6. Record length 47 B.
+pub(crate) mod drawing_curve_circle {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 47;
+    /// Offset of `radius` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const RADIUS: usize = 17;
+    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
+    pub(crate) const EDGE: usize = 43;
+}
+
+/// Byte offsets for the `drawing_curve_link` record.
+///
+/// Spec §14.6. Record length 311 B.
+pub(crate) mod drawing_curve_link {
+    /// Offset of `table` (`u32`, little-endian). Spec §14.6.
+    pub(crate) const TABLE: usize = 307;
+}

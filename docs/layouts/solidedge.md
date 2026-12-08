@@ -1088,3 +1088,81 @@ Unstated regions:
 
 - `8..65` (57 B): Unresolved dimension fields.
 - `73..89` (16 B): Unresolved dimension fields.
+
+## `drawing_curve_table`
+
+Spec §14.6 · layout: byte offsets · size: 206 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 4 | 8 | `half_x` | `f64` | little | spec | The view curve table |
+| 12 | 8 | `half_y` | `f64` | little | spec | The view curve table |
+| 20 | 8 | `half_z` | `f64` | little | spec | The view curve table |
+| 28 | 8 | `direction_x` | `f64` | little | spec | The view curve table |
+| 36 | 8 | `direction_y` | `f64` | little | spec | The view curve table |
+| 44 | 8 | `direction_z` | `f64` | little | spec | The view curve table |
+| 52 | 8 | `x_direction_x` | `f64` | little | spec | The view curve table |
+| 60 | 8 | `x_direction_y` | `f64` | little | spec | The view curve table |
+| 68 | 8 | `x_direction_z` | `f64` | little | spec | The view curve table |
+| 202 | 4 | `count` | `u32` | little | spec | The view curve table |
+
+Unstated regions:
+
+- `0..4` (4 B): Unresolved prefix.
+- `76..202` (126 B): Unresolved fields.
+
+## `drawing_curve_line`
+
+Spec §14.6 · layout: byte offsets · size: 54 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | The view curve table |
+| 1 | 8 | `x` | `f64` | little | spec | The view curve table |
+| 9 | 8 | `y` | `f64` | little | spec | The view curve table |
+| 17 | 8 | `dx` | `f64` | little | spec | The view curve table |
+| 25 | 8 | `dy` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `reserved` | `f64` | little | spec | The view curve table |
+| 41 | 8 | `length` | `f64` | little | spec | The view curve table |
+| 49 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 50 | 4 | `edge` | `u32` | little | spec | The view curve table |
+
+## `drawing_curve_circle`
+
+Spec §14.6 · layout: byte offsets · size: 47 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `kind` | `u8` | little | spec | The view curve table |
+| 1 | 8 | `x` | `f64` | little | spec | The view curve table |
+| 9 | 8 | `y` | `f64` | little | spec | The view curve table |
+| 17 | 8 | `radius` | `f64` | little | spec | The view curve table |
+| 25 | 8 | `reserved` | `f64` | little | spec | The view curve table |
+| 33 | 8 | `normal` | `f64` | little | spec | The view curve table |
+| 41 | 1 | `flag` | `u8` | little | spec | The view curve table |
+| 42 | 1 | `flag2` | `u8` | little | spec | The view curve table |
+| 43 | 4 | `edge` | `u32` | little | spec | The view curve table |
+
+## `drawing_curve_link`
+
+Spec §14.6 · layout: byte offsets · size: 311 B
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 307 | 4 | `table` | `u32` | little | spec | The view curve table |
+
+Unstated regions:
+
+- `0..307` (307 B): Unresolved fields.

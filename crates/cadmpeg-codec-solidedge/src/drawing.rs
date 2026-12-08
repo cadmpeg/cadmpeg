@@ -86,7 +86,7 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
             .or_insert(0usize) += 1;
     }
     losses.push(Loss::DrawingContentUnread.note(format!(
-        "drawing content is unread; counts by class: {counts:?}"
+        "remaining drawing content is unread; counts by class: {counts:?}"
     )));
     let mut set = DrawingSet::default();
     let mut seen = std::collections::BTreeSet::new();
@@ -234,6 +234,25 @@ fn views(
         }
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
+        let table = View::u32_le_at(body, link::TABLE)
+            .and_then(|target| cluster.object(target))
+            .filter(|target| {
+                types.class_name(target.form, target.flags) == Some("CLSID_ViewTable")
+            });
+        if let Some(table) = table {
+            if let Some(body) = table.bytes.get(crate::layout::object_frame::LEN..) {
+                view.curves = table_curves(body, losses);
+                losses.push(
+                    Loss::DrawingCurveAssumed
+                        .note("class-qualified direct reference selects curve table owner"),
+                );
+            }
+        } else {
+            losses.push(
+                Loss::DrawingCurveOwnerUnread
+                    .note("direct curve table reference is absent or has another class"),
+            );
+        }
         let mut position = None;
         view.derivation = view_derivation(body);
         if view.derivation.is_none() {
@@ -478,3 +497,78 @@ fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<Sh
 
 #[cfg(test)]
 mod tests;
+
+use crate::layout::{
+    drawing_curve_circle as cc, drawing_curve_line as cl, drawing_curve_link as link,
+    drawing_curve_table as ct,
+};
+use cadmpeg_ir::drawings::{DrawingCurve, DrawingCurveGeometry};
+
+fn table_curves(body: &[u8], losses: &mut Vec<LossNote>) -> Vec<DrawingCurve> {
+    let mut curves = Vec::new();
+    let Some(count) = View::u32_le_at(body, ct::COUNT) else {
+        losses.push(Loss::DrawingCurveUnread.note("curve table count is truncated"));
+        return curves;
+    };
+    let mut at = ct::LEN;
+    for index in 0..count {
+        let size = match body.get(at) {
+            Some(0x67) => cl::LEN,
+            Some(0x73) => cc::LEN,
+            _ => {
+                losses.push(Loss::DrawingCurveUnread.note(format!(
+                    "{} records skipped at unknown or absent kind",
+                    count - index
+                )));
+                break;
+            }
+        };
+        let Some(raw) = body
+            .get(at..)
+            .filter(|b| bounded_len(1, size, b.len()).is_some())
+            .and_then(|b| b.get(..size))
+        else {
+            losses.push(Loss::DrawingCurveUnread.note(format!(
+                "{} records skipped at truncated record",
+                count - index
+            )));
+            break;
+        };
+        let geometry = (|| {
+            let x = View::f64_le_at(raw, cl::X)? * 1000.0;
+            let y = View::f64_le_at(raw, cl::Y)? * 1000.0;
+            if raw[0] == 0x67 {
+                let length = View::f64_le_at(raw, cl::LENGTH)? * 1000.0;
+                Some(DrawingCurveGeometry::Line {
+                    start: FiniteVector::new([x, y])?,
+                    end: FiniteVector::new([
+                        x + View::f64_le_at(raw, cl::DX)? * length,
+                        y + View::f64_le_at(raw, cl::DY)? * length,
+                    ])?,
+                })
+            } else {
+                Some(DrawingCurveGeometry::Circle {
+                    center: FiniteVector::new([x, y])?,
+                    radius: PositiveLength::new(View::f64_le_at(raw, cc::RADIUS)? * 1000.0)?,
+                })
+            }
+        })();
+        if let Some(geometry) = geometry {
+            curves.push(DrawingCurve {
+                geometry,
+                visibility: None,
+                displayed: None,
+                source: None,
+            });
+            let edge = View::u32_le_at(raw, if raw[0] == 0x67 { cl::EDGE } else { cc::EDGE });
+            losses.push(Loss::DrawingCurveEdgeUnread.note(format!(
+                "model edge {edge:?} has no drawing curve identity field"
+            )));
+            losses.push(Loss::DrawingCurveAssumed.note("kind selects line or complete circle; auxiliary scalars and flags have unresolved semantics"));
+        } else {
+            losses.push(Loss::DrawingCurveUnread.note("1 record has invalid geometry"));
+        }
+        at += size;
+    }
+    curves
+}
