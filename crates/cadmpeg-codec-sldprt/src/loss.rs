@@ -511,6 +511,9 @@ pub(crate) enum SldprtLossCode {
     AssemblyPlacementUnresolved,
     /// Assembly configurations other than the active one are not transferred.
     AssemblyConfigurationsNotTransferred,
+    /// The placements that the assembly solves inside a flexible occurrence are
+    /// not transferred.
+    AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
     /// An occurrence's exclusion from the bill of materials is not transferred.
@@ -901,6 +904,9 @@ impl SldprtLossCode {
             }
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
+            Self::AssemblyFlexiblePlacementsNotTransferred => {
+                "assembly.flexible-placements-not-transferred"
+            }
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
@@ -1190,7 +1196,8 @@ impl SldprtLossCode {
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled => Severity::Warning,
+            | Self::DesignDatumPlaneAxisAngled
+            | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
@@ -1276,6 +1283,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
+            | Self::AssemblyFlexiblePlacementsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
@@ -1826,6 +1834,7 @@ mod tests {
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
+                "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",
                 "assembly.bom-exclusion-not-transferred",
                 "assembly.document-link-native",
