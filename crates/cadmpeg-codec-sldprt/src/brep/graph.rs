@@ -63,6 +63,7 @@ use crate::parasolid::StreamHeader;
 
 mod grouping;
 mod prune;
+mod sampled_minima;
 
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
@@ -6471,52 +6472,12 @@ where
 fn sampled_parameter_minima<F>(
     knots: &[f64],
     domain: [f64; 2],
-    mut objective: F,
+    objective: F,
 ) -> Result<Option<Vec<(f64, f64)>>, cadmpeg_core::CodecError>
 where
     F: FnMut(f64) -> Result<Option<f64>, cadmpeg_core::CodecError>,
 {
-    let mut candidates = Vec::new();
-    for span in knots.windows(2).filter(|span| span[0] < span[1]) {
-        let start = span[0].max(domain[0]);
-        let end = span[1].min(domain[1]);
-        if start >= end {
-            continue;
-        }
-        let mut samples = Vec::new();
-        for index in 0..=INVERSE_SAMPLE_COUNT {
-            let (Some(position), Some(span_count)) =
-                (f64_from_index(index), f64_from_index(INVERSE_SAMPLE_COUNT))
-            else {
-                return Ok(None);
-            };
-            let Some(parameter) = cadmpeg_ir::math::interpolate(start, end, position / span_count)
-            else {
-                return Ok(None);
-            };
-            let parameter = parameter.get();
-            let Some(distance) = objective(parameter)? else {
-                return Ok(None);
-            };
-            samples.push((parameter, distance));
-        }
-        candidates.extend(samples.iter().copied());
-        for index in 1..INVERSE_SAMPLE_COUNT {
-            if samples[index].1 <= samples[index - 1].1 && samples[index].1 <= samples[index + 1].1
-            {
-                let Some(minimum) = golden_section_minimum(
-                    samples[index - 1].0,
-                    samples[index + 1].0,
-                    &mut objective,
-                )?
-                else {
-                    return Ok(None);
-                };
-                candidates.push(minimum);
-            }
-        }
-    }
-    Ok(Some(candidates))
+    sampled_minima::sampled_parameter_minima_in(knots, domain, objective, |_| true)
 }
 
 fn unique_inverse_parameter(
@@ -6559,6 +6520,30 @@ pub(super) fn nurbs_parameter_at_point(
     nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
     target: cadmpeg_ir::math::Point3,
 ) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
+    let key = super::inverse_cache::key(&(
+        nurbs,
+        [target.x.to_bits(), target.y.to_bits(), target.z.to_bits()],
+    ));
+    super::inverse_cache::curve(key, || {
+        nurbs_parameter_at_point_with(ctx, nurbs, target, true)
+    })
+}
+
+/// [`nurbs_parameter_at_point`], with `prune` choosing whether knot spans
+/// whose pole box lies farther from `target` than the acceptance tolerance
+/// are skipped.
+///
+/// Every candidate comes from a parameter inside one knot span, and
+/// [`unique_inverse_parameter`] keeps only candidates whose squared distance
+/// is within the squared tolerance. A span whose pole box excludes `target`
+/// by more than that tolerance plus the rounding allowance holds no such
+/// candidate, so skipping it removes only candidates the filter would drop.
+fn nurbs_parameter_at_point_with(
+    ctx: &DecodeContext<'_>,
+    nurbs: &cadmpeg_ir::geometry::nurbs::NurbsCurve,
+    target: cadmpeg_ir::math::Point3,
+    prune: bool,
+) -> Result<InverseResolution<f64>, cadmpeg_core::CodecError> {
     let squared_distance = |parameter: f64| {
         let Some(point) = super::evaluation::nurbs_curve_point(ctx, nurbs, parameter)? else {
             return Ok(None);
@@ -6571,10 +6556,6 @@ pub(super) fn nurbs_parameter_at_point(
     };
     let Some(domain) = nurbs_curve_parameter_domain(nurbs)
         .map(cadmpeg_ir::topology::IncreasingParameterInterval::endpoints)
-    else {
-        return Ok(InverseResolution::NoMatch);
-    };
-    let Some(candidates) = sampled_parameter_minima(nurbs.knots(), domain, squared_distance)?
     else {
         return Ok(InverseResolution::NoMatch);
     };
@@ -6596,6 +6577,20 @@ pub(super) fn nurbs_parameter_at_point(
                     .chain(std::iter::once(target)),
             )
         }
+    };
+    let keep_span = |span: usize| {
+        !prune
+            || !crate::pole_hull::curve_span_box(nurbs, span)
+                .is_some_and(|hull| hull.excludes(target, tolerance))
+    };
+    let Some(candidates) = sampled_minima::sampled_parameter_minima_in(
+        nurbs.knots(),
+        domain,
+        squared_distance,
+        keep_span,
+    )?
+    else {
+        return Ok(InverseResolution::NoMatch);
     };
     Ok(unique_inverse_parameter(candidates, tolerance, domain))
 }
@@ -11921,6 +11916,9 @@ mod face_color_tests;
 
 #[cfg(test)]
 mod approximation_loss_tests;
+
+#[cfg(test)]
+mod pruned_inverse_tests;
 
 #[cfg(test)]
 mod spherical_meridian_tests;

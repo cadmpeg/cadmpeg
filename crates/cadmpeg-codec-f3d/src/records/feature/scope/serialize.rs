@@ -167,6 +167,7 @@ impl Serialize for DesignParameterScope {
         emit_opt!("display_name", self.display_name.as_deref());
         emit_opt!("tail_flags", self.tail_flags.as_ref());
         emit_opt!("companion_suppressed", self.companion_suppressed.as_ref());
+        emit_opt!("flange_side", self.flange_side.as_ref());
         emit_opt!("history_state_id", self.history_state_id);
         emit!("history_state_id_offset", self.history_state_id_offset());
         emit_opt!("previous_history_state_id", self.previous_history_state_id);
@@ -211,6 +212,9 @@ impl Serialize for DesignParameterScope {
             }
             DesignScopePayload::SilhouetteSplit(Some(value)) => {
                 emit!("silhouette_split_operation", value);
+            }
+            DesignScopePayload::Rib(Some(value)) | DesignScopePayload::Web(Some(value)) => {
+                emit!("rib_operation", value);
             }
             DesignScopePayload::Move(Some(value)) | DesignScopePayload::MoveFace(Some(value)) => {
                 emit!("move_operation", value);
