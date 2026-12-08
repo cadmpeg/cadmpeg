@@ -370,6 +370,8 @@ pub(super) fn state(
             source_settings: NativeOptions::new(),
         }))),
         Definition::Pattern => unresolved(OperationFamily::Pattern),
+        Definition::Revolve => unresolved(OperationFamily::Revolve),
+        Definition::Sweep => unresolved(OperationFamily::Sweep),
         Definition::Hole(value) => Stated::partly_read(hole::state(value)),
         Definition::HistoryNode | Definition::TopologyOptimization | Definition::Native { .. } => {
             Stated::read(native(&operation.label)?)
