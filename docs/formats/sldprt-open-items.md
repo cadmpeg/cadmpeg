@@ -1414,6 +1414,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Read each class that follows the reference planes in a stream below 10000, starting with the sketch classes and the extrusion classes. Compare its bytes with the layout of a stream from 10000 and list each class whose length differs.
 
+### EV-45. The own word of a live-section folder
+
+**Question.** What does the little-endian u32 `1` that a `moLiveSectionFolder_c` object writes after its feature-object block hold, and what follows it when the folder owns items?
+
+**Known.** Parts of `swVersion` 10000 write the folder before the `moDocsFolder_c`. In every part read, the word is `1` and the next object follows at once. The reader accepts only that word and refuses another.
+
+**Need.** Save a part with one section view and again with two. Compare the folder's bytes and the objects that follow it.
+
 ### EV-106. Bounding-box component-body continuation
 
 **Question.** What selection role do the component bodies, identifiers and trailing words have after `moBBoxCenterData_c`?
