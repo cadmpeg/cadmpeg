@@ -25,6 +25,9 @@ use std::collections::HashMap;
 use super::MM_PER_CM;
 
 const EPS_ENDPOINT_CM: f64 = 1.0e-9;
+const NORMAL_TO_FACE_AT_POINT: u32 = 18;
+const FACE_RECIPE_SELECTION_TYPE_GUID: &str = "5662F619-2281-4AD9-93DC-1FCFDA1062E7";
+const DIRECT_SELECTION_TYPE_GUID: &str = "5A1BF548-241F-46FD-9FB5-E4B05126EB9D";
 
 fn values<const N: usize>(fields: &[ReadField<FiniteReal>; N]) -> Option<[f64; N]> {
     fields
@@ -176,6 +179,38 @@ fn note_null(scope: &DesignParameterScope, run: &AxisReferenceRun, losses: &mut 
     if null > 0 {
         losses.push(F3dLossCode::FeatureWorkAxisInputNull.note(format!("WorkAxis scope {} states no construction input for {null} null input reference(s); the run's occurrences remain in its native evidence.", scope.id)));
     }
+}
+
+/// Whether the run of a `refType` 18 axis can hold its face and then its
+/// point: two inputs read in full, an inline class that matches its slot
+/// where one is stored, no stored point for the face, and a stored point for
+/// the point only at the stored origin.
+fn normal_at_point_inputs(
+    run: &AxisReferenceRun,
+    points: &[Option<[f64; 3]>],
+    origin: Option<[f64; 3]>,
+) -> bool {
+    let [face, point] = run.references.as_slice() else {
+        return false;
+    };
+    let class_fits = |reference: &AxisReference, class: &str| {
+        reference
+            .local()
+            .is_some_and(|(_, inline)| inline.is_none_or(|guid| guid.eq_ignore_ascii_case(class)))
+    };
+    run.complete()
+        && class_fits(face, FACE_RECIPE_SELECTION_TYPE_GUID)
+        && class_fits(point, DIRECT_SELECTION_TYPE_GUID)
+        && match points {
+            [None, None] => true,
+            [None, Some(stored)] => origin.is_some_and(|origin| {
+                stored
+                    .iter()
+                    .zip(origin)
+                    .all(|(stored, origin)| (stored - origin).abs() <= EPS_ENDPOINT_CM)
+            }),
+            _ => false,
+        }
 }
 
 fn scalar_option(
@@ -352,6 +387,20 @@ pub(crate) fn read(
                     run.complete() && run.declared == ReadField::Value(2),
                     points,
                 ));
+            } else if *reference_type == ReadField::Value(NORMAL_TO_FACE_AT_POINT)
+                && normal_at_point_inputs(run, &points, origin)
+            {
+                for (input, relation) in axis
+                    .inputs
+                    .iter_mut()
+                    .zip([Relation::Perpendicular, Relation::Coincident])
+                {
+                    input.role = Some(InputRole {
+                        subject: Subject::Whole,
+                        relation,
+                    });
+                }
+                losses.push(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.note(format!("WorkAxis scope {} states its first input as the face and its second as the point of an axis normal to a face at a point; the decoder does not resolve the face, and checks the input classes and the point only where the carrier stores them.", scope.id)));
             } else if reference_type.value().is_some() {
                 losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
             }
