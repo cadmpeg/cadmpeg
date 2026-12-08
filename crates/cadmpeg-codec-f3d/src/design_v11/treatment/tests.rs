@@ -48,7 +48,7 @@ fn chamfer_scope(sets: &Value) -> DesignParameterScope {
     };
     slot.sets = Some(
         json::from_value(cadmpeg_core::json!({
-            "form": "current", "corner_type": "miter", "entry_count": 1, "sets": sets
+            "form": "current", "corner_type": "miter", "entry_keys": [1], "sets": sets
         }))
         .unwrap(),
     );

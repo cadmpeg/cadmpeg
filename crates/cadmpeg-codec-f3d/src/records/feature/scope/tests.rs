@@ -932,7 +932,7 @@ fn a_chamfer_scope_with_fixed_lanes_and_a_set_list_round_trips_as_one_payload() 
                 "distance": {"value": 0.2, "record_index": 202, "value_offset": 2020}
             },
             "chamfer_sets": {
-                "form": "current", "corner_type": "miter", "entry_count": 1,
+                "form": "current", "corner_type": "miter", "entry_keys": [1],
                 "sets": [{
                     "record_index": 290, "byte_offset": 34500, "frame_length": 93,
                     "group_record_index": 283,

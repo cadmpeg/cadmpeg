@@ -84,6 +84,7 @@ pub(super) fn chamfer_set_list(
         return None;
     }
     let mut entry_sets = Vec::new();
+    let mut entry_keys = Vec::new();
     let mut previous_key = 0;
     for _ in 0..entry_count {
         let [set_number, 0] = *frame.get(cursor + 8..cursor + ENTRY_LEN)? else {
@@ -94,6 +95,7 @@ pub(super) fn chamfer_set_list(
             return None;
         }
         previous_key = key;
+        entry_keys.push(key);
         entry_sets.push(u32::from(set_number));
         cursor += ENTRY_LEN;
     }
@@ -132,7 +134,7 @@ pub(super) fn chamfer_set_list(
     Some(DesignChamferSetList {
         form,
         corner_type,
-        entry_count,
+        entry_keys,
         sets,
     })
 }

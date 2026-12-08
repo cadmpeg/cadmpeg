@@ -19,10 +19,17 @@ pub(crate) struct DesignChamferSetList {
     pub(crate) form: DesignChamferSetListForm,
     /// Corner treatment where edges of the list meet.
     pub(crate) corner_type: DesignChamferCornerType,
-    /// Number of entries in the prefix entry run.
-    pub(crate) entry_count: u32,
+    /// Key of each entry of the prefix entry run, in stored order.
+    pub(crate) entry_keys: Vec<u64>,
     /// Chamfer sets in prefix order.
     pub(crate) sets: Vec<DesignChamferSet>,
+}
+
+impl DesignChamferSetList {
+    /// Number of entries in the prefix entry run.
+    pub(crate) fn entry_count(&self) -> Option<u32> {
+        u32::try_from(self.entry_keys.len()).ok()
+    }
 }
 
 #[derive(Deserialize)]
@@ -30,7 +37,7 @@ pub(crate) struct DesignChamferSetList {
 struct DesignChamferSetListWire {
     form: DesignChamferSetListForm,
     corner_type: DesignChamferCornerType,
-    entry_count: u32,
+    entry_keys: Vec<u64>,
     sets: Vec<DesignChamferSet>,
 }
 
@@ -38,13 +45,19 @@ impl TryFrom<DesignChamferSetListWire> for DesignChamferSetList {
     type Error = &'static str;
 
     fn try_from(wire: DesignChamferSetListWire) -> Result<Self, Self::Error> {
-        if wire.sets.is_empty() || wire.entry_count == 0 {
+        if wire.sets.is_empty() || wire.entry_keys.is_empty() {
             return Err("a chamfer set list names at least one set and one entry");
+        }
+        if wire.entry_keys.first() == Some(&0)
+            || wire.entry_keys.windows(2).any(|pair| pair[0] >= pair[1])
+            || u32::try_from(wire.entry_keys.len()).is_err()
+        {
+            return Err("chamfer entry keys are positive and strictly increasing");
         }
         Ok(Self {
             form: wire.form,
             corner_type: wire.corner_type,
-            entry_count: wire.entry_count,
+            entry_keys: wire.entry_keys,
             sets: wire.sets,
         })
     }

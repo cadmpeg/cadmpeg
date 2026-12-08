@@ -206,7 +206,7 @@ fn decode(
 fn each_set_form_names_its_group_owners_and_auxiliary_record() {
     let list = decode(Form::Equal, false).unwrap();
     assert_eq!(list.form, DesignChamferSetListForm::Current);
-    assert_eq!(list.entry_count, 2);
+    assert_eq!(list.entry_count(), Some(2));
     let [set] = list.sets.as_slice() else {
         panic!("one set");
     };
@@ -352,7 +352,7 @@ fn crossed_sets(crossed: bool) -> (DesignParameterScope, [DesignParameterOwner; 
         slot.sets = Some(DesignChamferSetList {
             form: DesignChamferSetListForm::Current,
             corner_type: crate::records::feature::chamfer_set::DesignChamferCornerType::Chamfer,
-            entry_count: 1,
+            entry_keys: vec![1],
             sets: vec![set(GROUP, first), set(GROUP + 1, second)],
         });
     }
@@ -618,7 +618,7 @@ fn a_reversed_distance_angle_set_keeps_all_four_mixed_sets() {
         bytes.extend(header(b"267", set_indices[ordinal]));
     }
     let list = decode_bytes(&bytes, &scope).unwrap();
-    assert_eq!(list.entry_count, 4);
+    assert_eq!(list.entry_count(), Some(4));
     assert_eq!(list.sets.len(), 4);
     for (ordinal, set) in list.sets.iter().enumerate() {
         assert_eq!(set.record_index, set_indices[ordinal]);
@@ -687,7 +687,7 @@ fn a_set_names_its_face_group_after_its_edge_group_and_entry_keys_can_skip() {
     };
     let bytes = with_sets(prefix(&[GROUP, FACE_GROUP, other_group]));
     let list = decode_bytes(&bytes, &scope).unwrap();
-    assert_eq!(list.entry_count, 3);
+    assert_eq!(list.entry_keys, [1, 5, 70]);
     let [first, second] = list.sets.as_slice() else {
         panic!("two sets");
     };
