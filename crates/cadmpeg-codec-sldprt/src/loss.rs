@@ -202,6 +202,14 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    FeatureWrapScalarRetained,
+    FeatureWrapInputsUnread,
+    SplitBodyOperandsUnread,
+    SplitBodyHeadUnread,
+    SplitBodyHeadInferred,
+    SplitBodyDocumentsInferred,
+    /// A source property is kept over a different decoded split-body value.
+    SplitBodySourceValueKept,
     /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
     FeatureThinRevolveRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
@@ -211,10 +219,15 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
+    FeatureBoundingBoxBodyListNative,
+    FeatureDetailCabinetTailUnresolved,
+    FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
     /// edges are not established, so the selection keeps the paths.
     FeatureBlendEdgeGeneratorUnstated,
+    /// A surface class cell is assigned by elimination after inline identity joins.
+    FeatureSurfaceClassCellAssumed,
     /// Every edge vector of a fillet or chamfer lies inside a
     /// `moPMarkRecord_c`; the selection takes the record's edge references as
     /// the feature's edge list.
@@ -230,6 +243,9 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// An addressed Draft takes its operand roles from the wrapper order
+    /// alone.
+    FeatureDraftAddressedRolesAssumed,
     /// A loft keeps sections unread: the loft record has no object identifier,
     /// its section records are unreadable or its configurations disagree on
     /// them, or a section names no unique preceding sketch of the design.
@@ -490,6 +506,9 @@ pub(crate) enum SldprtLossCode {
     /// The dimension flip of a distance or angle mate is read on an assumed
     /// meaning of its word.
     AssemblyMateFlipAssumed,
+    /// A joint picks a face by the surface string its mate stores, and no face
+    /// of a decoded body is resolved.
+    AssemblyJointFacesUnresolved,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -502,10 +521,13 @@ pub(crate) enum SldprtLossCode {
     AssemblyPlacementUnresolved,
     /// Assembly configurations other than the active one are not transferred.
     AssemblyConfigurationsNotTransferred,
+    /// The display data does not give each placement that the assembly solves
+    /// inside a flexible occurrence.
+    AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
-    /// An occurrence's exclusion from the bill of materials is not transferred.
-    AssemblyBomExclusionNotTransferred,
+    /// A component mirror feature is stated without its operands.
+    AssemblyMirrorNotTyped,
     /// A linked assembly keeps its document identity only in native records.
     AssemblyDocumentLinkNative,
     /// A linked assembly's document identity is not read.
@@ -515,6 +537,19 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved,
     /// A native operation value cannot be stated in the design layer.
     DesignNativeValueOmitted,
+    /// The flat-pattern fixed face is not resolved.
+    DesignFlatPatternFixedUnread,
+    /// The allowance form or its parameter is unresolved.
+    DesignSheetAllowanceUnread,
+    /// A sheet-metal base flange stays native.
+    DesignSheetWallUnread,
+    /// A sheet-metal base flange is typed from its side word alone: its first
+    /// tail flag word is unread (EV-23).
+    DesignSheetWallFirstFlagUnread,
+    /// A sheet-metal edge flange stays native.
+    DesignSheetFlangeUnread,
+    /// A display folder spans the folded and flat histories.
+    DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
@@ -635,6 +670,8 @@ pub(crate) enum SldprtLossCode {
     /// Sketch entities with no planar curve, stated by their native kind
     /// with no solved curve.
     DesignSketchEntityNative,
+    /// A block instance has no complete sketch entity projection.
+    DesignSketchBlockInstanceNative,
     /// Sketch dimensions that bind no parameter of the design: they state
     /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
@@ -737,11 +774,22 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
+            Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
+            Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
+            Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
+            Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
+            Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
+            Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
@@ -749,6 +797,7 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
@@ -878,19 +927,29 @@ impl SldprtLossCode {
             Self::AssemblyMatesNotTransferred => "assembly.mates-not-transferred",
             Self::AssemblyMateUnread => "assembly.mate-unread",
             Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
+            Self::AssemblyJointFacesUnresolved => "assembly.joint-faces-unresolved",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
             }
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
+            Self::AssemblyFlexiblePlacementsNotTransferred => {
+                "assembly.flexible-placements-not-transferred"
+            }
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
-            Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyMirrorNotTyped => "assembly.mirror-not-typed",
             Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
             Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
+            Self::DesignFlatPatternFolderSplit => "design.flat-pattern-folder-split",
+            Self::DesignFlatPatternFixedUnread => "design.flat-pattern-fixed-unread",
+            Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
+            Self::DesignSheetWallUnread => "design.sheet-wall-unread",
+            Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
+            Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -938,6 +997,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
     }
@@ -1041,11 +1101,22 @@ impl SldprtLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
@@ -1053,6 +1124,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1119,8 +1191,10 @@ impl SldprtLossCode {
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
+            | Self::AssemblyJointFacesUnresolved
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyMirrorNotTyped
             | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
@@ -1159,19 +1233,26 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
-            | Self::DesignDatumPlaneAxisAngled => Severity::Warning,
+            | Self::DesignDatumPlaneAxisAngled
+            | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
-            | Self::AssemblyBomExclusionNotTransferred
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetFlangeUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1249,12 +1330,14 @@ impl SldprtLossCode {
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
+            | Self::AssemblyJointFacesUnresolved
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
-            | Self::AssemblyBomExclusionNotTransferred => {
+            | Self::AssemblyFlexiblePlacementsNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            Self::DesignFeatureUnresolved
+            Self::AssemblyMirrorNotTyped
+            | Self::DesignFeatureUnresolved
             | Self::DesignDatumUnresolved
             | Self::DesignEquationUnread => LossTaxonomy::RecordNotTyped,
             Self::DesignFolderDropped => LossTaxonomy::MetadataNotTransferred,
@@ -1268,6 +1351,12 @@ impl SldprtLossCode {
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetFlangeUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -1292,6 +1381,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
@@ -1399,11 +1489,22 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
@@ -1411,6 +1512,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1669,17 +1771,29 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.wrap-scalar-retained",
+                "feature.wrap-inputs-unread",
+                "feature.split-body-operands-unread",
+                "feature.split-body-head-unread",
+                "feature.split-body-head-inferred",
+                "feature.split-body-documents-inferred",
+                "feature.split-body-source-value-kept",
                 "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.bounding-box-body-list-native",
+                "feature.detail-cabinet-tail-unresolved",
+                "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
+                "feature.surface-class-cell-assumed",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
                 "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
                 "feature.loft-guides-unresolved",
@@ -1781,16 +1895,24 @@ mod tests {
                 "assembly.mates-not-transferred",
                 "assembly.mate-unread",
                 "assembly.mate-flip-assumed",
+                "assembly.joint-faces-unresolved",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
+                "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",
-                "assembly.bom-exclusion-not-transferred",
+                "assembly.mirror-not-typed",
                 "assembly.document-link-native",
                 "assembly.document-link-unread",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
+                "design.flat-pattern-fixed-unread",
+                "design.sheet-allowance-unread",
+                "design.sheet-wall-unread",
+                "design.sheet-wall-first-flag-unread",
+                "design.sheet-flange-unread",
+                "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
                 "design.state-name-native",
@@ -1828,6 +1950,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.sketch-block-instance-native",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-derived",

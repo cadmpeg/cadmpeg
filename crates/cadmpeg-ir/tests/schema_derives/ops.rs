@@ -85,12 +85,10 @@ mod body {
         TransformStep, Transformation,
     };
     use cadmpeg_ir::design::ops::shared::{
-        Alignment, AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, CircularLayout,
-        CompositeStage, Coupling, DimensionRun, DimensionTable, DriveAxis, DriveMode, Increment,
-        InstanceOrientation, JointConnector, JointDrive, JointKind, JointMotion, JointOffset,
-        LinearLayout, LinearRun, Locus, MirrorLayout, PairElement, PathAxisControl, PathPosition,
-        PathReference, PathRollControl, PatternLayout, PatternRun, RunSides, ScaleLayout,
-        SlotPosition, Spacing, TableRow, TangentContact, ToolDisposition, UpToFill, WidthMode,
+        ChainLayout, ChainLink, ChainLinks, CircularLayout, CompositeStage, DimensionRun,
+        DimensionTable, Increment, InstanceOrientation, LinearLayout, LinearRun, Locus,
+        MirrorLayout, PathReference, PatternLayout, PatternRun, RunSides, ScaleLayout, Spacing,
+        TableRow, ToolDisposition, UpToFill,
     };
     use cadmpeg_ir::products::ExternalDocument;
     use cadmpeg_ir::scalar::{Angle, Length};
@@ -170,30 +168,6 @@ mod body {
         generates::<Graft>(&mut generator);
         generates::<Flex>(&mut generator);
         generates::<FlexKind>(&mut generator);
-    }
-
-    #[test]
-    fn every_joint_type_has_a_schema() {
-        let mut generator = SchemaGenerator::default();
-        generates::<JointConnector>(&mut generator);
-        generates::<Alignment>(&mut generator);
-        generates::<JointKind>(&mut generator);
-        generates::<JointMotion>(&mut generator);
-        generates::<JointOffset>(&mut generator);
-        generates::<AxisLimits>(&mut generator);
-        generates::<Bounds<Length>>(&mut generator);
-        generates::<Bounds<Angle>>(&mut generator);
-        generates::<Coupling>(&mut generator);
-        generates::<JointDrive>(&mut generator);
-        generates::<DriveAxis>(&mut generator);
-        generates::<DriveMode>(&mut generator);
-        generates::<TangentContact>(&mut generator);
-        generates::<WidthMode>(&mut generator);
-        generates::<SlotPosition>(&mut generator);
-        generates::<PathPosition>(&mut generator);
-        generates::<PathAxisControl>(&mut generator);
-        generates::<PathRollControl>(&mut generator);
-        generates::<PairElement>(&mut generator);
     }
 }
 

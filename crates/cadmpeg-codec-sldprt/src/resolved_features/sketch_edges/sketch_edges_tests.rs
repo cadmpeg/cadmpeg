@@ -227,8 +227,116 @@ fn sketch_projection_shares_endpoint_constraint() {
         },
         &mut annotations,
         &mut constraints,
-    );
+        &mut Vec::new(),
+    )
+    .expect("project endpoint constraints");
     assert_eq!(constraints.len(), 1);
+}
+
+#[test]
+fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
+    use crate::design_read::relations::SketchLocus;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
+    let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+        center: Point2::new(0.0, -3.25),
+        radius: cadmpeg_ir::scalar::Length::from(length(3.25)),
+    })
+    .expect("valid circle");
+    let line = |end: f64| {
+        SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(end, 0.0),
+        })
+        .expect("valid line")
+    };
+    let entity = |name: &str, geometry, refs: [&str; 2]| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("test:model:sketch-entity#{name}")).expect("entity ID"),
+            sketch.clone(),
+            geometry,
+        )
+        .with_endpoint_refs(refs.map(str::to_owned).into())
+    };
+    let project = |entities: &[SketchEntity]| {
+        let mut constraints = Vec::new();
+        let mut losses = Vec::new();
+        super::project_endpoint_constraints(
+            super::EndpointConstraintSource {
+                sketch: &sketch,
+                entities,
+                block_offset: 0,
+                stream_ordinal: 0,
+                face_ordinal: 0,
+            },
+            &mut cadmpeg_ir::annotations::Annotations::default(),
+            &mut constraints,
+            &mut losses,
+        )
+        .expect("project endpoint constraints");
+        (constraints, losses)
+    };
+    let circle_and_line = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("line", line(4.0), ["seam", "tail"]),
+    ];
+    let (constraints, losses) = project(&circle_and_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 1);
+    assert_eq!(
+        constraints[0].definition.kind(),
+        &crate::design_read::relations::SketchConstraintDefinitionInput::PointOnObject {
+            point: SketchLocus::Start(circle_and_line[1].id().clone()),
+            entity: circle_and_line[0].id().clone(),
+        }
+    );
+    let with_second_line = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("first", line(4.0), ["seam", "tail"]),
+        entity("second", line(5.0), ["head", "seam"]),
+    ];
+    let (constraints, losses) = project(&with_second_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 2);
+    let crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci { loci } =
+        constraints[0].definition.kind()
+    else {
+        panic!("a shared endpoint is a coincidence");
+    };
+    assert_eq!(loci.len(), 2);
+    assert!(loci.iter().all(
+        |locus| matches!(locus, SketchLocus::Start(_) | SketchLocus::End(_))
+            && !locus.entity().as_str().ends_with("circle")
+    ));
+    let point = SketchGeometry::try_from(SketchGeometryDefinition::Point {
+        position: Point2::new(0.0, 0.0),
+    })
+    .expect("valid point");
+    let point_and_line = [
+        entity("point", point, ["seam", "seam"]),
+        entity("line", line(4.0), ["tail", "seam"]),
+    ];
+    let (constraints, losses) = project(&point_and_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 1);
+    assert_eq!(
+        constraints[0].definition.kind(),
+        &crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci {
+            loci: vec![
+                SketchLocus::Entity(point_and_line[0].id().clone()),
+                SketchLocus::End(point_and_line[1].id().clone()),
+            ],
+        }
+    );
+    let circles = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("other", circle, ["seam", "seam"]),
+    ];
+    let (constraints, losses) = project(&circles);
+    assert!(constraints.is_empty());
+    assert_eq!(losses.len(), 1);
 }
 
 #[test]

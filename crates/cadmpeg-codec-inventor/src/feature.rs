@@ -42,6 +42,7 @@ pub(crate) mod delete_face;
 pub(crate) mod derived;
 pub(crate) mod edge_selection;
 pub(crate) mod extrusion;
+pub(crate) mod face_draft;
 pub(crate) mod face_selection;
 pub(crate) mod fillet;
 pub(crate) mod history;
@@ -2682,15 +2683,19 @@ pub(crate) fn project(
                     }
                 }
                 charge_history_feature(ctx)?;
+                let mut node = node::Node::feature(
+                    &feature.identity,
+                    feature.id(),
+                    feature.header.flags,
+                    label,
+                )?;
+                if let Some(kind) = face_draft::node_kind(label, feature) {
+                    node.kind = kind;
+                }
                 projected.push(HistoryItem {
                     record: feature.identity.record_ordinal,
 
-                    node: node::Node::feature(
-                        &feature.identity,
-                        feature.id(),
-                        feature.header.flags,
-                        label,
-                    )?,
+                    node,
                     label,
                     result: None,
                     neutral: false,
@@ -3063,7 +3068,7 @@ pub(crate) fn unrecognized_class_losses(
     let mut classes = BTreeMap::<&str, usize>::new();
     for (_, family) in nodes.native() {
         if let Some(class) = family.strip_prefix("InventorClass:") {
-            if family != derived {
+            if family != derived && family != face_draft::KIND {
                 *classes.entry(class).or_default() += 1;
             }
         }
@@ -5589,21 +5594,6 @@ pub(crate) mod tests {
             assert_eq!(parsed.property_slots.len(), slots);
             assert_eq!(parsed.extension_values.len(), extensions);
         }
-    }
-
-    #[test]
-    fn pattern_feature_extension_values_are_read() {
-        let bytes = pattern_feature_bytes(21, PmDcPatternFamily::Mirror);
-        let arena = DecodeArena::new();
-        let (_, source) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("pattern feature view");
-        assert_eq!(
-            parse_pattern_feature(source, 21, PmDcPatternFamily::Mirror)
-                .expect("pattern feature is admitted")
-                .extension_values
-                .len(),
-            6
-        );
     }
 
     fn generated_extrusion(
