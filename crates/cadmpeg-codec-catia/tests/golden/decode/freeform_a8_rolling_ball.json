@@ -691,7 +691,7 @@
       }
     ],
     "notes": [
-      "outer V5_CFV2 container: directory offset 839 + length 0 = 839 (file size 839); variant: float-packed inner-no-FBB (object-stream b5 03 topology): freeform carrier decode supported",
+      "outer V5_CFV2 container: directory offset 839 + length 0 = 839 (file size 839); document kind: CATPart; variant: float-packed inner-no-FBB (object-stream b5 03 topology): freeform carrier decode supported",
       "nested V5_CFV2 at file offset 16 with a CATIA_V5 CB0001 directory of 2 stream(s)",
       "MainDataStream census: 0 FBB group(s) containing 0 face row(s), 0 vertex record(s), 0 edge-table delimiter(s)",
       "container-level enumeration; `decode` applies the identified storage family's standard, freeform, E5, zero-entity, or metadata-fallback route"
@@ -721,19 +721,9 @@
         }
       },
       "provenance": {
-        "catia:a8-rolling-ball:construction#0": {
-          "offset": 32,
-          "stream": "catia:object_stream_a8_03_32",
-          "tag": "object_id:12345678:multiplicities:[6, 6]"
-        },
-        "catia:a8-rolling-ball:surf#0": {
-          "offset": 32,
-          "stream": "catia:object_stream_a8_03_32_cache",
-          "tag": "object_id:12345678"
-        },
         "catia:payload:unknown#freeform": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:float-packed-inner-no-fbb"
         }
       }
@@ -749,7 +739,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

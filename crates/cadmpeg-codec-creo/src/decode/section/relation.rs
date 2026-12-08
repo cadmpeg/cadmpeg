@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The relations a section's solver rows state between its entities.
 
-use std::collections::BTreeMap;
-
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveReal};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 
 use crate::decode::sketch::axis::SectionAxis;
 
@@ -76,22 +74,6 @@ impl SameCoordinate {
 pub(in crate::decode) struct LocusPair {
     pub(in crate::decode) first: SectionLocus,
     pub(in crate::decode) second: SectionLocus,
-}
-
-/// The row field that holds an operand's index.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::decode) struct OperandField {
-    pub(in crate::decode) name: NonBlankString,
-    /// The sense code beside the index.
-    pub(in crate::decode) role: Option<u32>,
-}
-
-/// One index a relation row stores.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(in crate::decode) struct NativeOperand {
-    pub(in crate::decode) native_kind: NonBlankString,
-    pub(in crate::decode) field: Option<OperandField>,
-    pub(in crate::decode) object_index: u32,
 }
 
 /// What a relation row states. A length is in the file's unit until
@@ -240,12 +222,10 @@ pub(in crate::decode) enum SectionRelationKind {
     /// A row the decoder frames and does not read as a relation.
     Native {
         native_kind: NonBlankString,
-        native_state: Option<u64>,
-        native_flags: Option<u64>,
-        native_properties: BTreeMap<String, String>,
         entities: Vec<SketchEntityId>,
         parameter: Option<ParameterId>,
-        operands: Vec<NativeOperand>,
+        /// Whether the row stores an index of a record it relates.
+        indexed: bool,
     },
 }
 
@@ -264,8 +244,8 @@ impl SectionRelationKind {
             }
             Self::ScalarEquality { first, second } => first != second,
             Self::Native {
-                entities, operands, ..
-            } => !entities.is_empty() || !operands.is_empty(),
+                entities, indexed, ..
+            } => !entities.is_empty() || *indexed,
             _ => true,
         }
     }
@@ -440,8 +420,8 @@ impl SectionRelation {
 mod tests {
     use super::{LocusPair, SectionLocus, SectionRelation, SectionRelationKind};
     use cadmpeg_core::CodecError;
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 
     fn entity(index: u32) -> SketchEntityId {
         SketchEntityId::mint(format!("creo:test:sketch_entity#{index}")).expect("identity grammar")

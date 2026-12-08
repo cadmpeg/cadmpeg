@@ -227,6 +227,13 @@ The exact-shape runtime type is `Part::PropertyPartShape`. Other runtime types d
 exact-shape or persistent element-map parsing. Part shape properties reference text or binary
 B-rep entries. Shape records retain native table
 indices, locations, geometry carriers, topology, tolerances, flags, parameter ranges, and pcurves.
+A B-rep payload states each table, pole, knot, node, and triangle count before the records it
+counts, so each record of a count follows it in the payload. The knot multiplicities of a 3D
+curve or a surface sum to at most its pole count plus its degree plus one. A parameter curve may
+store a longer knot vector; the decoder reads one of up to 2,000,000 knots in a text payload and
+1,000,000 in a binary payload as stored, and the transfer refuses the pcurve.
+A text knot multiplicity is at most the degree plus one; a binary knot multiplicity is bounded
+only by the length of the knot vector.
 The direct `Part` carrier is the only exact-shape side-entry admission point. A non-empty `Part
 file` attribute names that property's one text or binary B-rep entry; an inline `brep` or `binary`
 carrier has no side entry. An exact-shape property has at most one `Part` carrier and at most one
@@ -407,8 +414,21 @@ CADIR decision: non-boundary edges transfer as shell wire geometry. An edge that
 uses retains its boundary ownership. Repeated non-boundary uses share one shell wire edge. Their
 face incidence and native orientation remain in the native shape record, with
 `fcstd/topology.non-boundary-incidence-retained`.
+Across shells of one shape payload, boundary incidence has precedence over wire membership.
+An edge with no boundary incidence has its first listed shell as its neutral wire owner.
+Additional wire memberships remain in the native shape record with
+`fcstd/topology.wire-ownership-retained`.
 A face with no boundary wire on a plane, cylinder, or cone states no boundary; its neutral face is
 partial (CADIR §5.6), with `fcstd/topology.face-boundary-unstated`.
+
+A vertex occurrence has the identity of its vertex TShape and composed location chain within
+its body root. A direct compound child can name the same occurrence as an edge endpoint.
+CADIR decision: edge endpoint incidence takes precedence over an additional free-vertex use
+of that occurrence. The additional use remains in the native shape record, with
+`fcstd/topology.free-vertex-incidence-retained`. A shell or region that contains only that
+additional use supplies no neutral container. Vertex and point geometry remain present.
+Different vertex TShapes or different location identities remain distinct, including vertices
+with equal coordinates or equal placement matrices.
 
 An edge endpoint accessor visits the edge's direct child uses in serialized order. Its endpoint
 incidence has exactly one `Forward` vertex use and exactly one `Reversed` vertex use: `Forward`
@@ -736,7 +756,9 @@ no occurrence of its own: a container, joint, or link that lists or names it doe
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a
 definition come only from the `Shape` property of its object. Other shape payloads, such as
-`AddSubShape` and `InternalShape`, are not definition bodies. A datum (`PartDesign::Plane`,
+`AddSubShape` and `InternalShape`, are not definition bodies. The name of a design feature is
+the `Label` of its object, the name the user sees, and a feature whose object stores no `Label`
+states no name; the object's `name` attribute is its identity. A datum (`PartDesign::Plane`,
 `Line`, `Point`, or `CoordinateSystem`) is a feature: a container that lists it holds it as a
 member, and its `Shape` is its display shape, kept in its shape payload record. When `Shape` holds a
 non-null shape whose root location is a rigid transform, that transform is the restored
@@ -1125,7 +1147,7 @@ Part `Scale` carries `Uniform` as an `App::PropertyBool` with absent value `true
 CADIR decision: a present `UseAllEdges`, `FlipDirection`, or `Uniform` carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select the
 affected neutral operation. A dress-up with a cached `Shape` retains that geometry as
-`StoredGeometry`; without a cached shape it remains native. A malformed `Uniform` carrier
+`Stored`; without a cached shape it remains native. A malformed `Uniform` carrier
 retains `Part::Scale` natively.
 PartDesign Boolean `Type` is an `App::PropertyEnumeration` whose indices `0`, `1`, and `2` mean
 Fuse, Cut, and Common; these select neutral Join, Cut, and Intersect operations. PartDesign
@@ -1773,10 +1795,25 @@ other object is one presentation. Each stored property is stated once, by a memb
 
 An annotation lies on what one property names: `References2D` of a dimension, `SourceView` of a
 balloon, `LeaderParent` of a leader, `AnnoParent` of a rich annotation, `Leader` of a weld symbol,
-and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. An
-annotation with no such link lies on the clip, else the page, whose `Views` lists it. A dimension, a
-balloon, a leader, or a weld symbol so listed states no position, since its coordinates are not from
-that page. `App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
+and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. A
+first link that names no such target is unresolved: a link to a missing object, to an object in
+another document, to a template, or to an object that is neither a drawing record nor a TechDraw
+annotation. An unresolved `SourceView`, `LeaderParent`, `AnnoParent`, `Leader`, or `Owner` link
+stays in `native_options`. An annotation with no link or with an unresolved link lies on the clip,
+else the page, whose `Views` lists it.
+
+A picture, a symbol, a note, or a rich annotation with no link is placed on that page or clip, and
+its X/Y are a position in that frame. With an unresolved link, its X/Y were measured from a parent
+that the file does not hold, and the decoder reads them in the page or clip frame. A dimension so
+listed has its X/Y as its text centre in that page or clip frame, since no view anchors it; this
+holds also for a dimension with only `References3D`. X/Y go into the placement position and are not
+kept in `native_options`. `drawing.annotation-position-frame-assumed` (taxonomy
+`decode_diagnostic`) names the frame assumption once for each such dimension, and for each such
+picture, symbol, note, or rich annotation with an unresolved link, that has a position. A balloon,
+a leader, or a weld symbol so listed states no position, since its coordinates are not from that
+page.
+
+`App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
 the model point `Position`, and the second at `BasePosition` plus `TextPosition`, the base being
 where its line starts. An annotation whose parents lead to no drawing record states no placement.
 
@@ -2097,7 +2134,7 @@ lofts do not own that carrier. Standalone loft `Linearize` is an exact `App::Pro
 with absent default `false`; `true` simplifies linear edges and planar faces into lines and planes
 after loft construction. PartDesign lofts do not own `Linearize`. A present carrier with another
 runtime type, without exactly one direct `Bool`, or with another value does not select a neutral
-loft. A malformed standalone loft uses its cached `Shape` as `StoredGeometry` when that shape is
+loft. A malformed standalone loft uses its cached `Shape` as `Stored` when that shape is
 present; a malformed PartDesign loft remains native when no cached shape is available. When
 carried, the interpolation degree limit remains explicit. CADIR decision:
 `CheckCompatibility` is not a Loft carrier. A native property with that name remains in the native
@@ -2175,7 +2212,7 @@ place for the stored value.
 | Projection on a surface | `Mode`, `Height`, `Offset` (a) | |
 | Face | `FaceMakerClass` (field `loops`) | |
 | Datum | | `Length`, `Width`, `ResizeMode`, `MapMode` where the datum has no support |
-| Sketch | | `MapMode` where the sketch has no support, `sketch_name` where its name is not that of its feature |
+| Sketch | | `MapMode` where the sketch has no support |
 | Attachment in mode `MidPoint` | | `MapReversed` |
 | Sketch constraint | `orientation`, `value`, `metadata`, `alignment`, `alignment_index` (a) | `visible`, `virtual_space`, `label_distance`, `label_position` |
 | Parameter of a sketch constraint | `constraint_name` (a), where an earlier constraint of the sketch has the name | |
@@ -2601,3 +2638,28 @@ rule, and the decoder reads past it:
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
 No other FreeCAD code carries a strict floor.
+
+## 15. Writer
+
+The schema-4 target constructs a new document when the input has no retained FCStd
+archive graph. Each supported body becomes a `Part::Feature`. Its `Shape` property
+requests a text B-rep member. Body placement is stored in the root shape location
+and the `Placement` property. Product definitions become `App::Part` containers;
+occurrences become `App::Link` objects with `LinkedObject` and `LinkPlacement`.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility. RGB channels
+have eight-bit precision; transparency is a percentage.
+
+Construction supports face shells with analytic surfaces, circular cones, and
+non-periodic NURBS surfaces with forward normals. Edge carriers support lines,
+conics, and non-periodic NURBS curves. Lines and open curves need a stated edge
+parameter interval. Closed circles and ellipses use a full turn when the interval
+is absent; `fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names
+unwritten topology and geometry, product fields, face display fields, and reduced
+color precision. The export arena vocabulary reports omitted features, PMI,
+materials, drawings, pcurves, and other unrepresented arenas. Native records from
+other formats are reported through native dispositions.
+
+An input with a retained FCStd archive graph uses the retained-document path. That
+path preserves its target resolution, archive members, property patching, and
+loss accounting. Schema 2 and schema 3 remain retained-document targets.

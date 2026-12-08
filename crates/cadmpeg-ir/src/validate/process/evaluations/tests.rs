@@ -145,7 +145,7 @@ fn process_bases_resolve_to_states_with_content() {
 fn findings_under(ir: &CadIr, policy: &DecodePolicy) -> Result<Vec<Finding>, CodecError> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
-    let report = crate::validate::validate_neutral_for_decode(&ctx, ir, Vec::new());
+    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
     ctx.finish_session().unwrap();
     Ok(report?
         .findings

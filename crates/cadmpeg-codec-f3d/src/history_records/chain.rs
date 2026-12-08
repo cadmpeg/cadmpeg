@@ -533,6 +533,10 @@ impl AsmHistoricalTransition {
                     &old_topology.surface_planes,
                     &new.surface_planes,
                 )?,
+                surface_cones: AsmHistoricalRowDelta::between(
+                    &old_topology.surface_cones,
+                    &new.surface_cones,
+                )?,
                 surface_axes: AsmHistoricalRowDelta::between(
                     &old_topology.surface_axes,
                     &new.surface_axes,
@@ -724,6 +728,9 @@ impl AsmHistoricalTransition {
         self.rows
             .surface_planes
             .apply_inner(&mut topology.surface_planes, trusted_sorted)?;
+        self.rows
+            .surface_cones
+            .apply_inner(&mut topology.surface_cones, trusted_sorted)?;
         self.rows
             .surface_axes
             .apply_inner(&mut topology.surface_axes, trusted_sorted)?;
@@ -1054,6 +1061,7 @@ impl AsmHistoricalRowsDelta {
         self.edge_envelopes = AsmHistoricalEnvelopeCache::default();
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
+        self.surface_cones = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
         self.region_shells = AsmHistoricalRowDelta::default();
@@ -1163,6 +1171,7 @@ fn reserve_topology_prefix(
     reserve_rows!(surface_cylinders);
     reserve_rows!(surface_planes);
     reserve_rows!(surface_axes);
+    reserve_rows!(surface_cones);
     reserve_rows!(curve_axes);
     reserve_rows!(body_regions);
     reserve_rows!(region_shells);
@@ -1418,6 +1427,50 @@ impl AsmHistory {
             })
     }
 
+    /// Visit, oldest first, what [`Self::topology`] gives for each member
+    /// state at an index in `wanted`, holding one materialization at a time
+    /// and caching none.
+    pub(crate) fn visit_topologies(
+        &self,
+        wanted: &BTreeSet<usize>,
+        mut visit: impl FnMut(usize, Option<&AsmHistoricalTopology>),
+    ) {
+        let mut pending = wanted.clone();
+        if let Ok(Some(order)) = self.materialized.order.get_or_init(|| self.bound_chain()) {
+            let validity = self.transition_validity(order);
+            let newest = order.iter().position(|ordinal| wanted.contains(ordinal));
+            let mut materialized = Some(AsmHistoricalTopology::default());
+            for &ordinal in newest
+                .map_or(&[][..], |newest| &order[newest..])
+                .iter()
+                .rev()
+            {
+                materialized = materialized
+                    .filter(|_| validity.get(ordinal) == Some(&true))
+                    .and_then(|mut topology| {
+                        let transition = self.states.get(ordinal)?.transition.as_ref()?;
+                        transition.apply_topology_sorted(&mut topology).ok()?;
+                        Some(topology)
+                    });
+                let Some(topology) = &materialized else {
+                    break;
+                };
+                if pending.remove(&ordinal) {
+                    visit(
+                        ordinal,
+                        Some(topology).filter(|topology| {
+                            self.topology_scope != AsmTopologyScope::Retained
+                                || topology.has_retained_rows()
+                        }),
+                    );
+                }
+            }
+        }
+        for ordinal in pending {
+            visit(ordinal, None);
+        }
+    }
+
     /// Requested revisions and entity kinds, in member-state order.
     pub(crate) fn identity_memberships(
         &self,
@@ -1547,8 +1600,7 @@ impl AsmHistory {
         result
     }
 
-    /// Revisions of topology slots for independent reconstruction tests.
-    #[cfg(test)]
+    /// Revisions of topology slots.
     pub(crate) fn entity_versions(&self, state: &AsmDeltaState) -> Vec<AsmEntityVersion> {
         let Some(topology) = self.topology(state) else {
             return Vec::new();

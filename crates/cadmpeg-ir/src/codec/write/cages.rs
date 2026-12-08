@@ -127,11 +127,6 @@ pub(super) fn forget_bodies(ir: &mut CadIr, removed: &BTreeSet<&BodyId>) {
             }
         }
     }
-    for configuration in &mut ir.model.configurations {
-        if let Some(members) = &mut configuration.bodies {
-            members.retain(kept);
-        }
-    }
     for scope in &mut ir.design.scopes {
         for state in &mut scope.current {
             state.bodies.retain(kept);

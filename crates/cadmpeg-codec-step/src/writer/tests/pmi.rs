@@ -25,6 +25,7 @@ mod presentations;
 mod records;
 mod rules;
 mod semantics;
+mod validation_usages;
 
 const EDITIONS: [StepSchema; 3] = [
     StepSchema::Ap242Edition1,
@@ -70,7 +71,7 @@ fn cube(mut annotations: Vec<PmiAnnotation>) -> CadIr {
 }
 
 fn admitted(ir: &CadIr) {
-    let validation = cadmpeg_ir::validate_neutral(ir, Vec::new()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -87,8 +88,7 @@ fn read(text: &str) -> CadIr {
     let result = StepCodec::default()
         .decode(&mut Cursor::new(text), &DecodeOptions::default())
         .expect("decode");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     result.into_parts().0
 }

@@ -7,7 +7,7 @@ use crate::record_identity::Located;
 use crate::sketch::{
     degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE,
 };
-use crate::test_support::sketches::{project, Projected};
+use crate::sketch::{project, SketchProjection as Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Native reference of the first square side.
@@ -66,18 +66,19 @@ fn a_zero_length_line_stays_native_and_the_sketch_closes() {
     let (mut inventory, _) = closed_square_inventory();
     collapse_first_side(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.native_degenerate_lines, 1);
     assert_eq!(projected.native_carrier_conflicts, 0);
     assert_eq!(projected.unresolved_entities, 1);
     // Four points and three sides; the collapsed line has no neutral geometry.
-    assert_eq!(projected.entities.len(), 7);
+    assert_eq!(projected.reads.entities.len(), 7);
     assert!(projected
+        .reads
         .entities
         .iter()
         .all(|entity| entity.native_ref.as_deref() != Some(FIRST_SIDE)));
     // Three sides close no profile.
-    assert!(projected.sketches[0].profiles.is_empty());
+    assert!(projected.reads.sketches[0].profiles.is_empty());
 }
 
 #[test]
@@ -86,8 +87,8 @@ fn a_relation_on_a_zero_length_line_stays_native() {
     collapse_first_side(&mut inventory);
     add_relation(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert!(projected.constraints.is_empty());
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unresolved_constraints, 1);
 }
 
@@ -96,10 +97,10 @@ fn a_line_with_distinct_endpoints_projects_as_before() {
     let (mut inventory, _) = closed_square_inventory();
     add_relation(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.native_degenerate_lines, 0);
-    assert_eq!(projected.entities.len(), 8);
-    assert_eq!(projected.constraints.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 8);
+    assert_eq!(projected.reads.constraints.len(), 1);
 }
 
 #[test]
@@ -195,8 +196,8 @@ fn a_block_line_whose_endpoints_differ_by_rounding_stays_native() {
         .expect("projection context");
     let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
     let holds = |ordinal: u32| {
-        projected.entities.iter().any(|entity| {
-            entity.id().as_str() == format!("inventor:design:sketch-entity#segment-9-{ordinal}")
+        projected.reads.entities.iter().any(|entity| {
+            entity.id.as_str() == format!("inventor:design:sketch-entity#segment-9-{ordinal}")
         })
     };
     assert!(holds(21));

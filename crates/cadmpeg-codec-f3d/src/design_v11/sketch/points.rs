@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve, SketchEntity,
 };
@@ -12,7 +13,6 @@ use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::Incidence;
@@ -328,6 +328,29 @@ impl<'a> Points<'a> {
     /// The roles of the point entity `point` on the curves where it stands.
     pub(super) fn roles(&self, point: &SketchEntityId) -> Vec<EntityRole<Planar>> {
         self.roles.get(point).cloned().unwrap_or_default()
+    }
+
+    /// The one line whose ends stand at the point entities `a` and `b`.
+    pub(super) fn joining(&self, a: &SketchEntityId, b: &SketchEntityId) -> Option<SketchEntityId> {
+        let mut lines = self
+            .roles(a)
+            .into_iter()
+            .filter_map(|role| {
+                let other = match role.role {
+                    DefiningRole::Start => CurvePoint::End,
+                    DefiningRole::End => CurvePoint::Start,
+                    _ => return None,
+                };
+                let line = self.entities.get(&role.of)?;
+                matches!(line.geometry.curve(), Some(PlanarCurve::Line { .. })).then_some(())?;
+                (self.standing.get(&(line.id(), other)) == Some(&b)).then_some(role.of)
+            })
+            .collect::<Vec<_>>();
+        lines.dedup();
+        match lines.as_slice() {
+            [_] => lines.pop(),
+            _ => None,
+        }
     }
 
     /// Whether the sketch states no entity record of `id`, its origin.

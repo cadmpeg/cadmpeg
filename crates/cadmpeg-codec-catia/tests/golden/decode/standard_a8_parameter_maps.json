@@ -1228,7 +1228,7 @@
       }
     ],
     "notes": [
-      "outer V5_CFV2 container: directory offset 5125 + length 0 = 5125 (file size 5125); variant: nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform carrier decode supported",
+      "outer V5_CFV2 container: directory offset 5125 + length 0 = 5125 (file size 5125); document kind: CATPart; variant: nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform carrier decode supported",
       "nested V5_CFV2 at file offset 16 with a CATIA_V5 CB0001 directory of 1 stream(s)",
       "container-level enumeration; `decode` applies the identified storage family's standard, freeform, E5, zero-entity, or metadata-fallback route"
     ],
@@ -1249,13 +1249,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:payload:unknown#container": {
-          "offset": 0,
-          "stream": "catia:CATPart",
-          "tag": "catia:inner-no-directory"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -1268,7 +1262,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:CATPart",
+        "stream": "",
         "untyped": [
           "model",
           "design"

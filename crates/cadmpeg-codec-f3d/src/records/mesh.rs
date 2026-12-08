@@ -7,9 +7,9 @@ use super::identity::Located;
 use super::references::DesignClassTag;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::AssetId;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::native::bytes::NativeBytes;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 
 pub(crate) const MESH_GUID_TYPE_GUID: &str = "A8338A26-5436-433C-8BAC-C3CF024AD595";
@@ -1027,21 +1027,6 @@ impl DesignMeshPlacement {
             native_frame: Some(native_frame),
             variable_layout: Some(layout),
         })
-    }
-    pub(crate) fn identity_assumed(&self) -> bool {
-        self.variable_layout
-            .as_ref()
-            .zip(self.native_frame.as_ref())
-            .is_some_and(|(layout, frame)| {
-                layout.presence_offsets.iter().any(|offset| {
-                    let mut view = cadmpeg_core::decode::View::over_retained(frame.as_ref());
-                    usize::try_from(*offset)
-                        .ok()
-                        .and_then(|at| view.seek(at))
-                        .and_then(|()| view.u8())
-                        == Some(1)
-                })
-            })
     }
     pub(crate) fn native_frame(&self) -> Option<&NativeBytes> {
         self.native_frame.as_ref()

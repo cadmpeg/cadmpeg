@@ -197,7 +197,7 @@ fn project(
                 annotations,
                 &id,
                 owner.source_stream(),
-                0,
+                None,
                 &tag,
                 Exactness::ByteExact,
             )?;

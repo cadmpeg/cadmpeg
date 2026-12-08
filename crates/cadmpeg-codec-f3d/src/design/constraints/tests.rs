@@ -11,10 +11,10 @@ use crate::records::{
         SketchPatternDefinition, SketchRelation, SketchRelationMember, SketchRelationReturnMember,
     },
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 #[test]
 fn translated_nurbs_match_borrowed_rational_poles() {
@@ -790,8 +790,8 @@ fn circular_pattern_resolves_independently_of_relation_ordinals() {
 #[test]
 fn text_path_relation_projects_typed_entities_and_scaled_glyph_placements() {
     use crate::design::sketches::{SketchConstraintDefinition, SketchEntity, SketchGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let path = SketchEntity::new(

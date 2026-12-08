@@ -5,6 +5,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_ir::design::dimension::Dimension as Value;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::{
     DefiningRole, DistanceAxis, EntityDefinition, Operand as DesignOperand, Planar, PlanarCurve,
     RadialMeasure, Sketch as DesignSketch, SketchConstraint, SketchEntity, SketchPlane,
@@ -13,11 +15,9 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::regions::Arrangement;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::SketchEntityId;
 use cadmpeg_ir::units::FinitePoint2;
 
 use super::super::sketch::{Curve, Dimension, DimensionClass, Operand, Point, Relation, Sketch};

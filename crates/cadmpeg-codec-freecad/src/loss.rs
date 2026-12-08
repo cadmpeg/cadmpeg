@@ -28,6 +28,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum FreecadLossCode {
     /// Template geometry or positioned text remains in its SVG asset.
     TemplateNotTransferred,
+    /// A synthesized document omits a record or a record field.
+    WriterRecordOmitted,
+    /// A closed conic edge has no stated parameter interval.
+    WriterIntervalAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -52,6 +56,9 @@ pub(crate) enum FreecadLossCode {
     DrawingGeometryFormatNotTransferred,
     /// Persisted drawing content remains native.
     DrawingDimensionGeometryNotTransferred,
+    /// Annotation X/Y is read in the listing page or clip frame, since no view
+    /// or parent link names the frame it is measured from.
+    DrawingAnnotationPositionFrameAssumed,
     /// A mesh use has no complete neutral placement path.
     MeshPlacementNotTransferred,
     /// Mesh occurrence expansion reached its input-scaled local work cap.
@@ -74,6 +81,8 @@ pub(crate) enum FreecadLossCode {
     FeatureOperandNotTransferred,
     /// A native operation value cannot be stated in the design layer.
     FeatureNativeValueOmitted,
+    /// The design has no state that identifies a feature's stored output bodies.
+    FeatureOutputNotStated,
     /// A revolution has no complete admitted angular construction.
     FeatureRevolutionNotTransferred,
     /// A removal feature starts from an empty body.
@@ -120,6 +129,10 @@ pub(crate) enum FreecadLossCode {
     /// An expression references a property that is no parameter; the
     /// reference stays the source's text.
     ParameterDependencyDropped,
+    /// A composite-pattern stage parameter has no design owner.
+    ParameterStageNotTransferred,
+    /// A bound enumeration configuration table is not stated as configurations.
+    ParameterConfigurationTableNotTransferred,
     /// Sketch geometry record retains a native kind without solved geometry.
     SketchNativeGeometry,
     /// A sketch B-spline has no admitted finite neutral representation.
@@ -156,6 +169,10 @@ pub(crate) enum FreecadLossCode {
     TopologyLocationIdentityBounded,
     /// Non-boundary edge geometry transfers with its face incidence retained natively.
     TopologyNonBoundaryIncidenceRetained,
+    /// An edge endpoint keeps its additional free use in the native shape record.
+    TopologyFreeVertexIncidenceRetained,
+    /// Additional shell wire incidence retains its native ownership.
+    TopologyWireOwnershipRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
     /// A shape listed twice at one location restates its topology records, and the later ones are not stated.
@@ -200,6 +217,8 @@ impl FreecadLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
+            Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -211,6 +230,9 @@ impl FreecadLossCode {
             Self::DrawingCosmeticVertexNotTransferred => "drawing.cosmetic-vertex-not-transferred",
             Self::DrawingCenterLineNotTransferred => "drawing.center-line-not-transferred",
             Self::DrawingGeometryFormatNotTransferred => "drawing.geometry-format-not-transferred",
+            Self::DrawingAnnotationPositionFrameAssumed => {
+                "drawing.annotation-position-frame-assumed"
+            }
             Self::DrawingDimensionGeometryNotTransferred => {
                 "drawing.dimension-geometry-not-transferred"
             }
@@ -231,6 +253,7 @@ impl FreecadLossCode {
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureOperandNotTransferred => "feature.operand-not-transferred",
             Self::FeatureNativeValueOmitted => "feature.native-value-omitted",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
             Self::FeatureRevolutionNotTransferred => "feature.revolution-not-transferred",
             Self::FeatureJointFlagUnread => "feature.joint-flag-unread",
             Self::ParameterExpressionEmpty => "parameter.expression-empty",
@@ -238,6 +261,10 @@ impl FreecadLossCode {
             Self::ParameterIntegerAssumed => "parameter.integer-assumed",
             Self::ParameterValueNonFinite => "parameter.value-non-finite",
             Self::ParameterDependencyDropped => "parameter.dependency-dropped",
+            Self::ParameterStageNotTransferred => "parameter.stage-not-transferred",
+            Self::ParameterConfigurationTableNotTransferred => {
+                "parameter.configuration-table-not-transferred"
+            }
             Self::FeatureRemovalWithoutBase => "feature.removal-without-base",
             Self::SketchNativeGeometry => "sketch.native-geometry",
             Self::SketchNurbsNative => "sketch.nurbs-native",
@@ -259,9 +286,11 @@ impl FreecadLossCode {
             Self::PcurveNotTransferred => "pcurve.not-transferred",
             Self::PcurveLocationAmbiguous => "pcurve.location-ambiguous",
             Self::TopologyLocationIdentityBounded => "topology.location-identity-bounded",
+            Self::TopologyWireOwnershipRetained => "topology.wire-ownership-retained",
             Self::TopologyNonBoundaryIncidenceRetained => {
                 "topology.non-boundary-incidence-retained"
             }
+            Self::TopologyFreeVertexIncidenceRetained => "topology.free-vertex-incidence-retained",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyRecordRepeated => "topology.record-repeated",
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
@@ -296,7 +325,9 @@ impl FreecadLossCode {
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
-            Self::DrawingViewAxisNotTransferred
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
             | Self::ViewGeometryNotTransferred
@@ -309,6 +340,7 @@ impl FreecadLossCode {
             | Self::DrawingCenterLineNotTransferred
             | Self::DrawingGeometryFormatNotTransferred
             | Self::DrawingDimensionGeometryNotTransferred
+            | Self::DrawingAnnotationPositionFrameAssumed
             | Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::ParameterExpressionEmpty
@@ -316,6 +348,8 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::FeatureLinkPlacementUnresolved
             | Self::FeatureJointUnresolved
             | Self::FeatureJointDistanceUnresolved
@@ -324,6 +358,7 @@ impl FreecadLossCode {
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
             | Self::FeatureNativeValueOmitted
+            | Self::FeatureOutputNotStated
             | Self::AssemblyPlacementAliasNoncanonical
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved
@@ -337,7 +372,9 @@ impl FreecadLossCode {
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
+            | Self::TopologyWireOwnershipRetained
             | Self::TopologyNonBoundaryIncidenceRetained
+            | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyRecordRepeated
             | Self::ProgramVersionNoncanonical
@@ -360,6 +397,7 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -375,6 +413,7 @@ impl FreecadLossCode {
             | Self::DrawingDimensionGeometryNotTransferred
             | Self::PersistencePayloadUnresolved
             | Self::PersistenceSideEntryUnresolved => LossTaxonomy::RecordNotTyped,
+            Self::DrawingAnnotationPositionFrameAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::FeatureCyclicHistory
             | Self::FeatureNativeKindRetained
             | Self::FeatureRevolutionNotTransferred
@@ -387,7 +426,8 @@ impl FreecadLossCode {
             | Self::FeatureJointValueUnbound
             | Self::FeatureJointFlagUnread
             | Self::FeatureOperandNotTransferred
-            | Self::FeatureNativeValueOmitted => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureNativeValueOmitted
+            | Self::FeatureOutputNotStated => LossTaxonomy::FeatureHistoryRetained,
             Self::SketchExternalCacheUnresolved
             | Self::SketchExternalReferenceUnresolved
             | Self::SketchNativeGeometry
@@ -399,12 +439,16 @@ impl FreecadLossCode {
             | Self::ParameterIntegerAssumed
             | Self::ParameterValueNonFinite
             | Self::ParameterDependencyDropped
+            | Self::ParameterStageNotTransferred
+            | Self::ParameterConfigurationTableNotTransferred
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded
+            | Self::TopologyWireOwnershipRetained
             | Self::TopologyNonBoundaryIncidenceRetained
+            | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::AppearanceTopologyColorCountMismatch
@@ -477,6 +521,8 @@ mod tests {
             codes,
             [
                 "drawing.template-not-transferred",
+                "writer.record-omitted",
+                "writer.interval-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
@@ -489,6 +535,7 @@ mod tests {
                 "drawing.center-line-not-transferred",
                 "drawing.geometry-format-not-transferred",
                 "drawing.dimension-geometry-not-transferred",
+                "drawing.annotation-position-frame-assumed",
                 "geometry.mesh-placement-not-transferred",
                 "geometry.mesh-placement-bounded",
                 "metadata.persistence-payload-unresolved",
@@ -499,6 +546,7 @@ mod tests {
                 "feature.native-kind-retained",
                 "feature.operand-not-transferred",
                 "feature.native-value-omitted",
+                "feature.output-not-stated",
                 "feature.revolution-not-transferred",
                 "feature.removal-without-base",
                 "feature.primitive-placement-unresolved",
@@ -514,6 +562,8 @@ mod tests {
                 "parameter.integer-assumed",
                 "parameter.value-non-finite",
                 "parameter.dependency-dropped",
+                "parameter.stage-not-transferred",
+                "parameter.configuration-table-not-transferred",
                 "sketch.native-geometry",
                 "sketch.nurbs-native",
                 "sketch.native-constraint",
@@ -531,6 +581,8 @@ mod tests {
                 "pcurve.location-ambiguous",
                 "topology.location-identity-bounded",
                 "topology.non-boundary-incidence-retained",
+                "topology.free-vertex-incidence-retained",
+                "topology.wire-ownership-retained",
                 "topology.face-boundary-unstated",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",

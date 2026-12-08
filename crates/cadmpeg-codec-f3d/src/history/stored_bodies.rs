@@ -1,14 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind stored-body scopes and report unresolved construction semantics.
+//! Bind stored-body scopes.
 
-use cadmpeg_ir::features::selections::BodySelection;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::topology::Body;
 use std::collections::HashMap;
-
-use crate::loss::F3dLossCode;
-use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 pub(super) struct ActiveBodies<'a> {
     by_slot: HashMap<i64, Vec<&'a BodyId>>,
@@ -68,21 +63,12 @@ impl<'a> ActiveBodies<'a> {
                 .is_some_and(cadmpeg_asm::brep::emit::is_saved_free_edge_body)
     }
 
-    /// Whether `slot` has an active result body or an ambiguous identity in `source`.
-    pub(super) fn contains_in_source(&self, slot: i64, source: Option<&str>) -> bool {
-        !self.is_saved_edge(slot, source)
-            && self
-                .by_slot
-                .get(&slot)
-                .is_some_and(|bodies| bodies.iter().any(|body| self.in_source(body, source)))
-    }
-
     /// The result bodies at `slots`. A saved free edge is not a result body.
     pub(super) fn resolve(
         &self,
         slots: &[i64],
         source: Option<&str>,
-    ) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
+    ) -> Option<cadmpeg_ir::members::DistinctMembers<BodyId>> {
         let mut bodies = Vec::new();
         for slot in slots {
             let body = self.unique_member(*slot, source)?;
@@ -93,186 +79,6 @@ impl<'a> ActiveBodies<'a> {
         }
         bodies.try_into().ok()
     }
-}
-
-fn bound_result_bodies(
-    feature: &Feature,
-) -> Option<&cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
-    match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved { bodies, .. },
-        }) => Some(bodies),
-        _ => None,
-    }
-}
-
-pub(super) fn bind_history_outputs(
-    feature: &mut Feature,
-    scope: &DesignParameterScope,
-    slots: &[i64],
-    source: Option<&str>,
-    active: &ActiveBodies<'_>,
-) -> Option<cadmpeg_ir::features::selections::DistinctMembers<BodyId>> {
-    if scope.kind() != DesignFeatureKind::BaseFeature
-        && !crate::records::feature::derived_base::is_derived_base(scope)
-    {
-        return None;
-    }
-    let native = match feature.evaluation.definition() {
-        FeatureDefinition::Operation(FeatureOperation::Native { .. }) => scope.id.clone(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Native(native),
-        }) => native.clone(),
-        _ => return None,
-    };
-    if scope
-        .base_feature_construction()
-        .is_some_and(|construction| construction.body_entity_suffixes().len() != slots.len())
-    {
-        return None;
-    }
-    let bodies = active.resolve(slots, source)?;
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::BaseFeature {
-                bodies: BodySelection::Native(native),
-            },
-        ));
-    Some(bodies)
-}
-
-pub(super) fn finalize_body_sets(feature: &mut Feature, base_scope: Option<&str>) {
-    if let Some(bodies) = bound_result_bodies(feature) {
-        let outputs = bodies.clone();
-        feature.evaluation.set_outputs(outputs);
-        return;
-    }
-    if let Some(scope) = base_scope {
-        if matches!(
-            feature.evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { .. })
-        ) {
-            feature
-                .evaluation
-                .set_definition(FeatureDefinition::Operation(
-                    FeatureOperation::BaseFeature {
-                        bodies: BodySelection::Native(scope.to_owned()),
-                    },
-                ));
-        }
-        return;
-    }
-    if matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Native(_) | BodySelection::Unresolved,
-        })
-    ) {
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Base Feature".into(),
-                parameters: std::collections::BTreeMap::default(),
-            }));
-    }
-}
-
-pub(crate) fn losses(
-    features: &[Feature],
-    scopes: &[DesignParameterScope],
-) -> Vec<cadmpeg_ir::report::loss::LossNote> {
-    let mut losses = Vec::new();
-    for scope in scopes {
-        let feature = features
-            .iter()
-            .find(|feature| feature.native_ref.as_deref() == Some(scope.id.as_str()))
-            .or_else(|| {
-                crate::records::feature::derived_base::group_feature(features, scopes, scope)
-            });
-        match scope.kind_name() {
-            "Base Feature" => {
-                let selection = match feature.map(|feature| feature.evaluation.definition()) {
-                    Some(FeatureDefinition::Operation(FeatureOperation::MoveBody { .. })) => {
-                        losses.push(F3dLossCode::FeaturePasteCopyPlacementAssumed.note(format!(
-                            "{} pastes copies with zero translation and no rotation; the paste stores no placement.",
-                            scope.id
-                        )));
-                        continue;
-                    }
-                    Some(FeatureDefinition::Operation(FeatureOperation::InsertBodies {
-                        ..
-                    })) => {
-                        continue;
-                    }
-                    Some(FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                        bodies,
-                    })) => Some(bodies),
-                    _ => None,
-                };
-                if let Some(BodySelection::Resolved { bodies, .. }) = selection {
-                    if bodies.is_empty() {
-                        losses.push(F3dLossCode::FeatureStoredBodiesEmpty.note(format!(
-                            "{} has an empty stored-body set and is a no-op.",
-                            scope.id
-                        )));
-                    } else {
-                        losses.push(F3dLossCode::FeatureStoredBodiesRecipeAbsent.note(format!(
-                            "{} supplies stored bodies without a construction recipe.",
-                            scope.id
-                        )));
-                    }
-                } else {
-                    losses.push(F3dLossCode::FeatureStoredBodiesUnbound.note(format!(
-                        "{} has no complete unique stored-body binding.",
-                        scope.id
-                    )));
-                }
-            }
-            "Derived Base Feature" | "DerivedBaseFeature" => {
-                if scope
-                    .derived_base_source
-                    .as_ref()
-                    .is_some_and(|source| source.snapshot.is_some())
-                    && feature.is_some()
-                {
-                    losses.push(F3dLossCode::FeatureStoredBodiesRecipeAbsent.note(format!(
-                        "{} supplies the captured derived result body.",
-                        scope.id
-                    )));
-                    continue;
-                }
-                let stored = feature.and_then(|feature| match feature.evaluation.definition() {
-                    FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                        bodies: BodySelection::Resolved { bodies, .. },
-                    }) => Some(bodies.is_empty()),
-                    _ => None,
-                });
-                match stored {
-                    Some(true) => losses.push(F3dLossCode::FeatureStoredBodiesEmpty.note(format!(
-                        "{} has an empty stored-body set and is a no-op.",
-                        scope.id
-                    ))),
-                    Some(false) => losses.push(F3dLossCode::FeatureDerivedBaseUnresolved.note(format!(
-                        "{} retains its result bodies as a stored snapshot; its derived source and frame remain unresolved.",
-                        scope.id
-                    ))),
-                    None => losses.push(F3dLossCode::FeatureDerivedBaseUnresolved.note(format!(
-                        "{} retains its native derived source and frame.",
-                        scope.id
-                    ))),
-                }
-            }
-            "BoxPrimitive" if scope.payload().is_uninterpreted() => {
-                losses.push(F3dLossCode::FeatureBoxPrimitiveUnresolved.note(format!(
-                    "{} has no fully decoded box dimensions and local frame.",
-                    scope.id
-                )));
-            }
-            _ => {}
-        }
-    }
-    losses
 }
 
 #[cfg(test)]

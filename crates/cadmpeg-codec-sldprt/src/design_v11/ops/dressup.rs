@@ -173,8 +173,19 @@ pub(super) fn shell(mut reader: Reader<'_>) -> FeatureOperation {
 /// A draft: its angle, and the drafted faces, the neutral plane or the
 /// parting element and the pull direction that its lane stores.
 pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
+    let outward = reader.record.properties.get("Outward");
+    let unread_outward = outward.is_some_and(|value| {
+        let value = value.trim();
+        value != "0" && !value.eq_ignore_ascii_case("false")
+    });
+    if unread_outward {
+        reader.unread("the outward direction of a draft");
+    }
     let context = reader.context;
     let stored = context.read.objects.drafts.get(&reader.record.id);
+    if stored.is_some_and(|stored| stored.roles_assumed) {
+        reader.out.draft_roles.push(reader.feature.id.clone());
+    }
     let faces = stored
         .and_then(|stored| reader.faces(&context.read.paths(&stored.faces)))
         .unwrap_or_else(|| reader.unread_picks("the faces of a draft"));
@@ -198,7 +209,11 @@ pub(super) fn draft(mut reader: Reader<'_>) -> FeatureOperation {
         pull.resolved = Some(stored.pull_direction);
         pull
     });
-    let angle = reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft");
+    let angle = if unread_outward {
+        None
+    } else {
+        reader.size(&ANGLE, SlopeAngle::new, "the angle of a draft")
+    };
     FeatureOperation::Draft(Box::new(Draft {
         sets: vec![DraftSet {
             faces: Some(faces),

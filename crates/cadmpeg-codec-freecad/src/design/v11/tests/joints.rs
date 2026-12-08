@@ -13,6 +13,8 @@ use super::{cadir_round_trip, decode, group_members};
 use crate::test_support::test_archive::{archive, assert_valid_document};
 use crate::FcstdCodec;
 
+const EPS_ANGLE_DEGREES: f64 = 1.0e-9;
+
 const ASSEMBLY: &str = r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="9">
  <Object type="Assembly::AssemblyObject" name="Assembly" id="1"/>
@@ -31,7 +33,7 @@ const ASSEMBLY: &str = r#"<Document SchemaVersion="4" FileVersion="1">
  <Object name="PinShape"><Properties Count="0"/></Object>
  <Object name="Bracket"><Properties Count="1"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="BracketShape"/></Property></Properties></Object>
  <Object name="Pin"><Properties Count="1"><Property name="LinkedObject" type="App::PropertyXLink"><XLink file="" name="PinShape"/></Property></Properties></Object>
- <Object name="Joints"><Properties Count="1"><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Hinge"/><Link value="Ground"/></LinkList></Property></Properties></Object>
+ <Object name="Joints"><Properties Count="2"><Property name="Label" type="App::PropertyString"><String value="Mates"/></Property><Property name="Group" type="App::PropertyLinkList"><LinkList count="2"><Link value="Hinge"/><Link value="Ground"/></LinkList></Property></Properties></Object>
  <Object name="Hinge"><Properties Count="14">
   <Property name="JointType" type="App::PropertyEnumeration"><Integer value="1" CustomEnum="true"/><CustomEnumList count="3"><Enum value="Fixed"/><Enum value="Revolute"/><Enum value="Weld"/></CustomEnumList></Property>
   <Property name="Reference1" type="App::PropertyXLinkSubHidden"><XLink file="" name="Assembly" count="2"><Sub value="Bracket.Face1"/><Sub value="Bracket.Vertex2"/></XLink></Property>
@@ -70,7 +72,7 @@ fn joint_feature<'ir>(
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
+        .find(|feature| crate::test_support::of_object(feature, name))
         .unwrap_or_else(|| panic!("{:?}", ir.design.features));
     let FeatureOperation::Joint(joint) = &feature.definition.operation else {
         panic!("{:?}", feature.definition.operation);
@@ -218,8 +220,8 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
         Some(Dimension::Literal(angle)) => angle.get().to_degrees(),
         other => panic!("{other:?}"),
     };
-    assert!((degrees(&bounds.min) + 30.0).abs() < 1e-9);
-    assert!((degrees(&bounds.max) - 45.0).abs() < 1e-9);
+    assert!((degrees(&bounds.min) + 30.0).abs() < EPS_ANGLE_DEGREES);
+    assert!((degrees(&bounds.max) - 45.0).abs() < EPS_ANGLE_DEGREES);
 
     // A connector picks its elements in the occurrence the sub-name names;
     // its offset is its step and its placement its resolved frame.
@@ -264,7 +266,7 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     else {
         panic!("{:?}", hinge.source_settings);
     };
-    assert!((angle.get().to_degrees() - 15.0).abs() < 1e-9);
+    assert!((angle.get().to_degrees() - 15.0).abs() < EPS_ANGLE_DEGREES);
     let Some(NativeOption::Length(Dimension::Literal(length))) =
         option(&hinge.source_settings, "LengthMin")
     else {
@@ -315,11 +317,13 @@ fn an_assembly_joint_is_a_joint_feature_of_its_joint_group() {
     let Container::Unordered {
         kind: UnorderedKind::Group,
         members,
+        name,
         ..
     } = joints
     else {
         panic!("{joints:?}");
     };
+    assert_eq!(name.as_deref(), Some("Mates"));
     assert_eq!(
         members,
         &BTreeSet::from([Member::Feature(feature.id.clone())])
@@ -448,14 +452,14 @@ fn joint_values_follow_what_the_joint_type_uses() {
     let JointKind::Angle { angle, .. } = &turn.kind else {
         panic!("{:?}", turn.kind);
     };
-    assert!((degrees(angle) - 30.0).abs() < 1e-9);
+    assert!((degrees(angle) - 30.0).abs() < EPS_ANGLE_DEGREES);
     assert_eq!(turn.alignment, None);
     let Some(NativeOption::Angle(Dimension::Literal(signed))) =
         option(&turn.source_settings, "Angle")
     else {
         panic!("{:?}", turn.source_settings);
     };
-    assert!((signed.get().to_degrees() + 330.0).abs() < 1e-9);
+    assert!((signed.get().to_degrees() + 330.0).abs() < EPS_ANGLE_DEGREES);
     assert!(matches!(
         option(&turn.source_settings, "Distance"),
         Some(NativeOption::Length(Dimension::Literal(length))) if length.get() == 5.0
@@ -468,7 +472,7 @@ fn joint_values_follow_what_the_joint_type_uses() {
     let JointKind::Angle { angle, .. } = &old.kind else {
         panic!("{:?}", old.kind);
     };
-    assert!((degrees(angle) - 40.0).abs() < 1e-9);
+    assert!((degrees(angle) - 40.0).abs() < EPS_ANGLE_DEGREES);
     assert!(old.source_settings.is_empty(), "{:?}", old.source_settings);
 
     // FreeCAD solves a Distance joint between faces of no shape in its
@@ -602,7 +606,7 @@ fn joint_values_follow_what_the_joint_type_uses() {
         .design
         .features
         .iter()
-        .all(|feature| feature.name.as_deref() != Some("Loose")));
+        .all(|feature| !crate::test_support::of_object(feature, "Loose")));
     let unresolved = crate::loss::FreecadLossCode::FeatureJointUnresolved.note("");
     assert!(
         decoded

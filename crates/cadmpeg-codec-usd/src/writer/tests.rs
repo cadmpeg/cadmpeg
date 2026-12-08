@@ -543,6 +543,22 @@ fn an_external_prototype_is_a_reference() {
 }
 
 #[test]
+fn a_bill_of_materials_exclusion_is_reported_as_not_written() {
+    let source =
+        decode("#usda 1.0\ndef Xform \"A\" (\n    references = @parts/bolt.usd@</Bolt>\n)\n{\n}\n");
+    let mut ir = source.ir().clone();
+    for (state, reported) in [(Some(true), true), (Some(false), false), (None, false)] {
+        ir.model.occurrences[0].excluded_from_bom = state;
+        let (_, report) = encode(&ir);
+        assert_eq!(
+            has_loss(&report, UsdLossCode::ExportBomExclusionNotWritten),
+            reported,
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
 fn applied_schemas_are_one_list_in_first_mention_order() {
     let merged = merged_api_schemas(&[
         "prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]".to_owned(),
@@ -691,4 +707,43 @@ fn alternate_shader_context_writes_encoded_input_as_linear() {
     let (text, _) = encode(source.ir());
     assert!(!text.contains("colorSpace"), "{text}");
     assert!(text.contains("inputs:diffuseColor = (0.214"), "{text}");
+}
+
+#[test]
+fn an_external_definition_with_no_path_charges_its_unwritten_reference() {
+    use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
+    let source = decode(&format!(
+        "#usda 1.0\ndef Mesh \"A\"\n{{\n        {MESH}\n}}\ndef Xform \"B\"\n{{\n}}\n"
+    ));
+    let mut ir = source.ir().clone();
+    let id = cadmpeg_ir::ids::ProductDefinitionId::mint("usd:test:product#external").unwrap();
+    for (document, charged) in [
+        (
+            ExternalDocument::document_id("document").with_object("BRACKET"),
+            true,
+        ),
+        (ExternalDocument::path("bracket.usda"), false),
+    ] {
+        ir.model
+            .product_definitions
+            .retain(|definition| definition.id != id);
+        ir.model.product_definitions.push(ProductDefinition::new(
+            id.clone(),
+            Storage::External(document),
+        ));
+        let occurrence = ir
+            .model
+            .occurrences
+            .iter_mut()
+            .find(|item| item.name.as_deref() == Some("B"))
+            .unwrap();
+        occurrence.prototype = id.clone();
+        let (text, report) = encode(&ir);
+        assert_eq!(
+            has_loss(&report, UsdLossCode::ExportReferenceNotWritten),
+            charged,
+            "{text}"
+        );
+        assert_eq!(text.contains("prepend references = @"), !charged, "{text}");
+    }
 }

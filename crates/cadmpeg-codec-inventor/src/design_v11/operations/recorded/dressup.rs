@@ -10,9 +10,9 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::{body as body_ops, dressup as new};
 use cadmpeg_ir::design::options::Thickness;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
 use cadmpeg_ir::scalar::{Length, PositiveLength};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use crate::feature::operation::operands::{
     ChamferSize, EdgeRead, FaceRead, FilletSet, Hole, HoleEnd, HoleHead, UnreadChamfer,
@@ -166,7 +166,7 @@ pub(super) fn move_faces(
         faces: selections::faces(faces)?,
         transformation: body_ops::Transformation {
             steps: vec![body_ops::TransformStep::Translate {
-                direction: swept::direction(FeatureDirection3::from(direction))?,
+                direction: swept::direction(NonzeroVector3::from(direction))?,
                 distance: Some(Dimension::Literal(distance)),
             }],
             resolved: None,
@@ -188,7 +188,7 @@ pub(super) fn hole(hole: &Hole) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Hole(Box::new(new::Hole {
         positions: new::HolePositions::Placed(hole.points.iter().map(center).collect()),
         start: None,
-        direction: Some(swept::direction(FeatureDirection3::from(hole.direction))?),
+        direction: Some(swept::direction(NonzeroVector3::from(hole.direction))?),
         shape: new::HoleShape::Bore(bore(&hole.head, hole.diameter)),
         extent: match &hole.end {
             HoleEnd::Blind(length) => Some(Limit::Amount(Dimension::Literal(

@@ -59,7 +59,7 @@ fn a_delta_key_is_annotated_retained_by_its_qualifier_and_remapped_per_id() {
     builder.exactness(FACE, Exactness::Inferred);
     builder.retain_exactness(|owner| owner == EVALUATION);
     let mut annotations = builder.build();
-    assert_eq!(annotations.provenance[key.as_str()].offset, 7);
+    assert_eq!(annotations.provenance[key.as_str()].offset, Some(7));
     assert_eq!(
         annotations.exactness()[key.as_str()].fields()["tolerance"],
         Exactness::Derived
@@ -76,7 +76,7 @@ fn a_delta_key_is_annotated_retained_by_its_qualifier_and_remapped_per_id() {
         .unwrap();
     assert_eq!(calls, [FACE, EVALUATION]);
     let mapped = "test:design:evaluation#1-mapped test:brep:face#2-mapped";
-    assert_eq!(annotations.provenance[mapped].offset, 7);
+    assert_eq!(annotations.provenance[mapped].offset, Some(7));
     assert!(annotations.exactness().contains_key(mapped));
 
     annotations.retain_entities(|owner| owner != "test:design:evaluation#1-mapped");
