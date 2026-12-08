@@ -70,7 +70,20 @@ pub struct F3zDecodedMember {
     operation_poses: OperationPoses,
     scene_sources: crate::scene::Sources,
     joints: Vec<ScopeJoint>,
+    walk: RootWalk,
     trace: DecodeTrace,
+}
+
+/// What the decode of the root member keeps for the walk of its stored
+/// states. Another member keeps none.
+#[derive(Debug, Default)]
+pub(super) struct RootWalk {
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    /// The owner that the component-ownership rule gives each history-only
+    /// body-map pair, by pair id.
+    pub(super) history_owners:
+        std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
 }
 
 /// Definition-local operation poses collected from one member document.
@@ -80,6 +93,7 @@ type MemberDecoded = (
     OperationPoses,
     crate::scene::Sources,
     Vec<ScopeJoint>,
+    RootWalk,
 );
 
 impl F3zDecodedMember {
@@ -175,13 +189,15 @@ impl<'a> F3zSession<'a> {
                 "archive session requires F3Z".into(),
             ));
         }
-        let (model_root, omitted_drawing_root, mut archive) =
+        let mut identity_losses = Vec::new();
+        let (model_root, omitted_drawing_root, identities, mut archive) =
             super::observer::phase(super::observer::F3zPhase::Classify, || {
                 let (model_root, omitted_drawing_root) = archive::model_root(ctx, &scan)?;
-                let archive = archive::classify_members(ctx, &scan, true)?;
-                Ok((model_root, omitted_drawing_root, archive))
+                let identities = archive::document_identities(ctx, &scan, &mut identity_losses)?;
+                let archive = archive::classify_members(ctx, &scan, &identities, true)?;
+                Ok((model_root, omitted_drawing_root, identities, archive))
             })?;
-        let identities = archive::document_identities(ctx, &scan, &mut archive.losses)?;
+        archive.losses.append(&mut identity_losses);
         let (checkpoint, mut members) =
             super::observer::phase(super::observer::F3zPhase::SessionOpen, || {
                 archive.member_checkpoint(&model_root)?;
@@ -272,10 +288,12 @@ impl<'a> F3zSession<'a> {
         let mut operation_poses = OperationPoses::new();
         let mut scene_sources = crate::scene::Sources::new();
         let mut joints = Vec::new();
+        let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources, scope_joints)| {
+                |(decoded, poses, sources, scope_joints, root_walk)| {
                     joints = scope_joints;
+                    walk = root_walk;
                     scene_sources = sources;
                     operation_poses = poses;
                     decoded
@@ -290,6 +308,7 @@ impl<'a> F3zSession<'a> {
             operation_poses,
             scene_sources,
             joints,
+            walk,
             trace: ctx.take_trace(),
         })
     }
@@ -367,6 +386,7 @@ impl<'a> F3zSession<'a> {
                             result.operation_poses,
                             result.scene_sources,
                             result.joints,
+                            result.walk,
                         )
                     });
                 }
@@ -434,7 +454,15 @@ impl<'a> F3zSession<'a> {
                 let poses = std::mem::take(&mut decoded.operation_poses);
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
-                Ok((decoded.into_decoded(), poses, sources, joints))
+                let walk = if id == self.model_root {
+                    RootWalk {
+                        scope_histories: std::mem::take(&mut decoded.scope_histories),
+                        history_owners: std::mem::take(&mut decoded.history_owners),
+                    }
+                } else {
+                    RootWalk::default()
+                };
+                Ok((decoded.into_decoded(), poses, sources, joints, walk))
             })
         })
     }

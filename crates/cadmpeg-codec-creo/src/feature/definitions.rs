@@ -1483,7 +1483,8 @@ impl SourcePosition {
     }
 }
 
-/// Definition naming before and after a join selects the owner as its identity.
+/// A definition is named by its stored identifier, or by the owner that a
+/// replay binding or an exact owner join selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
     /// A recorded or inherited identifier, with ownership independent of its name.
@@ -7814,6 +7815,44 @@ pub(crate) fn bind_section_owners(
             },
         };
         definition.identity = identity;
+    }
+    definitions
+}
+
+/// Name each definition that stores no identifier by its owner, as a bound
+/// owner, when no other definition has that number as its identity or its
+/// owner. Otherwise the definition keeps identity zero and an offset-qualified
+/// name, so that one number never names two definitions.
+pub(crate) fn name_definitions_by_owner(
+    mut definitions: Vec<FeatureDefinition>,
+) -> Vec<FeatureDefinition> {
+    let unnamed_owner = |identity: DefinitionIdentity| match identity {
+        DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id,
+        } => owner_feature_id,
+        DefinitionIdentity::Parsed { .. } | DefinitionIdentity::BoundOwner { .. } => None,
+    };
+    let mut uses = BTreeMap::new();
+    for definition in &definitions {
+        let identity = definition.identity;
+        for number in [Some(identity.id()), identity.owner_feature_id()]
+            .into_iter()
+            .flatten()
+        {
+            *uses.entry(number).or_insert(0usize) += 1;
+        }
+    }
+    for definition in &mut definitions {
+        let Some(owner) = unnamed_owner(definition.identity) else {
+            continue;
+        };
+        if uses.get(&owner) == Some(&1) {
+            definition.identity = DefinitionIdentity::BoundOwner {
+                schema_id: None,
+                owner_feature_id: owner,
+            };
+        }
     }
     definitions
 }
