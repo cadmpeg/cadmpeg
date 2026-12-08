@@ -45,7 +45,7 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
     use cadmpeg_ir::design::feature::FeatureOperation;
     use cadmpeg_ir::design::refs::{Member, Position};
 
-    for tip in ["Bend", "Free", "Missing"] {
+    for tip in ["Bend", "Free", "Missing", ""] {
         let document = format!(
             r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="5">
@@ -63,7 +63,7 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
 <Object name="Sketch"><Properties Count="0"/></Object>
 <Object name="Pad"><Properties Count="1"><Property name="Shape" type="Part::PropertyPartShape"><Part file="Pad.Shape.brp"/></Property></Properties></Object>
 <Object name="Bend"><Properties Count="2">
-<Property name="Proxy" type="App::PropertyPythonObject"><Python type="BendProxy" module="BendModule"/></Property>
+<Property name="Proxy" type="App::PropertyPythonObject"><Python value="" encoded="yes" module="BendModule" class="BendProxy"/></Property>
 <Property name="Shape" type="Part::PropertyPartShape"><Part file="Bend.Shape.brp"/></Property>
 </Properties></Object>
 <Object name="Free"><Properties Count="0"/></Object>
@@ -135,9 +135,21 @@ fn python_body_member_resolves_tip_and_unresolved_tip_keeps_body() {
         assert!(
             matches!(&bend.definition.operation, FeatureOperation::Native { kind, .. } if kind.as_str() == "fcstd:PartDesign::FeaturePython")
         );
+        let FeatureOperation::Native { native_options, .. } = &bend.definition.operation else {
+            unreachable!();
+        };
+        for option in ["fcstd:Proxy.class", "fcstd:Proxy.module"] {
+            assert!(
+                native_options.keys().any(|name| name.as_str() == option),
+                "{option}"
+            );
+        }
         let at = if tip == "Bend" {
             assert_eq!(*rollback, Some(Rollback::End));
             Position::After(members[2].clone())
+        } else if tip.is_empty() {
+            assert_eq!(*rollback, Some(Rollback::Before(members[0].clone())));
+            Position::Start(id.clone())
         } else {
             assert!(rollback.is_none());
             Position::After(Member::Container(id.clone()))

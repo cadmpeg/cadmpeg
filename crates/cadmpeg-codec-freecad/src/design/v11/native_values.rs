@@ -59,7 +59,7 @@ pub(super) fn project(
             for value in proxy.values() {
                 for (name, value) in &value.attributes {
                     let key = match name.as_str() {
-                        "type" => cadmpeg_ir::codec_name!("fcstd:Proxy.type"),
+                        "class" => cadmpeg_ir::codec_name!("fcstd:Proxy.class"),
                         "module" => cadmpeg_ir::codec_name!("fcstd:Proxy.module"),
                         _ => continue,
                     };

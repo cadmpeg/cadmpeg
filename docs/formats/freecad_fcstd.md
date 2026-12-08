@@ -1098,9 +1098,11 @@ construction dependencies. A feature's `Shape` property holds its result shape. 
 containers are structural history nodes: the current `Group` or legacy `Model` is one `App::PropertyLinkList` membership
 carrier, and both aliases are malformed. Its scalar `App::PropertyLink` `Tip` has at most one
 local target. A link-list runtime type or multiple targets retains the body natively.
-A missing target or a target outside the Body leaves rollback unspecified and states the current
-state after the Body container. The decoder charges `feature.native-value-omitted` and names the
-Tip value. A valid tip identifies one owned
+An empty `Tip`, a `Link` with an empty or absent `value`, is the form of a Body with no active
+member: rollback is before the first member, or at the end of an empty Body, and the current
+state is at the start of the Body container. A `Tip` that names an object with no feature, or an
+object outside the Body, leaves rollback unspecified and states the current state after the Body
+container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
@@ -1108,8 +1110,8 @@ inconsistent parentage, missing members, and an active tip outside the body's or
 Every object in the Body membership list has a feature in list order. An unread class, including
 `PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
 The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
-The Python Proxy `type` and `module` attributes, when present, are native options
-`fcstd:Proxy.type` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+The Python Proxy `class` and `module` attributes, when present, are native options
+`fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
 A native member can be the Tip. Intermediate shapes follow the same state and native-payload
 rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
