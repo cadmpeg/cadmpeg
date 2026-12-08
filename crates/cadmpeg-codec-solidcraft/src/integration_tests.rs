@@ -1812,7 +1812,8 @@ fn bare_parameter_reference_expressions_validate_and_write_back() {
         .unwrap();
     let mut generated = Vec::new();
     plan.write_to(&mut generated).unwrap();
-    let parsed: serde_json::Value = serde_json::from_slice(&generated).unwrap();
+    let parsed: serde_json::Value =
+        cadmpeg_core::serde_erase::json::from_slice(&generated).unwrap();
     let params = parsed["params"].as_array().unwrap();
     let d1 = params.iter().find(|p| p["name"] == "d1").unwrap();
     assert_eq!(d1["expr"], "w");

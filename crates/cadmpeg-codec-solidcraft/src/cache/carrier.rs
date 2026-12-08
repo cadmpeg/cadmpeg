@@ -572,6 +572,12 @@ fn nurbs_surface(surface: &Surface) -> Result<SolvedSurfaceGeometry, Refusal> {
 /// The neutral natural normal of an analytic carrier at `at`, a point on it.
 fn analytic_normal(surface: &Surface, at: V3) -> Option<V3> {
     match surface {
+        Surface::Plane { u_axis, v_axis, .. } => unit(cross(*u_axis, *v_axis)),
+        Surface::PlaneThrough {
+            origin,
+            u_point,
+            v_point,
+        } => unit(cross(sub(*u_point, *origin), sub(*v_point, *origin))),
         Surface::Cylinder { frame, .. } => {
             let axis = unit(frame_axis(frame))?;
             let offset = sub(at, frame.origin);
@@ -718,7 +724,11 @@ pub(super) fn face_carrier(face: &Face) -> Result<SurfaceCarrier, Refusal> {
             )?))
         },
         Surface::Spline { .. } | Surface::RationalSpline { .. } => {
-            analytic(nurbs_surface(&face.surface)?)
+            let mut carrier = analytic(nurbs_surface(&face.surface)?);
+            if face.nurbs.is_some() {
+                carrier.transfer = Transfer::Omit;
+            }
+            return Ok(carrier);
         }
         Surface::BallPatch { .. } | Surface::Blend { .. } | Surface::PlacedRevolution { .. } => {
             let form = face
@@ -837,5 +847,72 @@ mod tests {
         };
         assert_eq!(map, [[2.0, 0.0], [0.0, 3.0]]);
         assert_eq!(offset, [0.0, 0.0]);
+    }
+
+    fn bilinear_patch(flip: bool) -> Surface {
+        let points = if flip {
+            vec![
+                vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                vec![[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
+            ]
+        } else {
+            vec![
+                vec![[0.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+                vec![[1.0, 0.0, 0.0], [1.0, 1.0, 0.0]],
+            ]
+        };
+        Surface::Spline {
+            u_knots: vec![0.0, 0.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            points,
+        }
+    }
+
+    #[test]
+    fn plane_face_with_nurbs_form_keeps_plane_and_checks_normal() {
+        for (flip, expected_agrees) in [(false, true), (true, false)] {
+            let face = Face {
+                surface: Surface::Plane {
+                    origin: [0.0, 0.0, 0.0],
+                    u_axis: [1.0, 0.0, 0.0],
+                    v_axis: [0.0, 1.0, 0.0],
+                },
+                nurbs: Some(bilinear_patch(flip)),
+                domain: [[0.0, 1.0], [0.0, 1.0]],
+                loops: Vec::new(),
+            };
+            let carrier = face_carrier(&face).unwrap();
+            assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Plane(_)));
+            assert!(matches!(carrier.transfer, Transfer::Omit));
+            assert_eq!(carrier.agrees, expected_agrees);
+        }
+        let through = Face {
+            surface: Surface::PlaneThrough {
+                origin: [0.0, 0.0, 0.0],
+                u_point: [1.0, 0.0, 0.0],
+                v_point: [0.0, 1.0, 0.0],
+            },
+            nurbs: Some(bilinear_patch(false)),
+            domain: [[0.0, 1.0], [0.0, 1.0]],
+            loops: Vec::new(),
+        };
+        let carrier = face_carrier(&through).unwrap();
+        assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Plane(_)));
+        assert!(matches!(carrier.transfer, Transfer::Omit));
+        assert!(carrier.agrees);
+    }
+
+    #[test]
+    fn spline_face_with_nurbs_form_keeps_its_surface_and_omits_pcurves() {
+        let face = Face {
+            surface: bilinear_patch(false),
+            nurbs: Some(bilinear_patch(false)),
+            domain: [[0.0, 1.0], [0.0, 1.0]],
+            loops: Vec::new(),
+        };
+        let carrier = face_carrier(&face).unwrap();
+        assert!(matches!(carrier.geometry, SolvedSurfaceGeometry::Nurbs(_)));
+        assert!(matches!(carrier.transfer, Transfer::Omit));
+        assert!(carrier.agrees);
     }
 }

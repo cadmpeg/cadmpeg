@@ -430,6 +430,21 @@ fn select<'a>(
     if end != payload.window().len() {
         return Err(malformed("the payload has bytes after its slices"));
     }
+    let shares = match manifest.get("shares") {
+        Some(value) => {
+            let entries = value.as_array().ok_or_else(|| malformed("shares"))?;
+            let mut resolved = Vec::with_capacity(entries.len());
+            for entry in entries {
+                let slice_index = count(Some(entry), "share slice")?;
+                if slice_index >= slices.len() {
+                    return Err(malformed("share slice index"));
+                }
+                resolved.push(slice_index);
+            }
+            resolved
+        }
+        None => Vec::new(),
+    };
     let table = list(&manifest, "bodies")?;
     let records = manifest.get("model").ok_or_else(|| malformed("model"))?;
     let features = list(records, "features")?;
@@ -466,10 +481,35 @@ fn select<'a>(
             let entry = table
                 .get(count(model_body.get("body"), "model body")?)
                 .ok_or_else(|| malformed("model body index"))?;
+            let entry_items = entry.as_array().ok_or_else(|| malformed("body entry"))?;
+            if entry_items.len() != 1 && entry_items.len() != 3 {
+                return Err(malformed("body entry length"));
+            }
             let slice = slices
-                .get(count(entry.get(0), "body slice")?)
+                .get(count(entry_items.first(), "body slice")?)
                 .copied()
                 .ok_or_else(|| malformed("body slice index"))?;
+            // A three-element entry `[slice, share, matrix]` carries a
+            // display-mesh sharing hint (`shares[share]` placed by `matrix`);
+            // `slice` already holds the body's own geometry at its placed
+            // coordinates, so `Body::transform` stays `None`.
+            if entry_items.len() == 3 {
+                let share = count(entry_items.get(1), "body share")?;
+                if share >= shares.len() {
+                    return Err(malformed("body share index"));
+                }
+                let matrix = entry_items
+                    .get(2)
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| malformed("body share matrix"))?;
+                if matrix.len() != 16
+                    || matrix
+                        .iter()
+                        .any(|number| !number.as_f64().is_some_and(f64::is_finite))
+                {
+                    return Err(malformed("body share matrix"));
+                }
+            }
             let key = model_body.get("key").and_then(Value::as_str).map_or_else(
                 || IdentityKey::from(bodies.len()),
                 IdentityKey::encode_segment,
@@ -521,5 +561,111 @@ impl EntityRewrite for Unchanged {
         entity: T,
     ) -> Result<T, CodecError> {
         Ok(entity)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+    use cadmpeg_core::dialect::{DialectLayers, DialectMatch};
+    use cadmpeg_core::json;
+    use cadmpeg_ir::annotations::Annotations;
+    use cadmpeg_ir::document::{CadIr, SourceMeta};
+    use cadmpeg_ir::hash::sha256_hex;
+
+    use super::*;
+    use crate::package::DOCUMENT_MEMBER;
+    use crate::test_support::{box_document, container};
+
+    fn mesh_slice() -> Vec<u8> {
+        let header = serde_json::to_vec(&json!({
+            "positions": 3,
+            "triangles": 1,
+            "corner_normals": 0,
+            "color": null,
+            "paint": []
+        }))
+        .unwrap();
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(mesh::SIGNATURE);
+        bytes.extend_from_slice(&u32::try_from(header.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(&header);
+        for value in [0.0_f64, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        for index in [0_u32, 1, 2] {
+            bytes.extend_from_slice(&index.to_le_bytes());
+        }
+        bytes
+    }
+
+    fn decode_cache(bodies: &Value, shares: &Value) -> (Outcome, CadIr) {
+        let document = box_document("solidcraft/57");
+        let document_bytes = serde_json::to_vec(&document).unwrap();
+        let slice = mesh_slice();
+        let manifest = serde_json::to_vec(&json!({
+            "format": CACHE_FORMAT,
+            "document": sha256_hex(&document_bytes),
+            "payload": sha256_hex(&slice),
+            "slices": [[0, slice.len()]],
+            "shares": shares,
+            "bodies": bodies,
+            "model": {
+                "features": [{"id": 1, "skipped": false, "state": 0}],
+                "states": [{"bodies": [[0, 1]]}],
+                "model_bodies": [{"body": 0, "key": "b0", "name": "Copy", "component": 0}]
+            }
+        }))
+        .unwrap();
+        let zip = container(
+            &document,
+            &[(MANIFEST_MEMBER, &manifest), (PAYLOAD_MEMBER, &slice)],
+        );
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::default();
+        let (ctx, root) = DecodeContext::from_root_bytes(&zip, &arena, &policy).unwrap();
+        let package = Package::open(&ctx, root).unwrap();
+        let doc_view = package.member(&ctx, DOCUMENT_MEMBER).unwrap();
+        let mut ir = CadIr::decoded(SourceMeta::classified(
+            DialectLayers::of(DialectMatch::admitted(
+                crate::dialect::SOLIDCRAFT_CONTAINER_1_V57,
+            )),
+            BTreeMap::new(),
+        ));
+        let mut annotations = Annotations::default();
+        let outcome = decode(&ctx, &package, doc_view, None, &mut ir, &mut annotations).unwrap();
+        ctx.finish_session().unwrap();
+        (outcome, ir)
+    }
+
+    #[test]
+    fn placed_copy_entry_validates_share_and_keeps_slice_untransformed() {
+        let matrix = json!([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
+        ]);
+        let (outcome, ir) = decode_cache(&json!([[0, 0, matrix]]), &json!([0]));
+        assert_eq!(outcome.bodies, 1);
+        assert!(outcome.losses.is_empty(), "{:?}", outcome.losses);
+        assert_eq!(ir.geometry.bodies.len(), 1);
+        assert!(ir.geometry.bodies[0].transform.is_none());
+    }
+
+    #[test]
+    fn malformed_share_index_or_matrix_charges_model_malformed() {
+        let matrix = json!([
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 0.0, 1.0
+        ]);
+        let (bad_share, _) = decode_cache(&json!([[0, 1, matrix]]), &json!([0]));
+        assert_eq!(bad_share.bodies, 0);
+        assert_eq!(
+            bad_share.losses[0].code.to_string(),
+            "solidcraft/cache.model-malformed"
+        );
+        let (bad_matrix, _) = decode_cache(&json!([[0, 0, [1.0, 2.0]]]), &json!([0]));
+        assert_eq!(bad_matrix.bodies, 0);
+        assert_eq!(
+            bad_matrix.losses[0].code.to_string(),
+            "solidcraft/cache.model-malformed"
+        );
     }
 }

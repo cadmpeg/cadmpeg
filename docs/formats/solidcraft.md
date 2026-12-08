@@ -81,8 +81,8 @@ bytes. A cache is redundant: the document alone defines the design.
 | `document` | The SHA-256 of `document.json`, lowercase hexadecimal. |
 | `payload` | The SHA-256 of `cache/bodies.bin`. |
 | `slices` | `[offset, length]` pairs. They are contiguous and cover the payload. |
-| `bodies` | One entry per model body: `[slice]`, or `[slice, share, matrix]` for a placed copy, where `matrix` holds 16 numbers. |
-| `shares` | The slice of each placed part. |
+| `bodies` | One entry per model body: `[slice]`, or `[slice, share, matrix]` when the body shares a display mesh with a repeated part. `slice` holds the body's own geometry already at its placed coordinates; `share` indexes `shares` and `matrix` holds 16 finite column-major numbers placing that shared display mesh onto this body. |
+| `shares` | The slice index of each shared display part. |
 | `model` | The evaluation records. |
 
 The `model` records hold `features` (each with `id`, `skipped`, and the
@@ -343,8 +343,9 @@ of value are not stated, and each is noted in the source fidelity:
 
 A default that the migration of an earlier format supplies is an inference
 of the migration, not a value of the document. Its records carry no
-note; the migrated XZ frame and the participants of an earlier design are
-the open cases.
+note; the migrated XZ frame, `participants`, format-3 look defaults, and
+unapplied stored-name upgrade steps are tracked in
+[`solidcraft-open-items.md`](solidcraft-open-items.md) (SC-08).
 
 ### 3.12 Plastic features
 
