@@ -14455,6 +14455,26 @@ pub(crate) mod class_323_two_sided_through_all_extrude_frame {
     pub(crate) const REFERENCE_COUNT_VALUE: u32 = 0x0000_0009;
 }
 
+/// Byte offsets for the `circular_pattern_linked_axis_record` record.
+///
+/// Spec §Assembly operands. Record length 241 B.
+///
+/// ```text
+/// The paired header starts at offset 241.
+/// ```
+pub(crate) mod circular_pattern_linked_axis_record {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 241;
+    /// Offset of `negative_ones` (`f64[3]`, little-endian). Spec §Assembly operands.
+    pub(crate) const NEGATIVE_ONES: usize = 94;
+    /// Offset of `selection_link_one` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_ONE: usize = 133;
+    /// Offset of `selection_link_two` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SELECTION_LINK_TWO: usize = 144;
+    /// Offset of `auxiliary_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const AUXILIARY_COUNT: usize = 155;
+}
+
 /// Byte offsets for the `coil_matrix_boolean_section` record.
 ///
 /// Spec §3.1. Record length 239 B.
