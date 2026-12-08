@@ -190,6 +190,24 @@ impl ArchiveSession {
         let scan = crate::container::scan_member(&local, root, path)?;
         work(&scan)
     }
+
+    /// Runs `work` on a new scan of member `path`, with the expansion and
+    /// the scan charged to `ctx`. `work` reads the context that it receives.
+    pub(super) fn with_charged_member_scan<T>(
+        &self,
+        ctx: &DecodeContext<'_>,
+        outer: &ContainerScan<'_>,
+        path: &str,
+        work: impl FnOnce(&DecodeContext<'_>, &ContainerScan<'_>) -> Result<T, CodecError>,
+    ) -> Result<T, CodecError> {
+        self.member_checkpoint(path)?;
+        let arena = DecodeArena::new();
+        ctx.with_arena(&arena, |local| {
+            let root = outer.open_member(local, path)?;
+            let scan = crate::container::scan_member(local, root, path)?;
+            work(local, &scan)
+        })
+    }
 }
 
 /// Resolves the archive manifest to the F3D member that owns the model.
