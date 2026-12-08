@@ -3715,6 +3715,37 @@ fn decode_graph_inner(
         },
         ..Brep::default()
     };
+    for face in &typed_facts.faces {
+        if !face.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} ownership sense is invalid; forward is assumed.",
+                    face.attr
+                )),
+            );
+        }
+        if let Some(bridge) = t.bridges().get(&face.attr) {
+            if face.sense_valid && bridge.sense_valid && face.sense != bridge.sense {
+                out.losses
+                    .push(
+                        crate::loss::SldprtLossCode::TopologyFaceSenseConflict.note(format!(
+                            "FACE {} senses disagree; bridge sense is retained.",
+                            face.attr
+                        )),
+                    );
+            }
+        }
+    }
+    for bridge in t.bridges().values() {
+        if !bridge.sense_valid {
+            out.losses.push(
+                crate::loss::SldprtLossCode::TopologyFaceSenseInvalid.note(format!(
+                    "FACE {} bridge sense is invalid; forward is assumed.",
+                    bridge.attr
+                )),
+            );
+        }
+    }
     if carriers.has_unvalidated_offset() {
         out.losses.push(crate::loss::SldprtLossCode::GeometryOffsetValidityUnresolved.note(
             "Offset records with unresolved validity, sense, distance, or support graphs retain opaque geometry.",
@@ -9944,6 +9975,7 @@ fn emit_curve(
 
 #[cfg(test)]
 mod tests {
+    mod node_sequence_face_sense;
 
     const EPS_PARAMETER_E12: f64 = 1.0e-12;
     const EPS_PARAMETER_E10: f64 = 1.0e-10;
@@ -10265,6 +10297,7 @@ mod tests {
             attr,
             sequence: 0,
             refs,
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 0,
@@ -11060,6 +11093,7 @@ mod tests {
                 node_id: 900,
                 refs: [1, 1, 49, 7, 8],
                 front: None,
+                sense_valid: true,
                 sense: Sense::Forward,
                 offset: 9,
                 end: 10,
@@ -11070,6 +11104,7 @@ mod tests {
             attr: 100,
             sequence: 0,
             refs: [1, 1, 49, 7, 8],
+            sense_valid: true,
             sense: Sense::Forward,
             attributes_head: None,
             offset: 11,
@@ -11807,6 +11842,9 @@ mod tests {
 
 #[cfg(test)]
 mod curve_orientation_tests;
+
+#[cfg(test)]
+mod face_sense_tests;
 
 #[cfg(test)]
 mod cylindrical_pcurve_tests;

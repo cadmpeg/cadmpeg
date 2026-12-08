@@ -316,6 +316,7 @@ fn project_read_with_loss(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -341,6 +342,7 @@ fn project_read_with_loss(
             driven: std::mem::take(&mut typed.references),
             manager: std::collections::HashMap::new(),
             confirmed: HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     ir.design.features = timeline.features;

@@ -32,6 +32,7 @@ mod fusion_extrude_start_offset;
 mod fusion_gated_occurrence_carriers;
 mod fusion_hidden_contained;
 mod fusion_join_participants;
+mod fusion_joint_record_lanes;
 mod fusion_joint_tail;
 mod fusion_mirror_remove;
 mod fusion_occurrence_placements;

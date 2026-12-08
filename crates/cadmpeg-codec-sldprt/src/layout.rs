@@ -4486,6 +4486,108 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const WORD: usize = 24;
 }
 
+/// Byte offsets for the `cam_box_geometry` record.
+///
+/// Spec §13. Record length 48 B.
+pub(crate) mod cam_box_geometry {
+    /// Offset of `x_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const X_MIN: usize = 0;
+    /// Offset of `x_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const X_MAX: usize = 8;
+    /// Offset of `y_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const Y_MIN: usize = 16;
+    /// Offset of `y_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const Y_MAX: usize = 24;
+    /// Offset of `z_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const Z_MIN: usize = 32;
+    /// Offset of `z_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const Z_MAX: usize = 40;
+}
+
+/// Byte offsets for the `cam_workpiece_offset` record.
+///
+/// Spec §13. Record length 50 B.
+///
+/// ```text
+/// The fixed prefix of the offset object.
+/// ```
+pub(crate) mod cam_workpiece_offset {
+    /// Offset of `offsets` (`f64[6]`, little-endian). Spec §13.
+    pub(crate) const OFFSETS: usize = 2;
+}
+
+/// Byte offsets for the `cam_class_declaration` record.
+///
+/// Spec §13. Record length 6 B.
+pub(crate) mod cam_class_declaration {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `tag` (`u16`, little-endian). Spec §13.
+    pub(crate) const TAG: usize = 0;
+    /// Offset of `schema` (`u16`, little-endian). Spec §13.
+    pub(crate) const SCHEMA: usize = 2;
+    /// Offset of `name_length` (`u16`, little-endian). Spec §13.
+    pub(crate) const NAME_LENGTH: usize = 4;
+}
+
+/// Byte offsets for the `cam_tool_crib_prefix` record.
+///
+/// Spec §13. Record length 4 B.
+pub(crate) mod cam_tool_crib_prefix {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 4;
+    /// Offset of `identity` (`u32`, little-endian). Spec §13.
+    pub(crate) const IDENTITY: usize = 0;
+}
+
+/// Byte offsets for the `cam_machine_label` record.
+///
+/// Spec §13. Record length 32 B.
+///
+/// ```text
+/// The window of a machine declaration body that holds its label.
+/// ```
+pub(crate) mod cam_machine_label {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 32;
+}
+
+/// Byte offsets for the `wrap_scalar_compact` record.
+///
+/// Spec §Wrap scalar records. Record length 73 B.
+pub(crate) mod wrap_scalar_compact {
+    /// Record length in bytes. Spec §Wrap scalar records.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 73;
+    /// Offset of `header_value` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const HEADER_VALUE: usize = 0;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const SCALAR: usize = 55;
+    /// Offset of `reference` (`u16`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const REFERENCE: usize = 63;
+    /// Offset of `marker` (`u32`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const MARKER: usize = 65;
+    /// Offset of `empty_text` (`bytes[4]`). Spec §Wrap scalar records.
+    pub(crate) const EMPTY_TEXT: usize = 69;
+}
+
+/// Byte offsets for the `wrap_scalar_expanded` record.
+///
+/// Spec §Wrap scalar records. Record length 81 B.
+pub(crate) mod wrap_scalar_expanded {
+    /// Record length in bytes. Spec §Wrap scalar records.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 81;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const SCALAR: usize = 63;
+    /// Offset of `reference` (`u16`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const REFERENCE: usize = 71;
+    /// Offset of `marker` (`u32`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const MARKER: usize = 73;
+    /// Offset of `empty_text` (`bytes[4]`). Spec §Wrap scalar records.
+    pub(crate) const EMPTY_TEXT: usize = 77;
+}
+
 /// Byte offsets for the `draft_addressed_face_reference` record.
 ///
 /// Spec §2. Record length 128 B.
