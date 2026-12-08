@@ -423,9 +423,9 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
 }
 
 /// Whether the face operands of a Through All hole name at most its start
-/// face: all of them, or all but the operand that follows the whole-body
-/// member of the scope's role-0x5 group where that operand names no face or
-/// every face of the body.
+/// face: all of them, or all but the direct operand that follows the
+/// whole-body member of the scope's role-0x5 group where that operand names
+/// no face or the faces of the whole-body member of the role-0x4 group.
 fn through_all(source: &mut Source<'_>) -> bool {
     let faces = source.read.index.face_operands;
     if hole_start_faces_only(source.scope, faces, None) == Some(true) {
@@ -440,7 +440,7 @@ fn through_all(source: &mut Source<'_>) -> bool {
     if follower.names_body {
         source.assume(
             F3dLossCode::HoleThroughAllBodyFaceAssumed,
-            "the face operand after its role-0x5 body names every face of the body and is read as no extent face (DR-467)",
+            "the face operand after its role-0x5 body names a face of its role-0x4 body that its lanes do not identify, and is read as no extent face (DR-467)",
         );
     }
     true
@@ -450,18 +450,21 @@ fn through_all(source: &mut Source<'_>) -> bool {
 /// whole-body member of the scope's one role-0x5 group.
 struct BodyFollower {
     record: u32,
-    /// The operand names every face of the whole-body member of the scope's
-    /// one role-0x4 group, else it names no face.
+    /// The operand names a face of the whole-body member of the scope's one
+    /// role-0x4 group, else it names no face.
     names_body: bool,
 }
 
-/// The `bounded_face` operand without references, alternate selector faces
-/// or resolved faces that follows the role-0x5 body, where its candidate
-/// lanes are empty or are the face set of the role-0x4 body.
+/// The direct `bounded_face` operand without references, alternate selector
+/// faces or resolved faces that follows the role-0x5 body, where its face
+/// lanes are empty, or its two candidate lanes hold exactly the two or more
+/// candidate faces of the role-0x4 body and its preceding and changed lanes
+/// hold only those faces.
 fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
     let body = sole_body(source, DesignOperandRole::ROLE_0X5)?;
     let follower = source.read.face(source.scope, body.next_record_index())?;
-    if follower.recipe_kind != ConstructionRecipeKind::BoundedFace
+    if follower.group_record_index().is_some()
+        || follower.recipe_kind != ConstructionRecipeKind::BoundedFace
         || !follower.recipe_references.is_empty()
         || !follower.alternate_selector_candidate_faces.is_empty()
         || !follower.resolved_face_slots.is_empty()
@@ -470,7 +473,16 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
         return None;
     }
     let record = follower.record_index();
-    if follower.candidate_faces.is_empty() && follower.unreferenced_candidate_faces.is_empty() {
+    let lanes = [
+        &follower.candidate_faces,
+        &follower.unreferenced_candidate_faces,
+        &follower.preceding_candidate_faces,
+        &follower.changed_candidate_faces,
+    ];
+    if lanes.iter().all(|lane| lane.is_empty())
+        && follower.historical_support_contexts.is_empty()
+        && follower.first_reference_support_contexts.is_empty()
+    {
         return Some(BodyFollower {
             record,
             names_body: false,
@@ -482,12 +494,16 @@ fn body_follower(source: &Source<'_>) -> Option<BodyFollower> {
         .flat_map(|reference| &reference.candidate_faces)
         .collect::<BTreeSet<_>>();
     let named = |lane: &[FaceId]| lane.iter().collect::<BTreeSet<_>>() == faces;
-    (named(&follower.candidate_faces) && named(&follower.unreferenced_candidate_faces)).then_some(
-        BodyFollower {
-            record,
-            names_body: true,
-        },
-    )
+    let within = |lane: &[FaceId]| lane.iter().all(|face| faces.contains(face));
+    (faces.len() > 1
+        && named(&follower.candidate_faces)
+        && named(&follower.unreferenced_candidate_faces)
+        && within(&follower.preceding_candidate_faces)
+        && within(&follower.changed_candidate_faces))
+    .then_some(BodyFollower {
+        record,
+        names_body: true,
+    })
 }
 
 /// The whole-body recipe operand that is the sole member of the scope's one

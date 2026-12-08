@@ -12,10 +12,11 @@ use crate::records::feature::scope::{
 use crate::records::identity::Located;
 use crate::records::topology::body_recipe::{
     DesignBodyRecipeOperand, DesignBodyRecipeOperandDraft, DesignBodyRecipeReference,
-    DesignOperandOwner,
+    DesignOperandGroup, DesignOperandOwner,
 };
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use crate::records::topology::historical_context::DesignHistoricalFaceSupportContext;
 use cadmpeg_core::serde_erase::json;
 
 fn located<T>(value: T) -> Located<T> {
@@ -550,6 +551,18 @@ fn a_through_all_hole_skips_the_unnamed_face_after_its_role_0x5_body() {
     );
 }
 
+/// A support context of the active face slot `slot`.
+fn support_context(slot: i64) -> DesignHistoricalFaceSupportContext {
+    DesignHistoricalFaceSupportContext {
+        active_face_slot: slot,
+        surface_slot: slot + 1,
+        preceding_face_slots: vec![slot],
+        preceding_face_boundaries: Vec::new(),
+        changed_preceding_face_slots: Vec::new(),
+        preceding_surface: None,
+    }
+}
+
 /// The operand after the role-0x5 body can name faces. Where its candidate
 /// lanes are the face set of the role-0x4 body, the hole is Through All with
 /// the assumption charged; any other face it names keeps the native extent.
@@ -563,11 +576,17 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
         ))),
         false,
     );
+    let assumed = (Some(Limit::ThroughAll), true);
     let body = [8, 13, 19];
-    let extent = |edit: &dyn Fn(&mut DesignFaceOperand), bodies: Vec<DesignBodyRecipeOperand>| {
+    let extent = |edit: &dyn Fn(&mut DesignFaceOperand),
+                  members: &[u32],
+                  bodies: Vec<DesignBodyRecipeOperand>| {
         let mut follower = face_at(33, 10, BoundedFace);
         follower.candidate_faces = face_ids(&body);
         follower.unreferenced_candidate_faces = face_ids(&body);
+        follower.preceding_candidate_faces = face_ids(&body);
+        follower.changed_candidate_faces = face_ids(&[13]);
+        follower.historical_support_contexts = vec![support_context(13)];
         edit(&mut follower);
         through_all(
             &references,
@@ -579,70 +598,103 @@ fn a_through_all_hole_skips_the_face_after_its_body_that_names_the_body() {
                 follower,
             ],
             &[29],
-            vec![group(0, 20, &[21], DesignOperandRole::BODIES_A)],
+            vec![group(0, 20, members, DesignOperandRole::BODIES_A)],
             bodies,
         )
     };
     let bodies = || vec![body_recipe(21, 1, &body), body_recipe(29, 9, &body)];
-    assert_eq!(extent(&|_| {}, bodies()), (Some(Limit::ThroughAll), true));
-    assert_eq!(extent(&|_| {}, vec![body_recipe(29, 9, &body)]), native);
+    assert_eq!(extent(&|_| {}, &[21], bodies()), assumed);
     assert_eq!(
         extent(
             &|_| {},
+            &[21],
+            vec![body_recipe(21, 1, &body), body_recipe(29, 9, &[1, 2, 3])]
+        ),
+        assumed
+    );
+    assert_eq!(
+        extent(&|_| {}, &[21], vec![body_recipe(29, 9, &body)]),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21, 26],
+            vec![
+                body_recipe(21, 1, &body),
+                body_recipe(26, 6, &body),
+                body_recipe(29, 9, &body)
+            ]
+        ),
+        native
+    );
+    assert_eq!(
+        extent(
+            &|_| {},
+            &[21],
             vec![body_recipe(21, 1, &[8, 13]), body_recipe(29, 9, &body)]
         ),
         native
     );
+    let one_face = |follower: &mut DesignFaceOperand| {
+        follower.candidate_faces = face_ids(&[8]);
+        follower.unreferenced_candidate_faces = face_ids(&[8]);
+        follower.preceding_candidate_faces = face_ids(&[8]);
+        follower.changed_candidate_faces.clear();
+    };
     assert_eq!(
         extent(
-            &|follower| follower.candidate_faces = face_ids(&[8, 13]),
-            bodies()
+            &one_face,
+            &[21],
+            vec![body_recipe(21, 1, &[8]), body_recipe(29, 9, &[8])]
         ),
         native
     );
-    assert_eq!(
-        extent(
-            &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
-            bodies()
-        ),
-        native
-    );
-    assert_eq!(
-        extent(
-            &|follower| follower.alternate_selector_candidate_faces = face_ids(&[8]),
-            bodies()
-        ),
-        native
-    );
-    assert_eq!(
-        extent(&|follower| follower.resolved_face_slots = vec![8], bodies()),
-        native
-    );
-    assert_eq!(
-        extent(
-            &|follower| follower.resolved_active_face = face_ids(&[8]).pop(),
-            bodies()
-        ),
-        native
-    );
+    let refused: [&dyn Fn(&mut DesignFaceOperand); 8] = [
+        &|follower| follower.candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.unreferenced_candidate_faces = face_ids(&[8, 13]),
+        &|follower| follower.preceding_candidate_faces = face_ids(&[8, 40]),
+        &|follower| follower.changed_candidate_faces = face_ids(&[40]),
+        &|follower| follower.alternate_selector_candidate_faces = face_ids(&[8]),
+        &|follower| follower.resolved_face_slots = vec![8],
+        &|follower| follower.resolved_active_face = face_ids(&[8]).pop(),
+        &|follower| {
+            follower.group = Some(DesignOperandGroup {
+                group_record_index: 27,
+                group_member_ordinal: 0,
+            });
+        },
+    ];
+    for (case, edit) in refused.iter().enumerate() {
+        assert_eq!(extent(*edit, &[21], bodies()), native, "case {case}");
+    }
     let unnamed = |follower: &mut DesignFaceOperand| {
         follower.candidate_faces.clear();
         follower.unreferenced_candidate_faces.clear();
+        follower.preceding_candidate_faces.clear();
+        follower.changed_candidate_faces.clear();
+        follower.historical_support_contexts.clear();
     };
-    for lane in 0..5 {
+    for lane in 0..8 {
         let edit = |follower: &mut DesignFaceOperand| {
             unnamed(follower);
             match lane {
                 0 => follower.candidate_faces = face_ids(&[8]),
                 1 => follower.unreferenced_candidate_faces = face_ids(&[8]),
-                2 => follower.alternate_selector_candidate_faces = face_ids(&[8]),
-                3 => follower.resolved_face_slots = vec![8],
-                _ => follower.resolved_active_face = face_ids(&[8]).pop(),
+                2 => follower.preceding_candidate_faces = face_ids(&[8]),
+                3 => follower.changed_candidate_faces = face_ids(&[8]),
+                4 => follower.historical_support_contexts = vec![support_context(8)],
+                5 => follower.first_reference_support_contexts = vec![support_context(8)],
+                6 => follower.alternate_selector_candidate_faces = face_ids(&[8]),
+                _ => follower.resolved_face_slots = vec![8],
             }
         };
-        assert_eq!(extent(&edit, bodies()), native, "lane {lane}");
+        assert_eq!(extent(&edit, &[21], bodies()), native, "lane {lane}");
     }
-    assert_eq!(extent(&unnamed, bodies()), (Some(Limit::ThroughAll), false));
+    assert_eq!(
+        extent(&unnamed, &[21], bodies()),
+        (Some(Limit::ThroughAll), false)
+    );
 }
 
 #[test]
