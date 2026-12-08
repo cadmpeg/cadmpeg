@@ -162,7 +162,7 @@ Conflict: The two faces give mirrored chamfer faces.
 Note: The decoder reads the first setback on the face whose loop runs along the edge in the edge's own direction, swapped when `oppositeDirection` is true, and charges `history.chamfer-side-assumed`.
 
 
-## ONSHAPE-033 — Producer named by an untyped history query
+## ONSHAPE-041 — Producer named by an untyped history query
 
 Question: Does a stored query without `historyType` name the feature that created the selected entity, or the latest feature that modified it?
 
