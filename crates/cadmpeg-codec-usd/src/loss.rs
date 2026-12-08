@@ -157,6 +157,8 @@ pub(crate) enum UsdLossCode {
     /// A design feature other than a joint, or the design state of a scope,
     /// was not written.
     ExportDesignNotWritten,
+    /// An occurrence's exclusion from the bill of materials was not written.
+    ExportBomExclusionNotWritten,
     /// The rigid body, mass, or velocity of a body with a transform of its
     /// own, written as a group of prims, was not written.
     ExportPhysicsNotWritten,
@@ -429,6 +431,11 @@ impl UsdLossCode {
                 "export.design-not-written",
                 Warning,
                 T::ParametricRecordOmitted,
+            ),
+            Self::ExportBomExclusionNotWritten => (
+                "export.bom-exclusion-not-written",
+                Warning,
+                T::MetadataNotTransferred,
             ),
         }
     }

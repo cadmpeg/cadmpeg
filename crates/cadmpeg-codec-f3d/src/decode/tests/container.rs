@@ -671,6 +671,7 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         transform: Some(cadmpeg_ir::transform::Transform::identity()),
         suppressed: None,
         visible: None,
+        excluded_from_bom: None,
         representation: None,
         overrides: Vec::new(),
         name: None,

@@ -97,6 +97,10 @@ impl Emitter {
         }
     }
 
+    pub(crate) fn supports_operator_3d(&self) -> bool {
+        !matches!(self.schema, StepSchema::Ap203Edition1)
+    }
+
     /// Format `v` as a Part 21 real literal.
     ///
     /// A Part 21 real states a finite number only. For a non-finite `v` this
