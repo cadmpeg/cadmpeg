@@ -4,6 +4,7 @@
 use crate::checked::ExactUnitVector3;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::geometry::nurbs::{NurbsPoleGrid, NurbsSurface, NurbsSurfaceAxis};
+use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::topology::IncreasingParameterInterval;
 use cadmpeg_ir::units::UnitVector3;
@@ -71,25 +72,65 @@ impl Extrusion {
                 .into_iter()
                 .zip(self.bounds[0])
                 .all(|(a, b)| near(a, b))
-            || result[0] < from[0] - BOUND_AGREEMENT
-            || result[1] > from[1] + BOUND_AGREEMENT
+            || result[1] - result[0] > from[1] - from[0] + 2.0 * BOUND_AGREEMENT
         {
             return None;
         }
-        Some((source, DirectrixOffset { from, distance }))
+        Some((
+            source,
+            DirectrixOffset {
+                from,
+                result,
+                distance,
+            },
+        ))
+    }
+
+    pub(super) fn expanded_to_include(&self, bounds: [[f64; 2]; 2]) -> Self {
+        Self {
+            directrix: self.directrix,
+            direction: self.direction,
+            bounds: std::array::from_fn(|axis| {
+                [
+                    self.bounds[axis][0].min(bounds[axis][0]),
+                    self.bounds[axis][1].max(bounds[axis][1]),
+                ]
+            }),
+        }
+    }
+
+    pub(super) fn extends_source(&self, offset: &DirectrixOffset) -> bool {
+        let [lo, hi] = self.bounds[0].map(|t| offset.source_parameter(t));
+        lo < offset.from[0] - BOUND_AGREEMENT || hi > offset.from[1] + BOUND_AGREEMENT
     }
 
     pub(super) fn surface(
         &self,
         offset: &DirectrixOffset,
+        knot_domain: [f64; 2],
         point: impl Fn(f64) -> Option<Point3>,
     ) -> Option<NurbsSurface> {
+        let domain = if self.extends_source(offset) {
+            knot_domain
+        } else {
+            offset.from
+        };
+        let source_bounds = self.bounds[0].map(|t| offset.source_parameter(t));
+        if !source_bounds.iter().all(|t| t.is_finite())
+            || source_bounds[0] < knot_domain[0] - BOUND_AGREEMENT
+            || source_bounds[1] > knot_domain[1] + BOUND_AGREEMENT
+            || source_bounds[0] < domain[0] - BOUND_AGREEMENT
+            || source_bounds[1] > domain[1] + BOUND_AGREEMENT
+        {
+            return None;
+        }
         let axis = *self.direction.as_raw();
         let curve = fit_edge_with_error(
             self.bounds[0],
             |t| {
-                let a = point((t - TANGENT_STEP).max(offset.from[0]))?;
-                let b = point((t + TANGENT_STEP).min(offset.from[1]))?;
+                let t = offset.source_parameter(t).clamp(domain[0], domain[1]);
+                let a = point((t - TANGENT_STEP).max(domain[0]))?;
+                let b = point((t + TANGENT_STEP).min(domain[1]))?;
                 let unit =
                     UnitVector3::normalized_by_largest_component(b.vector_from(a).cross(axis))?;
                 let p = point(t)?.translated(*unit.as_raw(), offset.distance);
@@ -118,7 +159,23 @@ impl Extrusion {
 
 pub(super) struct DirectrixOffset {
     pub(super) from: [f64; 2],
+    pub(super) result: [f64; 2],
     distance: f64,
+}
+
+impl DirectrixOffset {
+    pub(super) fn maps_result(&self) -> bool {
+        self.result[0] < self.from[0] - BOUND_AGREEMENT
+            || self.result[1] > self.from[1] + BOUND_AGREEMENT
+    }
+
+    fn source_parameter(&self, result_parameter: f64) -> f64 {
+        if !self.maps_result() {
+            return result_parameter;
+        }
+        let fraction = (result_parameter - self.result[0]) / (self.result[1] - self.result[0]);
+        (self.from[1] - self.from[0]).mul_add(fraction, self.from[0])
+    }
 }
 
 pub(super) fn identity_source(bytes: &[u8], from: [f64; 2]) -> Option<[AllocationReference; 2]> {
@@ -154,3 +211,82 @@ fn direction(view: &mut View<'_>) -> Option<UnitVector3> {
 fn interval(view: &mut View<'_>) -> Option<[f64; 2]> {
     Some(IncreasingParameterInterval::new([view.f64_le()?, view.f64_le()?])?.endpoints())
 }
+
+pub(super) struct DirectExtrusion {
+    pub(super) directrix: AllocationReference,
+    direction: UnitVector3,
+    v_range: [f64; 2],
+}
+
+impl DirectExtrusion {
+    pub(super) fn read(bytes: &[u8]) -> Option<Self> {
+        let mut at = 0;
+        let directrix = allocation_reference(bytes, &mut at)?;
+        let mut view = View::over_retained(bytes.get(at..)?);
+        let direction = direction(&mut view)?;
+        let v_range = interval(&mut view)?;
+        if view.f64_le()? != 1.0 || view.f64_le()? != 0.0 {
+            return None;
+        }
+        let u_lo = view.f64_le()?;
+        let u_hi = view.f64_le()?;
+        let first_arc = view.u32_le()?;
+        let last_arc = view.u32_le()?;
+        if !u_lo.is_finite()
+            || !u_hi.is_finite()
+            || u_lo < 0.0
+            || u_hi < u_lo
+            || first_arc != 1
+            || last_arc == 0
+            || !view.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            directrix,
+            direction,
+            v_range,
+        })
+    }
+
+    pub(super) fn wrapper_curve(bytes: &[u8]) -> Option<(AllocationReference, [f64; 2])> {
+        if bytes.first() != Some(&0x81) {
+            return None;
+        }
+        let mut at = 1;
+        let pcurve = allocation_reference(bytes, &mut at)?;
+        let mut view = View::over_retained(bytes.get(at..)?);
+        if view.u8()? != 0x0f {
+            return None;
+        }
+        let range = interval(&mut view)?;
+        view.is_empty().then_some((pcurve, range))
+    }
+
+    pub(super) fn planar_nurbs_surface(
+        &self,
+        nurbs: &PcurveNurbs,
+        evaluate_plane: impl Fn([f64; 2]) -> Option<Point3>,
+    ) -> Option<NurbsSurface> {
+        let axis = *self.direction.as_raw();
+        let [v0, v1] = self.v_range;
+        let rows = nurbs
+            .control_points()
+            .iter()
+            .map(|p| {
+                let pt = evaluate_plane([p.get().u, p.get().v])?;
+                Some(vec![pt.translated(axis, v0), pt.translated(axis, v1)])
+            })
+            .collect::<Option<Vec<_>>>()?;
+        NurbsSurface::new(
+            NurbsSurfaceAxis::new(nurbs.degree(), nurbs.knots().clone(), false),
+            NurbsSurfaceAxis::new(1, vec![v0, v0, v1, v1], false),
+            NurbsPoleGrid::Polynomial { rows },
+            false,
+        )
+        .ok()
+    }
+}
+
+#[cfg(test)]
+mod tests;

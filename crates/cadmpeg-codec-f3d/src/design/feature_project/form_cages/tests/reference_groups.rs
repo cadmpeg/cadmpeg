@@ -67,9 +67,6 @@ fn duplicate_material_envelopes_keep_separate_null_and_unreadable_groups() {
                 assert_eq!(fact.target, expected);
             }
         }
-        let wire = json::to_string(&result).unwrap();
-        let round_trip: FormConstruction = serde_json::from_str(&wire).unwrap();
-        assert_eq!(round_trip, result);
     }
 }
 

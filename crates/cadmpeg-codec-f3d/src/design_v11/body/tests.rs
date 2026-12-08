@@ -28,11 +28,11 @@ use cadmpeg_ir::design::ops::swept::{PathExtent, SectionShape, SweepOrientation,
 use cadmpeg_ir::design::options::{BodyForm, Boolean, Thickness, WallSide};
 use cadmpeg_ir::design::parameter::ParameterDefinition;
 use cadmpeg_ir::design::selection::{PickTarget, Picks, Witness};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::OccurrenceId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{Occurrence, ProductDefinition};
 use cadmpeg_ir::scalar::Fraction;
+use cadmpeg_ir::units::FinitePoint3;
 
 mod named_delete_face;
 
@@ -233,6 +233,26 @@ impl Document {
         self
     }
 
+    pub(in crate::design_v11) fn held_operation(mut self, operation: FeatureOperation) -> Self {
+        self.ir.design.features.push(Feature {
+            id: self.id(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: None,
+        });
+        self
+    }
+
     /// Scalar owners of the first scope, each a record and its stored value.
     pub(in crate::design_v11) fn owners(
         mut self,
@@ -289,8 +309,10 @@ impl Document {
     ) -> Self {
         let ordinal = self.parameters.len();
         self.parameters.push(DesignParameter {
-            id: cadmpeg_ir::features::ParameterId::mint(format!("f3d:model:parameter#{ordinal}"))
-                .unwrap(),
+            id: cadmpeg_ir::design::ids::ParameterId::mint(format!(
+                "f3d:model:parameter#{ordinal}"
+            ))
+            .unwrap(),
             scope: cadmpeg_ir::ids::ProductDefinitionId::mint("f3d:model:component#test").unwrap(),
             owner: Some(ParameterOwner::Feature(self.id())),
             position: None,
@@ -318,6 +340,13 @@ impl Document {
     /// The operation of the first scope, with every scope a feature of the
     /// design.
     pub(in crate::design_v11) fn stated(&self) -> Stated {
+        self.stated_with_transfers(&HashMap::new())
+    }
+
+    pub(in crate::design_v11) fn stated_with_transfers(
+        &self,
+        transfers: &HashMap<FeatureId, OccurrenceId>,
+    ) -> Stated {
         let ids = self
             .records
             .design_parameter_scopes
@@ -343,7 +372,12 @@ impl Document {
             &self.records,
             &self.ir.model.assets,
             None,
-            (&self.ir.geometry.bodies, &self.ir.geometry.subds),
+            (
+                &self.ir.geometry.bodies,
+                &self.ir.geometry.subds,
+                &self.ir.geometry.procedural_surfaces,
+            ),
+            &self.ir.design.features,
         );
         let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
@@ -370,9 +404,12 @@ impl Document {
                 ctx,
                 &mut features,
                 &read,
-                &self.parameters.iter().collect::<Vec<_>>(),
-                &self.records.design_parameter_scopes,
-                &self.places,
+                Inputs {
+                    parameters: &self.parameters.iter().collect::<Vec<_>>(),
+                    scopes: &self.records.design_parameter_scopes,
+                    places: &self.places,
+                    transfers,
+                },
                 &mut losses,
             )
         })
@@ -461,7 +498,7 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
-fn combine_transition(
+pub(in crate::design_v11) fn combine_transition(
     scope: &mut DesignParameterScope,
     delete: bool,
     incomplete: bool,
@@ -790,6 +827,81 @@ fn body_split_names_its_plane_or_its_tool_records() {
     };
     assert_eq!(names(tools), [101]);
     assert_eq!(*extend, Some(ToolExtension::Extended { method: None }));
+
+    let unnamed = Document::new([split_scope(true)]).groups(groups()).stated();
+    assert!(unnamed.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+    let planed = Document::new([split_scope(true), work_plane(601)])
+        .entities([entity(101, 600, None)])
+        .groups(groups())
+        .stated();
+    assert!(!planed.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+}
+
+#[test]
+fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_is_unresolved() {
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
+    let curve =
+        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap();
+    let pick = |target| super::super::read::named(target, 101);
+    for target in [
+        PickTarget::SketchEntity(curve),
+        PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        },
+    ] {
+        let reason = super::unresolved_split_tool(&[pick(target)]).unwrap();
+        assert!(reason.contains("select a Sketch curve"), "{reason}");
+        assert!(reason.contains("DR-1075"), "{reason}");
+    }
+    let reason =
+        super::unresolved_split_tool(&[pick(PickTarget::Native { within: None })]).unwrap();
+    assert!(
+        reason.contains("name no face, Work Plane or Sketch curve"),
+        "{reason}"
+    );
+    assert_eq!(
+        super::unresolved_split_tool(&[pick(PickTarget::Principal {
+            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
+            container: None,
+        })]),
+        None
+    );
+}
+
+#[test]
+fn body_split_by_an_origin_plane_alone_is_a_split_by_that_plane() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let mut document = Document::new([split_scope(false)])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([entity(101, 44, None)]);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a split by a plane")
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    );
 }
 
 #[test]
@@ -1116,10 +1228,7 @@ fn mirror_states_its_plane_and_its_stitch_tolerance() {
                 .then(|| {
                     crate::records::feature::patterns::DesignPlane::from_parts(
                         origin,
-                        cadmpeg_ir::features::geometry::FiniteVector3::new(Vector3::new(
-                            0.0, 0.0, 1.0,
-                        ))
-                        .unwrap(),
+                        cadmpeg_ir::units::FiniteVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap(),
                     )
                 })
                 .flatten(),
@@ -1331,6 +1440,7 @@ fn sweep_names_its_section_and_path_and_marks_the_unread_orientation() {
                 values: crate::test_support::reals([1.0, 0.0, 1.0, 0.0, 0.5, 0.0]).to_vec(),
                 record_indexes: (30..36).collect(),
                 value_offsets: Vec::new(),
+                orientation: None,
             }),
             sweep_profile: None,
         });
@@ -1503,6 +1613,46 @@ fn face_split_picks_the_faces_that_its_tool_and_target_operands_resolve_to() {
     };
     assert_eq!(picks(&tools)[0].witness, witness(0));
     assert_eq!(picks(&targets.unwrap())[0].witness, witness(1));
+}
+
+#[test]
+fn sweep_states_its_stored_section_orientation() {
+    use crate::records::feature::extrude::DesignExtrudeOperation;
+    use crate::records::feature::path_features::{DesignSweepConstruction, DesignSweepOrientation};
+    use crate::records::feature::scope::DesignSweepScope;
+    for (stored, expected) in [
+        (Some(1), Some(SweepOrientation::Fixed)),
+        (Some(2), Some(SweepOrientation::FollowPath)),
+        (Some(3), None),
+        (None, None),
+    ] {
+        let mut scope = scope(DesignFeatureKind::Sweep);
+        let DesignScopePayloadMut::Sweep(slot) = scope.payload_mut() else {
+            panic!("sweep scope")
+        };
+        *slot = Some(DesignSweepScope {
+            construction: Some(DesignSweepConstruction {
+                operation: DesignExtrudeOperation::Join,
+                operation_offset: 0,
+                values: crate::test_support::reals([1.0, 0.0, 1.0, 1.0, 0.0, 0.0]).to_vec(),
+                record_indexes: (30..36).collect(),
+                value_offsets: Vec::new(),
+                orientation: stored.map(|value| DesignSweepOrientation { value, offset: 0 }),
+            }),
+            sweep_profile: None,
+        });
+        let stated = Document::new([scope])
+            .groups([
+                group(0, 100, &[101], DesignOperandRole::PROFILE),
+                group(1, 102, &[103], DesignOperandRole::ROLE_0X5),
+            ])
+            .stated();
+        assert_eq!(stated.marked, expected.is_none(), "{stored:?}");
+        let FeatureOperation::Sweep(sweep) = stated.operation else {
+            panic!("expected a sweep")
+        };
+        assert_eq!(sweep.controls.orientation, expected, "{stored:?}");
+    }
 }
 
 /// The state `id` before a feature, with the entities that its operands select.

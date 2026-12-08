@@ -3,8 +3,8 @@ use crate::design::sketches::{
     SketchConstraintDefinition as Definition, SketchPatternDirection, SketchPatternDistance,
     SketchRectangularPattern,
 };
-use cadmpeg_ir::features::ParameterId;
-use cadmpeg_ir::sketches::SketchEntityId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 
 #[test]
 fn constraint_parameter_iteration_preserves_empty_optional_and_direction_order() {

@@ -3,8 +3,8 @@
 use cadmpeg_ir::design::names::NameKind;
 use cadmpeg_ir::design::ops::dressup::FilletSet;
 use cadmpeg_ir::design::selection::SelectionRule;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::*;
 use crate::design_v11::body::ruled;
@@ -153,10 +153,10 @@ fn the_set_is_marked_under_each_rule_of_its_members() {
 fn sketch_annotations_keep_only_entities_the_design_states() {
     use cadmpeg_ir::annotations::{AnnotationBuilder, StreamHandle};
     use cadmpeg_ir::design::evaluation::EvaluationStatus;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::ids::SketchId;
     use cadmpeg_ir::design::ops::sketch::{Sketch, SketchPlane, SketchSolve};
-    use cadmpeg_ir::features::FeatureId;
     use cadmpeg_ir::ids::Identity;
-    use cadmpeg_ir::sketches::SketchId;
 
     let held = SketchId::mint("f3d:model:sketch#held").unwrap();
     let omitted = Identity::new("f3d:model:sketch-entity#omitted").unwrap();
@@ -175,7 +175,8 @@ fn sketch_annotations_keep_only_entities_the_design_states() {
         source_settings: std::collections::BTreeMap::default(),
         native_ref: None,
     });
-    let line = cadmpeg_ir::sketches::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
+    let line =
+        cadmpeg_ir::design::ids::SketchEntityId::mint("f3d:model:sketch-entity#line").unwrap();
     let point =
         |x| cadmpeg_ir::units::FinitePoint2::new(cadmpeg_ir::math::Point2::new(x, 0.0)).unwrap();
     let entity = cadmpeg_ir::design::ops::sketch::SketchEntity {

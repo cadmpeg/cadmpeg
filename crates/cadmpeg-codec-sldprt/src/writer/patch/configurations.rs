@@ -8,8 +8,8 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::{DesignConfiguration, ParameterOverride};
 use cadmpeg_ir::design::edit::{evaluate, kind_value, EditError};
 use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterValue};
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::strictness::Strictness;
 

@@ -22,6 +22,8 @@ use crate::records::feature::scope::DesignParameterScope;
 use crate::records::feature::thread::{DesignThreadConstruction, DesignThreadForm};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
+mod helix_hand;
+
 /// A thread of the faces of its groups. A thread that names a hole is the
 /// hole's (`of_hole`).
 pub(super) fn thread(
@@ -48,7 +50,7 @@ pub(super) fn thread(
     Some(FeatureOperation::Thread(Box::new(Thread {
         face,
         start: None,
-        spec: spec(stored, length),
+        spec: spec_with_geometric_hand(stored, length, source.read),
         native_options: options(stored),
         source_settings: NativeOptions::new(),
     })))
@@ -70,7 +72,11 @@ pub(super) fn of_hole(hole: &mut Hole, source: &mut Source<'_>) {
         .and_then(|record| source.read.scalar_owner(scope, record))
         .and_then(|owner| PositiveLength::new(owner.evaluated_value().get() * MM_PER_CM))
         .map(Dimension::Literal);
-    let thread = spec(stored, extent(stored, scope, source.read, length));
+    let thread = spec_with_geometric_hand(
+        stored,
+        extent(stored, scope, source.read, length),
+        source.read,
+    );
     if let HoleShape::Bore(Bore { diameter, .. }) = &mut hole.shape {
         if diameter.is_none() && thread.minor_diameter.is_some() {
             diameter.clone_from(&thread.minor_diameter);
@@ -237,6 +243,21 @@ fn spec(stored: &DesignThreadConstruction, length: Option<ThreadLength>) -> Thre
         length,
         modeled: Some(Dimension::Literal(stored.modeled)),
     }
+}
+
+/// The thread specification, with the hand of the helical faces of the final
+/// model when the stored construction does not state it.
+fn spec_with_geometric_hand(
+    stored: &DesignThreadConstruction,
+    length: Option<ThreadLength>,
+    read: &Read<'_>,
+) -> ThreadSpec {
+    let mut projected = spec(stored, length);
+    if projected.hand.is_none() {
+        let helices = helix_hand::paths(read.procedural_surfaces());
+        projected.hand = helix_hand::hand(&helices, stored);
+    }
+    projected
 }
 
 #[cfg(test)]

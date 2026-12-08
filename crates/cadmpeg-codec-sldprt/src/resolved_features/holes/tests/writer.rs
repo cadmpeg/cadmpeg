@@ -16,6 +16,8 @@ use crate::test_support::native::sldprt_native;
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
 
+const EPS_VALUE: f64 = 1.0e-12;
+
 fn feature<'a>(ir: &'a cadmpeg_ir::CadIr, name: &str) -> &'a Feature {
     ir.design
         .features
@@ -36,7 +38,7 @@ fn parameter(
     owner: &str,
     name: &str,
     value: f64,
-) -> cadmpeg_ir::features::ParameterId {
+) -> cadmpeg_ir::design::ids::ParameterId {
     let owner = &feature(ir, owner).id;
     let parameter = ir
         .design
@@ -51,7 +53,7 @@ fn parameter(
         })
         .unwrap();
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(actual)) if (actual.get() - value).abs() < 1e-12),
+        matches!(parameter.value, Some(ParameterValue::Number(actual)) if (actual.get() - value).abs() < EPS_VALUE),
         "{parameter:?}"
     );
     parameter.id.clone()

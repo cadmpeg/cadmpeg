@@ -4,7 +4,9 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use std::collections::HashSet;
 use std::io::Cursor;
 
-use crate::test_support::assembly_fixture::{f3d_without_brep, XREF_ROLE};
+use crate::test_support::assembly_fixture::{
+    f3d_with_empty_properties_slot, f3d_without_brep, XREF_ROLE,
+};
 
 use crate::F3dCodec;
 
@@ -259,7 +261,7 @@ fn inconsistent_legacy_target_fields_retain_the_role_as_a_placement_failure() {
         bytes[positions[1] + field] += 1;
         let records = super::super::typed_occurrence_placement_records(&bytes, &meta).unwrap();
         let (placements, failures) =
-            super::super::occurrence_placements_with_failures(&bytes, &records, None, None)
+            super::super::occurrence_placements_with_failures(&bytes, &records, None, None, None)
                 .unwrap();
         assert!(placements.is_empty());
         assert_eq!(failures.len(), 1);
@@ -389,6 +391,47 @@ fn part_without_brep_keeps_blocking_losses() {
         .any(|loss| loss.severity == cadmpeg_ir::report::Severity::Blocking));
 }
 
+/// A document with outgoing references, no BREP stream and no document-type
+/// declaration is an assembly: its model is the placement of its targets.
+#[test]
+fn brepless_document_with_outgoing_references_and_no_docstruct_is_an_assembly() {
+    let archive = f3d_with_empty_properties_slot("root.f3d", &[("comp.f3d", XREF_ROLE)]);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .all(|loss| loss.severity < cadmpeg_ir::report::Severity::Error));
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::F3dLossCode::AssemblyComponentsExternal.kind()));
+    assert!(!decoded
+        .ir()
+        .source
+        .as_ref()
+        .unwrap()
+        .attributes
+        .contains_key("docstruct_type"));
+}
+
+/// A declared part document is not reclassified by its references.
+#[test]
+fn brepless_part_document_with_outgoing_references_keeps_blocking_losses() {
+    let archive = f3d_without_brep("part-design", "part.f3d", &[("comp.f3d", XREF_ROLE)]);
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(archive), &DecodeOptions::default())
+        .unwrap();
+    assert!(decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.severity == cadmpeg_ir::report::Severity::Blocking));
+}
+
 #[test]
 fn empty_model_maps_with_outgoing_references_are_an_assembly_without_docstruct() {
     let snapshot = crate::test_support::smbh_geometry_fixture::synthetic_wire_body_smbh();
@@ -463,6 +506,98 @@ fn leading_source_placement_closes_with_an_independent_local_matrix() {
         }
         let at = prefix::LEN + attributes::LEN + members::METADATA_GUID_LENGTH;
         frame.splice(at..at, leading);
+        let placement = super::super::occurrence_placement(&frame, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(placement.transform, local);
+        assert_eq!(placement.owner.unwrap().target, 7);
+        assert_eq!(placement.link_names, [role]);
+        for end in 0..frame.len() {
+            assert!(super::super::occurrence_placement(&frame[..end], None)
+                .unwrap()
+                .is_none());
+        }
+        frame.push(0);
+        assert!(super::super::occurrence_placement(&frame, None)
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[test]
+fn leading_source_placement_places_with_the_three_property_attribute_block() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let local = [
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (source, local, control, length) in [
+        (None, None, 1_u16, 553),
+        (None, Some(local), 0, 681),
+        (Some(super::super::IDENTITY_ROWS), None, 1, 681),
+        (Some(super::super::IDENTITY_ROWS), Some(local), 0, 809),
+    ] {
+        let mut frame =
+            crate::test_support::legacy_attributed_external_placement(role, true, local);
+        frame[prefix::LEN + attributes::LEN..][..2].copy_from_slice(&control.to_le_bytes());
+        let mut leading = vec![u8::from(source.is_none())];
+        if let Some(source) = source {
+            leading.extend(source.into_iter().flatten().flat_map(f64::to_le_bytes));
+        }
+        let at = prefix::LEN + attributes::LEN + members::METADATA_GUID_LENGTH;
+        frame.splice(at..at, leading);
+        assert_eq!(frame.len(), length);
+        let placement = super::super::occurrence_placement(&frame, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(placement.transform, local);
+        assert_eq!(placement.owner.unwrap().target, 7);
+        assert_eq!(placement.link_names, [role]);
+        for end in 0..frame.len() {
+            assert!(super::super::occurrence_placement(&frame[..end], None)
+                .unwrap()
+                .is_none());
+        }
+        frame.push(0);
+        assert!(super::super::occurrence_placement(&frame, None)
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[test]
+fn leading_source_placement_admits_control_one_with_a_local_matrix() {
+    use crate::layout::legacy_attributed_external_placement_attributes as attributes;
+    use crate::layout::legacy_attributed_external_placement_members as members;
+    use crate::layout::legacy_attributed_external_placement_prefix as prefix;
+
+    let role = "aaaabbbb-cccc-dddd-eeee-ffff00001111";
+    let local = [
+        [1.0, 0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    for (source, local, control, length) in [
+        (None, Some(local), 1_u16, 681),
+        (Some(super::super::IDENTITY_ROWS), Some(local), 1, 809),
+    ] {
+        let mut frame =
+            crate::test_support::legacy_attributed_external_placement(role, true, local);
+        frame[prefix::LEN + attributes::LEN..][..2].copy_from_slice(&control.to_le_bytes());
+        let mut leading = vec![u8::from(source.is_none())];
+        if let Some(source) = source {
+            leading.extend(source.into_iter().flatten().flat_map(f64::to_le_bytes));
+        }
+        let at = prefix::LEN + attributes::LEN + members::METADATA_GUID_LENGTH;
+        frame.splice(at..at, leading);
+        assert_eq!(frame.len(), length);
         let placement = super::super::occurrence_placement(&frame, None)
             .unwrap()
             .unwrap();

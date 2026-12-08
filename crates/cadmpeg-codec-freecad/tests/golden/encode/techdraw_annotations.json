@@ -2,8 +2,8 @@
   "entries": [
     {
       "name": "Document.xml",
-      "payload_len": 31478,
-      "payload_sha256": "a0aeb1e3923d94f1af102e68c8438e86a0eb0fa5a053bf3a211fe1e3cf95a8fe"
+      "payload_len": 31324,
+      "payload_sha256": "8981dec3b611e66e375aacfb76c8ef857d35cf8b6990029ce38f9c28f36f1d28"
     },
     {
       "name": "Model.Shape.brp",
@@ -38,7 +38,6 @@
         "bodies": 1,
         "coedges": 24,
         "colliders": 0,
-        "configurations": 0,
         "curves": 12,
         "declared_measures": 0,
         "design.arrangements": 0,
@@ -61,9 +60,6 @@
         "drawings": 3,
         "edges": 12,
         "faces": 6,
-        "feature_input_topologies": 0,
-        "feature_result_topologies": 0,
-        "features": 0,
         "loops": 6,
         "mass_properties": 0,
         "native.fcstd.annotations": 3,
@@ -82,7 +78,6 @@
         "native.fcstd.shape_payloads": 1,
         "native.fcstd.string_tables": 1,
         "occurrences": 0,
-        "parameters": 0,
         "pcurves": 24,
         "physical_materials": 0,
         "physics_scenes": 0,
@@ -107,13 +102,7 @@
         "regions": 1,
         "rigid_bodies": 0,
         "shells": 1,
-        "sketch_constraints": 0,
-        "sketch_entities": 0,
-        "sketches": 0,
         "solver_settings": 0,
-        "spatial_sketch_constraints": 0,
-        "spatial_sketch_entities": 0,
-        "spatial_sketches": 0,
         "subds": 0,
         "surfaces": 6,
         "surfaces_unknown_geometry": 0,

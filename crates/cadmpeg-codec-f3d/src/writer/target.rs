@@ -251,22 +251,22 @@ fn body(
         WritePath::Patched { .. } => "preserved source container replayed with semantic patches",
         WritePath::Synthesized { .. } => "source container regenerated from IR",
     };
-    ExportBody {
-        bytes,
-        synthesis_cause: None,
-        census: cadmpeg_ir::report::export::EntityCensus {
-            basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
-            counts: ir.census(),
-        },
-        write_path,
-        coverage,
-        native,
-        losses,
-        notes: vec![
+    {
+        let mut body = ExportBody::new(
+            bytes,
+            cadmpeg_ir::report::export::EntityCensus {
+                basis: cadmpeg_ir::report::export::CensusBasis::IrArenas,
+                counts: ir.census(),
+            },
+            write_path,
+            coverage,
+            native,
+        );
+        body.losses = losses;
+        body.notes = vec![
             path_note.into(),
             "entity counts are derived from the IR".into(),
-        ],
-        written_row: None,
-        annotations: None,
+        ];
+        body
     }
 }

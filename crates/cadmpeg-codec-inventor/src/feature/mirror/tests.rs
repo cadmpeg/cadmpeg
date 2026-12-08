@@ -278,7 +278,7 @@ fn generated_instance_maps_remain_native() {
         .is_none());
     let losses = native_losses(
         &[pattern(25, true, &[], &[(8, 150)])],
-        crate::test_support::records::read(&[]),
+        crate::feature::node::Nodes::EMPTY,
         &[],
     );
     assert_eq!(losses.len(), 1);
@@ -416,11 +416,7 @@ fn every_unresolved_mirror_operand_has_a_pinned_loss() {
                 .is_none(),
             "{name}"
         );
-        let losses = native_losses(
-            &[source],
-            crate::test_support::records::read(&[]),
-            &[refusal],
-        );
+        let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[refusal]);
         assert_eq!(losses.len(), 1, "{name}");
         assert_eq!(
             losses[0].code.local_code(),
@@ -459,11 +455,7 @@ fn mirror_boolean_losses_report_the_first_failed_control() {
                     |_| {}
                 )
                 .is_none());
-            let losses = native_losses(
-                &[source],
-                crate::test_support::records::read(&[]),
-                &[refusal],
-            );
+            let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[refusal]);
             assert_eq!(losses.len(), 1);
             assert_eq!(losses[0].code.local_code(), "feature.mirror-boolean-native");
             assert_eq!(
@@ -530,11 +522,7 @@ fn mirror_boolean_losses_report_the_first_failed_control() {
         )
         .is_none());
     assert!(refusal.is_none());
-    let losses = native_losses(
-        &[source],
-        crate::test_support::records::read(&[]),
-        &[refusal],
-    );
+    let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[refusal]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -555,7 +543,7 @@ fn mirror_refusal_indices_include_other_pattern_families() {
     );
     let losses = native_losses(
         &[rectangular, source],
-        crate::test_support::records::read(&[]),
+        crate::feature::node::Nodes::EMPTY,
         &[None, Some(Refusal::Slot11)],
     );
     assert_eq!(losses.len(), 1);
@@ -705,7 +693,7 @@ fn an_unknown_selection_tail_stays_native_with_the_pinned_mirror_loss() {
         .index()
         .resolve(&source, &fixture.label, seed)
         .is_none());
-    let losses = native_losses(&[source], crate::test_support::records::read(&[]), &[]);
+    let losses = native_losses(&[source], crate::feature::node::Nodes::EMPTY, &[]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code.local_code(),
@@ -764,7 +752,7 @@ fn multi_operation_sheet_metal_parent_seeds_keep_the_pinned_native_loss() {
             .is_none());
         let losses = native_losses(
             std::slice::from_ref(&source),
-            crate::test_support::records::read(&[]),
+            crate::feature::node::Nodes::EMPTY,
             &[],
         );
         assert_eq!(losses.len(), 1);

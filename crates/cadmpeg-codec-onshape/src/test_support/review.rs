@@ -52,9 +52,8 @@ pub(crate) fn wire(result: &DecodeResult) -> Value {
 }
 
 pub(crate) fn validate(result: DecodeResult) {
-    let (ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses).unwrap();
+    let (ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
 }
 pub(crate) fn parameter<'a>(feature: &'a mut Value, name: &str) -> &'a mut Value {

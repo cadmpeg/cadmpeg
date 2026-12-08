@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
 /// The value a parameter stores.

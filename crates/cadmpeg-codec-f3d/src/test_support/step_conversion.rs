@@ -43,13 +43,8 @@ pub(crate) fn convert_to_step(bytes: &[u8]) -> StepConversion {
     let arena = DecodeArena::new();
     let ctx = DecodeContext::for_loaded_input(&arena, &policy, u64_from_index(bytes.len()))
         .expect("validation session");
-    let mut validation = validate_neutral_with_source_fidelity_for_decode(
-        &ctx,
-        &ir,
-        &fidelity,
-        decode.losses.clone(),
-    )
-    .expect("neutral validation");
+    let mut validation = validate_neutral_with_source_fidelity_for_decode(&ctx, &ir, &fidelity)
+        .expect("neutral validation");
     validation.findings.extend(
         F3dCodec
             .validate_native(&ctx, &ir, None)

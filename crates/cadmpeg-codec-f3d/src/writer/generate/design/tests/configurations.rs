@@ -7,8 +7,8 @@ use cadmpeg_ir::design::configuration::{
     DesignConfiguration, FeatureStateOverride, Overrides, ParameterOverride,
 };
 use cadmpeg_ir::design::expr::{Expression, Neutral};
+use cadmpeg_ir::design::ids::ConfigurationId;
 use cadmpeg_ir::design::parameter::ParameterDefinition;
-use cadmpeg_ir::features::ConfigurationId;
 use cadmpeg_ir::CadIr;
 
 use super::{
