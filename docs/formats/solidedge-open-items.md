@@ -190,9 +190,14 @@ have exactly one owner, with zero views named by two sheet lists.
 Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
 1 and 3 for one-sheet groups.
 
-**Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
-only the projection angle. Read numeric fields in all object classes,
-partitioned by object. Compare the occurrence and view-table frames with the
-view frames. Resolve view references across clusters with explicit ambiguity
-counts. Compare all object classes for the projection-angle change. Save an
-oblique view with known model axes if all candidate matrices remain identity.
+**Need.** Save one model with explicit, unequal model-axis extents. Keep the
+sheet position and scale fixed. Save separate front, top, right and isometric
+orientations of the same base view; record the orientation and view-kind codes
+separately. Compare the full view bodies, including the second numeric block,
+and each same-cluster object selected by a view-body reference. Identify a
+nonidentity orthonormal frame and its reference path. Save an oblique orientation
+with a known model x axis to select the matrix order and normal sign. Switch
+only the projection angle and compare the same records. For derived views,
+record the parent reference separately from the model reference. Resolve
+cross-cluster references with explicit ambiguity counts if same-cluster targets
+do not contain the frame.
