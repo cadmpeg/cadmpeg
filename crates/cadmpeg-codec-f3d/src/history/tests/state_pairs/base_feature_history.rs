@@ -154,8 +154,11 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     assert_eq!(both_bound[&scope.id], histories[1].id);
 }
 
+/// A body-map suffix between a scope and the next scope that a later Base
+/// Feature stores as its result body is that Base Feature's result body, so
+/// it selects no history for the earlier scope.
 #[test]
-fn a_base_feature_takes_the_history_of_its_own_body_entities_before_later_body_bindings() {
+fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
     use crate::records::bodies::DesignBodyBinding;
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
@@ -195,7 +198,7 @@ fn a_base_feature_takes_the_history_of_its_own_body_entities_before_later_body_b
     };
     let histories = [history("first"), history("second")];
     let stream = "f3d:Design/BulkStream.dat";
-    let scope = |record_index: u32, suffix: u64| {
+    let base_scope = |record_index: u32, suffix: u64| {
         let mut scope = DesignParameterScope::empty(
             &format!("{stream}:design-parameter-scope#{record_index}"),
             DesignFeatureKind::BaseFeature,
@@ -218,14 +221,14 @@ fn a_base_feature_takes_the_history_of_its_own_body_entities_before_later_body_b
                 "body_entity_suffixes": [suffix],
                 "body_reference_fields": ["000000000000"],
                 "body_reference_record_offsets": [39],
-                "body_reference_records": [90],
+                "body_reference_records": [u64::from(record_index) - 10],
                 "metadata_field": "000000000000",
-                "metadata_record": 104,
+                "metadata_record": u64::from(record_index) + 4,
                 "metadata_record_offset": 81,
                 "repeated_reference_fields": ["000000000000"],
                 "result_fields": ["000000000000"],
                 "result_record_offsets": [100],
-                "result_records": [108]
+                "result_records": [u64::from(record_index) + 8]
             }))
             .unwrap(),
         );
@@ -237,32 +240,52 @@ fn a_base_feature_takes_the_history_of_its_own_body_entities_before_later_body_b
             component_owner_unresolved: false,
             history_only: true,
             consumers: Vec::new(),
-            id: format!("{stream}:design-body-binding#{entity_suffix}"),
+            id: format!("{stream}:design-body-binding#0"),
             stream: "Design/BulkStream.dat".into(),
             pair_count: 1,
             pair_ordinal: 0,
             asm_body_key: 1,
-            asm_body_key_offset: entity_suffix,
+            asm_body_key_offset: 0,
             entity_suffix,
-            entity_suffix_offset: entity_suffix + 8,
+            entity_suffix_offset: 8,
             blob_name: format!("BREP.{source}.smbh"),
-            blob_name_offset: entity_suffix + 16,
+            blob_name_offset: 16,
             body: None,
         })
         .unwrap()
     };
-    // The first scope names an entity before its own record index and the
-    // second scope's entity follows the first scope: a lone later binding does
-    // not decide the first scope's history.
-    let scopes = [scope(100, 80), scope(200, 190)];
+    let earlier = base_scope(100, 80);
+    let later = base_scope(200, 150);
     let bound = bind_scope_histories(
-        &scopes,
-        &[binding(80, "first"), binding(190, "second")],
+        &[earlier.clone(), later.clone()],
+        &[binding(80, "second"), binding(150, "first")],
         &[],
         Default::default(),
         &histories,
         &mut Vec::new(),
     );
-    assert_eq!(bound[&scopes[0].id], histories[0].id);
-    assert_eq!(bound[&scopes[1].id], histories[1].id);
+    assert_eq!(bound[&earlier.id], histories[1].id);
+    assert_eq!(bound[&later.id], histories[0].id);
+
+    let mut extrude = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#100"),
+        DesignFeatureKind::Extrude,
+        100,
+    );
+    extrude
+        .try_edit(|draft| {
+            draft.history_state_id = Some(4);
+            draft.previous_history_state_id = Some(3);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let bound = bind_scope_histories(
+        &[extrude.clone(), later],
+        &[binding(120, "second"), binding(150, "first")],
+        &[],
+        Default::default(),
+        &histories,
+        &mut Vec::new(),
+    );
+    assert_eq!(bound[&extrude.id], histories[1].id);
 }

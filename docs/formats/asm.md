@@ -100,7 +100,7 @@ The stream is a tag-typed SAB (ACIS binary) token stream.
 - Positions (`0x13`) and length-bearing vectors are centimetres; see §4.
 - Identifier and sub-identifier payloads are valid UTF-8, and their lengths count bytes. An invalid UTF-8 sequence in an identifier makes the stream malformed at its first invalid byte.
 - String payloads (`0x07`/`0x08`/`0x09`/`0x12`) count bytes and are UTF-8 or Windows-1252. A string payload that is not valid UTF-8 is Windows-1252; it does not make the stream malformed.
-- The tag space is closed at `0x17`. A byte outside the table at an item position is not an item: it means framing lost synchronization earlier in the stream. The two length prefixes that are `ref_size` rather than fixed — `0x09` and `0x12` — are the usual cause, because reading either as a fixed four bytes in a `ref_size` 8 stream both starts four bytes early and stops four bytes short, leaving the payload's trailing bytes to be read as tags. `0x17` is the one tag whose payload width does not follow `ref_size`; it is 8 bytes in either width.
+- The tag space is closed at `0x17`. A byte outside the table at an item position is not an item, except the first byte of the untagged naming block (§2.5): it means framing lost synchronization earlier in the stream. The two length prefixes that are `ref_size` rather than fixed — `0x09` and `0x12` — are the usual cause, because reading either as a fixed four bytes in a `ref_size` 8 stream both starts four bytes early and stops four bytes short, leaving the payload's trailing bytes to be read as tags. `0x17` is the one tag whose payload width does not follow `ref_size`; it is 8 bytes in either width.
 
 ### 2.2 Record names and the RecordTable
 
@@ -125,6 +125,21 @@ RecordTable index 0 is the first record after the header extension. The stream s
 A record whose fields 1 and 2 are integers and whose field 3 is a reference has the extended entity prefix of §7.6: the attribute reference, the entity-id integer, the extension integer, and the pattern reference. The shared entity prefix of §§5–6 is this prefix without the extension integer. An attribute record stores the attribute reference, one integer, and its chain references; its field 2 is a reference. A `body` record stores one integer between the pattern reference and the first lump. The fields of §5.2 follow these integers. A `vertex` record stores no endpoint-index integer, and a `coedge` record stores no reserved integer (§7.4).
 
 In `body`, `lump`, `shell`, `face`, `loop`, and `edge` records, a tail follows the fields of §5.2. A tail starts with a boolean; when it is `TRUE`, two positions follow. A `face` tail continues with a second boolean; when it is `TRUE`, four doubles follow. A `loop` tail continues with an enumeration value; when it is nonzero, a reference and a boolean follow.
+
+---
+
+### 2.5 Untagged naming block
+
+An ACIS-branch stream of save format 21100 can store an untagged 20-byte naming block at an item position:
+
+| Bytes    | Meaning                                                                 |
+| -------- | ----------------------------------------------------------------------- |
+| `0..4`   | little-endian u32 zero                                                  |
+| `4..20`  | class identifier `08 ac 26 ae 33 cd d3 11 b5 89 00 90 27 07 c6 f2`      |
+
+The block is not a token and has no tag. It is not a payload field: it does not count in the record's field positions. Its first byte is `0x00`, which is outside the tag table (§2.1). The complete 20 bytes identify the block, and the next item starts at byte 20 of the block. A `0x00` byte at an item position that does not start the complete block makes the stream malformed at that byte.
+
+The block occurs in `NamingMatching` attribute records, including a record that an `End-of-ACIS-History-Section` name chain wraps (§3.2). In an `NMx_Matched_Entity-NamingMatching-attrib` or `NMx_edge_blend_tag-NMx_Brep_Name_tag-NMx_Brep_tag-NamingMatching-attrib` record, the block follows the integer `-1` that ends the record's name-integer list, and one or more integers follow the block before the record terminator.
 
 ---
 
@@ -159,7 +174,7 @@ The class lineage is `Begin-of-ASM-History-Data`; `history_stream` is the second
 
 `stream_size_duplicate` is equal to `stream_size` or larger. `stream_size` is not always the `state_id` of the head `delta_state` (see `asm-open-items.md` HS-01).
 
-An ACIS 217/218 history partition begins directly with the first exact `delta_state` record. The record framer establishes the preceding solved-record boundary; identifier bytes inside payload strings do not select it.
+An ACIS 217/218 history partition begins with the framed `Begin-of-ACIS-History-Data` record or directly with the first exact `delta_state` record. The ACIS preamble has the name chain `0e 05 "Begin" 0e 02 "of" 0e 04 "ACIS" 0e 07 "History" 0d 04 "Data"` and the leaf token `history_stream`. Its body has the four integers and four references of the ASM preamble body. The record framer establishes the preceding solved-record boundary; identifier bytes inside payload strings do not select it.
 
 ### 3.2 `delta_state` records
 
@@ -182,7 +197,7 @@ Each history node is a linked construction state:
 
 Each `delta_state` body contains a BulletinBoard chain. A bulletin entry stores an old and new entity reference: null→entity is insertion, entity→null is deletion, and entity→entity is update.
 
-The BulletinBoard chain closes with its tagged-zero terminator. A second `04 0 11` sequence separates the state body from the following record sequence. On every `delta_state` record but the last, that `0x11` is the next `delta_state` record delimiter and the state owns no intervening entity records. The last `delta_state` record is followed by `End-of-ASM-History-Section`, the retained history entity snapshot, and `End-of-ASM-data`. These records use the ordinary SAB name-chain and payload grammar. An `End-of-ASM-History-Section` name chain immediately followed by an entity name chain wraps that snapshot record. The embedded name contains one or more components. The fields after its terminal identifier use the ordinary payload layout. Their ordered `0x0c` entity-reference tokens, including `-1` null references, use the construction-history revision namespace and are retained independently of the snapshot's local record ordinal. The old references across the BulletinBoard changes form a unique contiguous interval immediately after the active RecordTable. Snapshot local ordinal zero has the interval's first revision identity, and each following snapshot record increments that identity by one. `End-of-ASM-data` is excluded from the interval.
+The BulletinBoard chain closes with its tagged-zero terminator. A second `04 0 11` sequence separates the state body from the following record sequence. On every `delta_state` record but the last, that `0x11` is the next `delta_state` record delimiter and the state owns no intervening entity records. The last `delta_state` record is followed by `End-of-ASM-History-Section`, the retained history entity snapshot, and `End-of-ASM-data`. On the ACIS branch these records are `End-of-ACIS-History-Section`, the snapshot, and `End-of-ACIS-data`, with the same grammar. A snapshot can hold no record; the history-section name chain then wraps the end record directly. These records use the ordinary SAB name-chain and payload grammar. An `End-of-ASM-History-Section` name chain immediately followed by an entity name chain wraps that snapshot record. The embedded name contains one or more components. The fields after its terminal identifier use the ordinary payload layout. Their ordered `0x0c` entity-reference tokens, including `-1` null references, use the construction-history revision namespace and are retained independently of the snapshot's local record ordinal. The old references across the BulletinBoard changes form a unique contiguous interval immediately after the active RecordTable. Snapshot local ordinal zero has the interval's first revision identity, and each following snapshot record increments that identity by one. `End-of-ASM-data` is excluded from the interval.
 
 The linked `delta_state` chain runs from the current model toward the initial model. Historical entity membership is reconstructed from the identity map of the active RecordTable. Reversing an update `old -> new` keeps stable entity slot `new` and changes its record revision to `old`. Reversing an insertion `null -> new` removes slot `new`. Reversing a deletion `old -> null` adds slot `old` with record revision `old`. A complete chain accepts every transition without a missing slot or record revision and terminates at the singleton map `0 -> 0` for `asmheader`. The entity-slot-to-record-revision map of a state is the map before its own changes are reversed.
 
@@ -208,6 +223,12 @@ An analytic surface is untrimmed; its extent is independent of the face's vertex
 ```
 body → lump → shell → [subshell] → face → loop → coedge → edge → vertex → point
 ```
+
+An ACIS sheet shell can own faces with no shared edge or vertex. The native
+shell is an ownership container. CADIR represents each connected face component
+as a shell in the same region. Connectivity uses shared edge and vertex
+identities. Coincident positions do not join components. Each face keeps its
+native record identity; the lump and body ownership stay unchanged.
 
 Authoritative binding links:
 
@@ -420,7 +441,7 @@ Evaluation formulas for all four carriers follow directly from the frame vectors
 
 **Construction-cache ownership**: the outer non-`ref` procedural subtype owns the record's solved curve or surface cache. A B-spline block inside a subtype nested by that construction belongs to the nested support, source, guide, or child field and is not a candidate for the outer construction's cache. The family layout fixes the owning block's ordinal among the B-spline blocks directly owned by the construction. Cache editing uses that family ordinal at the stream's integer width; nested B-spline blocks and blocks that decode only at another width are not writable carriers of the outer construction.
 
-**`helix_int_cur`**: the current form starts with a tagged integer ASM release word; the earlier form omits it. The remaining payload is a finite angle interval, axis-start position, major-radius vector, minor-radius vector, pitch vector, apex-factor double, and unit axis vector, optionally followed by the solved curve cache and its fit tolerance. The current form encodes the axis start as a position token and the next three triples as vector tokens; the earlier form encodes all four as position tokens. Position and radius-vector components and the cache fit tolerance are lengths. The major and minor vectors have equal magnitude. Their orientation about the axis records handedness; the pitch vector records axial rise per revolution, and the apex factor records linear radial growth per revolution fraction. Without the solved cache, this complete construction is the exact curve carrier. For parameter `t` in the stored interval `[t0,t1]`, let `q=t/(2π)` and `s=1+apex_factor·q`; the curve is `C(t)=center+s·(major·cos(t)+minor·sin(t))+pitch·q`. The pitch term counts from angle zero, not from `t0`.
+**`helix_int_cur`**: the current form starts with a tagged integer ASM release word; the earlier form omits it. The remaining payload is a finite angle interval, axis-start position, major-radius vector, minor-radius vector, pitch vector, apex-factor double, and axis vector, optionally followed by the solved curve cache and its fit tolerance. The axis vector is a unit vector or the zero vector. The current form encodes the axis start as a position token and the next three triples as vector tokens; the earlier form encodes all four as position tokens. Position and radius-vector components and the cache fit tolerance are lengths. The major and minor vectors have equal magnitude. Their orientation about the axis records handedness; the pitch vector records axial rise per revolution, and the apex factor records linear radial growth per revolution fraction. Without the solved cache, this complete construction is the exact curve carrier. For parameter `t` in the stored interval `[t0,t1]`, let `q=t/(2π)` and `s=1+apex_factor·q`; the curve is `C(t)=center+s·(major·cos(t)+minor·sin(t))+pitch·q`. The pitch term counts from angle zero, not from `t0`.
 
 A reversed construction has interval `[-t1,-t0]`, minor vector `-minor`, pitch vector `-pitch`, and apex factor `-apex_factor`. The center, major vector, and axis are unchanged. These fields give `C'(-t)=C(t)`.
 
@@ -585,7 +606,7 @@ An `intcurve` or `spline` record carries a record-level sense boolean immediatel
 
 In the cache-first `spring_int_cur` form, reversal maps the context interval `[t0,t1]` to `[-t1,-t0]` and each support pcurve to `P(−t)`. The solved-range bounds and the form-2 interval use the same bound reversal. Each discontinuity array has its order reversed and its values negated. The support-surface U/V bounds retain their values.
 
-A `spline` subtype can contain several top-level surface-bearing `nubs` or `nurbs` blocks. The final surface block is the face-surface cache; earlier blocks can be 2D support pcurves. A nested `ref` denotes another carrier through the subtype table. A valid final cache defines the exact typed face surface independently of whether the enclosing subtype's construction fields have a neutral interpretation. When the subtype construction grammar is not typed, its complete native record remains linked from an opaque procedural construction while the face uses the solved NURBS carrier.
+A `spline` subtype can contain several top-level surface-bearing `nubs` or `nurbs` blocks. The final surface block is the face-surface cache; earlier blocks can be 2D support pcurves. A double directly after the face-surface cache is the cache's fit tolerance, a length. A nested `ref` denotes another carrier through the subtype table. A valid final cache defines the exact typed face surface independently of whether the enclosing subtype's construction fields have a neutral interpretation. When the subtype construction grammar is not typed, its complete native record remains linked from an opaque procedural construction while the face uses the solved NURBS carrier.
 
 The compact `rb_blend_spl_sur`, `rbblnsur`, `pipe_spl_sur`, and `pipesur` form omits the native side graph. It stores zero, one, or two consecutive support entries, then the spine curve, two signed radius values, enum `-1`, the solved surface cache, and an optional cache-fit tolerance. Each support entry is string `blend_support_surface`, an outer surface-kind identifier, and either a complete embedded analytic surface or a NURBS support cache. A labelled NURBS block without the outer kind occupies an unresolved support slot. Support entries bind to support slots zero then one. Equal radius values select a constant circular section; unequal values select a linearly varying circular section. The compact form ends after the optional tolerance.
 

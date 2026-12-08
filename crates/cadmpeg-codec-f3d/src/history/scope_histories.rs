@@ -6,6 +6,7 @@ use super::history_states::{
     history_state_pair, insert_scope_history_binding, unique_history_state_in,
 };
 use crate::history_records::AsmHistory;
+use crate::records::feature::base_feature::DesignBaseFeatureConstruction;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) fn bind_scope_histories(
@@ -48,6 +49,18 @@ pub(crate) fn bind_scope_histories(
             candidates.push((scope, scope_candidates));
         }
     }
+    let mut stored_results = HashMap::new();
+    for scope in scopes {
+        for suffix in scope
+            .base_feature_construction()
+            .into_iter()
+            .flat_map(DesignBaseFeatureConstruction::body_entity_suffixes)
+        {
+            stored_results
+                .entry((crate::ids::member_key(&scope.id), suffix))
+                .or_insert(scope.id.as_str());
+        }
+    }
     let mut resolved = HashMap::<String, String>::new();
     let mut inferred_scopes = HashSet::<String>::new();
     for (scope, candidates) in &candidates {
@@ -55,7 +68,7 @@ pub(crate) fn bind_scope_histories(
             insert_scope_history_binding(&mut resolved, &scope.id, &candidates[0].id);
             continue;
         }
-        if let Some(history_id) = body_entity_history(scope, candidates, body_bindings) {
+        if let Some(history_id) = stored_result_history(scope, body_bindings, candidates) {
             insert_scope_history_binding(&mut resolved, &scope.id, history_id);
             continue;
         }
@@ -72,6 +85,9 @@ pub(crate) fn bind_scope_histories(
                 && binding.entity_suffix > u64::from(scope.record_index)
                 && next_scope_record_index
                     .is_none_or(|next| binding.entity_suffix < u64::from(next))
+                && stored_results
+                    .get(&(crate::ids::member_key(binding.id()), binding.entity_suffix))
+                    .is_none_or(|&owner| owner == scope.id)
         });
         if let Some(binding) = output_bindings.next() {
             if output_bindings.next().is_none() {
@@ -186,17 +202,15 @@ pub(crate) fn bind_scope_histories(
     resolved
 }
 
-/// The one candidate history from the BREP blob that holds every body that the
-/// body entities of a Base Feature scope name, where each entity has one body
-/// binding. The scope stores these entities itself, so they decide its history
-/// before the bindings that follow it in the record order.
-fn body_entity_history<'a>(
+/// The one candidate history whose BREP blob holds every stored result body
+/// of a Base Feature scope.
+fn stored_result_history<'h>(
     scope: &crate::records::feature::scope::DesignParameterScope,
-    candidates: &[&'a AsmHistory],
     body_bindings: &[crate::records::bodies::DesignBodyBinding],
-) -> Option<&'a str> {
+    candidates: &[&'h AsmHistory],
+) -> Option<&'h str> {
     let construction = scope.base_feature_construction()?;
-    let histories = construction
+    let referenced_histories = construction
         .body_entity_suffixes()
         .map(|suffix| {
             let mut bindings = body_bindings.iter().filter(|binding| {
@@ -215,9 +229,9 @@ fn body_entity_history<'a>(
             matching.next().is_none().then_some(history.id.as_str())
         })
         .collect::<Option<Vec<&str>>>()?;
-    let first = *histories.first()?;
-    histories
+    let &history_id = referenced_histories.first()?;
+    referenced_histories
         .iter()
-        .all(|&history| history == first)
-        .then_some(first)
+        .all(|&candidate| candidate == history_id)
+        .then_some(history_id)
 }

@@ -133,9 +133,6 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })))
 }
 
-/// The vectors of the record span the image about its centre. The second flag
-/// byte reverses its width and the third its height. A record whose normal
-/// opposes the product of its vectors shows the image reversed as well.
 fn place(
     stored: &DesignDecalPlacement,
     pixels: Option<[u32; 2]>,
@@ -152,6 +149,16 @@ fn place(
         source.assume(
             F3dLossCode::DecalPlacementNormalAssumed,
             "the stored normal is not parallel to the product of the stored axes, and the axes are read as stored (DR-484)",
+        );
+    }
+    source.assume(
+        F3dLossCode::DecalPlacementOrientationAssumed,
+        "the stored normal is read as the outward face normal for the image frame (DR-484)",
+    );
+    if stored.flag_bytes[1..].contains(&1) {
+        source.assume(
+            F3dLossCode::DecalPlacementOrientationAssumed,
+            "the second and third bytes after the height vector are read as reversals of the width and the height (DR-484)",
         );
     }
     let product = u.cross(v);

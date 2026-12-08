@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -322,6 +323,8 @@ struct DesignProjectionGaps {
     unresolved_parameter_owners: usize,
     untyped_parameter_units: usize,
     native_sketch_relations: usize,
+    native_equal_ellipses: usize,
+    withheld_equal_ellipse_groups: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -396,25 +399,93 @@ fn design_projection_gaps(
         .iter()
         .map(|relation| relation.id.as_str())
         .collect::<std::collections::HashSet<_>>();
+    let ellipses = sketches
+        .entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                crate::design::sketches::SketchGeometry::Curve(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse { .. }
+                )
+            )
+        })
+        .filter_map(|entity| entity.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
     let mut native_sketch_relations = 0;
+    let mut native_equal_ellipses = 0;
     let mut native_dimensions = 0;
     for constraint in &sketches.constraints {
-        if !matches!(
-            constraint.definition,
-            crate::design::sketches::SketchConstraintDefinition::Native { .. }
-        ) {
+        let crate::design::sketches::SketchConstraintDefinition::Native {
+            native_kind,
+            operands,
+            ..
+        } = &constraint.definition
+        else {
             continue;
-        }
+        };
         if constraint
             .native_ref
             .as_deref()
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
-            native_sketch_relations += 1;
+            let returned = operands
+                .iter()
+                .filter(|operand| {
+                    operand
+                        .field
+                        .as_ref()
+                        .is_some_and(|field| field.name.as_str() == "return")
+                })
+                .map(|operand| operand.native_ref.as_deref())
+                .collect::<Vec<_>>();
+            if native_kind.as_str() == "equal"
+                && matches!(returned.as_slice(), [Some(first), Some(second)]
+                    if first != second && ellipses.contains(first) && ellipses.contains(second))
+            {
+                native_equal_ellipses += 1;
+            } else {
+                native_sketch_relations += 1;
+            }
         } else {
             native_dimensions += 1;
         }
     }
+    let elliptical_records = native
+        .sketch_curve_identities
+        .iter()
+        .filter(|curve| ellipses.contains(curve.id.as_str()))
+        .filter_map(|curve| Some((crate::ids::native_stream(&curve.id)?, curve.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let typed_constraint_refs = sketches
+        .constraints
+        .iter()
+        .filter(|constraint| {
+            !matches!(
+                constraint.definition,
+                crate::design::sketches::SketchConstraintDefinition::Native { .. }
+            )
+        })
+        .filter_map(|constraint| constraint.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
+    let withheld_equal_ellipse_groups = native
+        .design_dimension_locus_groups
+        .iter()
+        .filter(|group| {
+            let Some(stream) = crate::ids::native_stream(&group.id) else {
+                return false;
+            };
+            group.state == 0
+                && crate::records::sketch_relations::constraint_kinds_from_state(u64::from(
+                    group.owner_role,
+                ))
+                .0 == [crate::records::sketch_relations::SketchConstraintKind::Equal]
+                && typed_constraint_refs.contains(group.id.as_str())
+                && group.loci.iter().any(|locus| {
+                    elliptical_records.contains(&(stream, locus.geometry_record_index))
+                })
+        })
+        .count();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -503,6 +574,8 @@ fn design_projection_gaps(
             &native.design_parameters,
         ),
         native_sketch_relations,
+        native_equal_ellipses,
+        withheld_equal_ellipse_groups,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -1111,6 +1184,22 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch relation(s) retain native operands because no unique neutral relation was resolved.",
             gaps.native_sketch_relations
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.native_equal_ellipses,
+        format_args!(
+            "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
+            gaps.native_equal_ellipses
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.withheld_equal_ellipse_groups,
+        format_args!(
+            "{} dimension locus group(s) whose owner role names the equal constraint and no other constraint, and that hold an elliptical entity, take the relation of their loci and withhold the equal relation, because the neutral equal relation takes only lines and circular entities.",
+            gaps.withheld_equal_ellipse_groups
         ),
     )?;
     push(
@@ -2657,6 +2746,8 @@ pub(crate) fn decode_scanned(
                 records: &decoded.records,
                 sketches: &decoded.sketches,
                 parameters: &decoded.parameters,
+            };
+            let walk = crate::design_v11::Walk {
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -2674,7 +2765,11 @@ pub(crate) fn decode_scanned(
                         depth,
                         &decoded.joints,
                         &std::collections::HashMap::new(),
-                        Some(&sources),
+                        crate::design_v11::Reads {
+                            document: Some(&sources),
+                            walk: Some(&walk),
+                            retain_member_scopes: false,
+                        },
                         losses,
                     )?;
                     Ok(())
@@ -3249,11 +3344,6 @@ fn project_mesh_bodies(
     report
         .losses
         .extend(crate::design::decode::mesh::mesh_wrapper_tail_losses(
-            &native.design_mesh_features,
-        ));
-    report
-        .losses
-        .extend(crate::design::decode::mesh::mesh_body_identity_losses(
             &native.design_mesh_features,
         ));
     report
@@ -4022,6 +4112,7 @@ fn decode_result(
         admitted_entities,
         "admit F3D entities",
     )?;
+    cam::capture(ctx, scan, &mut ir)?;
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
         retained.annotations,
@@ -4052,6 +4143,7 @@ fn decode_result(
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
         crate::design::decode::units::state_document_units(scan, &mut ir);
     }
+    crate::cam::project::collect(ctx, scan, &mut ir, &mut report.losses)?;
     let source = crate::report::classify_document(
         scan,
         report_scope,
@@ -4814,6 +4906,16 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
+    if s.helix_axes_assumed > 0 {
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::HelixAxisAssumed,
+            format_args!(
+                "{} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                s.helix_axes_assumed
+            ),
+        );
+    }
     if s.other_records() > 0 {
         push_loss_vec(
             &mut losses,
@@ -4962,6 +5064,24 @@ fn container_losses(
                  built from the text-encoded carrier(s) `{text_names}`."),
             )
         }
+        (0, _) if !scan.breps.is_empty() => {
+            let names = scan
+                .breps
+                .iter()
+                .map(|brep| brep.name.as_str())
+                .collect::<Vec<_>>()
+                .join("`, `");
+            (
+                format!(
+                    "ASM BREP geometry was not transferred: the selected Design asset declares no ASM \
+                     BREP stream; the container holds {} stream(s) outside it (`{names}`).",
+                    scan.breps.len()
+                ),
+                "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built: \
+                 no BREP stream belongs to the selected Design asset."
+                    .to_string(),
+            )
+        }
         (0, _) => (
             "ASM BREP geometry was not transferred: the container declares no ASM BREP stream, so \
              no surfaces, curves, or points were produced."
@@ -5005,8 +5125,14 @@ fn container_losses(
                     "{text_count} ASM BREP stream(s) are present in the text encoding (.sat/.smt) and \
                      produced no geometry; no binary stream (.smb/.smbh) was found"
                 )
-            } else if brep_count == 0 {
+            } else if brep_count == 0 && scan.breps.is_empty() {
                 "no ASM BREP stream (.smb/.smbh) was found in the container".to_string()
+            } else if brep_count == 0 {
+                format!(
+                    "the selected Design asset declares no ASM BREP stream (.smb/.smbh); the container \
+                     holds {} stream(s) outside it",
+                    scan.breps.len()
+                )
             } else {
                 format!(
                     "{brep_count} ASM BREP stream(s) are present, but none of them was selected as \

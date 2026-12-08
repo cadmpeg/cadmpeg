@@ -43,6 +43,7 @@ pub(super) struct Losses {
     draft_sense: Vec<FeatureId>,
     offset_sense: Vec<FeatureId>,
     through_next: Vec<FeatureId>,
+    termination_unread: Vec<FeatureId>,
     /// The extrudes whose solid contradicts the reversal their record states.
     contradicted: Vec<String>,
     /// The extrudes whose reversal rests on their record alone.
@@ -76,6 +77,13 @@ impl Losses {
             &self.through_next,
             "through-next limit as a native kind because it has no equivalent neutral limit",
         );
+        if !self.termination_unread.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeTerminationUnread.note(format!(
+                "{} extrudes have no resolved end condition or terminating operand: {}",
+                self.termination_unread.len(),
+                listed(self.termination_unread.iter().map(|id| id.as_str().to_owned()))
+            )));
+        }
         if !self.assumed.is_empty() {
             notes.push(SldprtLossCode::DesignExtrudeDepthAssumed.note(format!(
                 "{} extrudes bind their blind depth to their record's only dimension, which is \
@@ -216,6 +224,11 @@ pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
         && termination.is_none()
         && record.properties.contains_key("EndCondition")
     {
+        reader
+            .out
+            .extrudes
+            .termination_unread
+            .push(reader.feature.id.clone());
         reader.unread("where an extrude ends");
         Span::Between {
             start: Box::new(Limit::AtOrigin),
@@ -626,6 +639,10 @@ impl Reader<'_> {
 
     fn limit(&mut self, limit: Option<Limit<Length>>) -> Limit<Length> {
         limit.unwrap_or_else(|| {
+            self.out
+                .extrudes
+                .termination_unread
+                .push(self.feature.id.clone());
             self.unread("where an extrude ends");
             Limit::Unread
         })
@@ -726,4 +743,22 @@ fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
 
 fn length(value: f64) -> Option<Length> {
     PositiveLength::new(value).map(Length::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unread_termination_has_a_specific_loss() {
+        let mut losses = Losses::default();
+        assert!(losses.notes().is_empty());
+        losses
+            .termination_unread
+            .push(FeatureId::mint("sldprt:model:feature#synthetic").unwrap());
+        let notes = losses.notes();
+        assert!(notes
+            .iter()
+            .any(|note| { note.code == SldprtLossCode::DesignExtrudeTerminationUnread.kind() }));
+    }
 }

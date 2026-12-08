@@ -12,11 +12,11 @@ use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 
 const OTHER_TYPE_GUID: &str = "11111111-2222-3333-4444-555555555555";
 const REFERENCE_COUNT_OFFSET: usize = 600;
-const FRAME_LENGTH: usize = REFERENCE_COUNT_OFFSET
-    + 12
-    + 51
-    + 2 * "BaseFeature".len()
-    + crate::layout::typed_reference_parameter_scope_tail::LEN;
+const FRAME_LENGTH: usize = 900;
+/// Length of the fixed scope tail that follows a typed-reference scope's kind.
+const TYPED_SCOPE_TAIL_LENGTH: u64 = 196;
+/// Offset of the previous history state id within that tail.
+const TYPED_SCOPE_PREVIOUS_HISTORY: u64 = 70;
 
 fn typed(bytes: &mut [u8], at: usize, target: u64, guid: &str) {
     bytes[at] = 1;
@@ -88,15 +88,9 @@ fn scope() -> DesignParameterScope {
     }
     .with_fixture_layout();
     draft.kind_offset = draft.reference_count_offset + 12 + 51;
-    draft.feature_ordinal_offset = draft.paired_byte_offset
-        - u64::try_from(crate::layout::typed_reference_parameter_scope_tail::LEN).unwrap();
-    draft.previous_history_state_id_offset = Some(
-        draft.feature_ordinal_offset
-            + u64::try_from(
-                crate::layout::typed_reference_parameter_scope_tail::PREVIOUS_HISTORY_STATE_ID,
-            )
-            .unwrap(),
-    );
+    draft.feature_ordinal_offset = draft.paired_byte_offset - TYPED_SCOPE_TAIL_LENGTH;
+    draft.previous_history_state_id_offset =
+        Some(draft.feature_ordinal_offset + TYPED_SCOPE_PREVIOUS_HISTORY);
     DesignParameterScope::try_new(draft).unwrap()
 }
 
@@ -157,6 +151,8 @@ fn typed_result_bodies_report_the_result_run_flag() {
 
 #[test]
 fn typed_result_bodies_require_matching_repeats_and_metadata() {
+    use crate::layout::base_feature_legacy_zero_body as zero_body;
+
     let scope = scope();
     let mut repeat = frame(0);
     repeat[24 + 55 * 4 + 11 + 1] = 9;
@@ -177,8 +173,55 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
     assert!(exact_base_feature_construction(&frame(0), &other_metadata)
         .unwrap()
         .is_none());
-    let mut moved_kind = scope.clone();
+
+    let mut short_tail = scope.clone();
+    short_tail
+        .try_edit(|draft| {
+            draft.frame_length = 257;
+            draft.paired_byte_offset = 257;
+            draft.kind_offset = 157;
+            draft.feature_ordinal_offset = 181;
+            draft.previous_history_state_id_offset = Some(211);
+            draft.reference_count_offset = 134;
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![401],
+                vec![139],
+                "reference_members",
+            )
+            .unwrap();
+        })
+        .unwrap();
+    let mut zero_body_bytes = vec![0; 257];
+    zero_body_bytes[zero_body::ZERO_BODY_MARKER] = 1;
+    zero_body_bytes[zero_body::SHARED_METADATA_MARKER] = 1;
+    zero_body_bytes[zero_body::SHARED_METADATA_RECORD..zero_body::SHARED_METADATA_RECORD + 8]
+        .copy_from_slice(&401u64.to_le_bytes());
+    assert!(
+        exact_base_feature_construction(&zero_body_bytes, &short_tail)
+            .unwrap()
+            .is_some()
+    );
+    let mut moved_kind = short_tail.clone();
     moved_kind
+        .try_edit(|draft| {
+            draft.reference_count_offset += 1;
+            draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
+                vec![401],
+                vec![draft.reference_count_offset + 5],
+                "reference_members",
+            )
+            .unwrap();
+            draft.kind_offset += 1;
+        })
+        .unwrap();
+    assert!(
+        exact_base_feature_construction(&zero_body_bytes, &moved_kind)
+            .unwrap()
+            .is_none()
+    );
+
+    let mut grown_run = scope.clone();
+    grown_run
         .try_edit(|draft| {
             let stride = u64::try_from(crate::bytes::TYPED_LOCAL_REFERENCE_LEN).unwrap();
             draft.reference_members = crate::records::identity::ReferenceRun::from_columns(
@@ -199,7 +242,7 @@ fn typed_result_bodies_require_matching_repeats_and_metadata() {
             draft.paired_byte_offset += stride;
         })
         .unwrap();
-    assert!(exact_base_feature_construction(&frame(0), &moved_kind)
+    assert!(exact_base_feature_construction(&frame(0), &grown_run)
         .unwrap()
         .is_none());
 }

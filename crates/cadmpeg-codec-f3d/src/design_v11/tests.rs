@@ -1895,3 +1895,5 @@ fn linked_design_bodies_follow_the_settled_host_scope_span() {
     assert!(ir.design.features.is_empty());
     assert!(ir.design.containers.is_empty());
 }
+
+mod rollback;
