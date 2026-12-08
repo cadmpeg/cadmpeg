@@ -816,12 +816,13 @@ fn chamfer_sets_round_trip_and_belong_to_chamfer_scopes() {
         slot.sets = Some(DesignChamferSetList {
             form: DesignChamferSetListForm::Compact,
             corner_type: DesignChamferCornerType::Chamfer,
-            entry_count: 6,
+            entry_keys: (1..=6).collect(),
             sets: vec![DesignChamferSet {
                 record_index: 2,
                 byte_offset: 300,
                 frame_length: 82,
                 group_record_index: 3,
+                face_group_record_index: None,
                 spec: DesignChamferSetSpec::EqualDistance {
                     distance_owner_record_index: 4,
                 },
@@ -931,7 +932,7 @@ fn a_chamfer_scope_with_fixed_lanes_and_a_set_list_round_trips_as_one_payload() 
                 "distance": {"value": 0.2, "record_index": 202, "value_offset": 2020}
             },
             "chamfer_sets": {
-                "form": "current", "corner_type": "miter", "entry_count": 1,
+                "form": "current", "corner_type": "miter", "entry_keys": [1],
                 "sets": [{
                     "record_index": 290, "byte_offset": 34500, "frame_length": 93,
                     "group_record_index": 283,

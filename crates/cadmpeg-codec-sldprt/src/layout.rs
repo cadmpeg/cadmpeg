@@ -4924,3 +4924,25 @@ pub(crate) mod split_body_single_input_head {
     /// Stated value of `end_word` (`u32`). Spec §2.3.
     pub(crate) const END_WORD_VALUE: u32 = 0x0000_0001;
 }
+
+/// Byte offsets for the `component_mirror_plane` record.
+///
+/// Spec §11.7. Record length 153 B.
+///
+/// ```text
+/// The form with the flag 1.
+/// ```
+pub(crate) mod component_mirror_plane {
+    /// Offset of `point` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const POINT: usize = 0;
+    /// Offset of `normal` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const NORMAL: usize = 24;
+    /// Offset of `flag` (`u8`). Spec §11.7.
+    pub(crate) const FLAG: usize = 48;
+    /// Offset of `rotation` (`f64[9]`, little-endian). Spec §11.7.
+    pub(crate) const ROTATION: usize = 49;
+    /// Offset of `translation` (`f64[3]`, little-endian). Spec §11.7.
+    pub(crate) const TRANSLATION: usize = 121;
+    /// Offset of `scale` (`f64`, little-endian). Spec §11.7.
+    pub(crate) const SCALE: usize = 145;
+}
