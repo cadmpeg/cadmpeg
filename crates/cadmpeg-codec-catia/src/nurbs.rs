@@ -45,7 +45,7 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 /// a refusal and the report can drop it, and N refusals in one document stay N
 /// notes. Every reader that records a refusal names its record, so each note
 /// carries a source location instead of a bare lane count.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Refused source records not yet given up.
@@ -71,7 +71,7 @@ pub(crate) struct SourceFrame<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RefusedFrame {
     kind: &'static str,
     offset: usize,
@@ -93,6 +93,14 @@ impl LaneRefusals {
     pub(crate) fn take_notes(&mut self) -> Vec<cadmpeg_ir::report::loss::LossNote> {
         self.refused = 0;
         std::mem::take(&mut self.notes)
+    }
+
+    /// Append previously collected refusal notes in order.
+    pub(crate) fn extend(
+        &mut self,
+        notes: impl IntoIterator<Item = cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        self.notes.extend(notes);
     }
 
     /// How many refusals the sink holds, with each refusal of a record
@@ -200,6 +208,21 @@ impl LaneRefusals {
         );
     }
 
+    pub(crate) fn push_rolling_result_window(
+        &mut self,
+        source_offset: usize,
+        stated: [f64; 2],
+        chart_end: f64,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryRollingResultWindowInferred.note(format!(
+                "Retained the rolling-ball chart [0, {chart_end}] at source offset \
+                 {source_offset} instead of the stated result V window [{}, {}]",
+                stated[0], stated[1],
+            )),
+        );
+    }
+
     pub(crate) fn remove_pcurve_circle_plane_mismatch(&mut self, source_offset: usize) {
         let needle = format!("at source offset {source_offset}:");
         let kind = crate::loss::CatiaLossCode::GeometryPcurveCirclePlaneMismatch.kind();
@@ -211,7 +234,6 @@ impl LaneRefusals {
             self.notes.remove(pos);
         }
     }
-
     pub(crate) fn push_body_selection(&mut self, resolved: bool, excluded: usize) {
         let note = if resolved {
             crate::loss::CatiaLossCode::TopologyUnselectedBodiesRetained.note(format!(
@@ -355,6 +377,24 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
                 "Interpreted class-25 fit tolerance {tolerance} as a model-space bound in mm for the stored plane pcurve at offset {source}; retained its class-20 geometry and the class-18 model curve."
+            )),
+        );
+    }
+
+    pub(crate) fn push_extrusion_parameter_map(
+        &mut self,
+        source: usize,
+        from: [f64; 2],
+        result: [f64; 2],
+        ring_bounds: Option<[[f64; 2]; 2]>,
+        extended_base: bool,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
+                "Inferred the class-14 offset-extrusion affine source/result correspondence \
+                 {from:?} to {result:?} at offset {source}; included face-ring rectangle \
+                 {ring_bounds:?} in the retained chart; evaluated beyond the declared \
+                 base chart: {extended_base}"
             )),
         );
     }
