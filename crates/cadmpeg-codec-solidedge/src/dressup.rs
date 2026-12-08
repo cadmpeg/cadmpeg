@@ -20,6 +20,7 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::dressup::{
     Along, BlendControls, Bore, CenterSource, Chamfer, ChamferSet, ChamferSize, Cone, Fillet,
     FilletSection, FilletSet, FilletSize, Hole, HoleHead, HolePositions, HoleShape, ShellFeature,
@@ -30,7 +31,6 @@ use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::options::{Thickness, WallSide};
 use cadmpeg_ir::design::selection::{Anchor, MemberOrder, Picks, Selection};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Fraction, InteriorAngle, Length, NonNegativeLength, PositiveLength};
@@ -347,11 +347,11 @@ fn variable_size(
         points.push(ValueStation {
             at: StationAt::Parameter {
                 along: Along::Chain {},
-                fraction: Dimension::Literal(
+                fraction: Some(Dimension::Literal(
                     Fraction::new(fraction).ok_or_else(|| "the fraction is invalid".to_owned())?,
-                ),
+                )),
             },
-            value: Dimension::Literal(value),
+            value: Some(Dimension::Literal(value)),
         });
     }
     Ok(FilletSize::Variable(Stations {
@@ -673,16 +673,16 @@ fn chamfer(
     } else if is(kind, CHAMFER_TWO_DISTANCES) {
         (
             ChamferSize::Distances {
-                first: length(first, "first setback")?,
-                second: length(second("second setback")?, "second setback")?,
+                first: Some(length(first, "first setback")?),
+                second: Some(length(second("second setback")?, "second setback")?),
             },
             Some(unread()),
         )
     } else if is(kind, CHAMFER_DISTANCE_ANGLE) {
         (
             ChamferSize::DistanceAngle {
-                distance: length(first, "setback")?,
-                angle: angle(second("angle")?, "angle")?,
+                distance: Some(length(first, "setback")?),
+                angle: Some(angle(second("angle")?, "angle")?),
             },
             Some(unread()),
         )
