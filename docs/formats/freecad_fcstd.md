@@ -1140,13 +1140,20 @@ payload record. A persistent element name binds a record of the current geometry
 `DecodeDepth::Design`, mapped element-map names (including child-map chains)
 project as native `fcstd` entries in `Design.names` for current-geometry faces,
 edges, and vertices, and in each stored Body evaluation's `delta.names`. An
-edge or face selection of a Body dress-up, pipe/sweep spine, geometry-limited
-extrude or revolve, or sketch/datum attachment resolves to the records held by
-the Body state entering that feature when the selection names the immediately
-preceding member and that member's state is stored (as a state evaluation or as
-the Body's current state). When no stored entering state holds the pick, the
-selection keeps its anchor and carries fallback `Witness` geometry from the
-referenced shape payload when available. An unresolved selection keeps its
+edge or face selection of a Body dress-up, pipe/sweep spine or auxiliary curve,
+sub-element profile, geometry-limited or reference-linked extrude, revolve,
+helical sweep, pattern, offset, binder, or sketch/datum/primitive attachment
+resolves to the records held by the Body state entering that feature when the
+selection names the immediately preceding member and that member's state is
+stored (as a state evaluation or as the Body's current state), and resolves
+against current geometry for `Anchor::Current` selections whose referenced
+sub-elements all exist in the scope's current or unproduced bodies. Reference
+links to `App::Origin` entities, `PartDesign::CoordinateSystem` axes or planes,
+and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
+`Datum` part, and `SketchFrame` picks when dependency order permits. When no
+stored state holds a native edge or face pick, the selection keeps its anchor
+and carries fallback `Witness` geometry from the referenced shape payload when
+available. An unresolved selection keeps its
 source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
