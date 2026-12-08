@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::EditableDecodeResult;
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::DecodeMode;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::report::decode::DecodeReport;
 
@@ -31,8 +30,8 @@ fn native_macro_instance_keeps_parameter_wire_fields() {
         parameters: &tokens,
     };
     assert_eq!(
-        serde_json::to_value(instance).unwrap(),
-        serde_json::json!({
+        json::to_value(instance).unwrap(),
+        cadmpeg_core::json!({
             "id": "iges:native:macro-instance#D3",
             "source_entity": "iges:entity:directory#3",
             "entity_type": 621,
@@ -44,6 +43,79 @@ fn native_macro_instance_keeps_parameter_wire_fields() {
                 "end": 3,
                 "value": {"kind": "string", "value": cadmpeg_ir::native::bytes::NativeBytes::from(b"abc".as_slice())},
             }],
+        })
+    );
+}
+
+fn native_entity_wire(
+    status: crate::directory::SourceStatus,
+    parameter_record: Option<&crate::parameter::ParameterRecord>,
+) -> serde_json::Value {
+    json::to_value(super::NativeEntity {
+        id: "iges:entity:directory#1".into(),
+        directory_sequence: 1,
+        entity_type: 116,
+        form: 0,
+        parameter_start: 1,
+        parameter_line_count: 1,
+        structure: 0,
+        line_font: Some(0),
+        level: Some(0),
+        view: Some(0),
+        transform: 0,
+        label_display: Some(0),
+        status,
+        line_weight: Some(0),
+        color: Some(0),
+        reserved: [*b"        ", *b"        "].map(cadmpeg_ir::native::bytes::NativeBytes::from),
+        label: cadmpeg_ir::native::bytes::NativeBytes::from(*b"        "),
+        subscript: Some(0),
+        parameter_record,
+        association_links: Vec::new(),
+        property_links: Vec::new(),
+        links: Vec::new(),
+        references: Vec::new(),
+    })
+    .unwrap()
+}
+
+fn wire_fields(wire: &serde_json::Value, names: &[&str]) -> serde_json::Value {
+    names
+        .iter()
+        .map(|name| ((*name).to_owned(), wire[*name].clone()))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+const PARAMETER_WIRE_FIELDS: [&str; 5] = [
+    "parameter_line_start",
+    "parameter_line_end",
+    "parameter_bytes",
+    "parameters",
+    "comment",
+];
+
+#[test]
+fn residual_status_codes_keep_their_numeric_wire_fields() {
+    let wire = native_entity_wire(
+        crate::directory::SourceStatus::from_codes([99, 99, 99, 99]),
+        None,
+    );
+    assert_eq!(
+        wire_fields(
+            &wire,
+            &[
+                "blank_status",
+                "subordinate_status",
+                "use_flag",
+                "hierarchy_status"
+            ]
+        ),
+        cadmpeg_core::json!({
+            "blank_status": 99,
+            "subordinate_status": 99,
+            "use_flag": 99,
+            "hierarchy_status": 99,
         })
     );
 }
@@ -61,9 +133,13 @@ fn native_parameter_record_keeps_bytes_tokens_comment_and_line_wire_fields() {
         }],
         b"e".to_vec(),
     );
+    let wire = native_entity_wire(
+        crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
+        Some(&record),
+    );
     assert_eq!(
-        serde_json::to_value(super::NativeParameterRecordSlot(Some(&record))).unwrap(),
-        serde_json::json!({
+        wire_fields(&wire, &PARAMETER_WIRE_FIELDS),
+        cadmpeg_core::json!({
             "parameter_line_start": 1,
             "parameter_line_end": 2,
             "parameter_bytes": cadmpeg_ir::native::bytes::NativeBytes::from(b"abc".as_slice()),
@@ -87,27 +163,35 @@ mod serialization;
 
 fn codes_charged_to(report: &DecodeReport, sequence: u32) -> Vec<String> {
     let tag = format!("directory_entry:D{sequence}");
+    let part = format!("part entity \"D{sequence}\" ");
     report
         .losses
         .iter()
-        .filter(|loss| {
-            loss.provenance
+        .filter_map(|loss| {
+            // The give-up of the entity's part carries the codec code of its
+            // cause in its text.
+            if cadmpeg_ir::unknown::part::gives_up(&loss.code) && loss.message.starts_with(&part) {
+                let (_, text) = loss.message.split_once(": iges/")?;
+                return text.split_once(':').map(|(code, _)| code.to_owned());
+            }
+            (loss
+                .provenance
                 .as_ref()
                 .and_then(|source| source.tag.as_deref())
-                == Some(&tag)
+                == Some(&tag))
+            .then(|| loss.code.local_code().to_owned())
         })
-        .map(|loss| loss.code.local_code().to_owned())
         .collect()
 }
 
 /// Run the overdeclared-count contract for one defective Directory Entry: the
 /// loss is charged once in both decode modes, it is the entry's only loss when
 /// no projection runs, a full decode also refuses that entry's projection, and
-/// a strict decode refuses the document on the count.
+/// a strict decode refuses the document on the count or on the entry given up.
 fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
     let overdeclared = IgesLossCode::ParameterCountOverdeclared.kind();
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -152,7 +236,7 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
     }
 
     let mut strict = DecodeOptions::default();
-    strict.policy.mode = DecodeMode::Strict;
+    strict.strictness.pinned = true;
     match IgesCodec
         .decode(&mut Cursor::new(bytes.to_vec()), &strict)
         .unwrap_err()
@@ -160,7 +244,13 @@ fn assert_overdeclared_contract(bytes: &[u8], sequence: u32) {
         cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } => {
             assert!(
                 rejection.loss().code == overdeclared
-                    || rejection.loss().code == IgesLossCode::GeometryNotProjected.kind()
+                    || rejection.loss().code == cadmpeg_ir::unknown::part::record_unreadable_kind(),
+                "{:#?}",
+                rejection.loss()
+            );
+            assert_eq!(
+                code_count(rejection.report(), IgesLossCode::ParameterCountOverdeclared),
+                1
             );
         }
         other => panic!("expected a strict refusal, got {other:?}"),
@@ -265,7 +355,9 @@ fn decode_preserves_native_entities_and_graph() {
     );
 
     assert_eq!(result.ir().source.as_ref().unwrap().format(), "iges");
-    assert!(!result.source_fidelity().edited(result.ir()).unwrap());
+    assert!(!crate::test_support::with_service_context(&[], |ctx| {
+        result.source_fidelity().edited(ctx, result.ir()).unwrap()
+    }));
     assert_eq!(
         result
             .source_fidelity()
@@ -293,24 +385,19 @@ fn decode_preserves_native_entities_and_graph() {
     assert!(!result.report().losses.iter().any(|loss| {
         loss.message == "IGES entity type 116 form 0 retained without neutral projection"
     }));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
 #[test]
 fn absent_native_parameter_record_keeps_empty_wire_fields() {
-    #[derive(serde::Serialize)]
-    struct Record<'a> {
-        #[serde(flatten)]
-        parameters: super::NativeParameterRecordSlot<'a>,
-    }
+    let wire = native_entity_wire(
+        crate::directory::SourceStatus::from_codes([0, 0, 0, 0]),
+        None,
+    );
     assert_eq!(
-        serde_json::to_value(Record {
-            parameters: super::NativeParameterRecordSlot(None)
-        })
-        .unwrap(),
-        serde_json::json!({
+        wire_fields(&wire, &PARAMETER_WIRE_FIELDS),
+        cadmpeg_core::json!({
             "parameter_line_start": null,
             "parameter_line_end": null,
             "parameter_bytes": "",

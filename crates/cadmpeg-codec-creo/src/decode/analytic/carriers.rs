@@ -199,7 +199,6 @@ pub(in crate::decode) fn transfer_topology_bound_planes(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
         transferred += 1;
@@ -224,6 +223,32 @@ fn topology_bound_face_points(
         }
     }
     points
+}
+
+/// Charges the surface carriers of the non-visible geometry namespace, whose
+/// visibility no record of the document states.
+pub(in crate::decode) fn report_non_visible_carriers(
+    ir: &CadIr,
+    transfer_losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
+) {
+    let prefix = LegacySurfaceNamespace::NonVisible.source_prefix();
+    let count = ir
+        .geometry
+        .surfaces
+        .iter()
+        .filter_map(|surface| surface.source_object.as_ref())
+        .filter(|source| {
+            source.format == cadmpeg_ir::codec_id!("creo")
+                && source.object_id.as_str().starts_with(prefix)
+        })
+        .count();
+    if count > 0 {
+        transfer_losses.push(
+            crate::loss::CreoLossCode::NonVisibleCarrierVisibilityNotStated.note(format!(
+                "{count} surface carrier(s) of the non-visible geometry namespace state their visibility only in their source object id"
+            )),
+        );
+    }
 }
 
 pub(in crate::decode) fn retain_unresolved_surface_carriers(
@@ -291,7 +316,6 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                         ))?,
                         instance_path: Vec::new(),
                     }),
-                    native_ref: None,
                 },
             )?;
         }
@@ -332,7 +356,6 @@ pub(in crate::decode) fn retain_unresolved_surface_carriers(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }

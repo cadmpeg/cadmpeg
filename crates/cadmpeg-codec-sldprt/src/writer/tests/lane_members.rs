@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A semantic write puts each feature-input lane back in the member it was
 //! decoded from, and the decode of the output reads the source's lanes.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -58,8 +57,7 @@ fn decoded_without_baseline(members: &[(&str, &[u8])]) -> EditableDecodeResult {
         )
         .unwrap();
     let mut decoded = EditableDecodeResult::from(decoded);
-    decoded.source_fidelity_mut().content_digest =
-        cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]);
+    decoded.source_fidelity_mut().content_digest = None;
     decoded
 }
 

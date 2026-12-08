@@ -13,7 +13,7 @@
 //! leaves only the per-instance message to the caller.
 //!
 use cadmpeg_ir::report::{
-    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy},
+    loss::{LossKind, LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind},
     Severity,
 };
 
@@ -22,6 +22,7 @@ const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("sat") {
     Err(_) => panic!("reserved codec namespace"),
 };
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one SAT/ASM transfer loss.
 ///
 /// Variants are grouped by the record family whose transfer degraded. The
@@ -34,16 +35,18 @@ pub(crate) enum SatLossCode {
     GeometryProceduralSurfaceUntyped,
     /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    GeometryHelixAxisAssumed,
     /// A native support pcurve has no surface in its construction chart.
     GeometrySupportChartUnresolved,
     /// A tolerant vertex has no positive finite evaluated tolerance.
     VertexToleranceUnresolved,
     /// Tolerant-edge tolerance cannot enter the positive neutral scalar.
     EdgeToleranceUnresolved,
-    /// A shell has no admissible member or owner.
-    TopologyShellUnprojected,
-    /// A standalone source face has no shell owner required by the IR.
-    TopologyFaceOwnerUnprojected,
+    /// A face states no loop on a plane, cylinder, or cone; the face is
+    /// stated partial.
+    TopologyFaceBoundaryUnstated,
     /// A body-owned source wire cannot use the IR's shell ownership.
     TopologyWireOwnerUnprojected,
     /// A framed record has no leading source-name component.
@@ -57,7 +60,8 @@ pub(crate) enum SatLossCode {
     /// The stream declares no usable length unit; lengths are read unscaled as
     /// millimetres.
     HeaderLengthUnitUnresolved,
-    /// The input ends without a terminator line after its last complete record.
+    /// The input of a save format that ends with a terminator line ends
+    /// without one after its last complete record.
     FramingTerminatorMissing,
     /// Bytes after the last framed record were not read as records.
     FramingRecordsUnread,
@@ -69,32 +73,9 @@ pub(crate) enum SatLossCode {
     /// A later text stream has an unreadable or different native record layout.
     SourceStreamLayoutUnprojected,
 }
+}
 
 impl SatLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [SatLossCode] = &[
-        Self::GeometryFramedWithoutCarriers,
-        Self::GeometryProceduralSurfaceUntyped,
-        Self::GeometryUseCurveIntervalInvalid,
-        Self::GeometrySupportChartUnresolved,
-        Self::VertexToleranceUnresolved,
-        Self::EdgeToleranceUnresolved,
-        Self::TopologyShellUnprojected,
-        Self::TopologyFaceOwnerUnprojected,
-        Self::TopologyWireOwnerUnprojected,
-        Self::SourceRecordNameUnresolved,
-        Self::SourceRecordExtensionsUnprojected,
-        Self::HeaderToleranceUnresolved,
-        Self::HeaderMetadataNoncanonical,
-        Self::HeaderLengthUnitUnresolved,
-        Self::FramingTerminatorMissing,
-        Self::FramingRecordsUnread,
-        Self::SourceDialectUnverified,
-        Self::SourceConcatenatedStreamsRecovered,
-        Self::SourceStreamLayoutUnprojected,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
@@ -102,11 +83,11 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
-            Self::TopologyShellUnprojected => "topology.shell-unprojected",
-            Self::TopologyFaceOwnerUnprojected => "topology.face-owner-unprojected",
+            Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyWireOwnerUnprojected => "topology.wire-owner-unprojected",
             Self::SourceRecordNameUnresolved => "source.record-name-unresolved",
             Self::SourceRecordExtensionsUnprojected => "source.record-extensions-unprojected",
@@ -128,11 +109,11 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryHelixAxisAssumed
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
-            | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
+            | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyWireOwnerUnprojected
             | Self::SourceRecordNameUnresolved
             | Self::SourceRecordExtensionsUnprojected
@@ -156,13 +137,13 @@ impl SatLossCode {
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
-            | Self::TopologyShellUnprojected
-            | Self::TopologyFaceOwnerUnprojected
             | Self::TopologyWireOwnerUnprojected
             | Self::HeaderLengthUnitUnresolved
             | Self::FramingRecordsUnread
             | Self::SourceStreamLayoutUnprojected => LossTaxonomy::GeometryNotTransferred,
+            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
+            Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::SourceRecordExtensionsUnprojected => LossTaxonomy::GeometryNotTransferred,
             Self::SourceConcatenatedStreamsRecovered
             | Self::HeaderMetadataNoncanonical
@@ -171,16 +152,28 @@ impl SatLossCode {
         }
     }
 
+    /// The strict floor `asm.md` §7.3 states: a stream read past its absent
+    /// terminator line breaks the text format and keeps its records, so its
+    /// code pins Warning.
+    const fn strict_floor(self) -> Option<Severity> {
+        match self {
+            Self::FramingTerminatorMissing => Some(Severity::Warning),
+            _ => None,
+        }
+    }
+
     /// Namespaced [`LossKind`] for this local code, classified by taxonomy.
     #[must_use]
     pub(crate) fn kind(self) -> LossKind {
-        LossKind::namespaced(NAMESPACE, self.code(), self.shared_taxonomy())
+        NamespacedLossKind::new(NAMESPACE, self.code(), self.shared_taxonomy())
+            .with_strict_floor(self.strict_floor())
+            .into()
     }
 
     /// Build a [`LossNote`] for this code with the given per-instance message.
     ///
     /// The structured code is `sat/<local>`. Severity comes from the local
-    /// code; the strict floor comes from the taxonomy.
+    /// code.
     #[must_use]
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
         LossNote::new(self.kind(), message).with_severity(self.severity())
@@ -236,6 +229,7 @@ pub(crate) fn binary_header_losses(
 #[cfg(test)]
 mod tests {
     use super::SatLossCode;
+    use cadmpeg_ir::report::Severity;
     use std::collections::BTreeSet;
 
     /// Value-level golden: the stable string form of every code, pinned.
@@ -248,11 +242,11 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.use-curve-interval-invalid",
+                "geometry.helix-axis-assumed",
                 "geometry.support-chart-unresolved",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",
-                "topology.shell-unprojected",
-                "topology.face-owner-unprojected",
+                "topology.face-boundary-unstated",
                 "topology.wire-owner-unprojected",
                 "source.record-name-unresolved",
                 "source.record-extensions-unprojected",
@@ -281,6 +275,29 @@ mod tests {
                 text.bytes()
                     .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
                 "code {text} is not lowercase kebab"
+            );
+        }
+    }
+
+    /// `asm.md` §7.3 states strict floor Warning for a stream read past its
+    /// absent terminator line, and no other SAT code has one, so a pinned
+    /// decode refuses that code alone.
+    #[test]
+    fn only_the_missing_terminator_pins_a_strict_floor() {
+        use cadmpeg_ir::report::strictness::Strictness;
+        let pinned = Strictness {
+            pinned: true,
+            ..Strictness::default()
+        };
+        for code in SatLossCode::ALL {
+            let floored = *code == SatLossCode::FramingTerminatorMissing;
+            let expected = floored.then_some(Severity::Warning);
+            assert_eq!(code.kind().strict_floor(), expected, "{}", code.code());
+            assert_eq!(
+                pinned.refuses(&code.note("x"), false),
+                floored,
+                "{}",
+                code.code()
             );
         }
     }

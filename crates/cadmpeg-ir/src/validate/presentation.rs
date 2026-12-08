@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Presentation state and layer validation.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use super::record_finding;
 use crate::document::CadIr;
-use crate::index::identities::{BorrowedIdentities, IdentitySet};
+use crate::index::identities::BorrowedIdentities;
 use crate::index::{ModelIndex, StandardIndex};
 use crate::presentation::PresentationItem;
 use crate::report::{
@@ -13,63 +15,6 @@ use crate::report::{
 
 pub(super) fn check_presentation(ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
     let ir: &CadIr = ids.ir();
-    let all_ids: &dyn IdentitySet = ids;
-    if ir.model.presentation_documents.len() > 1 {
-        record_finding(
-            findings,
-            Check::ReferentialIntegrity,
-            Severity::Error,
-            None,
-            format_args!("{}", "multiple document presentation records"),
-        );
-    }
-    for document in &ir.model.presentation_documents {
-        let native_valid = match &document.native_ref {
-            Some(native) => all_ids.contains(native),
-            None => true,
-        };
-        let mut assets_valid = true;
-        'states: for state in document.states() {
-            for asset in &state.assets {
-                if !all_ids.contains(asset) {
-                    assets_valid = false;
-                    break 'states;
-                }
-            }
-        }
-        if !native_valid || !assets_valid {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(document.id.as_str()),
-                format_args!("{}", "invalid document presentation state"),
-            );
-        }
-    }
-
-    let mut orders = std::collections::BTreeSet::new();
-    for view in &ir.model.view_presentations {
-        let mut references_valid = match &view.object {
-            Some(object) => all_ids.contains(object),
-            None => true,
-        };
-        if references_valid {
-            if let Some(native) = &view.native_ref {
-                references_valid = all_ids.contains(native);
-            }
-        }
-        if !references_valid || !orders.insert(view.order) {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(view.id.as_str()),
-                format_args!("{}", "invalid view presentation reference, order, or size"),
-            );
-        }
-    }
-
     if ir.model.presentation_layers.is_empty() {
         return;
     }
@@ -98,19 +43,27 @@ pub(super) fn check_presentation(ids: &ModelIndex<'_>, findings: &mut Vec<Findin
             add(layer.id.as_str(), ());
         }
     });
+    let mut parents: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
     for layer in &ir.model.presentation_layers {
-        if layer
-            .parent
-            .as_ref()
-            .is_some_and(|parent| !layers.contains(parent.as_str()))
-        {
-            record_finding(
-                findings,
-                Check::ReferentialIntegrity,
-                Severity::Error,
-                Some(layer.id.as_str()),
-                format_args!("{}", "unresolved presentation-layer parent"),
-            );
+        if let Some(parent) = &layer.parent {
+            if layers.contains(parent.as_str()) {
+                parents
+                    .entry(layer.id.as_str())
+                    .or_default()
+                    .insert(parent.as_str());
+            } else {
+                record_finding(
+                    findings,
+                    Check::ReferentialIntegrity,
+                    Severity::Error,
+                    Some(layer.id.as_str()),
+                    crate::rule!(
+                        "presentation.unresolved-presentation-layer-parent",
+                        "{}",
+                        "unresolved presentation-layer parent"
+                    ),
+                );
+            }
         }
         for item in &layer.items {
             let resolved = match &item.entity {
@@ -154,9 +107,25 @@ pub(super) fn check_presentation(ids: &ModelIndex<'_>, findings: &mut Vec<Findin
                     Check::Presentation,
                     crate::report::Severity::Error,
                     Some(layer.id.as_str()),
-                    format_args!("{}", "unresolved presentation-layer item"),
+                    crate::rule!(
+                        "presentation.unresolved-presentation-layer-item",
+                        "{}",
+                        "unresolved presentation-layer item"
+                    ),
                 );
             }
         }
+    }
+    for layer in super::cycles::on_cycles(&parents) {
+        record_finding(
+            findings,
+            Check::Presentation,
+            Severity::Error,
+            Some(layer),
+            crate::rule!(
+                "presentation.presentation-layer-own-ancestor-through-parent",
+                "presentation layer is its own ancestor through `parent`"
+            ),
+        );
     }
 }

@@ -5,8 +5,8 @@ use super::*;
 #[test]
 fn archive_session_deflated_members_preserve_decode_and_composition_equivalence() {
     use cadmpeg_ir::codec::{Codec, DecodeOptions};
-    let leaf = crate::test_support::zip_test::f3d_with_deflated_smbh(
-        &crate::test_support::smbh_geometry_test::synthetic_geometry_smbh(),
+    let leaf = crate::test_support::zip_fixture::f3d_with_deflated_smbh(
+        &crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh(),
     );
     let root = f3d_without_brep("assembly-design", "root.f3d", &[("leaf.f3d", XREF_ROLE)]);
     let bytes = crate::test_support::archive_session::deflated_archive(
@@ -31,6 +31,7 @@ fn archive_session_deflated_members_preserve_decode_and_composition_equivalence(
                 .members()
                 .iter()
                 .map(|member| session.decode_member(member.id()).unwrap()),
+            &cadmpeg_ir::report::strictness::Strictness::default(),
         )
     };
     session.require_original_spaces_for_test(true);

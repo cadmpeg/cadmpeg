@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -30,19 +29,19 @@ use zip::CompressionMethod;
 
 use crate::container;
 use crate::loss::F3dLossCode;
-use crate::test_support::native_test::{f3d_native, update_f3d_native};
-use crate::test_support::smbh_bf4_test::{
+use crate::test_support::native_fixture::{f3d_native, update_f3d_native};
+use crate::test_support::smbh_bf4_fixture::{
     synthetic_geometry_bf4_nurbs_smbh, synthetic_geometry_bf4_smbh,
     synthetic_geometry_bf4_smbh_with_arc_sense,
 };
-use crate::test_support::smbh_geometry_test::{
+use crate::test_support::smbh_geometry_fixture::{
     synthetic_geometry_smbh, synthetic_geometry_with_history_smbh,
 };
-use crate::test_support::smbh_header_test::{
+use crate::test_support::smbh_header_fixture::{
     bf4_header_prefix, smbh_header_prefix, synthetic_smbh,
 };
-use crate::test_support::tokens_test::{push_u8_string, t_end, t_ident};
-use crate::test_support::zip_test::{
+use crate::test_support::tokens_fixture::{push_u8_string, t_end, t_ident};
+use crate::test_support::zip_fixture::{
     f3d_with_smbh, synthetic_f3d, synthetic_multi_asset_f3d, with_scan,
 };
 use crate::F3dCodec;
@@ -168,7 +167,7 @@ fn generated_f3d_rewrites_binaryfile4_geometry() {
     let (mut edited, _, fidelity) = decoded.into_parts();
     let moved = edited.geometry.points[0].position().get();
     edited.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 2.5,
             moved.y,
             moved.z,
@@ -640,9 +639,18 @@ fn decode_yields_metadata_and_honest_report() {
         cadmpeg_ir::report::loss::LossCategory::Geometry
     )));
 
+    // The fixture's history partition stores zero bytes where the first
+    // `delta_state` header integer belongs, so the history is given up as a
+    // part: its stub joins the unknowns and keeps a retained record.
     let unknowns = result.ir().native_unknowns("f3d").unwrap();
-    assert_eq!(unknowns.len(), 1);
-    assert_eq!(result.source_fidelity().retained_records().len(), 2);
+    assert_eq!(unknowns.len(), 3);
+    assert_eq!(result.source_fidelity().retained_records().len(), 4);
+    assert!(result.report().losses.iter().any(|loss| {
+        loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind()
+            && loss.message.starts_with(
+                "part asm-history stream=\"FusionAssetName[Active]/Breps.BlobParts/Body1.smbh\" ",
+            )
+    }));
     assert!(result
         .source_fidelity()
         .retained_records()
@@ -754,6 +762,37 @@ fn decode_uses_manifest_selected_geometry_not_the_first_brep_asset() {
 }
 
 #[test]
+fn decode_selects_the_board_asset_of_a_document_without_an_empty_subtype_asset() {
+    let f3d = crate::test_support::zip_fixture::synthetic_board_asset_f3d();
+    with_scan(&f3d, |scan| {
+        assert_eq!(scan.design_asset_folder(), Some("DesignAsset[Active]"));
+        let design_breps = container::design_breps(scan).collect::<Vec<_>>();
+        assert_eq!(design_breps.len(), 1);
+        assert!(design_breps[0].name.ends_with("BREP.design.smb"));
+        let streams = scan
+            .entries
+            .iter()
+            .filter(|entry| scan.is_design_stream(entry, ContainerRole::Bulkstream))
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            streams,
+            ["DesignAsset[Active]/FusionDesignSegmentType1/BulkStream.dat"]
+        );
+    });
+    let decoded = F3dCodec
+        .decode(&mut Cursor::new(f3d), &DecodeOptions::default())
+        .unwrap();
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert!(decoded
+        .ir()
+        .geometry
+        .bodies
+        .iter()
+        .all(|body| !body.id.as_str().contains("BREP.sibling")));
+}
+
+#[test]
 fn decode_does_not_use_a_sibling_brep_for_a_brep_less_design_asset() {
     let decoded = F3dCodec
         .decode(
@@ -762,10 +801,19 @@ fn decode_does_not_use_a_sibling_brep_for_a_brep_less_design_asset() {
         )
         .unwrap();
     assert!(decoded.ir().geometry.bodies.is_empty());
-    assert!(decoded.report().losses.iter().any(|loss| {
-        loss.code == F3dLossCode::MissingGeometryStream.kind()
-            && loss.message == "no ASM BREP stream (.smb/.smbh) was found in the container"
-    }));
+    let missing = decoded
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == F3dLossCode::MissingGeometryStream.kind())
+        .map(|loss| loss.message.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(missing.len(), 1, "{:#?}", decoded.report().losses);
+    assert!(
+        missing[0].contains("selected Design asset declares no ASM BREP stream"),
+        "{}",
+        missing[0]
+    );
 }
 
 #[test]
@@ -824,7 +872,7 @@ fn primary_brep_metadata_skips_invalid_and_empty_candidates() {
         let contributing_name = "FusionAssetName[Active]/Breps.BlobParts/BREP.second.smbh";
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(
             "FusionAssetName[Active]/Breps.BlobParts/BREP.first.smbh",
             stored,
@@ -884,4 +932,55 @@ fn kernel_tolerance_invalid_values_keep_defaults_and_the_other_field() {
         super::super::admit_kernel_tolerances(None, None).unwrap(),
         default
     );
+}
+
+#[test]
+fn historyless_interned_brep_transfers_geometry() {
+    use cadmpeg_core::decode::test_support::desktop_decode_context;
+    let original = synthetic_geometry_smbh();
+    let start = asm_header::record_stream_start(&original).unwrap();
+    let limit = asm_header::solved_record_limit(&original).unwrap();
+    let session = desktop_decode_context();
+    let records = cadmpeg_asm::sab::frame(
+        &session,
+        &original,
+        start,
+        limit,
+        cadmpeg_asm::kernel_header::RefWidth::Eight,
+        None,
+    )
+    .unwrap();
+    let mut bytes = crate::test_support::smbh_header_fixture::with_save_format(
+        original[..start].to_vec(),
+        2200,
+    );
+    bytes[39..47].copy_from_slice(&2_u64.to_le_bytes());
+    let mut name_id = 0_u32;
+    for record in &records {
+        let mut name_end = record.offset;
+        loop {
+            let tag = original[name_end];
+            let length = usize::from(original[name_end + 1]);
+            bytes.push(tag);
+            bytes.push(u8::try_from(length + 5).unwrap());
+            bytes.extend_from_slice(&original[name_end + 2..name_end + 2 + length]);
+            bytes.push(b'%');
+            bytes.extend_from_slice(&name_id.to_le_bytes());
+            name_id += 1;
+            name_end += length + 2;
+            if tag == 0x0d {
+                break;
+            }
+        }
+        bytes.extend_from_slice(&original[name_end..record.offset + record.len]);
+    }
+    let decoded = F3dCodec
+        .decode(
+            &mut Cursor::new(f3d_with_smbh(&bytes)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    assert!(decoded.report().geometry_transferred());
+    assert_eq!(decoded.ir().geometry.bodies.len(), 1);
+    assert_eq!(decoded.ir().geometry.faces.len(), 1);
 }

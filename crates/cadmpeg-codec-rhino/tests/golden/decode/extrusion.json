@@ -36,11 +36,15 @@
           "owner_loop": "rhino:object:loop#record-000000-offset-177.cap-0.profile-0",
           "pcurves": [
             {
+              "parameter_range": [
+                4.0,
+                0.0
+              ],
               "pcurve": "rhino:object:pcurve#record-000000-offset-177.cap-0.profile-0"
             }
           ],
           "radial_next": "rhino:object:coedge#record-000000-offset-177.cap-0.profile-0",
-          "sense": "forward"
+          "sense": "reversed"
         }
       ],
       "curves": [
@@ -215,9 +219,6 @@
       "procedural_surfaces": [
         {
           "definition": {
-            "cache": {
-              "kind": "legacy"
-            },
             "direction": {
               "x": 0.0,
               "y": 0.0,
@@ -389,25 +390,17 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -418,24 +411,17 @@
           "id": "rhino:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "storage": {
             "document": {},
             "kind": "file"
+          },
+          "units": {
+            "length": "mm"
           }
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
       "tessellations": [
         {
           "channels": [],
@@ -465,8 +451,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {
       "rhino": {
@@ -542,7 +527,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -619,8 +604,7 @@
           "value": {
             "code": "container.integrity-failure",
             "kind": "integrity_failure",
-            "namespace": "rhino",
-            "strict_floor": "warning"
+            "namespace": "rhino"
           }
         },
         "message": "CRC mismatch at offset 177 for typecode 0x20008070: expected 0x0, got 0xc79a8577",
@@ -644,8 +628,7 @@
           "value": {
             "code": "container.integrity-failure",
             "kind": "integrity_failure",
-            "namespace": "rhino",
-            "strict_floor": "warning"
+            "namespace": "rhino"
           }
         },
         "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: mesh-cache item CRC mismatch at offset 704",
@@ -657,8 +640,7 @@
           "value": {
             "code": "container.integrity-failure",
             "kind": "integrity_failure",
-            "namespace": "rhino",
-            "strict_floor": "warning"
+            "namespace": "rhino"
           }
         },
         "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: extrusion mesh cache CRC mismatch at offset 683",
@@ -670,8 +652,7 @@
           "value": {
             "code": "container.integrity-failure",
             "kind": "integrity_failure",
-            "namespace": "rhino",
-            "strict_floor": "warning"
+            "namespace": "rhino"
           }
         },
         "message": "36f53175-72b8-4d47-bf1f-b4e6fc24f4b9: extrusion payload CRC mismatch at offset 257",
@@ -683,7 +664,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

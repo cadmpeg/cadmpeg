@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
-use cadmpeg_core::decode::{DecodeMode, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use super::code_count;
@@ -401,7 +399,7 @@ fn decode_new_general_note_overdeclared_count_reads_no_string_and_charges_the_lo
     let bytes = note_file(213, new_general_note_parameters(2, &["TOL!"], 0));
 
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -431,13 +429,8 @@ fn decode_new_general_note_overdeclared_count_reads_no_string_and_charges_the_lo
         );
     }
 
-    let strict = DecodeOptions {
-        policy: DecodePolicy {
-            mode: DecodeMode::Strict,
-            ..DecodePolicy::default()
-        },
-        ..DecodeOptions::default()
-    };
+    let mut strict = DecodeOptions::default();
+    strict.strictness.pinned = true;
     let error = IgesCodec
         .decode(&mut Cursor::new(bytes), &strict)
         .unwrap_err();

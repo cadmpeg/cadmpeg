@@ -8,7 +8,6 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -19,6 +18,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -31,11 +31,10 @@ const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 const SCENE_SOURCE_MARKER: &[u8] = &scene_src::MARKER_VALUE;
 const EPS_DISPLAY_QUANTIZATION: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
-const EPS_EXTENDED_UNIT_VECTOR: f64 = 1.0e-6;
-const EXTENDED_FORM_WORDS: [u32; 4] = [0x0020_1296, 0x0020_1a96, 0x0020_1b96, 0x0020_1e96];
 const EPS_CYLINDER_ANGLE: f64 = 1.0e-12;
 const EPS_POLE_BOX_ROUNDING: f64 = 1.0e-9;
 const DISPLAY_QUANTIZATION_ULPS: f64 = 8.0;
+// resource-cap: MAX_PLANAR_TRIM_ARC_SEGMENTS = 4
 const MAX_PLANAR_TRIM_ARC_SEGMENTS: usize = 4096;
 const MIN_TESSELLATION_NORMAL_ALIGNMENT: f64 = 1.0 - 1.0e-4;
 /// Floor of the work one surface-owner pass may spend on trims, containment
@@ -137,14 +136,6 @@ impl FaceEvaluationTolerance {
 }
 
 const FACE_TESSELLATION_CLASS: &[u8] = b"uoTempFaceTessData_c";
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Summary {
-    pub(crate) vertices: usize,
-    pub(crate) triangles: usize,
-    pub(crate) extended_forms: [usize; 4],
-    pub(crate) opaque_extended_tables: usize,
-}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Mesh {
@@ -513,10 +504,7 @@ pub(crate) struct ClassInterval {
 
 pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
     let mut declarations = Vec::new();
-    for (offset, marker) in payload.windows(CLASS_MARKER.len()).enumerate() {
-        if marker != CLASS_MARKER {
-            continue;
-        }
+    for offset in memchr::memmem::find_iter(payload, CLASS_MARKER) {
         let Some(length) = View::u16_le_at(payload, offset + 4).map(usize::from) else {
             continue;
         };
@@ -538,6 +526,7 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
         let name = name_text.to_owned();
         declarations.push((offset, name));
     }
+    let scene_finder = memchr::memmem::Finder::new(SCENE_SOURCE_MARKER);
     let mut declarations = declarations.into_iter().peekable();
     let mut intervals = Vec::new();
     while let Some((offset, name)) = declarations.next() {
@@ -550,12 +539,15 @@ pub(crate) fn class_intervals(payload: &[u8]) -> Vec<ClassInterval> {
             continue;
         };
         let mut source_ids = Vec::new();
-        for window in records.windows(scene_src::LEN) {
-            let Some(source) = window
-                .starts_with(SCENE_SOURCE_MARKER)
-                .then(|| View::u32_le_at(window, scene_src::SOURCE_ID))
-                .flatten()
-                .filter(|source| *source != 0)
+        let mut cursor = 0;
+        while let Some(rel) = scene_finder.find(&records[cursor..]) {
+            let at = cursor + rel;
+            cursor = at + 1;
+            let Some(window) = records.get(at..at + scene_src::LEN) else {
+                break;
+            };
+            let Some(source) =
+                View::u32_le_at(window, scene_src::SOURCE_ID).filter(|source| *source != 0)
             else {
                 continue;
             };
@@ -577,10 +569,10 @@ fn scene_classes(payload: &[u8]) -> Vec<(u32, String)> {
         if !matches!(
             crate::classification::native_object_class(&class.name).tree_node(),
             Some(
-                cadmpeg_ir::features::tree::FeatureTreeNodeRole::AmbientLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::DirectionalLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::PointLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::SpotLight
+                crate::classification::TreeNodeRole::AmbientLight
+                    | crate::classification::TreeNodeRole::DirectionalLight
+                    | crate::classification::TreeNodeRole::PointLight
+                    | crate::classification::TreeNodeRole::SpotLight
             )
         ) {
             continue;
@@ -620,9 +612,9 @@ pub(crate) fn auxiliary_channels_are_consistent(
     channels: &[TessellationChannel],
 ) -> bool {
     let [b, c, d] = channels else { return false };
-    if (b.item_size(), b.kind(), b.flags()) != (4, 8, 2)
-        || (c.item_size(), c.kind(), c.flags()) != (4, 8, 2)
-        || (d.item_size(), d.kind(), d.flags()) != (1, 8, 2)
+    if (b.item_size(), b.kind(), b.flags()) != (4, "sldprt:8", Some(2))
+        || (c.item_size(), c.kind(), c.flags()) != (4, "sldprt:8", Some(2))
+        || (d.item_size(), d.kind(), d.flags()) != (1, "sldprt:8", Some(2))
     {
         return false;
     }
@@ -788,11 +780,14 @@ fn probe_table(
     for (&(data, end, item_size_field, _), &(_, kind, flags)) in
         ranges.iter().zip(&TABLE_DESCRIPTORS)
     {
+        let Ok(name) = format!("sldprt:{kind}").try_into() else {
+            return Ok(None);
+        };
         let Ok(channel) = TessellationChannel::new(
             cadmpeg_ir::tessellation::ChannelAddressing::Vertex {},
             item_size_field,
-            kind,
-            flags,
+            name,
+            Some(flags),
             bytes[data..end].to_vec(),
         ) else {
             return Ok(None);
@@ -858,11 +853,7 @@ pub(crate) fn section_display_faces(
     #[cfg(test)]
     DISPLAY_PARSE_CALLS.with(|calls| calls.set(calls.get() + 1));
     let payload = section.payload();
-    let mut markers = payload
-        .windows(FACE_TESSELLATION_CLASS.len())
-        .enumerate()
-        .filter_map(|(offset, bytes)| (bytes == FACE_TESSELLATION_CLASS).then_some(offset))
-        .peekable();
+    let mut markers = memchr::memmem::find_iter(payload, FACE_TESSELLATION_CLASS).peekable();
     let mut faces = Vec::new();
     while let Some(marker) = markers.next() {
         let header = marker + FACE_TESSELLATION_CLASS.len();
@@ -1124,57 +1115,6 @@ fn table_header_start(payload: &[u8], face: &DisplayFace) -> usize {
         .unwrap_or(face.table.start())
 }
 
-fn known_extended_form(
-    payload: &[u8],
-    face: &DisplayFace,
-    word: u32,
-    metadata_end: usize,
-) -> Option<usize> {
-    let header = face.table.start().checked_sub(extended_face::LEN)?;
-    if !table_counts_match(payload, header, face) {
-        return None;
-    }
-    let start = face.metadata.start();
-    let end = start.checked_add(extended_meta::LEN)?;
-    if end > metadata_end {
-        return None;
-    }
-    let bytes = payload.get(start..end)?;
-    if View::u32_le_at(bytes, extended_meta::ONE) != Some(extended_meta::ONE_VALUE) {
-        return None;
-    }
-    let flag_a = View::u32_le_at(bytes, extended_meta::A)?;
-    let flag_b = View::u32_le_at(bytes, extended_meta::B)?;
-    let flag_c = View::u32_le_at(bytes, extended_meta::C)?;
-    let index = match (flag_a, flag_b, flag_c) {
-        (0, 0, 0) => 0,
-        (0, 0, 1) => 1,
-        (1, 0, 1) => 2,
-        (0, 1, 1) => 3,
-        _ => return None,
-    };
-    if EXTENDED_FORM_WORDS[index] != word {
-        return None;
-    }
-    let normals = face.mesh.channels.get(2)?.data();
-    let first = normals.get(..12)?;
-    let constant = normals.chunks_exact(12).all(|normal| normal == first);
-    if (flag_a == 1) != constant {
-        return None;
-    }
-    let tuple = bytes.get(extended_meta::TUPLE..)?;
-    if flag_b == 0 {
-        return tuple.iter().all(|byte| *byte == 0).then_some(index);
-    }
-    let [scalar, x, y, z] =
-        [0, 4, 8, 12].map(|offset| View::f32_le_at(tuple, offset).map(f64::from));
-    let (scalar, x, y, z) = (scalar?, x?, y?, z?);
-    ([scalar, x, y, z].iter().all(|value| value.is_finite())
-        && scalar > 0.0
-        && ((x * x + y * y + z * z).sqrt() - 1.0).abs() <= EPS_EXTENDED_UNIT_VECTOR)
-        .then_some(index)
-}
-
 /// End of the metadata interval of `face`, before the header of the `next` table.
 fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&DisplayFace>) -> usize {
     next.map_or(face.metadata.end(), |next| {
@@ -1198,24 +1138,6 @@ pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usi
     View::u32_le_at(payload, start + extended_meta::FACE_KEY).filter(|key| *key != 0)
 }
 
-pub(crate) fn summary_for_faces(payload: &[u8], faces: &[DisplayFace]) -> Summary {
-    let mut summary = Summary::default();
-    for (index, face) in faces.iter().enumerate() {
-        summary.vertices += face.mesh.vertex_count();
-        summary.triangles += face.mesh.triangle_count();
-        let Some(word) = extended_header_word(payload, face) else {
-            continue;
-        };
-        let metadata_end = bounded_metadata_end(payload, face, faces.get(index + 1));
-        if let Some(form) = known_extended_form(payload, face, word, metadata_end) {
-            summary.extended_forms[form] += 1;
-        } else {
-            summary.opaque_extended_tables += 1;
-        }
-    }
-    summary
-}
-
 struct SurfaceCandidate<'a> {
     face: &'a FaceId,
     body: &'a cadmpeg_ir::ids::BodyId,
@@ -1225,6 +1147,59 @@ struct SurfaceCandidate<'a> {
     /// Whether `inverse` is the identity.
     identity_inverse: bool,
     trim: Option<AnalyticTrim>,
+    /// Pole-patch boxes of a NURBS support, which refuse a point no patch of
+    /// the surface can come within the fit tolerance of.
+    patch_boxes: Option<NurbsPatchBoxes>,
+}
+
+/// The pole-patch boxes of a NURBS surface, with the placement that maps a
+/// body-frame point into the surface frame when the surface is placed.
+struct NurbsPatchBoxes {
+    inverse: Option<cadmpeg_ir::transform::Transform>,
+    boxes: crate::pole_hull::SurfaceBoxes,
+}
+
+impl NurbsPatchBoxes {
+    /// The boxes of a direct NURBS surface, or of one placed by a proper
+    /// rigid transform, as [`surface_measure_with`] reaches its inversion.
+    fn of(surface: &SolvedSurfaceGeometry) -> Option<Self> {
+        match surface {
+            SolvedSurfaceGeometry::Nurbs(nurbs) => Some(Self {
+                inverse: None,
+                boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+            }),
+            SolvedSurfaceGeometry::Transformed(placed) => {
+                let SolvedSurfaceGeometry::Nurbs(nurbs) = placed.basis() else {
+                    return None;
+                };
+                let transform = placed.transform();
+                if !transform.is_proper_rigid() {
+                    return None;
+                }
+                Some(Self {
+                    inverse: Some(transform.try_inverse_affine().ok()?),
+                    boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether [`surface_measure_with`] finds no measure within `tolerance`
+    /// of `point` because the surface lies farther from it. A point the
+    /// placement does not map is not refused here.
+    fn excludes(&self, point: Point3, tolerance: f64) -> bool {
+        let local = match &self.inverse {
+            Some(inverse) => {
+                let Some(local) = inverse.apply_point(point) else {
+                    return false;
+                };
+                local.get()
+            }
+            None => point,
+        };
+        self.boxes.excludes(local, tolerance)
+    }
 }
 
 impl SurfaceCandidate<'_> {
@@ -1284,7 +1259,7 @@ pub(crate) fn assign_unique_surface_owners(
     ir: &mut CadIr,
     stored: &HashSet<BodyId>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<String>, cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
     let work_limit = tessellation_owner_work_limit(tessellation_owner_rows(ir));
     assign_unique_surface_owners_within(ctx, ir, stored, losses, work_limit)
 }
@@ -1295,7 +1270,7 @@ fn assign_unique_surface_owners_within(
     stored: &HashSet<BodyId>,
     losses: &mut Vec<LossNote>,
     work_limit: usize,
-) -> Result<Vec<String>, cadmpeg_core::CodecError> {
+) -> Result<Vec<cadmpeg_ir::tessellation::TessellationId>, cadmpeg_core::CodecError> {
     for face in &ir.geometry.faces {
         if let Some(stated) = face.tolerance {
             if stated.get() < EPS_DISPLAY_QUANTIZATION {
@@ -1405,14 +1380,17 @@ fn assign_unique_surface_owners_within(
                 inverse,
                 identity_inverse: inverse == cadmpeg_ir::transform::Transform::identity(),
                 trim: None,
+                patch_boxes: None,
             })
         })();
         if let Some(mut candidate) = candidate {
             candidate.trim = analytic_trim(face, candidate.surface, &topology, &work);
+            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
             candidates.push(candidate);
         }
     }
 
+    let solves = crate::brep::replay_solves::ReplaySolves::default();
     let mut assigned = Vec::new();
     let mut capped = 0usize;
     for mesh in &mut ir.model.tessellations {
@@ -1453,7 +1431,21 @@ fn assign_unique_surface_owners_within(
                     fits = false;
                     break;
                 };
-                let Some(residual) = surface_residual(ctx, surface, local, tolerance)? else {
+                if candidate
+                    .patch_boxes
+                    .as_ref()
+                    .is_some_and(|boxes| boxes.excludes(local, tolerance))
+                {
+                    fits = false;
+                    break;
+                }
+                let measure = || surface_residual(ctx, surface, local, tolerance);
+                let residual = if contains_nurbs_surface(surface) {
+                    solves.surface_residual(ctx, surface, local, tolerance, measure)?
+                } else {
+                    measure()?
+                };
+                let Some(residual) = residual else {
                     fits = false;
                     break;
                 };
@@ -1503,7 +1495,7 @@ fn assign_unique_surface_owners_within(
                 (owner.face, owner.body, Some(deflection))
             }
         };
-        let assigned_id = mesh.id.as_str().to_owned();
+        let assigned_id = mesh.id.clone();
         mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
             body: body.clone(),
             faces: vec![face.clone()],
@@ -1701,7 +1693,7 @@ pub(crate) fn assign_persistent_owners(
     face_identities: &[(FaceId, PersistentFaceIdentity)],
     bindings: &[PersistentFaceBinding],
     stored: &HashSet<BodyId>,
-) -> Vec<String> {
+) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let face_bodies = face_bodies(&ir.geometry);
     let mut faces_by_identity = HashMap::<&PersistentFaceIdentity, Option<&FaceId>>::new();
     for (target, identity) in face_identities
@@ -1750,7 +1742,7 @@ pub(crate) fn assign_persistent_owners(
         let Some(body) = face_bodies.get(*face) else {
             continue;
         };
-        let assigned_id = mesh.id.as_str().to_owned();
+        let assigned_id = mesh.id.clone();
         mesh.of = cadmpeg_ir::tessellation::Meshed::Body {
             body: body.clone(),
             faces: vec![(*face).clone()],
@@ -1770,7 +1762,7 @@ pub(crate) fn assign_face_key_owners(
     face_keys: &[(FaceId, u32)],
     bindings: &[FaceKeyBinding],
     stored: &HashSet<BodyId>,
-) -> Vec<String> {
+) -> Vec<cadmpeg_ir::tessellation::TessellationId> {
     let face_bodies = face_bodies(&ir.geometry);
     let faces_by_key = unique_by_key(
         face_keys
@@ -1804,7 +1796,7 @@ pub(crate) fn assign_face_key_owners(
             body: (*body).clone(),
             faces: vec![(*face).clone()],
         };
-        assigned.push(mesh.id.as_str().to_owned());
+        assigned.push(mesh.id.clone());
     }
     assigned
 }
@@ -1940,17 +1932,53 @@ enum PlanarHole {
     Polygon {
         boundary: TrimPolygon,
         triangles: Vec<[Point2; 3]>,
+        bounds: Option<(Point2, Point2)>,
+        triangle_boxes: Vec<(Point2, Point2)>,
     },
     Circle(CircularHole),
 }
 
 impl PlanarHole {
     fn polygon(boundary: Vec<Point2>, tolerance: f64, work: &WorkBudget) -> Option<Self> {
-        let triangles = triangulate_polygon(&boundary, tolerance, work)?;
-        Some(Self::Polygon {
-            boundary: TrimPolygon::new(boundary),
+        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, true)?;
+        Some(Self::from_triangulated(
+            TrimPolygon::new(boundary),
             triangles,
-        })
+        ))
+    }
+
+    fn polygon_presumed_simple(
+        boundary: Vec<Point2>,
+        tolerance: f64,
+        work: &WorkBudget,
+    ) -> Option<Self> {
+        let triangles = triangulate_polygon_checked(&boundary, tolerance, work, false)?;
+        Some(Self::from_triangulated(
+            TrimPolygon::new_simple_at(boundary, tolerance),
+            triangles,
+        ))
+    }
+
+    fn from_triangulated(boundary: TrimPolygon, triangles: Vec<[Point2; 3]>) -> Self {
+        let mut triangle_boxes = Vec::with_capacity(triangles.len());
+        let mut overall: Option<(Point2, Point2)> = None;
+        for &tri in &triangles {
+            let tri_box = triangle_bounds_2d(tri);
+            triangle_boxes.push(tri_box);
+            overall = Some(match overall {
+                None => tri_box,
+                Some((min, max)) => (
+                    Point2::new(min.u.min(tri_box.0.u), min.v.min(tri_box.0.v)),
+                    Point2::new(max.u.max(tri_box.1.u), max.v.max(tri_box.1.v)),
+                ),
+            });
+        }
+        Self::Polygon {
+            boundary,
+            triangles,
+            bounds: overall,
+            triangle_boxes,
+        }
     }
 }
 
@@ -1966,6 +1994,8 @@ enum HoleConstraint<'a> {
     Polygon {
         boundary: &'a TrimPolygon,
         triangles: &'a [[Point2; 3]],
+        bounds: Option<(Point2, Point2)>,
+        triangle_boxes: &'a [(Point2, Point2)],
     },
     Circle {
         exclusion: CircularHole,
@@ -2104,9 +2134,13 @@ impl PlanarTrim {
                 PlanarHole::Polygon {
                     boundary,
                     triangles,
+                    bounds,
+                    triangle_boxes,
                 } => HoleConstraint::Polygon {
                     boundary,
                     triangles,
+                    bounds: *bounds,
+                    triangle_boxes,
                 },
                 PlanarHole::Circle(hole) => {
                     let Some((exclusion, boundary)) =
@@ -2193,9 +2227,36 @@ impl HoleConstraint<'_> {
 
     fn crosses_triangle(&self, triangle: [Point2; 3], tolerance: f64) -> bool {
         match self {
-            Self::Polygon { triangles, .. } => triangles.iter().any(|hole_triangle| {
-                triangles_have_positive_overlap(triangle, *hole_triangle, tolerance)
-            }),
+            Self::Polygon {
+                triangles,
+                bounds,
+                triangle_boxes,
+                ..
+            } => {
+                if tolerance.is_finite()
+                    && tolerance >= 0.0
+                    && triangle.iter().all(Point2::is_finite)
+                {
+                    let tri_box = triangle_bounds_2d(triangle);
+                    if bounds.is_some_and(|hole_box| boxes_strictly_separated_2d(tri_box, hole_box))
+                    {
+                        return false;
+                    }
+                    return triangles.iter().zip(triangle_boxes.iter()).any(
+                        |(&hole_triangle, &hole_box)| {
+                            !boxes_strictly_separated_2d(tri_box, hole_box)
+                                && triangles_have_positive_overlap(
+                                    triangle,
+                                    hole_triangle,
+                                    tolerance,
+                                )
+                        },
+                    );
+                }
+                triangles.iter().any(|hole_triangle| {
+                    triangles_have_positive_overlap(triangle, *hole_triangle, tolerance)
+                })
+            }
             Self::Circle {
                 exclusion,
                 boundary,
@@ -2607,7 +2668,8 @@ fn planar_trim(
     } else {
         // Every polygon participates in a containment pair when more than
         // one is present. Establish simplicity once before testing pairs.
-        if polygons.len() > 1
+        let presumed_simple = polygons.len() > 1;
+        if presumed_simple
             && !polygons.iter().all(|polygon| {
                 charge_product(work, polygon.len(), polygon.len())
                     && is_simple_polygon(polygon, sampling_tolerance)
@@ -2688,12 +2750,21 @@ fn planar_trim(
         for polygon in polygon_holes {
             let mut boundary = Vec::new();
             boundary.extend_from_slice(polygon);
-            let hole = PlanarHole::polygon(boundary, sampling_tolerance, work)?;
+            let hole = if presumed_simple {
+                PlanarHole::polygon_presumed_simple(boundary, sampling_tolerance, work)?
+            } else {
+                PlanarHole::polygon(boundary, sampling_tolerance, work)?
+            };
             holes.push(hole);
         }
         let mut outer = Vec::new();
         outer.extend_from_slice(outer_polygon);
-        (PlanarOuter::Polygon(TrimPolygon::new(outer)), holes)
+        let outer_trim = if presumed_simple {
+            TrimPolygon::new_simple_at(outer, sampling_tolerance)
+        } else {
+            TrimPolygon::new(outer)
+        };
+        (PlanarOuter::Polygon(outer_trim), holes)
     };
     Some(PlanarTrim {
         frame,
@@ -3144,16 +3215,61 @@ fn simple_polygon_area_twice(
     if area.get().abs() <= tolerance * tolerance {
         return None;
     }
-    for left in 0..polygon.len() {
-        for right in left + 1..polygon.len() {
-            if right == left + 1 || (left == 0 && right + 1 == polygon.len()) {
+    let len = polygon.len();
+    if len >= 12 && tolerance.is_finite() && tolerance >= 0.0 {
+        let mut edges = Vec::with_capacity(len);
+        for index in 0..len {
+            let start = polygon[index];
+            let end = polygon[(index + 1) % len];
+            edges.push((
+                index,
+                start.u.min(end.u),
+                start.u.max(end.u),
+                start.v.min(end.v),
+                start.v.max(end.v),
+            ));
+        }
+        edges.sort_by(|left, right| left.1.total_cmp(&right.1));
+        for (i, &(left_idx, _, left_max_u, left_min_v, left_max_v)) in edges.iter().enumerate() {
+            let u_limit = left_max_u + tolerance;
+            for &(right_idx, right_min_u, _, right_min_v, right_max_v) in &edges[i + 1..] {
+                if right_min_u > u_limit {
+                    break;
+                }
+                if right_min_v > left_max_v + tolerance || left_min_v > right_max_v + tolerance {
+                    continue;
+                }
+                let (lo, hi) = if left_idx < right_idx {
+                    (left_idx, right_idx)
+                } else {
+                    (right_idx, left_idx)
+                };
+                if hi == lo + 1 || (lo == 0 && hi + 1 == len) {
+                    continue;
+                }
+                if segments_intersect(
+                    polygon[lo],
+                    polygon[(lo + 1) % len],
+                    polygon[hi],
+                    polygon[(hi + 1) % len],
+                    tolerance,
+                ) {
+                    return None;
+                }
+            }
+        }
+        return Some(area);
+    }
+    for left in 0..len {
+        for right in left + 1..len {
+            if right == left + 1 || (left == 0 && right + 1 == len) {
                 continue;
             }
             if segments_intersect(
                 polygon[left],
-                polygon[(left + 1) % polygon.len()],
+                polygon[(left + 1) % len],
                 polygon[right],
-                polygon[(right + 1) % polygon.len()],
+                polygon[(right + 1) % len],
                 tolerance,
             ) {
                 return None;
@@ -3163,18 +3279,36 @@ fn simple_polygon_area_twice(
     Some(area)
 }
 
+#[cfg(test)]
 fn triangulate_polygon(
     polygon: &[Point2],
     tolerance: f64,
     work: &WorkBudget,
 ) -> Option<Vec<[Point2; 3]>> {
+    triangulate_polygon_checked(polygon, tolerance, work, true)
+}
+
+fn triangulate_polygon_checked(
+    polygon: &[Point2],
+    tolerance: f64,
+    work: &WorkBudget,
+    check_simple: bool,
+) -> Option<Vec<[Point2; 3]>> {
     if !charge_product(work, polygon.len(), polygon.len()) {
         return None;
     }
     // The area admits only a polygon of finite vertices.
-    let orientation = simple_polygon_area_twice(polygon, tolerance)?
-        .get()
-        .signum();
+    let area = if check_simple {
+        simple_polygon_area_twice(polygon, tolerance)?
+    } else {
+        let area = cadmpeg_ir::math::planar::polygon_area_twice(polygon)?;
+        if area.get().abs() <= tolerance * tolerance {
+            return None;
+        }
+        area
+    };
+    let orientation = area.get().signum();
+    let finite_tol = tolerance.is_finite() && tolerance >= 0.0;
     let mut remaining = Vec::new();
     remaining.extend(0..polygon.len());
     let mut triangles = Vec::new();
@@ -3197,6 +3331,10 @@ fn triangulate_polygon(
             if !charge_product(work, 2, remaining.len()) {
                 return None;
             }
+            let diag_min_u = previous.u.min(next.u);
+            let diag_max_u = previous.u.max(next.u);
+            let diag_min_v = previous.v.min(next.v);
+            let diag_max_v = previous.v.max(next.v);
             for edge_position in 0..remaining.len() {
                 let edge_next_position = (edge_position + 1) % remaining.len();
                 if edge_position == previous_position
@@ -3208,13 +3346,17 @@ fn triangulate_polygon(
                 {
                     continue;
                 }
-                if segments_intersect(
-                    previous,
-                    next,
-                    polygon[remaining[edge_position]],
-                    polygon[remaining[edge_next_position]],
-                    tolerance,
-                ) {
+                let edge_start = polygon[remaining[edge_position]];
+                let edge_end = polygon[remaining[edge_next_position]];
+                if finite_tol
+                    && (edge_start.u.min(edge_end.u) > diag_max_u + tolerance
+                        || diag_min_u > edge_start.u.max(edge_end.u) + tolerance
+                        || edge_start.v.min(edge_end.v) > diag_max_v + tolerance
+                        || diag_min_v > edge_start.v.max(edge_end.v) + tolerance)
+                {
+                    continue;
+                }
+                if segments_intersect(previous, next, edge_start, edge_end, tolerance) {
                     continue 'ears;
                 }
             }
@@ -3282,13 +3424,17 @@ fn polygon_boundary_within(polygon: &[Point2], point: Point2, tolerance: f64) ->
 }
 
 /// [`polygon_boundary_within`] over the edges of `polygon` that start at
-/// `edges`.
+/// `edges`. No distance is within a negative or NaN tolerance, so no edge is
+/// measured for one.
 fn edges_within(
     polygon: &[Point2],
     edges: impl IntoIterator<Item = usize>,
     point: Point2,
     tolerance: f64,
 ) -> bool {
+    if tolerance.is_nan() || tolerance < 0.0 {
+        return false;
+    }
     edges.into_iter().any(|index| {
         let start = polygon[index];
         let end = polygon[(index + 1) % polygon.len()];
@@ -3345,6 +3491,7 @@ fn crossings_odd(
 /// Polygons with fewer edges are scanned whole.
 const MIN_BANDED_POLYGON_EDGES: usize = 16;
 /// Band listings per edge past which [`EdgeBands`] tries fewer bands.
+// resource-cap: MAX_BAND_LISTINGS_PER_EDGE = N
 const MAX_BAND_LISTINGS_PER_EDGE: usize = 8;
 /// Fewest bands worth keeping; a polygon that needs fewer is scanned whole.
 const MIN_EDGE_BANDS: usize = 4;
@@ -3368,6 +3515,14 @@ impl TrimPolygon {
             bands: EdgeBands::new(&points),
             points,
             simple_at: std::cell::Cell::new(None),
+        }
+    }
+
+    fn new_simple_at(points: Vec<Point2>, tolerance: f64) -> Self {
+        Self {
+            bands: EdgeBands::new(&points),
+            points,
+            simple_at: std::cell::Cell::new(Some((tolerance.to_bits(), true))),
         }
     }
 
@@ -3402,7 +3557,7 @@ impl TrimPolygon {
 
     /// [`polygon_strictly_contains`] over this polygon.
     fn strictly_contains(&self, point: Point2, tolerance: f64) -> bool {
-        !self.boundary_within(point, tolerance) && self.crossings_odd(point)
+        self.crossings_odd(point) && !self.boundary_within(point, tolerance)
     }
 
     fn crossings_odd(&self, point: Point2) -> bool {
@@ -3415,6 +3570,7 @@ impl TrimPolygon {
 
 /// Polygons whose coordinates reach this are not boxed, so no product in
 /// [`crossings_odd`] overflows.
+// resource-cap: MAX_BOXED_POLYGON_SCALE = N
 const MAX_BOXED_POLYGON_SCALE: f64 = 1.0e150;
 
 /// A finite polygon's box. A point beyond it by more than the reach of
@@ -3706,8 +3862,39 @@ fn polygon_contains_triangle(boundary: &[Point2], triangle: [Point2; 3], toleran
 
 /// [`polygon_contains`] without the boundary band.
 fn polygon_strictly_contains(polygon: &[Point2], point: Point2, tolerance: f64) -> bool {
-    !polygon_boundary_within(polygon, point, tolerance)
-        && crossings_odd(polygon, 0..polygon.len(), point)
+    crossings_odd(polygon, 0..polygon.len(), point)
+        && !polygon_boundary_within(polygon, point, tolerance)
+}
+
+fn triangle_bounds_2d([a, b, c]: [Point2; 3]) -> (Point2, Point2) {
+    (
+        Point2::new(a.u.min(b.u).min(c.u), a.v.min(b.v).min(c.v)),
+        Point2::new(a.u.max(b.u).max(c.u), a.v.max(b.v).max(c.v)),
+    )
+}
+
+fn boxes_strictly_separated_2d(
+    (first_min, first_max): (Point2, Point2),
+    (second_min, second_max): (Point2, Point2),
+) -> bool {
+    let scale = [
+        first_min.u.abs(),
+        first_min.v.abs(),
+        first_max.u.abs(),
+        first_max.v.abs(),
+        second_min.u.abs(),
+        second_min.v.abs(),
+        second_max.u.abs(),
+        second_max.v.abs(),
+        1.0,
+    ]
+    .into_iter()
+    .fold(0.0_f64, f64::max);
+    let clearance = SEGMENT_BOX_MARGIN * scale;
+    second_min.u - first_max.u > clearance
+        || first_min.u - second_max.u > clearance
+        || second_min.v - first_max.v > clearance
+        || first_min.v - second_max.v > clearance
 }
 
 /// Convexity of an already simple polygon.

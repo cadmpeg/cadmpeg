@@ -19,7 +19,6 @@ use crate::records::{
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::assets::Asset;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::math::Point2;
 
 /// Decode every structurally complete Canvas geometry and image-asset record.
@@ -36,25 +35,19 @@ pub(crate) fn decode_canvas_images(
     )
 }
 
-/// Project uniquely bound Canvas images into neutral raster resources and
-/// model-space reference-image features.
+/// The raster assets of the Canvas images of timeline scopes.
 pub(crate) fn project_canvas_images(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
-    scopes: &[DesignParameterScope],
+    scopes: &[&DesignParameterScope],
     images: &[DesignCanvasImage],
-    features: &mut [Feature],
 ) -> Result<Vec<Asset>, CodecError> {
     let mut assets = Vec::new();
     for image in images {
-        let Some(scope) = scopes.iter().find(|scope| {
+        let Some(_) = scopes.iter().find(|scope| {
             scope.record_index == image.scope_record_index
                 && crate::ids::native_stream(&scope.id) == crate::ids::native_stream(&image.id)
         }) else {
-            continue;
-        };
-        let feature_id = crate::ids::neutral_feature_id(scope);
-        let Some(feature) = features.iter_mut().find(|feature| feature.id == feature_id) else {
             continue;
         };
         let Some(asset) = embedded_image_asset(ctx, scan, image.asset_name())? else {
@@ -67,31 +60,6 @@ pub(crate) fn project_canvas_images(
         {
             assets.push(asset);
         }
-        let (opacity, plane) = image.geometry().payload.decoded();
-        let (frame, bounds) = image
-            .geometry()
-            .boundary
-            .image_placement(plane)
-            .map_err(CodecError::malformed)?;
-        feature
-            .evaluation
-            .set_definition(FeatureDefinition::Operation(
-                FeatureOperation::ReferenceImage {
-                    asset: asset_id,
-                    visible: image.geometry().prologue.visible(),
-                    mirror_u: false,
-                    mirror_v: false,
-                    frame,
-                    bounds,
-                    opacity: Some(
-                        cadmpeg_ir::scalar::Fraction::new(f64::from(opacity)).ok_or_else(|| {
-                            CodecError::malformed(
-                                "Canvas opacity must be finite and between zero and one",
-                            )
-                        })?,
-                    ),
-                },
-            ));
     }
     assets.sort_by(|a, b| a.id.cmp(&b.id));
     Ok(assets)
@@ -334,6 +302,7 @@ fn parse_canvas_layout(
 #[cfg(test)]
 mod tests {
     use super::parse_canvas_image;
+    use cadmpeg_core::serde_erase::json;
 
     fn header(bytes: &mut [u8], at: usize, tag: [u8; 3], index: u32) {
         bytes[at..at + 4].copy_from_slice(&3u32.to_le_bytes());
@@ -384,7 +353,7 @@ mod tests {
             bytes[at..at + 2].copy_from_slice(&unit.to_le_bytes());
         }
         reference(&mut bytes, 305, 10);
-        let scope = serde_json::from_value(serde_json::json!({
+        let scope = json::from_value(cadmpeg_core::json!({
             "id": "f3d:Design/BulkStream.dat:scope#30",
             "byte_offset": 284,
             "class_tag": "303",
@@ -475,25 +444,25 @@ mod tests {
             bytes[label..label + 6].copy_from_slice(&modern[213..219]);
             bytes[asset + 21..scope_at].copy_from_slice(&modern[270..284]);
             reference(&mut bytes, scope_at + 21, 10);
-            let mut scope_wire = serde_json::to_value(&scope).unwrap();
+            let mut scope_wire = json::to_value(&scope).unwrap();
             for (field, value) in scope_wire.as_object_mut().unwrap() {
                 if field.ends_with("_offset") && value.is_u64() {
-                    *value = serde_json::json!(
+                    *value = cadmpeg_core::json!(
                         value.as_u64().unwrap() + u64::try_from(scope_at).unwrap() - 284
                     );
                 } else if field == "reference_member_offsets" {
                     for offset in value.as_array_mut().unwrap() {
-                        *offset = serde_json::json!(
+                        *offset = cadmpeg_core::json!(
                             offset.as_u64().unwrap() + u64::try_from(scope_at).unwrap() - 284
                         );
                     }
                 }
             }
-            let scope = serde_json::from_value(scope_wire).unwrap();
+            let scope = json::from_value(scope_wire).unwrap();
             let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
             assert_eq!(image.asset_name(), "a.png");
             assert!(image.geometry().prologue.visible());
-            let wire = serde_json::to_value(&image).unwrap();
+            let wire = json::to_value(&image).unwrap();
             assert_eq!(wire["geometry_frame_length"], paired);
             assert_eq!(wire["asset_byte_offset"], asset);
             if planeless {
@@ -505,12 +474,12 @@ mod tests {
             }
             assert!(!image.geometry().flag_assumed());
             let roundtrip: crate::records::canvas::DesignCanvasImage =
-                serde_json::from_value(wire.clone()).unwrap();
+                json::from_value(wire.clone()).unwrap();
             assert_eq!(image, roundtrip);
             let mut inconsistent = wire;
-            inconsistent["geometry_frame_length"] = serde_json::json!(paired + 1);
+            inconsistent["geometry_frame_length"] = cadmpeg_core::json!(paired + 1);
             assert!(
-                serde_json::from_value::<crate::records::canvas::DesignCanvasImage>(inconsistent)
+                json::from_value::<crate::records::canvas::DesignCanvasImage>(inconsistent)
                     .is_err()
             );
             let plane_mutation = if planeless { plane } else { plane + 5 };
@@ -537,7 +506,7 @@ mod tests {
                 let toggled_image = toggled_image.unwrap();
                 assert!(toggled_image.geometry().flag_assumed());
                 assert_eq!(
-                    serde_json::to_value(&toggled_image).unwrap()["second_boundary_flag"],
+                    json::to_value(&toggled_image).unwrap()["second_boundary_flag"],
                     false
                 );
             }
@@ -562,48 +531,24 @@ mod tests {
 
     #[test]
     fn canvas_projection_emits_one_asset() {
-        use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-        use cadmpeg_ir::features::{
-            Feature, FeatureDefinition, FeatureOperation, SketchFeatureBinding,
-        };
-        use std::collections::BTreeMap;
         use std::io::{Cursor, Write};
         use zip::CompressionMethod;
 
         const ENTRY: &str = "FusionAssetName[Active]/Design1/Images.BlobParts/a.png";
         let (bytes, scope) = fixture();
         let image = parse_canvas_image(&bytes, "Design/BulkStream.dat", &scope).unwrap();
-        let feature = || Feature {
-            product_definition: None,
-            id: crate::ids::neutral_feature_id(&scope),
-            ordinal: 0,
-            name: None,
-            suppressed: None,
-            dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-            source_properties: BTreeMap::new(),
-            source_tag: None,
-            source_text: None,
-            source_content: cadmpeg_ir::features::FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Sketch {
-                    sketch: SketchFeatureBinding::Unresolved,
-                },
-            )),
-            native_ref: Some(scope.id.clone()),
-        };
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let stored = crate::zip_write::file_options(CompressionMethod::Stored);
-        crate::test_support::manifest_test::write_synthetic_manifests(&mut zip, stored);
+        crate::test_support::manifest_fixture::write_synthetic_manifests(&mut zip, stored);
         zip.start_file(ENTRY, stored).unwrap();
         zip.write_all(b"PNG").unwrap();
         let archive = zip.finish().unwrap().into_inner();
-        crate::test_support::zip_test::with_scan(&archive, |scan| {
+        crate::test_support::zip_fixture::with_scan(&archive, |scan| {
             let assets = super::project_canvas_images(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
                 scan,
-                std::slice::from_ref(&scope),
+                &[&scope],
                 std::slice::from_ref(&image),
-                &mut [feature()],
             )
             .unwrap();
             assert_eq!(assets.len(), 1);

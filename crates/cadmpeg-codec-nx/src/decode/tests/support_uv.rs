@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Support-UV admission and invalidation tests.
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{edit, EditableDecodeResult};
 
 use crate::decode::support_uv::SerializedSupportUv;
@@ -70,8 +71,8 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                     edit::replace(context, |previous| {
                         let mut sides = previous.sides().clone();
                         let range = previous.parameter_range().endpoints();
-                        let discontinuities =
-                            cadmpeg_ir::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+                        let stated =
+                            previous.discontinuities().map(cadmpeg_ir::scalar::FiniteReal::raw_lanes);
                         {
                             let context_sides: &mut [cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide; 2] =
                                 &mut sides;
@@ -92,11 +93,19 @@ fn invalidation_preserves_lanes_with_a_prior_validation_proof() {
                                 })
                                 .unwrap();
                         };
-                        cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                            sides,
-                            range,
-                            discontinuities,
-                        )
+                        match stated {
+                            Some(discontinuities) => {
+                                cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
+                                    sides,
+                                    range,
+                                    discontinuities,
+                                )
+                            }
+                            None => cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(
+                                sides,
+                                range,
+                            ),
+                        }
                     })
                     .unwrap();
                 });
@@ -390,7 +399,6 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     .expect("valid seeded offset support"),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: offset.clone(),
@@ -399,7 +407,6 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: plane.clone(),
@@ -412,7 +419,6 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                     .unwrap(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -421,10 +427,9 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     support,
                     0.75,
-                    None,
-                    None,
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 0,
+                        v_sense: 0,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -438,7 +443,6 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
             id: curve.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let _attached = ir.geometry.add_procedural_curve(
             &curve,
@@ -460,7 +464,7 @@ fn coupled_uv_completion_uses_values_lane_before_budgeted_offset_inverse() {
                         [Vec::new(), Vec::new(), Vec::new()],
                     )
                     .unwrap(),
-                    discontinuity_flag: false,
+                    asm: None,
                     cache: None,
                 },
             ),
@@ -581,7 +585,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
         0.01,
         SerializedSupportUv::default(),
     )];
-    let lanes_before = serde_json::to_value(&result.ir().geometry.procedural_curves).unwrap();
+    let lanes_before = json::to_value(&result.ir().geometry.procedural_curves).unwrap();
 
     crate::test_support::with_decode_context(|ctx| {
         let support_budget = WorkBudget::new(crate::decode::support_uv::MAX_SUPPORT_UV_SAMPLES);
@@ -604,7 +608,7 @@ fn support_uv_validation_skips_pending_lanes_after_local_geometry_exhaustion() {
         assert!(ctx.resource_refusal().is_none());
     });
     assert_eq!(
-        serde_json::to_value(&result.ir().geometry.procedural_curves).unwrap(),
+        json::to_value(&result.ir().geometry.procedural_curves).unwrap(),
         lanes_before
     );
     // A loose-fit/prior-validation certificate cannot rescue a structural

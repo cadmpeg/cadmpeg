@@ -14,6 +14,7 @@ use cadmpeg_core::CodecError;
 use crate::design::dimension::Dimension;
 use crate::design::evaluation::Evaluation;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::FeatureId;
 use crate::design::names::{
     GenerationRole, Generator, InstanceIndex, NameEntry, NameKind, TopoName,
 };
@@ -25,7 +26,6 @@ use crate::design::ops::shared::{
 use crate::design::options::SymmetricMeasure;
 use crate::design::refs::{EntityRef, Evaluated};
 use crate::design::selection::{PickTarget, Picks};
-use crate::features::FeatureId;
 use crate::report::check::Finding;
 
 use super::index::{DesignIndex, StateAt};
@@ -123,6 +123,18 @@ pub(super) fn check<'a>(
         .iter()
         .map(|extent| index.state_features(StateAt::Position(&extent.state.at)))
         .collect();
+    let instance_features: Vec<(&HashSet<&str>, Vec<&str>)> = states
+        .instances
+        .iter()
+        .map(|instance| {
+            let placed = index
+                .path_prototypes(instance.path)
+                .into_iter()
+                .flat_map(|definition| index.scope_features(definition))
+                .collect();
+            (&instance.records, placed)
+        })
+        .collect();
     for (entity, entry) in ir.design.names.entries() {
         let holds = states.geometry_holds(entity);
         check_entry(
@@ -133,10 +145,21 @@ pub(super) fn check<'a>(
             entity.id(),
             findings,
         );
+        let placed: Vec<&str> = instance_features
+            .iter()
+            .filter(|(records, _)| records.contains(entity.id()))
+            .flat_map(|(_, placed)| placed.iter().copied())
+            .collect();
         for (extent, features) in states.extents.iter().zip(&extent_features) {
             if extent.records.contains(entity.id()) {
                 if let Some(features) = features {
-                    check_order(entry, features, entity.id(), findings);
+                    if placed.is_empty() {
+                        check_order(entry, features, entity.id(), findings);
+                    } else {
+                        let mut features = (**features).clone();
+                        features.extend(placed.iter().copied());
+                        check_order(entry, &features, entity.id(), findings);
+                    }
                 }
             }
         }
@@ -189,7 +212,9 @@ fn every_name<'a>(
         }
     }
     for publication in &ir.design.publications {
-        if let PickTarget::Entity(name) = &publication.target.target {
+        if let Some(PickTarget::Entity(name)) =
+            publication.target.as_ref().map(|target| &target.target)
+        {
             found.push((name, publication.id.as_str()));
         }
     }
@@ -237,7 +262,8 @@ fn check_entry(
         super::error(
             findings,
             at,
-            format_args!(
+            crate::rule!(
+                "design.name-entry-names-entity-does-not",
                 "name entry for {} names an entity that {state} does not hold",
                 entity.id()
             ),
@@ -247,7 +273,8 @@ fn check_entry(
         super::error(
             findings,
             at,
-            format_args!(
+            crate::rule!(
+                "design.name-entry-holds-neither-name-nor",
                 "name entry for {} holds neither a name nor a native name",
                 entity.id()
             ),
@@ -261,14 +288,19 @@ fn check_entry(
         super::error(
             findings,
             at,
-            format_args!("name of {} merges entities of different kinds", entity.id()),
+            crate::rule!(
+                "design.name-merges-entities-different-kinds",
+                "name of {} merges entities of different kinds",
+                entity.id()
+            ),
         );
     } else if let Some(kind) = kinds.first() {
         if Arena::of_entity(entity).0.name_kind() != Some(*kind) {
             super::error(
                 findings,
                 at,
-                format_args!(
+                crate::rule!(
+                    "design.name-derives-kind-not-entity-kind",
                     "name of {} derives kind {kind:?}, which is not the entity's kind",
                     entity.id()
                 ),
@@ -286,7 +318,8 @@ fn check_order(entry: &NameEntry, features: &HashSet<&str>, at: &str, findings: 
             super::error(
                 findings,
                 at,
-                format_args!(
+                crate::rule!(
+                    "design.name-mentions-feature-named-state-does",
                     "name mentions feature {}, which the named state does not depend on",
                     feature.as_str()
                 ),
@@ -318,7 +351,11 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
         Some(FeatureOperation::TransformBodies(transform)) => match &transform.mode {
             Some(TransformMode::Copy { count, .. }) => Some(match instance.0.as_slice() {
                 [k] => {
-                    *k >= 1 && literal(count).is_none_or(|count| i64::from(*k) <= i64::from(count))
+                    *k >= 1
+                        && count
+                            .as_ref()
+                            .and_then(literal)
+                            .is_none_or(|count| i64::from(*k) <= i64::from(count))
                 }
                 _ => false,
             }),
@@ -331,7 +368,8 @@ fn check_instance(index: &DesignIndex<'_>, name: &TopoName, at: &str, findings: 
         super::error(
             findings,
             at,
-            format_args!(
+            crate::rule!(
+                "design.instance-name-feature-names-no-implicit",
                 "instance name {:?} of feature {} names no implicit copy of that feature",
                 instance.0,
                 feature.as_str()
@@ -368,6 +406,30 @@ fn valid_pattern_index(layout: &PatternLayout, instance: &InstanceIndex) -> Opti
         coordinates[first] == 0 || coordinates.get(first + 1).is_some_and(|value| *value == 0)
     });
     Some(in_range && seed_only)
+}
+
+/// Whether an instance index of `layout` that has one coordinate per run
+/// lies in each run's coordinate range, and whether, under a literal
+/// `seed_only: true` of a two-run `Linear` layout or stage, it has a zero
+/// coordinate there (§6.5, part 10 "Patterns"). `None` where the layout does
+/// not state its runs or the index has another number of coordinates.
+pub(super) fn index_in_runs(
+    layout: &PatternLayout,
+    instance: &InstanceIndex,
+) -> Option<(bool, bool)> {
+    let coordinates = &instance.0;
+    let index = layout_coordinates(layout)?;
+    if coordinates.len() != index.coordinates.len() {
+        return None;
+    }
+    let in_range = coordinates
+        .iter()
+        .zip(&index.coordinates)
+        .all(|(value, coordinate)| coordinate.admits(i64::from(*value)));
+    let seed_only = index.seed_only.iter().all(|&first| {
+        coordinates[first] == 0 || coordinates.get(first + 1).is_some_and(|value| *value == 0)
+    });
+    Some((in_range, seed_only))
 }
 
 /// The coordinates an instance index of a layout has.
@@ -439,7 +501,11 @@ impl LayoutCoordinates<'_> {
     }
 
     fn scale(&mut self, layout: &ScaleLayout) {
-        let last = literal(&layout.count).map(|count| i64::from(count) - 1);
+        let last = layout
+            .count
+            .as_ref()
+            .and_then(literal)
+            .map(|count| i64::from(count) - 1);
         self.coordinates.push(Coordinate::Range(Some(0), last));
     }
 }
@@ -464,9 +530,12 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
         }
         PatternLayout::Dimensions(runs) => {
             found.coordinates.extend(runs.iter().map(|run| {
-                literal(&run.count).map_or(Coordinate::ANY, |count| {
-                    Coordinate::between(0, i64::from(count) - 1)
-                })
+                run.count
+                    .as_ref()
+                    .and_then(literal)
+                    .map_or(Coordinate::ANY, |count| {
+                        Coordinate::between(0, i64::from(count) - 1)
+                    })
             }));
         }
         PatternLayout::Table(table) => found.coordinates.push(Coordinate::Row(table)),
@@ -499,14 +568,35 @@ fn layout_coordinates(layout: &PatternLayout) -> Option<LayoutCoordinates<'_>> {
 /// a seed that is not literal. That carve-out is interim, gap
 /// 20261119-ERR1-C-H6-2: §6.5 does not yet state it.
 fn run_coordinate<'a, Q>(run: &PatternRun<Q>, on_path: bool) -> Coordinate<'a> {
-    let Some(last) = spacing_count(&run.spacing).map(|count| i64::from(count) - 1) else {
-        return Coordinate::ANY;
-    };
     let seed = match &run.seed {
         None => Some(0),
         Some(seed) => literal(seed).map(i64::from),
     };
-    match &run.sides {
+    sided_coordinate(&run.spacing, run.sides.as_ref(), seed, on_path)
+}
+
+/// Whether `value` lies in the coordinate range of a run with its seed first,
+/// as a sketch pattern's runs are (§6.5, Coordinate range).
+pub(super) fn seed_first_run_admits<Q>(
+    spacing: &Spacing<Q>,
+    sides: Option<&RunSides<Q>>,
+    value: i64,
+) -> bool {
+    sided_coordinate(spacing, sides, Some(0), false).admits(value)
+}
+
+/// The coordinate range of a run of `spacing` and `sides`, with the seed at
+/// step `seed` where it is literal.
+fn sided_coordinate<'a, Q>(
+    spacing: &Spacing<Q>,
+    sides: Option<&RunSides<Q>>,
+    seed: Option<i64>,
+    on_path: bool,
+) -> Coordinate<'a> {
+    let Some(last) = spacing_count(spacing).map(|count| i64::from(count) - 1) else {
+        return Coordinate::ANY;
+    };
+    match sides {
         Some(RunSides::One) => seed.map_or(Coordinate::ANY, |seed| {
             Coordinate::between(-seed, last - seed)
         }),
@@ -533,17 +623,17 @@ fn run_coordinate<'a, Q>(run: &PatternRun<Q>, on_path: bool) -> Coordinate<'a> {
 /// A spacing's count, the seed included, where it is literal.
 fn spacing_count<Q>(spacing: &Spacing<Q>) -> Option<u32> {
     match spacing {
-        Spacing::Pitch { count, .. }
-        | Spacing::Span { count, .. }
-        | Spacing::Fit { count }
-        | Spacing::UpTo {
-            fill: UpToFill::Count(count),
+        Spacing::Pitch { count, .. } | Spacing::Span { count, .. } | Spacing::Fit { count } => {
+            count.as_ref().and_then(literal)
+        }
+        Spacing::UpTo {
+            fill: Some(UpToFill::Count(count)),
             ..
         } => literal(count),
         Spacing::List(spacings) => u32::try_from(spacings.len()).ok()?.checked_add(1),
         Spacing::PitchSpan { .. }
         | Spacing::UpTo {
-            fill: UpToFill::Pitch(_),
+            fill: None | Some(UpToFill::Pitch(_)),
             ..
         }
         | Spacing::Native(_) => None,
@@ -571,7 +661,7 @@ fn check_hole_role(
     let of_hole = match index.operation(feature.as_str()) {
         None => return,
         Some(FeatureOperation::Hole(_) | FeatureOperation::Native { .. }) => true,
-        Some(FeatureOperation::Unresolved { family }) => {
+        Some(FeatureOperation::Unresolved { family, .. }) => {
             *family == crate::design::feature::OperationFamily::Hole
         }
         Some(_) => false,
@@ -580,10 +670,14 @@ fn check_hole_role(
         super::error(
             findings,
             at,
-            format_args!(
+            crate::rule!(
+                "design.hole-role-name-feature-not-hole",
                 "hole role on a {kind:?} name of feature {}, which is not a hole's face",
                 feature.as_str()
             ),
         );
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -5,18 +5,18 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::sum::{finite_dot, ExactSignedSum, ScaledValue};
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{FiniteReal, PositiveReal};
 use crate::units::UnitVector3;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// A row-major affine transform applied to two-dimensional geometry.
 ///
 /// The two stored rows preserve the source coefficients. The bottom row
 /// `[0, 0, 1]` is a fact of the type: it is produced by [`Self::rows`] and is
 /// neither carried nor compared.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct Transform2 {
@@ -136,6 +136,7 @@ fn linear_determinant(matrix: &[[f64; 3]; 3]) -> Option<ScaledValue> {
 
 /// Failure to compute a finite affine transform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum TransformError {
     /// Arithmetic produced a non-finite coefficient.
     #[error("transform arithmetic produced non-finite coefficients")]
@@ -150,7 +151,7 @@ pub enum TransformError {
 /// The three stored rows preserve the source coefficients. The bottom row
 /// `[0, 0, 0, 1]` is a fact of the type: it is produced by [`Self::rows`] and
 /// is neither carried nor compared.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct Transform {
@@ -401,8 +402,9 @@ impl Transform {
 #[cfg(test)]
 mod tests {
     use super::{PositiveReal, Transform, Transform2, TransformError};
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
     use crate::math::{Point3, Vector3};
+    use crate::units::{FinitePoint3, FiniteVector3};
+    use cadmpeg_core::serde_erase::json;
 
     mod numeric;
 
@@ -597,7 +599,7 @@ mod tests {
         assert_eq!(transform, Transform::identity());
         assert_eq!(transform.rows()[3], [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(
-            serde_json::to_string(&transform).expect("serializes"),
+            json::to_string(&transform).expect("serializes"),
             "[[1.0,0.0,0.0,0.0],[0.0,1.0,0.0,0.0],[0.0,0.0,1.0,0.0]]"
         );
 

@@ -25,13 +25,41 @@
           {
             "definition": {
               "operation": {
-                "kind": "unresolved",
+                "kind": "combine",
                 "value": {
-                  "family": "combine"
+                  "native_options": {},
+                  "op": {
+                    "kind": "join"
+                  },
+                  "source_settings": {},
+                  "target": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-index#6466"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools": {
+                    "at": {
+                      "kind": "input"
+                    },
+                    "native": [
+                      "nx:om-object-indices#6476,127"
+                    ],
+                    "picks": {
+                      "kind": "unread"
+                    }
+                  },
+                  "tools_after": "consumed"
                 }
               }
             },
             "id": "nx:feature-history:feature#0000000000-0000000000",
+            "name": "UNITE",
             "native_ref": "nx:feature-history:operation-label#0000000000-0000000000"
           }
         ],
@@ -96,80 +124,17 @@
         "appearance_bindings": [],
         "appearances": [],
         "articulations": [],
-        "assembly_joints": [],
         "assets": [],
         "attributes": [],
         "colliders": [],
-        "configurations": [],
         "declared_measures": [],
         "drawings": [],
-        "feature_input_topologies": [],
-        "feature_result_topologies": [
-          {
-            "id": "nx:feature-history:result-topology#0000000000-0000000000",
-            "members": [
-              {
-                "id": "nx:feature-history:body-reference#0000000000-0000000000",
-                "kind": "body"
-              }
-            ],
-            "native_ref": "nx:feature-history:body-reference#0000000000-0000000000",
-            "output_of": "nx:feature-history:feature#0000000000-0000000000"
-          }
-        ],
-        "features": [
-          {
-            "definition": {
-              "kind": "operation",
-              "value": {
-                "kind": "combine",
-                "value": {
-                  "destination": "target_component",
-                  "keep_tools": false,
-                  "op": "join",
-                  "operands": {
-                    "target": {
-                      "kind": "native",
-                      "value": "nx:om-object-index#6466"
-                    },
-                    "tools": {
-                      "kind": "native",
-                      "value": "nx:om-object-indices#6476,127"
-                    }
-                  }
-                }
-              }
-            },
-            "dependencies": [],
-            "id": "nx:feature-history:feature#0000000000-0000000000",
-            "name": "UNITE",
-            "native_ref": "nx:feature-history:operation-label#0000000000-0000000000",
-            "ordinal": 0,
-            "outputs": [],
-            "source_content": [],
-            "source_properties": {
-              "body_reference.0": "6466",
-              "body_reference_occurrence.0": "nx:feature-history:body-reference-occurrence#0000000000-0000000000-0000000000",
-              "object_index.0": "1",
-              "object_index.1": "576",
-              "object_index.2": "6099",
-              "object_index.3": "null",
-              "operation_record": "nx:feature-history:operation-record#0000000000-0000000000",
-              "primary_body_object_index": "6466",
-              "primary_body_reference": "nx:feature-history:body-reference#0000000000-0000000000"
-            },
-            "source_tag": "UNITE"
-          }
-        ],
-        "history_bodies": [],
         "mass_properties": [],
         "occurrences": [],
-        "parameters": [],
         "physical_materials": [],
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -179,8 +144,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
-            "sketches": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -188,17 +151,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
-        "sketch_constraints": [],
-        "sketch_entities": [],
-        "sketches": [],
         "solver_settings": [],
-        "spatial_sketch_constraints": [],
-        "spatial_sketch_entities": [],
-        "spatial_sketches": [],
-        "spreadsheets": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -386,7 +340,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -407,8 +361,8 @@
         }
       },
       "tolerances": {
-        "angular": 1e-10,
-        "linear": 1e-6
+        "angular": 1e-11,
+        "linear": 0.00001
       },
       "units": {
         "angle": "radian",
@@ -441,12 +395,35 @@
             "value": {
               "code": "geometry.not-transferred",
               "kind": "geometry_not_transferred",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "namespace": "nx"
             }
           },
           "message": "No B-rep geometry was transferred: no gate-passing analytic carrier was found in the embedded Parasolid streams (they may hold only B-spline/procedural geometry this codec does not yet type). The streams are preserved verbatim as unknown passthrough records.",
           "severity": "blocking"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.suppression-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no suppression state of the 1 NX feature operation(s).",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "feature.construction-incomplete",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder does not read every operand of these NX feature operations: UNITE (1).",
+          "severity": "warning"
         }
       ],
       "notes": [
@@ -456,7 +433,7 @@
       ],
       "transfer": {
         "geometry_transferred": false,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []

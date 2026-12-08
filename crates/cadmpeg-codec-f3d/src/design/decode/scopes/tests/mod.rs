@@ -10,6 +10,7 @@ mod assembly;
 mod assembly_variable_reference;
 mod chamfer_sets;
 mod combine;
+mod combine_legacy_external;
 mod component_pattern;
 mod copy_paste_bodies;
 mod derived_instance;
@@ -28,7 +29,6 @@ mod legacy_frames;
 mod legacy_work_planes;
 mod move_reference_forms;
 mod move_transform;
-mod named_delete_face;
 mod named_empty_label;
 mod named_variable_tail;
 mod offset_faces;
@@ -43,7 +43,7 @@ mod thicken;
 mod thread;
 mod to_object_revolve;
 mod typed_references;
-mod unstitch;
+mod typed_result_bodies;
 
 fn read_work_axis(
     bytes: &[u8],

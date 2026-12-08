@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -398,18 +398,6 @@
     },
     "model": {
       "assets": [],
-      "features": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "configurations": [],
-      "parameters": [],
-      "sketches": [],
-      "sketch_entities": [],
-      "sketch_constraints": [],
-      "spatial_sketches": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketch_constraints": [],
-      "spreadsheets": [],
       "product_definitions": [
         {
           "id": "f3d:model:product-definition#root",
@@ -422,17 +410,11 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": [],
-          "sketches": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
-      "assembly_joints": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -447,8 +429,7 @@
       "physics_scenes": [],
       "solver_settings": [],
       "declared_measures": [],
-      "point_clouds": [],
-      "history_bodies": []
+      "point_clouds": []
     },
     "design": {
       "scopes": [],
@@ -539,11 +520,13 @@
         "design_face_source_groups": [],
         "design_feature_timelines": [],
         "design_fillet_radius_groups": [],
+        "design_hidden_occurrences": [],
         "design_intent_failures": [],
         "design_joint_motions": [],
         "design_loft_legacy_body_carriers": [],
         "design_material_assignments": [],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [],
@@ -730,7 +713,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},
@@ -762,8 +745,8 @@
       "exactness": {
         "f3d:brep:entity#8": {
           "fields": {
-            "geometry.normal": "derived",
-            "geometry.u_axis": "derived"
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
           },
           "kind": "fields"
         }

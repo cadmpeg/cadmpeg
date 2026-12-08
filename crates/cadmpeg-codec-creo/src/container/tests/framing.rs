@@ -491,7 +491,7 @@ fn legacy_geom_depend_discriminator_withholds_distinct_values() {
                     offset: 2,
                 },
             ],
-            unresolved_count: 0,
+            unresolved: Vec::new(),
         },
         ..Default::default()
     };
@@ -899,7 +899,7 @@ fn direct_inspect_and_decode_reject_missing_creo_signature() {
             Err(cadmpeg_core::CodecError::WrongFormat(_))
         ));
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let options = DecodeOptions {

@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::decode::{DecodeContext, Spool};
 use cadmpeg_core::CodecError;
 
 use serde::Serialize;
@@ -14,16 +14,13 @@ use crate::document::{
 };
 use crate::native::{Native, NativeConvertError, NativeRecord};
 use crate::units::{CanonicalUnitsWire, Tolerances};
+use crate::up_axis::UpAxis;
 
 pub mod digest;
+#[doc(hidden)]
 pub mod finite_json;
 
-use finite_json::admission::CanonicalAdmission;
-use finite_json::{write_canonical_json, CanonicalJsonError};
-
-/// Bytes gathered before the hasher sees them; the pretty JSON writer emits one
-/// short write per token.
-const DIGEST_BUFFER_BYTES: usize = 64 * 1024;
+use finite_json::CanonicalJsonError;
 
 /// Borrowed unique owners. Repeated construction references have no owner.
 pub(crate) struct ProceduralOwners<'a, T>(HashMap<&'a str, Option<&'a T>>);
@@ -56,7 +53,20 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 /// Returns the lowercase hexadecimal SHA-256 digest of `bytes`.
 pub fn sha256_hex(bytes: &[u8]) -> String {
-    LowerHex(&sha256(bytes)).to_string()
+    let mut text = [0; 64];
+    lower_hex(&sha256(bytes), &mut text).to_owned()
+}
+
+/// Writes two lowercase hexadecimal digits per byte of `bytes` to the start
+/// of `out`, which holds at least twice as many bytes, and returns them.
+fn lower_hex<'o>(bytes: &[u8], out: &'o mut [u8]) -> &'o str {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let out = &mut out[..2 * bytes.len()];
+    for (pair, &byte) in out.chunks_exact_mut(2).zip(bytes) {
+        pair[0] = DIGITS[usize::from(byte >> 4)];
+        pair[1] = DIGITS[usize::from(byte & 0xf)];
+    }
+    std::str::from_utf8(out).unwrap_or_default()
 }
 
 /// Hash canonical pretty JSON under the caller's depth limit.
@@ -80,24 +90,202 @@ pub fn content_digest(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
 ) -> Result<digest::Sha256Digest, DigestError> {
-    canonical_json_digest(ctx, ir)
+    let bytes = cadmpeg_core::finite_json::canonical_json_sha256_erased(
+        Some((ctx, "walk document digest")),
+        &|serializer| {
+            ir.serialize_pretty_erased(
+                serializer,
+                finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest"),
+            )
+        },
+    )
+    .map_err(digest_error_from_finite)?;
+    Ok(digest::Sha256Digest::from_bytes(bytes))
+}
+
+/// Returns the [`Rendering`] of [`content_digest`], and the records of `ir`
+/// past a bound of §2.5, found in the same walk. The walk restarts `spool`
+/// and appends the canonical JSON to it. A refused walk returns what it
+/// found before the refusal.
+pub(crate) fn measured_content_digest(
+    ctx: &DecodeContext<'_>,
+    ir: &CadIr,
+    spool: Option<&dyn Spool>,
+) -> (Result<Rendering, DigestError>, crate::bounds::Measured) {
+    let (rendering, measured) = measured_rendering(
+        finite_json::admission::CanonicalAdmission::limited(ctx, "walk document digest"),
+        ir,
+        spool,
+    );
+    (rendering.map_err(DigestError::from), measured)
+}
+
+/// [`measured_canonical_json`] appended to `spool` in place of a buffer.
+pub(crate) fn spooled_canonical_json(
+    ir: &CadIr,
+    spool: &dyn Spool,
+) -> Result<(Rendering, crate::bounds::Measured), CanonicalJsonError> {
+    let (rendering, measured) = measured_rendering(
+        finite_json::admission::CanonicalAdmission::unlimited(),
+        ir,
+        Some(spool),
+    );
+    Ok((rendering?, measured))
+}
+
+/// The walk of [`measured_content_digest`] under `admission`.
+fn measured_rendering(
+    admission: finite_json::admission::CanonicalAdmission<'_, '_>,
+    ir: &CadIr,
+    spool: Option<&dyn Spool>,
+) -> (
+    Result<Rendering, CanonicalJsonError>,
+    crate::bounds::Measured,
+) {
+    if let Some(spool) = spool {
+        spool.restart();
+    }
+    let mut rendered = Rendered {
+        sha: Sha256::new(),
+        spool,
+    };
+    let mut measure = crate::bounds::Measure::new(&mut rendered);
+    let written =
+        finite_json::write_canonical_json_erased(admission, &mut measure, &|serializer| {
+            ir.serialize_pretty_erased(serializer, admission)
+        });
+    let measured = measure.finish();
+    (written.map(|()| Rendering(rendered.sha)), measured)
+}
+
+/// The SHA-256 state after the canonical JSON of a document (§2.5).
+///
+/// A decode with a [`Spool`] returns the rendering it left in the spool
+/// ([`crate::DecodeResult::rendering`]); a CADIR plan given both writes the
+/// spooled bytes and does not render the document again.
+#[derive(Clone)]
+pub struct Rendering(Sha256);
+
+impl Rendering {
+    /// The rendering of `bytes`, appended to `spool` after a restart.
+    pub(crate) fn spooled(bytes: &[u8], spool: &dyn Spool) -> Self {
+        spool.restart();
+        spool.append(bytes);
+        Self(Sha256::new_with_prefix(bytes))
+    }
+
+    /// The SHA-256 of the canonical JSON: the document's `content_digest`.
+    #[must_use]
+    pub fn content_digest(&self) -> digest::Sha256Digest {
+        digest::Sha256Digest::from_bytes(self.0.clone().finalize().into())
+    }
+
+    /// The SHA-256 of the canonical JSON and the newline that ends a CADIR
+    /// file.
+    #[must_use]
+    pub fn payload_digest(&self) -> digest::Sha256Digest {
+        let mut sha = self.0.clone();
+        sha.update(b"\n");
+        digest::Sha256Digest::from_bytes(sha.finalize().into())
+    }
+}
+
+impl PartialEq for Rendering {
+    fn eq(&self, other: &Self) -> bool {
+        self.content_digest() == other.content_digest()
+    }
+}
+
+impl std::fmt::Debug for Rendering {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Rendering")
+            .field(&self.content_digest())
+            .finish()
+    }
+}
+
+/// A canonical JSON walk's destination: its SHA-256 and the caller's spool.
+struct Rendered<'s> {
+    sha: Sha256,
+    spool: Option<&'s dyn Spool>,
+}
+
+impl crate::bounds::Sink for Rendered<'_> {
+    fn take(&mut self, bytes: &[u8]) {
+        self.sha.update(bytes);
+        if let Some(spool) = self.spool {
+            spool.append(bytes);
+        }
+    }
+}
+
+/// Measures every record and outside value of `ir` past a bound of §2.5 in a
+/// single unlimited-depth pass without computing a SHA-256 digest.
+pub(crate) fn measure_document_bounds(
+    ir: &CadIr,
+) -> Result<crate::bounds::Measured, CanonicalJsonError> {
+    let mut measure = crate::bounds::Measure::new(std::io::sink());
+    let admission = finite_json::admission::CanonicalAdmission::unlimited();
+    let written = finite_json::write_serde_json_erased(admission, &mut measure, &|serializer| {
+        ir.serialize_pretty_erased(serializer, admission)
+    });
+    let measured = measure.finish();
+    written?;
+    Ok(measured)
+}
+
+/// The canonical JSON of `ir`, with each record it holds past a bound of
+/// §2.5. The walk admits every depth.
+pub(crate) fn measured_canonical_json(
+    ir: &CadIr,
+) -> Result<(Vec<u8>, crate::bounds::Measured), CanonicalJsonError> {
+    let mut bytes = Vec::new();
+    let mut measure = crate::bounds::Measure::new(&mut bytes);
+    let written = finite_json::write_canonical_json_erased(
+        finite_json::admission::CanonicalAdmission::unlimited(),
+        &mut measure,
+        &|serializer| {
+            ir.serialize_pretty_erased(
+                serializer,
+                finite_json::admission::CanonicalAdmission::unlimited(),
+            )
+        },
+    );
+    let measured = measure.finish();
+    written?;
+    Ok((bytes, measured))
+}
+
+/// The refusal of the canonical JSON of `value`, where its walk is refused.
+/// The walk notes no bound for a later measured walk.
+pub(crate) fn canonical_refusal<T: Serialize + ?Sized>(value: &T) -> Option<CanonicalJsonError> {
+    let refusal = finite_json::write_canonical_json(
+        finite_json::admission::CanonicalAdmission::unlimited(),
+        &mut std::io::sink(),
+        value,
+    )
+    .err();
+    crate::bounds::take_expression_past();
+    refusal
 }
 
 fn canonical_json_digest<T: Serialize + ?Sized>(
     ctx: &DecodeContext<'_>,
     value: &T,
 ) -> Result<digest::Sha256Digest, DigestError> {
-    let mut buffered =
-        std::io::BufWriter::with_capacity(DIGEST_BUFFER_BYTES, DigestWriter(Sha256::new()));
-    write_canonical_json(
-        CanonicalAdmission::limited(ctx, "walk document digest"),
-        &mut buffered,
-        value,
-    )?;
-    let writer = buffered
-        .into_inner()
-        .map_err(|error| DigestError::Write(error.into_error()))?;
-    Ok(digest::Sha256Digest::from_bytes(writer.0.finalize().into()))
+    let bytes = cadmpeg_core::finite_json::canonical_json_sha256_erased(
+        Some((ctx, "walk document digest")),
+        &|serializer| value.serialize(serializer),
+    )
+    .map_err(digest_error_from_finite)?;
+    Ok(digest::Sha256Digest::from_bytes(bytes))
+}
+
+fn digest_error_from_finite(error: cadmpeg_core::finite_json::FiniteJsonError) -> DigestError {
+    match error {
+        cadmpeg_core::finite_json::FiniteJsonError::Write(error) => DigestError::Write(error),
+        other => DigestError::CanonicalJson(CanonicalJsonError::from(other)),
+    }
 }
 
 /// A digest could not be computed.
@@ -166,20 +354,19 @@ pub fn document_local_sha256_without_carried(
     carried: &[&str],
 ) -> Result<String, CodecError> {
     let unknowns = reduced_unknowns(ctx, ir, format, source_image_id)?;
-    let document = (|| {
-        Ok::<_, CodecError>(NormalizedDocument {
-            ir_version: ir.ir_version(),
-            fragment: ir.fragment,
-            source: source.cloned(),
-            units: CanonicalUnitsWire::default(),
-            tolerances: &ir.tolerances,
-            geometry: ir.geometry.sorted(),
-            model: ir.model.sorted()?,
-            design: ir.design.sorted(),
-            process: ir.process.sorted(),
-            native: normalized_native(ctx, &ir.native, format, &unknowns, carried),
-        })
-    })()?;
+    let document = NormalizedDocument {
+        ir_version: ir.ir_version(),
+        fragment: ir.fragment,
+        source: source.cloned(),
+        units: CanonicalUnitsWire::default(),
+        tolerances: &ir.tolerances,
+        up_axis: ir.up_axis,
+        geometry: ir.geometry.sorted(),
+        model: ir.model.sorted(),
+        design: ir.design.sorted(),
+        process: ir.process.sorted(),
+        native: normalized_native(ctx, &ir.native, format, &unknowns, carried),
+    };
     match canonical_json_sha256(ctx, &document) {
         Ok(digest) => Ok(digest),
         Err(error) => {
@@ -219,7 +406,8 @@ fn reduced_unknowns(
 ///
 /// Mirrors [`CadIr`]'s serialized shape field for field, borrowing what it can,
 /// except `scope`: decoders take this digest before the decode wrapper
-/// records the scope.
+/// records the scope. `process` is included, empty or not, because it is part
+/// of the document the canonical JSON hashes.
 #[derive(Serialize)]
 struct NormalizedDocument<'a, 'input> {
     ir_version: &'a str,
@@ -228,6 +416,8 @@ struct NormalizedDocument<'a, 'input> {
     source: Option<SourceMeta>,
     units: CanonicalUnitsWire,
     tolerances: &'a Tolerances,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    up_axis: Option<UpAxis>,
     geometry: SortedTopology<'a>,
     model: SortedModel<'a>,
     design: SortedDesign<'a>,
@@ -261,12 +451,12 @@ impl Serialize for DigestNativeArena<'_, '_> {
 
         const PARALLEL_THRESHOLD: usize = 512;
         const CHUNK_RECORDS: usize = 512;
-        let workers = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
+        let workers = cadmpeg_core::parallelism();
         if self.records.len() < PARALLEL_THRESHOLD || workers <= 1 {
             let mut seq = serializer.serialize_seq(Some(self.records.len()))?;
             for &record in &self.records {
                 seq.serialize_element(&DigestNativeRecord {
-                    ctx: self.ctx,
+                    ctx: Some(self.ctx),
                     record,
                 })?;
             }
@@ -294,12 +484,12 @@ impl Serialize for DigestNativeArena<'_, '_> {
                         if i > 0 {
                             out.push_str(",\n        ");
                         }
-                        let d = pretty_format_compact_json(
+                        let nesting = pretty_format_compact_json(
                             record.json_text(),
                             NATIVE_RECORD_INDENT_LEVEL,
                             &mut out,
                         );
-                        local_max = local_max.max(d);
+                        local_max = local_max.max(nesting.levels);
                     }
                     if tx.send((out, local_max)).is_err() {
                         break;
@@ -359,42 +549,126 @@ impl Serialize for DigestNativeArena<'_, '_> {
 }
 
 /// Serializes a stored canonical compact [`NativeRecord`] as pretty JSON at
-/// indent level 4 (inside `NormalizedDocument.native.<format>.<arena>[i]`),
+/// indent level 4 (inside `native.<format>.<arena>[i]` of a document),
 /// avoiding `serde_json::Deserializer` round-tripping while keeping the exact
 /// bytes `serde_json::Serializer::pretty` + `FiniteSerializer` produce.
+///
+/// A record that nests past [`crate::bounds::MAX_DOCUMENT_DEPTH`] at that
+/// position writes through its own `Serialize`, so a refused walk writes the
+/// same text up to the refusal and [`crate::bounds::Measure`] finds the same
+/// records past the bound.
 struct DigestNativeRecord<'a, 'input> {
-    ctx: &'a DecodeContext<'input>,
+    ctx: Option<&'a DecodeContext<'input>>,
     record: &'a NativeRecord,
+}
+
+/// The native namespaces of a document in the order it holds them, for a
+/// pretty canonical JSON writer: each record writes as [`DigestNativeRecord`]
+/// writes it. `ctx` admits the depth of each record.
+pub(crate) struct PrettyNative<'a, 'input> {
+    pub(crate) ctx: Option<&'a DecodeContext<'input>>,
+    pub(crate) native: &'a Native,
+}
+
+impl Serialize for PrettyNative<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.native.0.iter().map(|(codec, namespace)| {
+            (
+                codec,
+                PrettyArenas {
+                    ctx: self.ctx,
+                    arenas: namespace.arenas(),
+                },
+            )
+        }))
+    }
+}
+
+struct PrettyArenas<'a, 'input> {
+    ctx: Option<&'a DecodeContext<'input>>,
+    arenas: &'a BTreeMap<cadmpeg_core::text::NonBlankString, Vec<NativeRecord>>,
+}
+
+impl Serialize for PrettyArenas<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.arenas.iter().map(|(arena, records)| {
+            (
+                arena,
+                PrettyRecords {
+                    ctx: self.ctx,
+                    records,
+                },
+            )
+        }))
+    }
+}
+
+struct PrettyRecords<'a, 'input> {
+    ctx: Option<&'a DecodeContext<'input>>,
+    records: &'a [NativeRecord],
+}
+
+impl Serialize for PrettyRecords<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self
+            .records
+            .windows(2)
+            .all(|pair| pair[0].id() <= pair[1].id())
+        {
+            serializer.collect_seq(self.records.iter().map(|record| DigestNativeRecord {
+                ctx: self.ctx,
+                record,
+            }))
+        } else {
+            let mut sorted: Vec<&NativeRecord> = self.records.iter().collect();
+            sorted.sort_by(|left, right| left.id().cmp(right.id()));
+            serializer.collect_seq(sorted.into_iter().map(|record| DigestNativeRecord {
+                ctx: self.ctx,
+                record,
+            }))
+        }
+    }
 }
 
 /// Depth of `NormalizedDocument.native.<format>.<arena>[i]` in pretty JSON.
 const NATIVE_RECORD_INDENT_LEVEL: usize = 4;
 
+/// Pushes a line break at `level`, after a comma where `comma`.
 #[inline]
-fn push_indent(out: &mut String, level: usize) {
-    const SPACES: &str = "                                                                ";
+fn push_line(out: &mut String, comma: bool, level: usize) {
+    const LINE: &str = ",\n                                                                ";
+    const SPACES: usize = LINE.len() - 2;
     let mut remaining = level * 2;
-    if remaining <= SPACES.len() {
-        out.push_str(&SPACES[..remaining]);
-        return;
+    let first = remaining.min(SPACES);
+    out.push_str(&LINE[usize::from(!comma)..2 + first]);
+    remaining -= first;
+    while remaining > 0 {
+        let part = remaining.min(SPACES);
+        out.push_str(&LINE[2..2 + part]);
+        remaining -= part;
     }
-    while remaining >= SPACES.len() {
-        out.push_str(SPACES);
-        remaining -= SPACES.len();
-    }
-    out.push_str(&SPACES[..remaining]);
+}
+
+/// The nesting of one value that [`pretty_format_compact_json`] wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Nesting {
+    /// The deepest serializer level inside the value: its containers and its
+    /// scalar leaves.
+    levels: usize,
+    /// The deepest container nesting of the value (§2.5).
+    containers: usize,
 }
 
 /// Format canonical compact JSON text into `serde_json::ser::PrettyFormatter`
 /// text starting at `base_indent`, normalizing `-0.0` outside strings to
-/// `0.0`. Returns the maximum serializer depth reached inside the value
-/// (containers plus scalar leaves).
-fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut String) -> usize {
+/// `0.0`, and return the nesting of the text.
+fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut String) -> Nesting {
     let bytes = compact.as_bytes();
     let len = bytes.len();
     let mut i = 0;
     let mut depth = 0_usize;
     let mut max_depth = 1_usize;
+    let mut containers = 0_usize;
     while i < len {
         match bytes[i] {
             b'"' => {
@@ -420,12 +694,14 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                 if bytes.get(i + 1) == Some(&b'}') {
                     out.push_str("{}");
                     max_depth = max_depth.max(depth + 1);
+                    containers = containers.max(depth + 1);
                     i += 2;
                 } else {
                     depth += 1;
                     max_depth = max_depth.max(depth);
-                    out.push_str("{\n");
-                    push_indent(out, base_indent + depth);
+                    containers = containers.max(depth);
+                    out.push('{');
+                    push_line(out, false, base_indent + depth);
                     i += 1;
                 }
             }
@@ -433,32 +709,31 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
                 if bytes.get(i + 1) == Some(&b']') {
                     out.push_str("[]");
                     max_depth = max_depth.max(depth + 1);
+                    containers = containers.max(depth + 1);
                     i += 2;
                 } else {
                     depth += 1;
                     max_depth = max_depth.max(depth);
-                    out.push_str("[\n");
-                    push_indent(out, base_indent + depth);
+                    containers = containers.max(depth);
+                    out.push('[');
+                    push_line(out, false, base_indent + depth);
                     i += 1;
                 }
             }
             b'}' => {
                 depth = depth.max(1) - 1;
-                out.push('\n');
-                push_indent(out, base_indent + depth);
+                push_line(out, false, base_indent + depth);
                 out.push('}');
                 i += 1;
             }
             b']' => {
                 depth = depth.max(1) - 1;
-                out.push('\n');
-                push_indent(out, base_indent + depth);
+                push_line(out, false, base_indent + depth);
                 out.push(']');
                 i += 1;
             }
             b',' => {
-                out.push_str(",\n");
-                push_indent(out, base_indent + depth);
+                push_line(out, true, base_indent + depth);
                 i += 1;
             }
             b':' => {
@@ -484,7 +759,10 @@ fn pretty_format_compact_json(compact: &str, base_indent: usize, out: &mut Strin
             }
         }
     }
-    max_depth
+    Nesting {
+        levels: max_depth,
+        containers,
+    }
 }
 
 impl Serialize for DigestNativeRecord<'_, '_> {
@@ -507,11 +785,16 @@ impl Serialize for DigestNativeRecord<'_, '_> {
             if buf.capacity() < reserve {
                 buf.reserve(reserve);
             }
-            let max_depth = pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut buf);
-            if max_depth > 2 {
+            let nesting = pretty_format_compact_json(text, NATIVE_RECORD_INDENT_LEVEL, &mut buf);
+            let max_depth = nesting.levels;
+            if max_depth + NATIVE_RECORD_INDENT_LEVEL > crate::bounds::MAX_DOCUMENT_DEPTH {
+                drop(buf);
+                return self.record.serialize(serializer);
+            }
+            if let Some(ctx) = self.ctx.filter(|_| max_depth > 2) {
                 let extra = max_depth - 2;
                 let enter = || {
-                    self.ctx.enter_nested("walk document digest").map_err(|_| {
+                    ctx.enter_nested("walk document digest").map_err(|_| {
                         serde::ser::Error::custom("canonical JSON resource admission refused")
                     })
                 };
@@ -543,7 +826,10 @@ impl Serialize for DigestNativeRecord<'_, '_> {
                 }
             }
             let mut state = serializer.serialize_struct("$serde_json::private::RawValue", 1)?;
-            state.serialize_field("$serde_json::private::RawValue", buf.as_str())?;
+            crate::bounds::note_balanced(buf.len(), nesting.containers);
+            let written = state.serialize_field("$serde_json::private::RawValue", buf.as_str());
+            crate::bounds::clear_balanced();
+            written?;
             state.end()
         })
     }
@@ -605,26 +891,14 @@ fn sorted_records(records: &[NativeRecord]) -> Vec<&NativeRecord> {
     refs
 }
 
-/// A byte sink that feeds a SHA-256 hasher.
-struct DigestWriter(Sha256);
-
-impl std::io::Write for DigestWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0.update(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Borrowed bytes displayed and serialized as two lowercase hexadecimal digits per byte.
 pub struct LowerHex<'a>(pub &'a [u8]);
 
 impl std::fmt::Display for LowerHex<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        for byte in self.0 {
-            write!(formatter, "{byte:02x}")?;
+        let mut text = [0; 128];
+        for chunk in self.0.chunks(text.len() / 2) {
+            formatter.write_str(lower_hex(chunk, &mut text))?;
         }
         Ok(())
     }
@@ -638,7 +912,6 @@ impl Serialize for LowerHex<'_> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
 
     use super::finite_json::CanonicalJsonError;
     use super::{canonical_json_sha256, document_local_sha256, sha256_hex, DigestError};
@@ -647,13 +920,73 @@ mod tests {
     use crate::ids::UnknownId;
     use crate::native::{Native, NativeRecord};
     use crate::unknown::UnknownRecord;
+    use cadmpeg_core::serde_erase::json;
     use cadmpeg_core::CodecError;
+
+    /// A change in a process arena, a parameter program, or a publication
+    /// changes both the machine-local digest and the document digest.
+    #[test]
+    fn process_programs_and_publications_change_both_digests() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        use cadmpeg_core::text::NonBlankString;
+
+        use crate::design::configuration::Publication;
+        use crate::design::program::{ParameterProgram, ProgramBody};
+        use crate::design::selection::{PickTarget, Picked};
+        use crate::validate::design::fixture as design;
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::service();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let local = |ir: &CadIr| {
+            document_local_sha256(&ctx, ir, None, "test", "test:file:source#0").unwrap()
+        };
+        let content = |ir: &CadIr| super::content_digest(&ctx, ir).unwrap().to_string();
+        let base = crate::validate::process::fixture::document();
+        let base_local = local(&base);
+        let base_content = content(&base);
+
+        let mut process = base.clone();
+        process.process.setups.clear();
+        assert_ne!(local(&process), base_local);
+        assert_ne!(content(&process), base_content);
+
+        let mut programs = base.clone();
+        programs.design.programs.push(ParameterProgram {
+            id: design::id("program", "relations"),
+            scope: design::id("definition", "part"),
+            owner: None,
+            stage: None,
+            name: None,
+            body: ProgramBody::Neutral(Vec::new()),
+        });
+        assert_ne!(local(&programs), base_local);
+        assert_ne!(content(&programs), base_content);
+
+        let mut publications = base.clone();
+        publications.design.publications.push(Publication {
+            id: design::id("publication", "entry"),
+            scope: design::id("definition", "part"),
+            name: NonBlankString::new("entry").unwrap(),
+            target: Some(Picked {
+                target: PickTarget::Native { within: None },
+                context: None,
+                native: None,
+                domain: None,
+                witness: None,
+                resolved: None,
+            }),
+        });
+        assert_ne!(local(&publications), base_local);
+        assert_ne!(content(&publications), base_content);
+        ctx.finish_session().unwrap();
+    }
 
     #[test]
     fn canonical_json_sha256_matches_json_larger_than_the_buffer() {
         let value: Vec<String> = (0..6_000).map(|index| format!("entry-{index}")).collect();
         let json = crate::hash::finite_json::to_canonical_json_string(&value).unwrap();
-        assert!(json.len() > super::DIGEST_BUFFER_BYTES);
+        assert!(json.len() > cadmpeg_core::finite_json::DIGEST_BUFFER_BYTES);
         assert_eq!(
             canonical_json_sha256(
                 &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -702,16 +1035,24 @@ mod tests {
         ] {
             let hex = super::LowerHex(bytes);
             assert_eq!(hex.to_string(), expected);
-            assert_eq!(
-                serde_json::to_value(&hex).unwrap(),
-                serde_json::json!(expected)
-            );
+            assert_eq!(json::to_value(&hex).unwrap(), cadmpeg_core::json!(expected));
         }
     }
 
     #[test]
+    fn lower_hex_displays_bytes_past_one_chunk() {
+        let bytes: Vec<u8> = (0..=255).collect();
+        let expected = bytes.iter().fold(String::new(), |mut text, byte| {
+            use std::fmt::Write as _;
+            write!(text, "{byte:02x}").unwrap();
+            text
+        });
+        assert_eq!(super::LowerHex(&bytes).to_string(), expected);
+    }
+
+    #[test]
     fn a_nested_non_finite_float_has_no_digest() {
-        let nested = serde_json::json!({ "outer": [{ "inner": 1.0 }] });
+        let nested = cadmpeg_core::json!({ "outer": [{ "inner": 1.0 }] });
         assert!(canonical_json_sha256(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &nested
@@ -739,7 +1080,7 @@ mod tests {
 
     /// Record covering JSON shapes whose rendering could drift.
     fn pinned_record() -> NativeRecord {
-        let serde_json::Value::Object(fields) = serde_json::json!({
+        let serde_json::Value::Object(fields) = cadmpeg_core::json!({
             "zeta": null,
             "alpha": [-1, 0, 1.5, 2.0, 1e10, 1e-7],
             "beta": {
@@ -798,10 +1139,7 @@ mod tests {
   "gamma": 9007199254740993,
   "zeta": null
 }"#;
-        assert_eq!(
-            serde_json::to_string_pretty(&pinned_record()).unwrap(),
-            expected
-        );
+        assert_eq!(json::to_string_pretty(&pinned_record()).unwrap(), expected);
     }
 
     /// Same record indented inside namespace and arena, as hashing sees it.
@@ -838,10 +1176,7 @@ mod tests {
     ]
   }
 }"#;
-        assert_eq!(
-            serde_json::to_string_pretty(&pinned_native()).unwrap(),
-            expected
-        );
+        assert_eq!(json::to_string_pretty(&pinned_native()).unwrap(), expected);
     }
 
     /// Digest over the arena above; formatting drift under
@@ -921,7 +1256,7 @@ mod tests {
         .unwrap();
 
         let mut readable_fields = serde_json::Map::new();
-        readable_fields.insert("links".into(), serde_json::json!([]));
+        readable_fields.insert("links".into(), cadmpeg_core::json!([]));
         let readable_ir = pinned_document_with_unknown(readable_fields);
         let readable = document_local_sha256(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -934,7 +1269,7 @@ mod tests {
         assert_ne!(readable, absent);
 
         let mut unreadable_fields = serde_json::Map::new();
-        unreadable_fields.insert("links".into(), serde_json::json!(7));
+        unreadable_fields.insert("links".into(), cadmpeg_core::json!(7));
         let unreadable = pinned_document_with_unknown(unreadable_fields);
         assert!(document_local_sha256(
             &cadmpeg_core::decode::test_support::service_decode_context(),
@@ -955,7 +1290,7 @@ mod tests {
 
         // Source retention fields belong to the sidecar. They cannot be
         // silently reduced out of a reserved product unknown record.
-        let serde_json::Value::Object(source_fields) = serde_json::json!({
+        let serde_json::Value::Object(source_fields) = cadmpeg_core::json!({
             "links": [], "offset": 4096, "byte_len": 12,
             "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
             "data": "AQID"
@@ -984,7 +1319,7 @@ mod tests {
                 &ir
             )
             .unwrap(),
-            "ed973e3fccbfe465c1ce26ee06372ac3151356fcdaeba850c5bd028009a61e02"
+            "2aa1fabd2539372db7994cc1d5f16179c6019c3dbf27f6417f271f1937719925"
         );
         assert_eq!(
             document_local_sha256(
@@ -995,7 +1330,7 @@ mod tests {
                 "pin:test:source-image#0"
             )
             .unwrap(),
-            "b05cf37e11d812511ae3830a8f0d138eb69e7d0fbf87b00534f39a79a30722de"
+            "cd5af94cc6deed731fcc012e554c5baae809f8ea7c821d56b853acdcbe7d121e"
         );
     }
 
@@ -1074,7 +1409,7 @@ mod tests {
         let independently_normalized = cloned_local_digest(&ir, "pin", "pin:test:source-image#0");
         assert_eq!(
             independently_normalized,
-            "93ec763bbb89f3a4269601f6ba4102cd6c0bb47cc670fa2fbec1999ebee25888"
+            "ae9bfe7422301a96c2b048d16c7d4428b191f3e16dddf5b4db4d6b41383e5ee1"
         );
         assert_eq!(
             document_local_sha256(
@@ -1312,7 +1647,6 @@ mod tests {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry.procedural_curves.push(ProceduralCurve::new(
                 construction,
@@ -1357,7 +1691,6 @@ mod tests {
                         cache: None,
                     },
                     source_object: None,
-                    native_ref: None,
                 });
             }
             let arena = DecodeArena::new();
@@ -1394,10 +1727,127 @@ mod tests {
         );
     }
 
+    /// A document whose native records hold every JSON value kind, a negative
+    /// zero, and a record that nests past the document bound.
+    fn native_document() -> CadIr {
+        let mut deep = serde_json::Value::from(-0.0);
+        for _ in 0..140 {
+            deep = serde_json::Value::Array(vec![deep]);
+        }
+        let serde_json::Value::Object(fields) = cadmpeg_core::json!({
+            "deep": deep,
+            "zero": -0.0,
+            "spelled": "-0.0",
+            "text": "\u{e9}\"\\\n",
+        }) else {
+            panic!("the record literal is a JSON object");
+        };
+        let deep = NativeRecord::new(
+            crate::ids::Identity::new("pin:test:record#1").expect("valid identity"),
+            fields,
+        )
+        .expect("valid native identity");
+        let mut ir = unit_cube().expect("the example builds");
+        ir.native = pinned_native();
+        ir.native
+            .namespace_mut(crate::codec_id!("pin"))
+            .arenas_mut()
+            .get_mut("records")
+            .expect("pinned arena")
+            .push(deep);
+        ir.finalize();
+        ir
+    }
+
+    /// The bytes and the measure of `ir` written with each record parsed and
+    /// written again.
+    fn parsed_canonical_json(ir: &CadIr) -> (Vec<u8>, crate::bounds::Measured) {
+        let mut bytes = Vec::new();
+        let mut measure = crate::bounds::Measure::new(&mut bytes);
+        super::finite_json::write_canonical_json_erased(
+            super::finite_json::admission::CanonicalAdmission::unlimited(),
+            &mut measure,
+            &|serializer| ir.serialize_erased(serializer),
+        )
+        .expect("the document has canonical JSON");
+        let measured = measure.finish();
+        (bytes, measured)
+    }
+
+    #[test]
+    fn stored_native_text_writes_the_bytes_of_its_parse() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+        let ir = native_document();
+        let (parsed, parsed_measured) = parsed_canonical_json(&ir);
+        let (stored, stored_measured) =
+            super::measured_canonical_json(&ir).expect("the document has canonical JSON");
+        assert_eq!(String::from_utf8(stored), String::from_utf8(parsed.clone()));
+        assert_eq!(stored_measured.records, parsed_measured.records);
+        assert_eq!(stored_measured.outside, parsed_measured.outside);
+        assert_eq!(stored_measured.records.len(), 1);
+
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy {
+            limits: ResourceLimits {
+                max_recursion_depth: crate::bounds::DIGEST_WALK_DEPTH,
+                ..DecodePolicy::service().limits
+            },
+        };
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
+        assert_eq!(
+            digest
+                .expect("the walk admits the document")
+                .content_digest()
+                .to_string(),
+            sha256_hex(&parsed)
+        );
+        assert_eq!(measured.records, parsed_measured.records);
+        assert_eq!(
+            super::content_digest(&ctx, &ir).unwrap().to_string(),
+            sha256_hex(&parsed)
+        );
+    }
+
+    #[test]
+    fn stored_native_text_is_refused_where_its_parse_is_refused() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
+        let ir = native_document();
+        for depth in [16, 64, 128] {
+            let arena = DecodeArena::new();
+            let policy = DecodePolicy {
+                limits: ResourceLimits {
+                    max_recursion_depth: depth,
+                    ..DecodePolicy::service().limits
+                },
+            };
+            let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+            let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
+            assert!(digest.is_err(), "depth {depth} admits the document");
+            let parsed_arena = DecodeArena::new();
+            let (parsed_ctx, _) =
+                DecodeContext::from_root_bytes(&[], &parsed_arena, &policy).unwrap();
+            let mut bytes = Vec::new();
+            let mut measure = crate::bounds::Measure::new(&mut bytes);
+            let written = super::finite_json::write_canonical_json_erased(
+                super::finite_json::admission::CanonicalAdmission::limited(
+                    &parsed_ctx,
+                    "walk document digest",
+                ),
+                &mut measure,
+                &|serializer| ir.serialize_erased(serializer),
+            );
+            let parsed_measured = measure.finish();
+            assert!(written.is_err());
+            assert_eq!(measured.records, parsed_measured.records, "depth {depth}");
+            assert_eq!(measured.outside, parsed_measured.outside, "depth {depth}");
+        }
+    }
+
     #[test]
     fn pretty_format_compact_json_matches_canonical_pretty_printer() {
         let samples = [
-            serde_json::json!({
+            cadmpeg_core::json!({
                 "id": "test:scope:kind#0",
                 "empty_obj": {},
                 "empty_arr": [],
@@ -1407,16 +1857,27 @@ mod tests {
                 "escaped": "a\"b\\c\n\t\"{}",
                 "nested": { "k": [1, true, null, { "x": -0.0 }] }
             }),
-            serde_json::json!({
+            cadmpeg_core::json!({
                 "id": "test:scope:kind#1",
                 "payload": [[-0.0], [[[]]], {"a": {"b": {}}}]
             }),
+            cadmpeg_core::json!({
+                "id": "test:scope:kind#2",
+                "deep": (0..40).fold(cadmpeg_core::json!([1, {"k": -0.0}]), |inner, _| {
+                    cadmpeg_core::json!([inner, {}])
+                })
+            }),
         ];
         for sample in &samples {
-            let compact = serde_json::to_string(sample).unwrap();
+            let compact = json::to_string(sample).unwrap();
             let mut formatted = String::new();
-            let max_depth = super::pretty_format_compact_json(&compact, 0, &mut formatted);
-            assert!(max_depth >= 2);
+            let nesting = super::pretty_format_compact_json(&compact, 0, &mut formatted);
+            assert!(nesting.levels >= 2);
+            assert_eq!(
+                nesting.containers,
+                crate::bounds::text_depth(&compact),
+                "container depth of {compact}"
+            );
             let canonical = crate::hash::finite_json::to_canonical_json_string(sample).unwrap();
             assert_eq!(formatted, canonical, "mismatch for {compact}");
         }
@@ -1447,6 +1908,34 @@ mod tests {
             digest_fast,
             cloned_local_digest(&ir, "test", "test:file:source#0")
         );
+    }
+
+    #[test]
+    fn digest_walk_measures_native_record_depth_from_its_text() {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let arena = DecodeArena::new();
+        let mut policy = DecodePolicy::service();
+        policy.limits.max_recursion_depth = 1024;
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+        let id = "test:scope:item#0";
+        let stated_depth = crate::bounds::MAX_DOCUMENT_DEPTH;
+        let record = NativeRecord::from_canonical_flat(
+            &ctx,
+            id,
+            format!("{{\"id\":\"{id}\",\"seq\":[1]}}"),
+            stated_depth,
+        )
+        .unwrap();
+        let mut ir = CadIr::empty();
+        ir.native
+            .namespace_mut(crate::codec_id!("test"))
+            .set_arena_records("items", vec![record])
+            .unwrap();
+        ir.finalize();
+        let (digest, measured) = super::measured_content_digest(&ctx, &ir, None);
+        digest.unwrap();
+        assert!(measured.records.is_empty(), "{:?}", measured.records);
+        assert!(measured.outside.is_empty(), "{:?}", measured.outside);
     }
 }
 

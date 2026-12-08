@@ -2,12 +2,11 @@
 //! The registry is the oracle for the pinned ids, so the test reads it rather
 //! than a second copy of the list.
 
-#![allow(clippy::unwrap_used)]
-
+use super::registry_ids::FORMAT;
 use super::{
     dialect_loss, schema_edition_loss, AlternateEncoding, StepDialect,
     DECLARED_FILE_SCHEMA_IDENTIFIER, DECLARED_FILE_SCHEMA_IDENTIFIERS,
-    DECLARED_IMPLEMENTATION_LEVEL, DECLARED_LONG_FORM_ARCS, FORMAT, NEAREST_STRATEGY,
+    DECLARED_IMPLEMENTATION_LEVEL, DECLARED_LONG_FORM_ARCS, NEAREST_STRATEGY,
 };
 use crate::loss::StepLossCode;
 use crate::options::StepSchema;
@@ -265,7 +264,7 @@ fn the_edition_unspecified_row_is_admitted_and_charges_nothing() {
     // The AP242 name with no object identifier declares the schema and leaves
     // the edition unspecified. The reader's single Part 21 grammar is that
     // row's declared strategy and the edition axis is undeclared rather than
-    // substituted, so this is a verified read: `DecodeMode::Strict` accepts it.
+    // substituted, so this is a verified read: a pinned decode strictness accepts it.
     let matched = {
         StepDialect::classify(&exchange(
             &["AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"],

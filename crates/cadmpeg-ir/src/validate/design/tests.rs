@@ -2,11 +2,13 @@
 //! Tests of the design rules: a document that meets every rule, and one
 //! breach per rule, each reported with its check and severity.
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
+use cadmpeg_core::json;
 use serde::de::DeserializeOwned;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::design::container::Container;
 use crate::design::evaluation::{CurrentState, EvaluationStatus};
@@ -36,11 +38,12 @@ fn key(kind: &str, key: &str) -> String {
 }
 
 fn from<T: DeserializeOwned>(value: Value) -> T {
-    serde_json::from_value(value).unwrap()
+    json::from_value(value).unwrap()
 }
 
 fn feature(name: &str, operation: Value) -> Feature {
     Feature {
+        unstated: None,
         id: id("feature", name),
         name: None,
         suppressed: None,
@@ -110,6 +113,14 @@ fn input_anchor() -> Value {
     json!({"kind": "input"})
 }
 
+/// The definition whose design the scope is.
+fn part() -> crate::products::ProductDefinition {
+    crate::products::ProductDefinition::new(
+        id("product_definition", "part"),
+        crate::products::Storage::Embedded,
+    )
+}
+
 /// A timeline of features in one scope.
 fn timeline(features: Vec<Feature>) -> CadIr {
     let mut ir = CadIr::empty();
@@ -127,6 +138,8 @@ fn timeline(features: Vec<Feature>) -> CadIr {
             "rollback": {"kind": "end"}
         }
     })));
+    ir.model.product_definitions.push(part());
+    crate::examples::add_document_root(&mut ir);
     ir.design.scopes.push(DesignScope {
         definition: id("product_definition", "part"),
         roots: vec![id("container", "timeline")],
@@ -135,6 +148,7 @@ fn timeline(features: Vec<Feature>) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::default(),
+        unstated: None,
     });
     ir.design.features = features;
     ir.design
@@ -166,7 +180,7 @@ fn planes() -> Vec<Feature> {
 }
 
 fn findings(ir: &CadIr) -> Vec<Finding> {
-    let report = crate::validate::validate_neutral(ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(ir).unwrap();
     report.findings
 }
 
@@ -249,8 +263,45 @@ fn a_pick_of_a_later_feature_is_an_error_and_a_cycle_back_edge_a_warning() {
         &cycle,
         Check::Design,
         Severity::Warning,
-        "back-edge of a dependency cycle",
+        "depend on each other in a cycle",
     );
+    let reported: Vec<_> = findings(&cycle)
+        .into_iter()
+        .filter(|finding| finding.message.contains("depend"))
+        .collect();
+    assert_eq!(reported.len(), 1, "{reported:#?}");
+}
+
+#[test]
+fn a_cycle_that_no_order_breaks_is_a_warning() {
+    let datum = |name: &str, of: &str| {
+        feature(
+            name,
+            plane_datum(construction(vec![input(
+                "offset",
+                Some(named(json!({"kind": "current"}), vec![datum_pick(of)])),
+                Some(length(1.0)),
+            )])),
+        )
+    };
+    let mut ir = timeline(vec![datum("a", "b"), datum("b", "a")]);
+    ir.design.containers[0] = from(json!({
+        "kind": "unordered",
+        "value": {
+            "id": key("container", "timeline"),
+            "kind": "group",
+            "members": [
+                {"kind": "feature", "value": key("feature", "a")},
+                {"kind": "feature", "value": key("feature", "b")}
+            ]
+        }
+    }));
+    let cycles: Vec<_> = findings(&ir)
+        .into_iter()
+        .filter(|finding| finding.message.contains("depend on each other in a cycle"))
+        .collect();
+    assert_eq!(cycles.len(), 1, "{cycles:#?}");
+    assert_eq!(cycles[0].severity, Severity::Warning);
 }
 
 #[test]
@@ -400,6 +451,40 @@ fn construction_inputs_are_checked_against_their_kind_and_relation() {
 }
 
 #[test]
+fn a_built_centroid_reference_is_admitted() {
+    let point = |inputs: Vec<Value>| {
+        json!({"kind": "datum", "value": {
+            "element": {"kind": "points", "value": [construction(inputs)]},
+            "native_options": {},
+            "source_settings": {}
+        }})
+    };
+    let built = json!({
+        "role": {"subject": "whole", "relation": {"kind": "centroid"}},
+        "reference": {"kind": "built", "value": {
+            "kind": "point",
+            "inputs": [input(
+                "coincident",
+                Some(named(input_anchor(), vec![principal("origin")])),
+                None,
+            )],
+            "after": [],
+            "resolved_in": {}
+        }}
+    });
+    let mut features = planes();
+    features[1] = feature("b", point(vec![built]));
+    let ir = timeline(features);
+    let findings = findings(&ir);
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.message.contains("nested construction")),
+        "{findings:#?}"
+    );
+}
+
+#[test]
 fn a_resolved_plane_whose_axes_are_not_perpendicular_is_an_error() {
     let mut features = planes();
     let mut skew = construction(vec![input(
@@ -418,6 +503,46 @@ fn a_resolved_plane_whose_axes_are_not_perpendicular_is_an_error() {
         Check::Design,
         Severity::Error,
         "not perpendicular",
+    );
+}
+
+#[test]
+fn a_container_result_is_the_result_of_an_ordered_container() {
+    let combine = |container: &str| {
+        feature(
+            "combine",
+            json!({"kind": "combine", "value": {
+                "tools": named(json!({"kind": "current"}), vec![json!({
+                    "target": {"kind": "container_result", "value": container},
+                })]),
+                "op": {"kind": "join"},
+                "native_options": {}, "source_settings": {},
+            }}),
+        )
+    };
+    let ir = timeline(vec![combine(&key("container", "timeline"))]);
+    assert_clean(&ir);
+    assert_finding(
+        &timeline(vec![combine(&key("container", "missing"))]),
+        Check::Design,
+        Severity::Error,
+        "a pick names a result's container that does not exist",
+    );
+    let mut unordered = ir;
+    let Container::Ordered { id, members, .. } = unordered.design.containers[0].clone() else {
+        panic!("an ordered container");
+    };
+    unordered.design.containers[0] = Container::Unordered {
+        name: None,
+        id,
+        kind: crate::design::container::UnorderedKind::Group,
+        members: members.into_iter().collect(),
+    };
+    assert_finding(
+        &unordered,
+        Check::Design,
+        Severity::Error,
+        "which is not an ordered container",
     );
 }
 
@@ -480,13 +605,14 @@ fn bracket_plane_on_the_timeline_origin() -> CadIr {
         id("product_definition", "bracket"),
         None,
     );
-    let mut part = ProductDefinition::new(id("product_definition", "part"), Storage::Embedded);
+    let mut part = part();
     part.occurrences.push(occurrence.id.clone());
     ir.model.product_definitions = vec![
         ProductDefinition::new(id("product_definition", "bracket"), Storage::Embedded),
         part,
     ];
     ir.model.occurrences.push(occurrence);
+    crate::examples::add_document_root(&mut ir);
     ir
 }
 
@@ -554,6 +680,195 @@ fn a_pinned_position_that_does_not_resolve_is_an_error() {
     );
 }
 
+/// Datum `a` on the XY plane and datum `b` offset from it, members of one
+/// unordered group, `b`'s input anchored at `anchor`.
+fn grouped(anchor: Value) -> CadIr {
+    let features = vec![
+        feature(
+            "a",
+            plane_datum(construction(vec![input(
+                "coincident",
+                Some(named(
+                    json!({"kind": "current"}),
+                    vec![principal("xy_plane")],
+                )),
+                None,
+            )])),
+        ),
+        feature(
+            "b",
+            plane_datum(construction(vec![input(
+                "offset",
+                Some(named(anchor, vec![datum_pick("a")])),
+                Some(length(10.0)),
+            )])),
+        ),
+    ];
+    let mut ir = timeline(features);
+    ir.design.containers[0] = from(json!({
+        "kind": "unordered",
+        "value": {
+            "id": key("container", "timeline"),
+            "kind": "group",
+            "members": [
+                {"kind": "feature", "value": key("feature", "a")},
+                {"kind": "feature", "value": key("feature", "b")}
+            ]
+        }
+    }));
+    ir
+}
+
+fn pinned_after(member: &str, key: &str) -> Value {
+    json!({"kind": "pinned", "value": {"kind": "after", "value": {"kind": member, "value": key}}})
+}
+
+#[test]
+fn a_group_member_is_pinned_only_after_a_member_with_a_result_of_its_own() {
+    assert_clean(&grouped(json!({"kind": "current"})));
+    // A datum is stateless, so it has no result of its own (§5.3, §5.4).
+    assert_finding(
+        &grouped(pinned_after("feature", &key("feature", "a"))),
+        Check::Design,
+        Severity::Error,
+        "with no result of its own in any configuration",
+    );
+    let mut ir = grouped(pinned_after("feature", &key("feature", "a")));
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude);
+    assert_clean(&ir);
+}
+
+/// `grouped(Current)` with a third member, an extrude with a current
+/// state, so that the scope's current geometry is stated and holds neither
+/// datum.
+fn grouped_beside_a_current_state() -> CadIr {
+    let mut ir = grouped(json!({"kind": "current"}));
+    ir.design.features.push(feature(
+        "c",
+        json!({"kind": "unresolved", "value": {"family": "extrude", "native_options": {}, "source_settings": {}}}),
+    ));
+    let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    members.insert(from(
+        json!({"kind": "feature", "value": key("feature", "c")}),
+    ));
+    ir.design.scopes[0].current.push(from(json!({
+        "at": {"kind": "after", "value": {"kind": "feature", "value": key("feature", "c")}},
+        "bodies": [],
+        "poses": [],
+        "status": "current"
+    })));
+    ir
+}
+
+#[test]
+fn a_group_member_attached_to_a_stateless_member_orders_it_before_its_picks() {
+    // Datum b is attached to datum a; no current state depends on either.
+    assert_clean(&grouped_beside_a_current_state());
+
+    let mut cycle = grouped_beside_a_current_state();
+    cycle.design.features[0] = feature(
+        "a",
+        plane_datum(construction(vec![input(
+            "offset",
+            Some(named(json!({"kind": "current"}), vec![datum_pick("b")])),
+            Some(length(1.0)),
+        )])),
+    );
+    assert_finding(
+        &cycle,
+        Check::Design,
+        Severity::Warning,
+        "depend on each other in a cycle",
+    );
+    assert!(!findings(&cycle).iter().any(|finding| {
+        finding.severity == Severity::Error
+            && finding
+                .message
+                .contains("does not depend-order before its anchor")
+    }));
+}
+
+/// `grouped_beside_a_current_state` with datum `a` moved into an ordered
+/// Body, a member of the group, whose rollback is before `a`.
+fn grouped_beside_an_unbuilt_body() -> CadIr {
+    let mut ir = grouped_beside_a_current_state();
+    let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    members.remove(&from(
+        json!({"kind": "feature", "value": key("feature", "a")}),
+    ));
+    members.insert(from(
+        json!({"kind": "container", "value": key("container", "body")}),
+    ));
+    ir.design.containers.push(from(json!({
+        "kind": "ordered",
+        "value": {
+            "id": key("container", "body"),
+            "kind": "body",
+            "members": [{"kind": "feature", "value": key("feature", "a")}],
+            "folders": [],
+            "rollback": {"kind": "before", "value": {"kind": "feature", "value": key("feature", "a")}}
+        }
+    })));
+    ir
+}
+
+#[test]
+fn a_group_member_attached_to_an_unbuilt_stateless_feature_orders_it_before_its_picks() {
+    // A member of an unordered container depends on each stateless feature
+    // its own selections pick, in whichever container that feature sits
+    // (§5.3).
+    assert_clean(&grouped_beside_an_unbuilt_body());
+}
+
+#[test]
+fn a_group_member_attached_to_a_suppressed_member_orders_it_before_its_picks() {
+    // A suppressed extrude is stateless (§5.4), so it has no state that the
+    // current geometry could hold.
+    let mut ir = grouped_beside_a_current_state();
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(crate::design::feature::OperationFamily::Extrude);
+    ir.design.features[0].suppressed = Some(crate::design::dimension::Dimension::Literal(true));
+    assert_clean(&ir);
+}
+
+#[test]
+fn a_group_member_is_not_pinned_after_a_container() {
+    let mut ir = grouped(pinned_after("container", &key("container", "body")));
+    ir.design.containers.push(from(json!({
+        "kind": "ordered",
+        "value": {
+            "id": key("container", "body"),
+            "kind": "body",
+            "members": [],
+            "folders": [],
+            "rollback": {"kind": "end"}
+        }
+    })));
+    let Container::Unordered { members, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    members.insert(from(
+        json!({"kind": "container", "value": key("container", "body")}),
+    ));
+    assert_finding(
+        &ir,
+        Check::Design,
+        Severity::Error,
+        "is pinned to a state other than another member's result",
+    );
+    assert_finding(
+        &grouped(pinned_after("container", &key("container", "timeline"))),
+        Check::Design,
+        Severity::Error,
+        "pinned to a position that does not resolve",
+    );
+}
+
 #[test]
 fn a_linked_datum_states_no_link_source() {
     let mut features = planes();
@@ -607,8 +922,16 @@ fn generated(kind: &str, feature: &str) -> TopoName {
 /// named by `a`.
 fn named_cube() -> CadIr {
     let mut ir = crate::examples::unit_cube().unwrap();
-    let design = timeline(planes()).design;
-    ir.design = design;
+    ir.design = timeline(planes()).design;
+    let bodies = ir
+        .model
+        .product_definitions
+        .iter_mut()
+        .flat_map(|definition| std::mem::take(&mut definition.bodies))
+        .collect();
+    ir.model
+        .product_definitions
+        .insert(0, crate::products::ProductDefinition { bodies, ..part() });
     ir.design.scopes[0].current.push(CurrentState {
         at: from(
             json!({"kind": "after", "value": {"kind": "feature", "value": key("feature", "b")}}),
@@ -631,6 +954,7 @@ fn named_cube() -> CadIr {
             native: None,
         },
     )]));
+    crate::examples::add_document_root(&mut ir);
     ir
 }
 
@@ -714,29 +1038,73 @@ fn current_pick(target: PickTarget) -> Picked {
     }
 }
 
-/// The current geometry's scope publishes one pick.
-fn publish(ir: &mut CadIr, target: Picked) {
+/// Adds one current-state pick to the second datum's source options.
+fn attach_current_pick(ir: &mut CadIr, target: Picked) {
+    let FeatureOperation::Datum(datum) = &mut ir.design.features[1].definition.operation else {
+        panic!("expected a datum");
+    };
+    let selection = from(named(
+        json!({"kind": "current"}),
+        vec![json::to_value(target).unwrap()],
+    ));
+    datum.native_options.insert(
+        crate::codec_name!("test:pick"),
+        crate::design::options::NativeOption::Selection(selection),
+    );
+}
+
+/// The named cube with a publication of `target`.
+fn publishing(target: Option<Picked>) -> CadIr {
+    let mut ir = named_cube();
+    let scope = ir.design.scopes[0].definition.clone();
     ir.design
         .publications
         .push(crate::design::configuration::Publication {
-            id: id("publication", "1"),
-            scope: id("product_definition", "part"),
-            name: cadmpeg_core::text::NonBlankString::new("face").unwrap(),
+            id: id("publication", "entry"),
+            scope,
+            name: cadmpeg_core::text::NonBlankString::new("entry").unwrap(),
             target,
         });
+    ir
+}
+
+#[test]
+fn a_publication_states_a_pick_or_no_target() {
+    assert_clean(&publishing(None));
+    let named = publishing(Some(current_pick(PickTarget::Entity(generated(
+        "face", "a",
+    )))));
+    assert_clean(&named);
+    assert_finding(
+        &publishing(Some(current_pick(PickTarget::Native { within: None }))),
+        Check::Design,
+        Severity::Error,
+        "neither a native name nor a witness",
+    );
+}
+
+#[test]
+fn a_publication_without_a_target_omits_the_member() {
+    let ir = publishing(None);
+    let mut wire = json::to_value(&ir.design.publications[0]).unwrap();
+    assert!(wire.get("target").is_none());
+    let read: crate::design::configuration::Publication = json::from_value(wire.clone()).unwrap();
+    assert_eq!(read, ir.design.publications[0]);
+    wire["target"] = Value::Null;
+    assert!(json::from_value::<crate::design::configuration::Publication>(wire).is_err());
 }
 
 #[test]
 fn an_entity_pick_matches_a_name_of_its_anchored_state() {
     let mut ir = named_cube();
-    publish(
+    attach_current_pick(
         &mut ir,
         current_pick(PickTarget::Entity(generated("face", "a"))),
     );
     assert_clean(&ir);
 
     let mut ir = named_cube();
-    publish(
+    attach_current_pick(
         &mut ir,
         current_pick(PickTarget::Entity(generated("face", "b"))),
     );
@@ -757,7 +1125,7 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
         },
     ] {
         let mut ir = named_cube();
-        publish(&mut ir, current_pick(PickTarget::Entity(name.clone())));
+        attach_current_pick(&mut ir, current_pick(PickTarget::Entity(name.clone())));
         let errors: Vec<_> = findings(&ir)
             .into_iter()
             .filter(|finding| finding.severity == Severity::Error)
@@ -769,7 +1137,7 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
     let mut ir = named_cube();
     let mut pick = current_pick(PickTarget::Entity(generated("face", "a")));
     pick.resolved = Some(vec![EntityRef::Face(id("face", "elsewhere"))]);
-    publish(&mut ir, pick);
+    attach_current_pick(&mut ir, pick);
     assert_finding(
         &ir,
         Check::Design,
@@ -779,13 +1147,37 @@ fn an_entity_pick_matches_a_name_of_its_anchored_state() {
 }
 
 #[test]
+fn a_current_pick_resolves_in_the_unproduced_bodies_of_its_scope() {
+    let text = "not a record of its anchored state";
+    for unproduced in [false, true] {
+        let mut ir = named_cube();
+        let body = ir.geometry.bodies[0].id.clone();
+        let mut pick = current_pick(PickTarget::Native { within: None });
+        pick.resolved = Some(vec![EntityRef::Body(body.clone())]);
+        attach_current_pick(&mut ir, pick);
+        let scope = &mut ir.design.scopes[0];
+        assert!(!scope.current.is_empty());
+        for state in &mut scope.current {
+            state.bodies.retain(|held| *held != body);
+        }
+        if unproduced {
+            scope.unproduced.insert(body);
+        }
+        let refused = findings(&ir)
+            .iter()
+            .any(|finding| finding.message.contains(text));
+        assert_eq!(refused, !unproduced);
+    }
+}
+
+#[test]
 fn a_witness_body_is_closed_over_its_own_references() {
     let mut ir = named_cube();
     let mut body = ir.geometry.clone();
     body.shells.clear();
     let mut pick = current_pick(PickTarget::Native { within: None });
     pick.witness = Some(witness_body(body));
-    publish(&mut ir, pick);
+    attach_current_pick(&mut ir, pick);
     let findings = findings(&ir);
     assert!(
         findings
@@ -814,7 +1206,7 @@ fn a_witness_body_meets_the_rules_of_one_topology() {
         let mut ir = named_cube();
         let mut pick = current_pick(PickTarget::Native { within: None });
         pick.witness = Some(witness_body(body));
-        publish(&mut ir, pick);
+        attach_current_pick(&mut ir, pick);
         findings(&ir)
             .into_iter()
             .filter(|finding| finding.message.starts_with("witness body:"))
@@ -847,7 +1239,7 @@ fn a_witness_body_meets_the_rules_of_one_topology() {
     );
 }
 
-/// A construction nested to the desktop construction ceiling, its innermost
+/// A construction nested `depth` levels, its innermost
 /// reference a pick.
 fn nested_plane(depth: usize) -> Value {
     let mut inner = construction(vec![input(
@@ -866,17 +1258,20 @@ fn nested_plane(depth: usize) -> Value {
 }
 
 #[test]
-fn the_walk_at_the_construction_ceiling_runs_on_a_small_stack() {
-    let ceiling =
-        usize::try_from(cadmpeg_core::decode::ResourceLimits::desktop().max_construction_depth)
-            .unwrap();
-    let ir = timeline(vec![feature("a", plane_datum(nested_plane(ceiling)))]);
-    let findings = std::thread::Builder::new()
-        .stack_size(256 * 1024)
-        .spawn(move || findings(&ir))
-        .unwrap()
-        .join()
+fn the_walk_of_the_deepest_construction_runs_on_the_smallest_default_stack() {
+    // A nested construction is four levels of JSON: inputs, input, reference
+    // and construction. The deepest nesting a document holds is the last
+    // whose document is within the document bound.
+    let (depth, ir) = (1..)
+        .map(|depth| timeline(vec![feature("a", plane_datum(nested_plane(depth)))]))
+        .map_while(|ir| {
+            let depth = crate::bounds::text_depth(&json::to_string(&ir).unwrap());
+            (depth <= crate::bounds::MAX_DOCUMENT_DEPTH).then_some((depth, ir))
+        })
+        .last()
         .unwrap();
+    assert!(depth > crate::bounds::MAX_DOCUMENT_DEPTH - 4, "{depth}");
+    let findings = super::fixture::on_the_smallest_default_stack(move || findings(&ir));
     assert!(
         !findings
             .iter()

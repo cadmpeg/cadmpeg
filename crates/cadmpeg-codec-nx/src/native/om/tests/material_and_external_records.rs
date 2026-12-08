@@ -11,6 +11,7 @@ use crate::test_support::test_prt::rmfastload_prt;
 use crate::test_support::test_streams::partition_stream;
 use crate::NxCodec;
 use cadmpeg_core::decode::ResourceDimension;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::Codec;
 use cadmpeg_ir::codec::DecodeOptions;
@@ -66,10 +67,10 @@ fn decode_retains_strict_tiff_material_texture_assets() {
     assert_eq!(assets.len(), 1);
     assert_eq!(assets[0].name(), "AISI Steel 4340");
     assert_eq!(
-        serde_json::to_value(assets[0].byte_order).unwrap(),
+        json::to_value(assets[0].byte_order).unwrap(),
         "little_endian"
     );
-    assert_eq!(serde_json::to_value(&assets[0]).unwrap()["version"], 42);
+    assert_eq!(json::to_value(&assets[0]).unwrap()["version"], 42);
     assert_eq!(assets[0].first_ifd_offset(), 8);
     assert_eq!(
         assets[0].byte_len(),
@@ -147,7 +148,7 @@ fn decode_rejects_ambiguous_nx_arrangement_table_atomically() {
                 .expect("required invariant")
                 .is_empty()
         }));
-        assert!(result.ir().model.configurations.is_empty());
+        assert!(result.ir().design.arrangements.is_empty());
     }
 }
 
@@ -165,7 +166,7 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("required invariant");
-    assert!(result.ir().model.configurations.is_empty());
+    assert!(result.ir().design.arrangements.is_empty());
 
     let file = prt_with_named_payloads(&[
         ("/Root/UG_PART/UG_PART", zlib_compress(&partition_stream())),
@@ -176,9 +177,8 @@ fn decode_rejects_duplicate_nx_configuration_stream_paths_atomically() {
     let result = NxCodec
         .decode(&mut Cursor::new(file), &DecodeOptions::default())
         .expect("required invariant");
-    assert_eq!(result.ir().model.configurations.len(), 1);
-    assert!(!result.ir().model.configurations[0].active);
-    assert!(result.ir().model.configurations[0].bodies.is_none());
+    assert_eq!(result.ir().design.arrangements.len(), 1);
+    assert!(result.ir().design.scopes[0].active_arrangements.is_empty());
     assert!(result.ir().native.namespace("nx").is_none_or(|namespace| {
         namespace
             .arena_as::<super::super::PartAttribute>("part_attributes")
@@ -682,22 +682,38 @@ fn decode_selects_dominant_rmfastload_body() {
         .surfaces
         .iter()
         .all(|surface| surface.id.as_str().starts_with("nx:s0:")));
-    assert_eq!(
-        result
-            .ir()
-            .source
-            .as_ref()
-            .and_then(|source| source.attributes.get("active_body_selector"))
-            .map(String::as_str),
-        Some("rmfastload_object_id_membership")
-    );
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
-    assert!(
-        validation.findings.is_empty(),
-        "findings: {:?}",
-        validation.findings
-    );
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
+    // The fixture's FACE records state no loop on a PLANE, so each face is
+    // partial and reported once as such, and nothing else is reported.
+    let faces: Vec<&str> = result
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .map(|face| {
+            assert!(face.loops.is_partial(), "{} is not partial", face.id);
+            face.id.as_str()
+        })
+        .collect();
+    assert!(!faces.is_empty());
+    let mut reported: Vec<&str> = validation
+        .findings
+        .iter()
+        .map(|finding| {
+            assert_eq!(
+                finding.check,
+                cadmpeg_ir::report::check::Check::TopologyPartial
+            );
+            assert_eq!(finding.severity, cadmpeg_ir::report::Severity::Warning);
+            assert_eq!(finding.message, "face does not state its boundary in full");
+            finding.entity.as_deref().expect("a finding names its face")
+        })
+        .collect();
+    reported.sort_unstable();
+    let mut expected = faces;
+    expected.sort_unstable();
+    assert_eq!(reported, expected);
 }
 
 #[test]
@@ -811,7 +827,7 @@ fn data_block_column_index_tables_require_complete_mode_and_target_sequence() {
     );
     assert_eq!(tables[0].rows.linked_rows(), ["linked-59", "linked-58"]);
     assert_eq!(
-        serde_json::to_value(&tables[0]).unwrap()["first_target_index"],
+        json::to_value(&tables[0]).unwrap()["first_target_index"],
         63
     );
     assert_eq!(tables[0].rows.last_target_index(), 58);

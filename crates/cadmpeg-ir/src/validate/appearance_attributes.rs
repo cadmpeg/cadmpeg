@@ -5,6 +5,7 @@
 //! PMI, drawing, or presentation record, or a neutral record by its arena;
 //! and the `native_ref` of each record.
 
+use crate::report::check::Ruled;
 use std::collections::BTreeSet;
 
 use crate::appearance::AppearanceTarget;
@@ -16,16 +17,17 @@ use crate::report::check::{Check, Finding};
 use crate::report::Severity;
 use crate::schema::ArenaRecord;
 
-pub(super) fn check_appearance_attributes(
-    ir: &CadIr,
+pub(super) fn check_appearance_attributes_with<'ir>(
+    ir: &'ir CadIr,
     ids: &ModelIndex<'_>,
+    doc_records: &std::cell::OnceCell<DesignRecords<'ir>>,
     findings: &mut Vec<Finding>,
 ) {
     check_native_refs(ir, ids, findings);
     if ir.model.appearance_bindings.is_empty() && ir.model.attributes.is_empty() {
         return;
     }
-    let records = DesignRecords::of(ir);
+    let records = doc_records.get_or_init(|| DesignRecords::of(ir));
     let model = ModelRecords::of(ir);
     let assemblies: BTreeSet<&str> = ir
         .model
@@ -49,7 +51,10 @@ pub(super) fn check_appearance_attributes(
                     error(
                         findings,
                         owner,
-                        format_args!("a definition target states a path"),
+                        crate::rule!(
+                            "appearance_attributes.definition-target-states-path",
+                            "a definition target states a path"
+                        ),
                     );
                 }
             }
@@ -58,12 +63,13 @@ pub(super) fn check_appearance_attributes(
                     error(
                         findings,
                         owner,
-                        format_args!(
+                        crate::rule!(
+                            "appearance_attributes.record-target-names-records-another-target",
                             "record target names `{arena}`, whose records another target arm names"
                         ),
                     );
                 }
-                record(ir, findings, owner, arena, id);
+                record(ir, findings, owner, arena, id.as_str());
             }
             _ => {}
         }
@@ -79,7 +85,8 @@ pub(super) fn check_appearance_attributes(
             error(
                 findings,
                 owner,
-                format_args!(
+                crate::rule!(
+                    "appearance_attributes.states-no-precedence-target-placed-definition",
                     "{}",
                     if orders {
                         "states no precedence on a target a placed definition can state a nearer target under"
@@ -89,14 +96,18 @@ pub(super) fn check_appearance_attributes(
                 ),
             );
         }
-        if let Some(other) = stated.insert(&binding.target, &binding.appearance) {
+        let earlier = match binding.target.entity {
+            AppearanceTarget::Unresolved => None,
+            _ => stated.insert(&binding.target, &binding.appearance),
+        };
+        if let Some(other) = earlier {
             if other != &binding.appearance {
                 super::record_finding(
                     findings,
                     Check::Design,
                     Severity::Warning,
                     Some(owner),
-                    format_args!(
+                    crate::rule!("appearance_attributes.another-binding-names-same-target-path", 
                         "another binding names the same target, path, and state with a different appearance"
                     ),
                 );
@@ -107,14 +118,22 @@ pub(super) fn check_appearance_attributes(
             .as_deref()
             .is_some_and(|id| id.trim().is_empty())
         {
-            error(findings, owner, format_args!("source_entity_id is blank"));
+            error(
+                findings,
+                owner,
+                crate::rule!(
+                    "appearance_attributes.source-entity-id-blank",
+                    "source_entity_id is blank"
+                ),
+            );
         }
         if matches!(binding.target.entity, AppearanceTarget::Unresolved) {
             if binding.source_entity_id.is_none() && binding.native_ref.is_none() {
                 error(
                     findings,
                     owner,
-                    format_args!(
+                    crate::rule!(
+                        "appearance_attributes.unresolved-target-states-neither-source-entity",
                         "an unresolved target states neither source_entity_id nor native_ref"
                     ),
                 );
@@ -123,7 +142,10 @@ pub(super) fn check_appearance_attributes(
                 error(
                     findings,
                     owner,
-                    format_args!("an unresolved target states a path or a state"),
+                    crate::rule!(
+                        "appearance_attributes.unresolved-target-states-path-state",
+                        "an unresolved target states a path or a state"
+                    ),
                 );
             }
         }
@@ -131,9 +153,9 @@ pub(super) fn check_appearance_attributes(
     for attribute in &ir.model.attributes {
         let owner = attribute.id.as_str();
         if let AttributeTarget::Record { arena, id } = &attribute.target.entity {
-            record(ir, findings, owner, arena, id);
+            record(ir, findings, owner, arena, id.as_str());
         } else if let Some((kind, id)) =
-            unresolved_target(&attribute.target.entity, ids, &records, &model)
+            unresolved_target(&attribute.target.entity, ids, records, &model)
         {
             missing(findings, owner, kind, id);
         }
@@ -161,9 +183,7 @@ struct ModelRecords<'a> {
     product_definitions: BTreeSet<&'a str>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
-    semantic_annotations: BTreeSet<&'a str>,
     drawings: BTreeSet<&'a str>,
-    view_presentations: BTreeSet<&'a str>,
 }
 
 impl<'a> ModelRecords<'a> {
@@ -176,9 +196,7 @@ impl<'a> ModelRecords<'a> {
             product_definitions: ids(&model.product_definitions),
             occurrences: ids(&model.occurrences),
             pmi: ids(&model.pmi),
-            semantic_annotations: ids(&model.semantic_annotations),
             drawings: ids(&model.drawings),
-            view_presentations: ids(&model.view_presentations),
         }
     }
 }
@@ -226,7 +244,7 @@ fn unresolved_target<'t>(
         AttributeTarget::Tessellation(id) => (
             "tessellation",
             id.as_str(),
-            ids.tessellations(id, StandardIndex).is_some(),
+            ids.tessellations(id.as_str(), StandardIndex).is_some(),
         ),
         AttributeTarget::Feature(id) => ("feature", id.as_str(), records.holds_feature(id)),
         AttributeTarget::Sketch(id) => ("sketch", id.as_str(), records.holds_sketch(id)),
@@ -246,19 +264,9 @@ fn unresolved_target<'t>(
             id.as_str(),
             model.pmi.contains(id.as_str()),
         ),
-        AttributeTarget::SemanticAnnotation(id) => (
-            "semantic annotation",
-            id.as_str(),
-            model.semantic_annotations.contains(id.as_str()),
-        ),
         AttributeTarget::Drawing(id) => {
             ("drawing", id.as_str(), model.drawings.contains(id.as_str()))
         }
-        AttributeTarget::ViewPresentation(id) => (
-            "view presentation",
-            id.as_str(),
-            model.view_presentations.contains(id.as_str()),
-        ),
         AttributeTarget::Document
         | AttributeTarget::Body(_)
         | AttributeTarget::Face(_)
@@ -312,42 +320,33 @@ fn record(
         None => error(
             findings,
             owner,
-            format_args!("record target names `{arena}`, which is no arena of the model, the design, or the topology"),
+            crate::rule!("appearance_attributes.record-target-names-no-arena-model", "record target names `{arena}`, which is no arena of the model, the design, or the topology"),
         ),
         Some(false) => error(
             findings,
             owner,
-            format_args!("record target `{id}` is no record of arena `{arena}`"),
+            crate::rule!("appearance_attributes.record-target-no-record-arena", "record target `{id}` is no record of arena `{arena}`"),
         ),
         Some(true) => {}
     }
 }
 
-/// Every `native_ref` of an appearance, a binding, and an attribute resolves.
+/// Every `native_ref` of a binding names a native record of the document.
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&String>| {
-        let Some(target) = native_ref else { return };
-        let resolves = super::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+    for binding in &ir.model.appearance_bindings {
+        let Some(target) = binding.native_ref.as_ref() else {
+            continue;
+        };
+        if !ids.native_record_owns(target.as_str()) {
             error(
                 findings,
-                owner,
-                format_args!("native_ref `{target}` does not resolve"),
+                binding.id.as_str(),
+                crate::rule!(
+                    "appearance_attributes.native-ref-does-not-resolve",
+                    "native_ref `{target}` does not resolve"
+                ),
             );
         }
-    };
-    for appearance in &ir.model.appearances {
-        check(appearance.id.as_str(), appearance.native_ref.as_ref());
-    }
-    for binding in &ir.model.appearance_bindings {
-        check(binding.id.as_str(), binding.native_ref.as_ref());
-    }
-    for attribute in &ir.model.attributes {
-        check(attribute.id.as_str(), attribute.native_ref.as_ref());
     }
 }
 
@@ -355,11 +354,14 @@ fn missing(findings: &mut Vec<Finding>, owner: &str, kind: &str, id: &str) {
     error(
         findings,
         owner,
-        format_args!("references missing {kind} `{id}`"),
+        crate::rule!(
+            "appearance_attributes.references-missing",
+            "references missing {kind} `{id}`"
+        ),
     );
 }
 
-fn error(findings: &mut Vec<Finding>, entity: &str, message: std::fmt::Arguments<'_>) {
+fn error(findings: &mut Vec<Finding>, entity: &str, message: Ruled<'_>) {
     super::record_finding(
         findings,
         Check::Design,

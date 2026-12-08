@@ -7,10 +7,9 @@ fn parse_svg(body: &str) -> (TemplateGeometry, Vec<LossNote>) {
         r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:freecad="http://www.freecadweb.org/wiki/index.php?title=Svg_Namespace" width="210mm" height="297mm" viewBox="0 0 210 297">{body}</svg>"#
     );
     let xml = Document::parse(&source).unwrap();
-    let size = DrawingSheet {
-        width_mm: PositiveLength::new(210.0).unwrap(),
-        height_mm: PositiveLength::new(297.0).unwrap(),
-        fields: Vec::new(),
+    let size = SheetSize {
+        width: PositiveLength::new(210.0).unwrap(),
+        height: PositiveLength::new(297.0).unwrap(),
     };
     let editable = BTreeMap::from([("Title", "Resolved title")]);
     let mut losses = Vec::new();
@@ -121,10 +120,9 @@ fn normalizes_circular_arcs_without_approximation() {
 fn stylesheet_effects_refuse_the_whole_template() {
     let source = r#"<svg xmlns="http://www.w3.org/2000/svg" width="210mm" height="297mm" viewBox="0 0 210 297"><style>line { transform: translate(10px,10px) }</style><line x2="10"/></svg>"#;
     let xml = Document::parse(source).unwrap();
-    let size = DrawingSheet {
-        width_mm: PositiveLength::new(210.0).unwrap(),
-        height_mm: PositiveLength::new(297.0).unwrap(),
-        fields: Vec::new(),
+    let size = SheetSize {
+        width: PositiveLength::new(210.0).unwrap(),
+        height: PositiveLength::new(297.0).unwrap(),
     };
     assert!(parse(&xml, &size, &BTreeMap::new(), "Template", &mut Vec::new()).is_err());
 }

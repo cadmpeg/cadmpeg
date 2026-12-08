@@ -1,14 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads Solid Edge compound documents.
+//! Read-only decoder for Solid Edge part (`.par`), sheet-metal (`.psm`), and
+//! assembly (`.asm`) compound documents into [`cadmpeg_ir::CadIr`].
+//!
+//! [`SolidEdgeCodec`] detects Solid Edge compound containers, enumerates their
+//! streams, and decodes primary Parasolid partitions from part and sheet-metal
+//! files into B-rep topology, analytic carriers, and NURBS.
 //!
 //! <!-- generated: capability solidedge -->
-//! Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solid-edge-par-psm-and-asm)).
+//! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solid-edge-par-psm-and-asm)).
 //! <!-- /generated: capability solidedge -->
 
+mod brep;
+mod chart;
 mod container;
 mod decode;
 mod dialect;
+mod geometry;
+mod intersection;
+mod isocurve;
 mod loss;
+mod partition;
+mod sp_curve;
+mod trace;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
@@ -20,7 +33,7 @@ use cadmpeg_ir::ContainerSummary;
 pub struct SolidEdgeCodec;
 
 impl CodecBackend for SolidEdgeCodec {
-    const FORMAT: FormatId = FormatId::new(dialect::FORMAT);
+    const FORMAT: FormatId = FormatId::new(dialect::registry_ids::FORMAT);
 
     fn detect_impl(
         &self,

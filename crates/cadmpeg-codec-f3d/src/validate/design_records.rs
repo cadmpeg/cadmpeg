@@ -128,6 +128,7 @@ pub(super) fn validate_act(
 
     if ctx.ir.fragment {
         findings.push(Finding {
+ rule: cadmpeg_ir::rule_name!("f3d/design_records.skipped-f3d-act-document-root-f3d"),
             check: Check::FragmentSkipped, severity: Severity::Info, entity: None,
             related: Vec::new(),
             message: "skipped f3d.act_document_root and f3d.act_ordinal_coverage: complete ACT stream required".into(),
@@ -224,14 +225,21 @@ pub(super) fn validate_design_intent_failures(ctx: &Ctx, findings: &mut Vec<Find
     for failure in &ctx.native.design_intent_failures {
         let beside_design = ctx
             .ir
-            .model
+            .design
             .features
             .iter()
             .map(|feature| feature.id.as_str())
             .chain(
                 ctx.ir
-                    .model
+                    .design
                     .sketches
+                    .iter()
+                    .map(|sketch| sketch.id.as_str()),
+            )
+            .chain(
+                ctx.ir
+                    .design
+                    .spatial_sketches
                     .iter()
                     .map(|sketch| sketch.id.as_str()),
             )
@@ -568,34 +576,6 @@ pub(super) fn validate_mesh_features(ctx: &Ctx, findings: &mut Vec<Finding>) {
             };
             valid &= body_valid && projection_valid;
         }
-        for mesh_scope in feature.scopes() {
-            let scope = ctx
-                .scopes_by_index
-                .get(&(stream, mesh_scope.record().record_index()));
-            let mut projected = feature
-                .bodies()
-                .iter()
-                .filter(|body| body.scope_record_index == Some(mesh_scope.record().record_index()))
-                .collect::<Vec<_>>();
-            projected.sort_by_key(|body| body.scope_body_ordinal);
-            let projected = || {
-                projected
-                    .iter()
-                    .filter_map(|body| body.tessellation_id.as_deref())
-            };
-            if ctx.holds_design_intent() && projected().next().is_some() {
-                valid &= scope.is_some_and(|scope| {
-                    ctx.ir.model.features.iter().any(|neutral| {
-                        neutral.native_ref.as_deref() == Some(scope.id.as_str())
-                            && matches!(
-                                neutral.evaluation.definition(),
-                                cadmpeg_ir::features::FeatureDefinition::Operation(cadmpeg_ir::features::FeatureOperation::MeshImport { tessellations: cadmpeg_ir::features::mesh::MeshSelection::Tessellations(tessellations) })
-                                    if tessellations.iter().map(cadmpeg_ir::tessellation::TessellationId::as_str).eq(projected())
-                            )
-                    })
-                });
-            }
-        }
         if !valid {
             push_constant_finding(
                 findings,
@@ -625,7 +605,8 @@ pub(super) fn validate_body_bindings(
                 ids::same_native_occurrence(key.source_namespace.as_str(), binding.id())
             });
         if source_outside_fragment {
-            findings.push(Finding { check: Check::FragmentSkipped, severity: Severity::Info,
+            findings.push(Finding {
+ rule: cadmpeg_ir::rule_name!("f3d/design_records.skipped-f3d-body-binding-source-resolution"), check: Check::FragmentSkipped, severity: Severity::Info,
                 entity: Some(binding.id().to_owned()), related: Vec::new(),
                 message: "skipped f3d.body_binding_source_resolution: source BREP keys are outside this fragment".into() });
         }
@@ -708,7 +689,8 @@ pub(super) fn validate_body_bounds(ctx: &Ctx<'_, '_>, findings: &mut Vec<Finding
             .design_body_bindings
             .iter()
             .filter(|binding| {
-                design_stream_contains_entry(native_stream, binding.stream())
+                design_stream(binding.id()) == native_stream
+                    && design_stream_contains_entry(native_stream, binding.stream())
                     && binding.entity_suffix == bounds.entity_suffix()
             })
             .collect::<Vec<_>>();

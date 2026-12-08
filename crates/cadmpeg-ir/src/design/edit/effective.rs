@@ -16,15 +16,16 @@
 //! configuration is the active one (§5.5, §5.11).
 
 use std::borrow::Cow;
+use std::cell::Cell;
 
 use super::EditError;
-use crate::appearance::AppearanceTarget;
+use crate::appearance::{AppearancePrecedence, AppearanceTarget};
 use crate::design::configuration::{Arrangement, ArrangementRef, OccurrenceOverride, Overrides};
+use crate::design::ids::ConfigurationId;
 use crate::design::refs::{ConfigurationRef, StateRef};
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::{Design, Topology};
-use crate::features::ConfigurationId;
 use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use crate::presentation::{hidden_layers, PresentationItem};
 use crate::products::{NestedOverride, Occurrence, ProductDefinition};
@@ -41,6 +42,16 @@ mod tests;
 struct Resolved {
     transform: Option<Transform>,
     visible: Option<bool>,
+    suppressed: Option<bool>,
+}
+
+#[derive(Clone, Copy)]
+struct ColorStatement {
+    target: usize,
+    distance: usize,
+    priority: u8,
+    color: Option<Color>,
+    outer: bool,
 }
 
 impl Resolved {
@@ -49,12 +60,14 @@ impl Resolved {
     fn take(&mut self, entry: &OccurrenceOverride) {
         self.transform = self.transform.or(entry.transform);
         self.visible = self.visible.or(entry.visible);
+        self.suppressed = self.suppressed.or(entry.suppressed);
     }
 
     /// As [`Resolved::take`], for a nested override.
     fn take_nested(&mut self, entry: &NestedOverride) {
         self.transform = self.transform.or(entry.transform);
         self.visible = self.visible.or(entry.visible);
+        self.suppressed = self.suppressed.or(entry.suppressed);
     }
 }
 
@@ -71,22 +84,41 @@ struct Level<'a> {
     arrangements: Vec<&'a Arrangement>,
 }
 
+/// The resolved occurrences of a path and their ids, outermost first.
+type Levels<'a> = (Vec<Level<'a>>, Vec<&'a OccurrenceId>);
+
 /// The records an occurrence path resolves through: the design, and the
 /// occurrences and product definitions of the document (§4, §5.1, §5.11).
-struct PathResolver<'a> {
+pub(crate) struct PathResolver<'a> {
     design: &'a Design,
     occurrences: &'a [Occurrence],
     definitions: &'a [ProductDefinition],
+    /// Whether resolution passed over a selection it cannot apply: a
+    /// configuration or an arrangement named by name, or one of another
+    /// scope, or a configuration selected for a prototype that has no scope
+    /// of its own.
+    passed_over: Cell<bool>,
 }
 
 impl<'a> PathResolver<'a> {
-    fn of(ir: &'a CadIr) -> Self {
+    pub(crate) fn of(ir: &'a CadIr) -> Self {
         Self {
             design: &ir.design,
             occurrences: &ir.model.occurrences,
             definitions: &ir.model.product_definitions,
+            passed_over: Cell::new(false),
         }
     }
+}
+
+/// What the instance at a path shows (§8, part 9): the prototype in force
+/// at its last occurrence, the scope that states that prototype's design,
+/// and the configuration of that scope that the instance selects.
+#[derive(Debug)]
+pub(crate) struct Selected<'a> {
+    pub(crate) prototype: &'a ProductDefinitionId,
+    pub(crate) scope: &'a DesignScope,
+    pub(crate) configuration: Option<ConfigurationId>,
 }
 
 /// The occurrence ids of a path, outermost first; `None` where a step is
@@ -118,13 +150,150 @@ fn same_record(item: &PresentationItem, entity: &AppearanceTarget) -> bool {
         (PresentationItem::Curve { curve }, AppearanceTarget::Curve(id)) => curve == id,
         (PresentationItem::Surface { surface }, AppearanceTarget::Surface(id)) => surface == id,
         (PresentationItem::Tessellation { tessellation }, AppearanceTarget::Tessellation(id)) => {
-            tessellation.as_str() == id
+            tessellation == id
+        }
+        (PresentationItem::PointCloud { point_cloud }, AppearanceTarget::Record { arena, id }) => {
+            arena.as_str() == "point_clouds" && point_cloud.as_ref() == id
         }
         _ => false,
     }
 }
 
 impl CadIr {
+    /// Whether the instance is suppressed or a definition it uses is inactive.
+    ///
+    /// # Errors
+    ///
+    /// As [`CadIr::effective_visibility`].
+    pub fn effective_suppression(
+        &self,
+        target: &InstanceTarget<AppearanceTarget>,
+    ) -> Result<bool, EditError> {
+        let resolver = PathResolver::of(self);
+        if let Some(path) = &target.path {
+            if let Some(StepRef::Occurrence(first)) = path.0.first().map(|step| &step.occurrence) {
+                if crate::products::owner(&self.model.product_definitions, first)
+                    .is_some_and(|owner| self.definition_inactive(&owner.id))
+                {
+                    return Ok(true);
+                }
+            }
+            if let Some((levels, ids)) = resolver.levels(path)? {
+                for (at, level) in levels.iter().enumerate() {
+                    if resolver.resolve_level(&levels, &ids, at)?.suppressed == Some(true)
+                        || self.definition_inactive(level.prototype)
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        let mut resolved_target = target.clone();
+        resolved_target.state = self.display_state(target)?;
+        Ok(self
+            .target_definition(&resolved_target)?
+            .as_ref()
+            .is_some_and(|owner| self.definition_inactive(owner)))
+    }
+
+    fn definition_inactive(&self, id: &ProductDefinitionId) -> bool {
+        self.model
+            .product_definitions
+            .iter()
+            .any(|definition| &definition.id == id && definition.active == Some(false))
+    }
+
+    fn target_definition(
+        &self,
+        target: &InstanceTarget<AppearanceTarget>,
+    ) -> Result<Option<ProductDefinitionId>, EditError> {
+        let owner = match &target.entity {
+            AppearanceTarget::Definition(id) => Some(id.clone()),
+            AppearanceTarget::Occurrence(id) => {
+                crate::products::owner(&self.model.product_definitions, id)
+                    .map(|owner| owner.id.clone())
+            }
+            AppearanceTarget::Tessellation(id) => match self
+                .model
+                .tessellations
+                .iter()
+                .find(|mesh| &mesh.id == id)
+                .map(|mesh| &mesh.of)
+            {
+                Some(
+                    crate::tessellation::Meshed::Definition { definition, .. }
+                    | crate::tessellation::Meshed::Display { definition },
+                ) => Some(definition.clone()),
+                Some(crate::tessellation::Meshed::Body { body, .. }) => {
+                    self.body_owner_in_state(body, target.state.as_ref())?
+                }
+                _ => None,
+            },
+            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
+                .model
+                .point_clouds
+                .iter()
+                .find(|cloud| cloud.id.as_ref() == id)
+                .map(|cloud| cloud.definition.clone()),
+            _ => {
+                let evaluation = target.state.as_ref().and_then(|state| {
+                    self.design.evaluations.iter().find(|evaluation| {
+                        evaluation.configuration == state.configuration
+                            && evaluation.of == state.of
+                            && evaluation.content.is_some()
+                    })
+                });
+                if let Some(evaluation) = evaluation {
+                    let state = self.resolved(&evaluation.id)?;
+                    holding_body(&state.records, &target.entity).map(|body| {
+                        state
+                            .owners
+                            .get(&body)
+                            .or_else(|| self.body_owner(&body))
+                            .unwrap_or(&evaluation.scope)
+                            .clone()
+                    })
+                } else {
+                    let topology = self.state_topology(target.state.as_ref())?;
+                    holding_body(&topology, &target.entity)
+                        .and_then(|body| self.body_owner(&body).cloned())
+                }
+            }
+        };
+        Ok(owner)
+    }
+
+    fn body_owner_in_state(
+        &self,
+        body: &BodyId,
+        state: Option<&StateRef>,
+    ) -> Result<Option<ProductDefinitionId>, EditError> {
+        let Some(state) = state else {
+            return Ok(self.body_owner(body).cloned());
+        };
+        let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
+            evaluation.configuration == state.configuration
+                && evaluation.of == state.of
+                && evaluation.content.is_some()
+        }) else {
+            return Ok(None);
+        };
+        let resolved = self.resolved(&evaluation.id)?;
+        Ok(resolved
+            .records
+            .bodies
+            .iter()
+            .any(|record| &record.id == body)
+            .then(|| {
+                resolved
+                    .owners
+                    .get(body)
+                    .or_else(|| self.body_owner(body))
+                    .unwrap_or(&evaluation.scope)
+                    .clone()
+            }))
+    }
+
     /// The placement of the instance at `path` in document coordinates: the
     /// placements of its occurrences, outermost first, each resolved as §4
     /// states, composed. `None` where an occurrence states no placement, or a
@@ -183,7 +352,8 @@ impl CadIr {
                 }
             }
         }
-        let topology = self.state_topology(target.state.as_ref())?;
+        let state = self.display_state(target)?;
+        let topology = self.state_topology(state.as_ref())?;
         let body = holding_body(&topology, &target.entity);
         let own = body.as_ref().and_then(|body| {
             topology
@@ -192,7 +362,25 @@ impl CadIr {
                 .find(|record| &record.id == body)
                 .and_then(|record| record.visible)
         });
-        if own == Some(false) {
+        let carrier = match &target.entity {
+            AppearanceTarget::Tessellation(id) => self
+                .model
+                .tessellations
+                .iter()
+                .find(|mesh| &mesh.id == id)
+                .and_then(|mesh| match &mesh.of {
+                    crate::tessellation::Meshed::Definition { visible, .. } => *visible,
+                    _ => None,
+                }),
+            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
+                .model
+                .point_clouds
+                .iter()
+                .find(|cloud| cloud.id.as_ref() == id)
+                .and_then(|cloud| cloud.visible),
+            _ => None,
+        };
+        if own == Some(false) || carrier == Some(false) {
             return Ok(false);
         }
         let mut entities = vec![target.entity.clone()];
@@ -202,9 +390,17 @@ impl CadIr {
                 entities.push(whole);
             }
         }
+        let matches_state = |bound_state: &Option<StateRef>,
+                             bound_path: &Option<OccurrencePath>| {
+            bound_state == &state
+                || (target.state.is_none()
+                    && bound_state.is_none()
+                    && bound_path.is_some()
+                    && bound_path == &target.path)
+        };
         let at_instance = |bound: &InstanceTarget<AppearanceTarget>| {
             entities.contains(&bound.entity)
-                && bound.state == target.state
+                && matches_state(&bound.state, &bound.path)
                 && (bound.path.is_none() || bound.path == target.path)
         };
         if self
@@ -215,24 +411,23 @@ impl CadIr {
         {
             return Ok(false);
         }
-        let on_path: Vec<OccurrenceId> = target
-            .path
-            .as_ref()
-            .and_then(occurrence_ids)
-            .unwrap_or_default()
-            .into_iter()
-            .cloned()
-            .collect();
-        let listed = |item: &InstanceTarget<PresentationItem>| match &item.entity {
-            PresentationItem::Occurrence { occurrence } => {
-                item.state.is_none() && on_path.contains(occurrence)
-            }
-            entity => {
-                entities.iter().any(|named| same_record(entity, named))
-                    && item.state == target.state
-                    && (item.path.is_none() || item.path == target.path)
-            }
-        };
+        let listed =
+            |item: &InstanceTarget<PresentationItem>| match &item.entity {
+                PresentationItem::Occurrence { occurrence } => {
+                    item.state.is_none()
+                        && target.path.as_ref().is_some_and(|path| {
+                            path.0.iter().enumerate().any(|(at, step)| {
+                        matches!(&step.occurrence, StepRef::Occurrence(id) if id == occurrence)
+                            && item.path.as_ref().is_none_or(|parent| parent.0 == path.0[..at])
+                    })
+                        })
+                }
+                entity => {
+                    entities.iter().any(|named| same_record(entity, named))
+                        && matches_state(&item.state, &item.path)
+                        && (item.path.is_none() || item.path == target.path)
+                }
+            };
         let hidden = hidden_layers(&self.model.presentation_layers);
         Ok(!self
             .model
@@ -241,11 +436,7 @@ impl CadIr {
             .any(|layer| hidden.contains(&layer.id) && layer.items.iter().any(listed)))
     }
 
-    /// The display colour of `target`: its own explicit display colour
-    /// (`Face.color`, `Body.color`), else the base colour of the appearance
-    /// bound to it, a binding at its instance standing before one on every
-    /// placement, else its body's colour, resolved the same way (D19).
-    /// `None` where none of them states a colour.
+    /// The colour of the statement that holds at `target` (§4).
     ///
     /// # Errors
     ///
@@ -254,7 +445,8 @@ impl CadIr {
         &self,
         target: &InstanceTarget<AppearanceTarget>,
     ) -> Result<Option<Color>, EditError> {
-        let topology = self.state_topology(target.state.as_ref())?;
+        let state = self.display_state(target)?;
+        let topology = self.state_topology(state.as_ref())?;
         let own = |entity: &AppearanceTarget| match entity {
             AppearanceTarget::Body(id) => topology
                 .bodies
@@ -266,40 +458,311 @@ impl CadIr {
                 .iter()
                 .find(|record| &record.id == id)
                 .and_then(|record| record.color),
+            AppearanceTarget::Tessellation(id) => self
+                .model
+                .tessellations
+                .iter()
+                .find(|mesh| &mesh.id == id)
+                .and_then(|mesh| match &mesh.of {
+                    crate::tessellation::Meshed::Definition { color, .. } => *color,
+                    _ => None,
+                }),
+            AppearanceTarget::Record { arena, id } if arena.as_str() == "point_clouds" => self
+                .model
+                .point_clouds
+                .iter()
+                .find(|cloud| cloud.id.as_ref() == id)
+                .and_then(|cloud| cloud.color),
             _ => None,
         };
-        let bound = |entity: &AppearanceTarget| {
-            let mut found = None;
-            for binding in &self.model.appearance_bindings {
-                let on = &binding.target;
-                if &on.entity != entity || on.state != target.state {
-                    continue;
-                }
-                let rank = match &on.path {
-                    Some(path) if Some(path) == target.path.as_ref() => 0,
-                    None => 1,
-                    Some(_) => continue,
-                };
-                if found.as_ref().is_some_and(|(held, _)| *held <= rank) {
-                    continue;
-                }
-                let color = self
-                    .model
-                    .appearances
-                    .iter()
-                    .find(|appearance| appearance.id == binding.appearance)
-                    .and_then(|appearance| appearance.base_color);
-                found = Some((rank, color));
+        let body = holding_body(&topology, &target.entity);
+        let inherits = match &target.entity {
+            AppearanceTarget::Body(_) | AppearanceTarget::Face(_) => true,
+            AppearanceTarget::Tessellation(id) => self.model.tessellations.iter().any(|mesh| {
+                &mesh.id == id && matches!(mesh.of, crate::tessellation::Meshed::Definition { .. })
+            }),
+            AppearanceTarget::Record { arena, .. } => {
+                matches!(arena.as_str(), "point_clouds" | "subds")
             }
-            found.and_then(|(_, color)| color)
+            AppearanceTarget::Edge(_) | AppearanceTarget::Vertex(_) => {
+                body.as_ref().is_some_and(|body| {
+                    !topology.faces.iter().any(|face| {
+                        holding_body(&topology, &AppearanceTarget::Face(face.id.clone())).as_ref()
+                            == Some(body)
+                    })
+                })
+            }
+            _ => false,
         };
-        if let Some(color) = own(&target.entity).or_else(|| bound(&target.entity)) {
-            return Ok(Some(color));
-        }
-        Ok(holding_body(&topology, &target.entity)
+        let body_target = body
+            .filter(|_| inherits)
             .map(AppearanceTarget::Body)
-            .filter(|body| body != &target.entity)
-            .and_then(|body| own(&body).or_else(|| bound(&body))))
+            .filter(|body| body != &target.entity);
+        let resolver = PathResolver::of(self);
+        let levels = match &target.path {
+            Some(path) => resolver.levels(path)?.map(|(levels, _)| levels),
+            None => None,
+        };
+        let steps = target
+            .path
+            .as_ref()
+            .map_or(&[][..], |path| path.0.as_slice());
+        let mut resolved_target = target.clone();
+        resolved_target.state = state;
+        let matches_state = |bound_state: &Option<StateRef>,
+                             bound_path: &Option<OccurrencePath>| {
+            bound_state == &resolved_target.state
+                || (target.state.is_none() && bound_state.is_none() && bound_path.is_some())
+        };
+        let outer_state = |bound_state: &Option<StateRef>, bound_path: &Option<OccurrencePath>| {
+            if target.state.is_some() {
+                matches_state(bound_state, bound_path)
+            } else {
+                bound_state.is_none()
+            }
+        };
+        let owner = self.target_definition(&resolved_target)?;
+        let color_of = |id: &crate::ids::AppearanceId| {
+            self.model
+                .appearances
+                .iter()
+                .find(|appearance| &appearance.id == id)
+                .and_then(|appearance| appearance.base_color)
+        };
+        let mut held: Option<ColorStatement> = None;
+        for at in (0..=steps.len()).rev() {
+            let mut statements: Vec<ColorStatement> = Vec::new();
+            let mut consider = |statement: ColorStatement| {
+                if let Some(old) = statements
+                    .iter_mut()
+                    .find(|old| old.target == statement.target)
+                {
+                    if statement.priority < old.priority {
+                        *old = statement;
+                    }
+                } else {
+                    statements.push(statement);
+                }
+            };
+            if at == steps.len() {
+                for (entity, distance) in std::iter::once((&target.entity, 0))
+                    .chain(body_target.as_ref().map(|body| (body, 1)))
+                {
+                    if let Some(color) = own(entity) {
+                        consider(ColorStatement {
+                            target: distance,
+                            distance,
+                            priority: 1,
+                            color: Some(color),
+                            outer: false,
+                        });
+                    }
+                }
+            }
+            let relative = (at < steps.len()).then_some(&steps[at..]);
+            for (entity, distance) in std::iter::once((&target.entity, 0))
+                .chain(body_target.as_ref().map(|body| (body, 1)))
+            {
+                for binding in &self.model.appearance_bindings {
+                    if &binding.target.entity == entity
+                        && matches_state(&binding.target.state, &binding.target.path)
+                        && binding.target.path.as_ref().map(|path| path.0.as_slice()) == relative
+                    {
+                        consider(ColorStatement {
+                            target: distance,
+                            distance,
+                            priority: 2,
+                            color: color_of(&binding.appearance),
+                            outer: binding.precedence == Some(AppearancePrecedence::Outer),
+                        });
+                    }
+                }
+            }
+            if inherits {
+                let definition = if at == steps.len() {
+                    levels
+                        .as_ref()
+                        .and_then(|levels| levels.last())
+                        .map(|level| level.prototype)
+                        .or(owner.as_ref())
+                } else {
+                    levels
+                        .as_ref()
+                        .and_then(|levels| levels.get(at))
+                        .and_then(|level| {
+                            crate::products::owner(
+                                &self.model.product_definitions,
+                                level.occurrence,
+                            )
+                        })
+                        .map(|definition| &definition.id)
+                };
+                if let Some(definition) = definition {
+                    for binding in &self.model.appearance_bindings {
+                        if binding.target.entity == AppearanceTarget::Definition(definition.clone())
+                            && binding.target.path.is_none()
+                            && (if at == steps.len() {
+                                matches_state(&binding.target.state, &binding.target.path)
+                            } else {
+                                outer_state(&binding.target.state, &binding.target.path)
+                            })
+                        {
+                            consider(ColorStatement {
+                                target: 3 + 2 * (steps.len() - at),
+                                distance: 2 + steps.len() - at,
+                                priority: 2,
+                                color: color_of(&binding.appearance),
+                                outer: binding.precedence == Some(AppearancePrecedence::Outer),
+                            });
+                        }
+                    }
+                }
+                for end in (at + 1)..=steps.len() {
+                    let StepRef::Occurrence(occurrence) = &steps[end - 1].occurrence else {
+                        continue;
+                    };
+                    let distance = 2 + steps.len() - end;
+                    let relative = (end > at + 1).then_some(&steps[at..end - 1]);
+                    for binding in &self.model.appearance_bindings {
+                        if binding.target.entity == AppearanceTarget::Occurrence(occurrence.clone())
+                            && outer_state(&binding.target.state, &binding.target.path)
+                            && binding.target.path.as_ref().map(|path| path.0.as_slice())
+                                == relative
+                        {
+                            consider(ColorStatement {
+                                target: 2 + 2 * (steps.len() - end),
+                                distance,
+                                priority: 2,
+                                color: color_of(&binding.appearance),
+                                outer: binding.precedence == Some(AppearancePrecedence::Outer),
+                            });
+                        }
+                    }
+                    if let Some(level) =
+                        levels
+                            .as_ref()
+                            .and_then(|levels| levels.get(at))
+                            .filter(|level| {
+                                level.scope.is_some_and(|scope| {
+                                    crate::products::owner(
+                                        &self.model.product_definitions,
+                                        level.occurrence,
+                                    )
+                                    .is_some_and(|owner| owner.id == scope.definition)
+                                })
+                            })
+                    {
+                        for arrangement in &level.arrangements {
+                            if arrangement.kind
+                                != Some(crate::design::configuration::ArrangementKind::Display)
+                            {
+                                continue;
+                            }
+                            for entry in &arrangement.appearances {
+                                if entry.path.0 == steps[at..end] {
+                                    if let Some(appearance) = &entry.appearance {
+                                        consider(ColorStatement {
+                                            target: 2 + 2 * (steps.len() - end),
+                                            distance,
+                                            priority: 0,
+                                            color: color_of(&appearance.appearance),
+                                            outer: appearance.precedence
+                                                == AppearancePrecedence::Outer,
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(statement) = statements
+                .into_iter()
+                .filter(|statement| {
+                    held.is_none_or(|old| statement.outer || statement.distance <= old.distance)
+                })
+                .min_by_key(|statement| statement.distance)
+            {
+                held = Some(statement);
+            }
+        }
+        Ok(held.and_then(|statement| statement.color))
+    }
+
+    /// The held state that supplies an instance target's geometry.
+    fn display_state(
+        &self,
+        target: &InstanceTarget<AppearanceTarget>,
+    ) -> Result<Option<StateRef>, EditError> {
+        if target.state.is_some() {
+            return Ok(target.state.clone());
+        }
+        let Some(path) = &target.path else {
+            return Ok(None);
+        };
+        let resolver = PathResolver::of(self);
+        let Some((levels, _)) = resolver.levels(path)? else {
+            return Ok(None);
+        };
+        let Some(last) = levels.last() else {
+            return Ok(None);
+        };
+        let Some(scope) = self.design.design_scope(last.prototype).or(last.scope) else {
+            return Ok(None);
+        };
+        let configuration = resolver.applies_below(
+            last,
+            path.0.last().and_then(|step| step.configuration.as_ref()),
+            Some(scope),
+        )?;
+        if resolver.passed_over.get() || configuration == scope.active_configuration {
+            return Ok(None);
+        }
+        let entity = match &target.entity {
+            AppearanceTarget::Tessellation(id) => self
+                .model
+                .tessellations
+                .iter()
+                .find_map(|mesh| {
+                    if &mesh.id != id {
+                        return None;
+                    }
+                    match &mesh.of {
+                        crate::tessellation::Meshed::Body { body, .. } => {
+                            Some(AppearanceTarget::Body(body.clone()))
+                        }
+                        _ => None,
+                    }
+                })
+                .unwrap_or_else(|| target.entity.clone()),
+            _ => target.entity.clone(),
+        };
+        let current_body = holding_body(&self.geometry, &entity);
+        for current in &scope.current {
+            let of = crate::design::refs::Evaluated::State(current.at.clone());
+            let Some(evaluation) = self.design.evaluations.iter().find(|evaluation| {
+                evaluation.scope == scope.definition
+                    && evaluation.configuration == configuration
+                    && evaluation.of == of
+                    && evaluation.content.is_some()
+            }) else {
+                continue;
+            };
+            let records = self.resolved(&evaluation.id)?.records;
+            let held = holding_body(&records, &entity)
+                .is_some_and(|body| records.bodies.iter().any(|record| record.id == body));
+            if held
+                || current_body
+                    .as_ref()
+                    .is_some_and(|body| current.bodies.contains(body))
+            {
+                return Ok(Some(StateRef {
+                    configuration: configuration.clone(),
+                    of,
+                }));
+            }
+        }
+        Ok(None)
     }
 
     /// The topology of a state: the current geometry for `None`, else the
@@ -377,8 +840,136 @@ impl PathResolver<'_> {
         };
         Ok(match selected {
             Some(ConfigurationRef::Local(configuration)) => Some(configuration),
-            Some(ConfigurationRef::Named(_)) | None => None,
+            Some(ConfigurationRef::Named(_)) => {
+                self.passed_over.set(true);
+                None
+            }
+            None => None,
         })
+    }
+
+    /// The configuration of `scope`, the scope that states the design of an
+    /// occurrence below `parent`, that applies to that occurrence: where
+    /// `scope` is the scope of `parent`'s prototype, the configuration
+    /// `parent` selects of it, else that scope's active one; otherwise the
+    /// configuration that applies to `parent`.
+    fn applies_below(
+        &self,
+        parent: &Level<'_>,
+        stated: Option<&ConfigurationRef>,
+        scope: Option<&DesignScope>,
+    ) -> Result<Option<ConfigurationId>, EditError> {
+        let Some(scope) = scope.filter(|scope| &scope.definition == parent.prototype) else {
+            if stated.is_some() || !matches!(self.selected_configuration(parent, None), Ok(None)) {
+                self.passed_over.set(true);
+            }
+            return Ok(parent.configuration.clone());
+        };
+        if scope.unstated.is_some() {
+            self.passed_over.set(true);
+        }
+        match self.selected_configuration(parent, stated)? {
+            Some(selected) if self.holds(scope, &selected) => Ok(Some(selected)),
+            other => {
+                if other.is_some() {
+                    self.passed_over.set(true);
+                }
+                Ok(scope.active_configuration.clone())
+            }
+        }
+    }
+
+    /// Whether `configuration` is a configuration of `scope`.
+    fn holds(&self, scope: &DesignScope, configuration: &ConfigurationId) -> bool {
+        self.design
+            .configurations
+            .iter()
+            .any(|candidate| &candidate.id == configuration && candidate.scope == scope.definition)
+    }
+
+    /// Whether `configuration` resolves through its parents and is a
+    /// configuration of `scope`; no configuration applies in every scope.
+    fn applies_in(
+        &self,
+        scope: Option<&DesignScope>,
+        configuration: Option<&ConfigurationId>,
+    ) -> bool {
+        configuration.is_none_or(|configuration| {
+            scope.is_some_and(|scope| self.holds(scope, configuration))
+                && self.design.configuration_chain(configuration).is_ok()
+        })
+    }
+
+    /// Whether a scope entry, or an override of a configuration or an
+    /// arrangement, states a value for `occurrence`.
+    fn mentioned(&self, occurrence: &OccurrenceId) -> bool {
+        self.design
+            .scopes
+            .iter()
+            .any(|scope| scope.occurrences.contains_key(occurrence))
+            || self
+                .design
+                .configurations
+                .iter()
+                .any(|configuration| configuration.overrides.occurrences.contains_key(occurrence))
+            || self
+                .design
+                .arrangements
+                .iter()
+                .any(|arrangement| arrangement.overrides.occurrences.contains_key(occurrence))
+    }
+
+    /// What the instance at `path` shows, where the path establishes it: the
+    /// prototype in force at its last occurrence, the scope of that
+    /// prototype (its own, else the scope of its occurrence, which spans
+    /// it), and the configuration of that scope that the instance selects,
+    /// each occurrence resolved as [`PathResolver::levels`] resolves it.
+    /// `None` where the path does not establish it: an empty path; a step
+    /// that is `Native` or states a configuration; an occurrence that the
+    /// document holds other than once, that no definition owns, or that the
+    /// prototype in force above it does not own; an occurrence whose scope
+    /// is not established and that a record states a value for; a
+    /// configuration that does not resolve or is not one of the scope it
+    /// applies in; and a selection that resolution passes over.
+    pub(crate) fn selected<'x>(&'x self, path: &'x OccurrencePath) -> Option<Selected<'x>> {
+        if path.0.is_empty() || path.0.iter().any(|step| step.configuration.is_some()) {
+            return None;
+        }
+        self.passed_over.set(false);
+        let (levels, _) = self.levels(path).ok()??;
+        let mut above: Option<&ProductDefinitionId> = None;
+        for level in &levels {
+            let once = self
+                .occurrences
+                .iter()
+                .filter(|record| &record.id == level.occurrence)
+                .take(2)
+                .count()
+                == 1;
+            let owned = self.definitions.iter().any(|definition| {
+                above.is_none_or(|parent| &definition.id == parent)
+                    && definition.occurrences.contains(level.occurrence)
+            });
+            let scoped = level.scope.is_some() || !self.mentioned(level.occurrence);
+            if !once
+                || !owned
+                || !scoped
+                || !self.applies_in(level.scope, level.configuration.as_ref())
+            {
+                return None;
+            }
+            above = Some(level.prototype);
+        }
+        let last = levels.last()?;
+        let scope = self.design.design_scope(last.prototype).or(last.scope)?;
+        let configuration = self.applies_below(last, None, Some(scope)).ok()?;
+        (!self.passed_over.get() && self.applies_in(Some(scope), configuration.as_ref())).then_some(
+            Selected {
+                prototype: last.prototype,
+                scope,
+                configuration,
+            },
+        )
     }
 
     /// The arrangements in force in the configuration of an occurrence's
@@ -394,6 +985,22 @@ impl PathResolver<'_> {
     /// Resolves every occurrence of a path, outermost first; `None` where a
     /// step is `Native` or names an occurrence the document does not hold.
     fn resolve_path(&self, path: &OccurrencePath) -> Result<Option<Vec<Resolved>>, EditError> {
+        let Some((levels, ids)) = self.levels(path)? else {
+            return Ok(None);
+        };
+        let mut resolved = Vec::with_capacity(levels.len());
+        for at in 0..levels.len() {
+            resolved.push(self.resolve_level(&levels, &ids, at)?);
+        }
+        Ok(Some(resolved))
+    }
+
+    /// Each occurrence of a path, outermost first, with the scope that
+    /// states its design, the configuration of that scope that applies to
+    /// it, its prototype in force there, and the arrangements in force for
+    /// it; `None` where a step is `Native` or names an occurrence the
+    /// document does not hold.
+    fn levels<'x>(&'x self, path: &'x OccurrencePath) -> Result<Option<Levels<'x>>, EditError> {
         let Some(ids) = occurrence_ids(path) else {
             return Ok(None);
         };
@@ -411,23 +1018,7 @@ impl PathResolver<'_> {
             let configuration = match parent {
                 None => scope.and_then(|scope| scope.active_configuration.clone()),
                 Some(parent) => {
-                    let own_scope =
-                        scope.is_some_and(|scope| &scope.definition == parent.prototype);
-                    if own_scope {
-                        let stated = path.0[at - 1].configuration.as_ref();
-                        let selected = self.selected_configuration(parent, stated)?;
-                        selected
-                            .filter(|selected| {
-                                self.design.configurations.iter().any(|candidate| {
-                                    &candidate.id == selected
-                                        && Some(&candidate.scope)
-                                            == scope.map(|scope| &scope.definition)
-                                })
-                            })
-                            .or_else(|| scope.and_then(|scope| scope.active_configuration.clone()))
-                    } else {
-                        parent.configuration.clone()
-                    }
+                    self.applies_below(parent, path.0[at - 1].configuration.as_ref(), scope)?
                 }
             };
             let prototype = self.prototype_in_force(occurrence, record, configuration.as_ref())?;
@@ -441,11 +1032,7 @@ impl PathResolver<'_> {
             });
             levels[at].arrangements = self.arranged_for(&levels, &ids, at)?;
         }
-        let mut resolved = Vec::with_capacity(levels.len());
-        for at in 0..levels.len() {
-            resolved.push(self.resolve_level(&levels, &ids, at)?);
-        }
-        Ok(Some(resolved))
+        Ok(Some((levels, ids)))
     }
 
     /// The prototype of an occurrence in `configuration`, the configuration
@@ -510,6 +1097,11 @@ impl PathResolver<'_> {
                 .or(arranged.visible)
                 .or(configured.visible)
                 .or(level.record.visible),
+            suppressed: nested
+                .suppressed
+                .or(arranged.suppressed)
+                .or(configured.suppressed)
+                .or(level.record.suppressed),
         })
     }
 
@@ -527,6 +1119,13 @@ impl PathResolver<'_> {
         for above in 0..at {
             let below = &ids[above + 1..=at];
             let outer = &levels[above];
+            for arrangement in &outer.arrangements {
+                if let Some(entry) = arrangement.overrides.occurrences.get(outer.occurrence) {
+                    for entry in entry.nested.iter().filter(|entry| names_path(entry, below)) {
+                        nested.take_nested(entry);
+                    }
+                }
+            }
             if let Some(configuration) = &outer.configuration {
                 for state in self.design.configuration_chain(configuration)? {
                     let entries = state
@@ -585,19 +1184,15 @@ impl PathResolver<'_> {
                         .filter(|entry| {
                             occurrence_ids(&entry.path).is_some_and(|path| path == instance)
                         })
-                        .filter_map(|entry| match &entry.arrangement {
-                            ArrangementRef::Local(id) => Some(id),
-                            ArrangementRef::Named(_) => None,
-                        });
-                    for id in chosen {
-                        if let Some(arrangement) =
-                            self.design.arrangements.iter().find(|candidate| {
-                                &candidate.id == id && candidate.scope == scope.definition
-                            })
-                        {
-                            if !in_force.iter().any(|held| held.kind == arrangement.kind) {
-                                in_force.push(arrangement);
+                        .map(|entry| &entry.arrangement);
+                    for reference in chosen {
+                        match self.arrangement_of(reference, scope) {
+                            Some(arrangement) => {
+                                if !in_force.iter().any(|held| held.replaces(arrangement)) {
+                                    in_force.push(arrangement);
+                                }
                             }
+                            None => self.passed_over.set(true),
                         }
                     }
                 }
@@ -607,25 +1202,39 @@ impl PathResolver<'_> {
                     .map(|design| design.arrangements.as_slice())
                     .unwrap_or_default();
                 for reference in named {
-                    let ArrangementRef::Local(id) = reference else {
-                        continue;
-                    };
-                    if let Some(arrangement) = self.design.arrangements.iter().find(|candidate| {
-                        &candidate.id == id && candidate.scope == scope.definition
-                    }) {
-                        if !in_force.iter().any(|held| held.kind == arrangement.kind) {
-                            in_force.push(arrangement);
+                    match self.arrangement_of(reference, scope) {
+                        Some(arrangement) => {
+                            if !in_force.iter().any(|held| held.replaces(arrangement)) {
+                                in_force.push(arrangement);
+                            }
                         }
+                        None => self.passed_over.set(true),
                     }
                 }
             }
         }
         for arrangement in self.in_force_at(level)? {
-            if !in_force.iter().any(|held| held.kind == arrangement.kind) {
+            if !in_force.iter().any(|held| held.replaces(arrangement)) {
                 in_force.push(arrangement);
             }
         }
         Ok(in_force)
+    }
+
+    /// The arrangement of `scope` that `reference` names; `None` for one
+    /// named by name or one the scope does not hold.
+    fn arrangement_of(
+        &self,
+        reference: &ArrangementRef,
+        scope: &DesignScope,
+    ) -> Option<&Arrangement> {
+        let ArrangementRef::Local(id) = reference else {
+            return None;
+        };
+        self.design
+            .arrangements
+            .iter()
+            .find(|candidate| &candidate.id == id && candidate.scope == scope.definition)
     }
 
     /// The pose a current state of the occurrence's scope states for it, by
@@ -661,28 +1270,32 @@ impl PathResolver<'_> {
     }
 }
 
-/// The body that holds an entity: the body itself, or the body a face, an
-/// edge, or a vertex belongs to through the parent pointers and the coedges
-/// of `topology`.
+/// The body that holds an entity in `topology`.
 fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId> {
+    let of_shell = |shell: &crate::topology::Shell| {
+        topology
+            .regions
+            .iter()
+            .find(|region| region.id == shell.region)
+            .map(|region| region.body.clone())
+    };
     let of_face = |face: &crate::ids::FaceId| {
         let shell = &topology
             .faces
             .iter()
             .find(|record| &record.id == face)?
             .shell;
-        let region = &topology
-            .shells
-            .iter()
-            .find(|record| &record.id == shell)?
-            .region;
-        topology
-            .regions
-            .iter()
-            .find(|record| &record.id == region)
-            .map(|record| record.body.clone())
+        let shell = topology.shells.iter().find(|record| &record.id == shell)?;
+        of_shell(shell)
     };
     let of_edge = |edge: &crate::ids::EdgeId| {
+        if let Some(shell) = topology
+            .shells
+            .iter()
+            .find(|shell| shell.wire_edges().any(|id| id == edge))
+        {
+            return of_shell(shell);
+        }
         let coedge = topology
             .coedges
             .iter()
@@ -699,10 +1312,22 @@ fn holding_body(topology: &Topology, entity: &AppearanceTarget) -> Option<BodyId
         AppearanceTarget::Face(face) => of_face(face),
         AppearanceTarget::Edge(edge) => of_edge(edge),
         AppearanceTarget::Vertex(vertex) => topology
-            .edges
+            .shells
             .iter()
-            .filter(|record| record.vertices().any(|end| end == vertex))
-            .find_map(|record| of_edge(&record.id)),
+            .find(|shell| shell.free_vertices().any(|id| id == vertex))
+            .and_then(of_shell)
+            .or_else(|| {
+                topology
+                    .edges
+                    .iter()
+                    .filter(|record| record.vertices().any(|end| end == vertex))
+                    .find_map(|record| of_edge(&record.id))
+            }),
+        AppearanceTarget::Record { arena, id } if arena.as_str() == "subds" => topology
+            .shells
+            .iter()
+            .find(|shell| shell.subds().any(|subd| subd.as_ref() == id))
+            .and_then(of_shell),
         _ => None,
     }
 }

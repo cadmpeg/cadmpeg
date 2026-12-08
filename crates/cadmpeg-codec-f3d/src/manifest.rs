@@ -11,9 +11,13 @@ use crate::bytes::is_guid_hyphenated;
 use crate::bytes::utf16::Utf16View;
 use crate::layout::manifest_lineage_suffix as lineage_suffix;
 
+// resource-cap: MAX_MANIFEST_STRING_UNITS = 2
 pub(crate) const MAX_MANIFEST_STRING_UNITS: usize = 4 * 1024;
+// resource-cap: MAX_REGISTRY_ENTRIES = 2
 const MAX_REGISTRY_ENTRIES: usize = 64;
+// resource-cap: MAX_ASSET_FOLDERS = 2
 const MAX_ASSET_FOLDERS: usize = 64;
+// resource-cap: MAX_TOP_LEVEL_MANIFEST_BYTES = 2
 const MAX_TOP_LEVEL_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 const DESIGN_ASSET_TYPE: &str = "FusionAssetType";
 /// The top-level manifest version whose layout this codec declares. Every
@@ -554,6 +558,10 @@ fn parse_asset_tail_at<'a>(cursor: &mut Cursor<'a>) -> Result<AssetTail<'a>, Cod
     Ok(tail)
 }
 
+/// Fusion subtype of the root Design asset of a document that lists no
+/// Fusion asset with an empty subtype.
+const BOARD_DESIGN_SUBTYPE: &str = "PCBAssetSubType";
+
 /// Resolve the unique Design archive folder through the top-level folder run
 /// and each listed folder's asset-manifest header.
 pub(crate) fn resolve_design_folder<'a, 'n>(
@@ -566,6 +574,7 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
         names.push(name);
     }
     let mut design_folders = Vec::new();
+    let mut board_folders = Vec::new();
 
     for base in &manifest.asset_folder_bases {
         let active = format!("{base}[Active]");
@@ -617,17 +626,22 @@ pub(crate) fn resolve_design_folder<'a, 'n>(
                 ),
             ));
         }
-        if matches!(
-            header.kind,
+        let folders = match header.kind {
             AssetKind::Design {
-                fusion_subtype: None
-            }
-        ) {
-            design_folders.push(DesignAssetFolder {
-                folder: folder.to_string(),
-                asset_guid: header.primary_guid.to_string(),
-            });
-        }
+                fusion_subtype: None,
+            } => &mut design_folders,
+            AssetKind::Design {
+                fusion_subtype: Some(BOARD_DESIGN_SUBTYPE),
+            } => &mut board_folders,
+            _ => continue,
+        };
+        folders.push(DesignAssetFolder {
+            folder: folder.to_string(),
+            asset_guid: header.primary_guid.to_string(),
+        });
+    }
+    if design_folders.is_empty() {
+        design_folders = board_folders;
     }
 
     match design_folders.len() {
@@ -877,6 +891,15 @@ pub(crate) fn encode_design_asset(
     base_name: &str,
     primary_guid: &str,
 ) -> Result<Vec<u8>, CodecError> {
+    encode_design_asset_with_subtype(base_name, primary_guid, "")
+}
+
+/// Encode a Design per-asset manifest whose subtype field holds `subtype`.
+pub(crate) fn encode_design_asset_with_subtype(
+    base_name: &str,
+    primary_guid: &str,
+    subtype: &str,
+) -> Result<Vec<u8>, CodecError> {
     let mut out = encode_asset_header(
         base_name,
         primary_guid,
@@ -897,7 +920,7 @@ pub(crate) fn encode_design_asset(
     }
     push_ascii(&mut out, "Neutron3DAssetType")?;
     out.push(0);
-    push_ascii(&mut out, "")?;
+    push_ascii(&mut out, subtype)?;
     push_u32(&mut out, 1);
     push_ascii(&mut out, "physicalChangeGuid")?;
     push_utf16(&mut out, GENERATED_PHYSICAL_CHANGE_GUID)?;

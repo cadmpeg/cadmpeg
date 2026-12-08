@@ -7,9 +7,11 @@ use std::fmt::Write as _;
 use cadmpeg_core::decode::{DecodePolicy, ResourceDimension};
 use cadmpeg_core::CodecError;
 
+use cadmpeg_ir::unknown::part::Cause;
+
 use crate::parse::{
-    AnchorResolver, ParseDiagnosticKind, ReferenceEntry, ReferenceName, ReferenceResolver,
-    ResolveError, Value, EXPANDED_PAYLOAD_BASE,
+    AnchorResolver, GiveUpCause, ReferenceEntry, ReferenceName, ReferenceResolver, ResolveError,
+    Value, EXPANDED_PAYLOAD_BASE,
 };
 use crate::test_support::{with_policy_context, with_service_context};
 
@@ -76,14 +78,35 @@ fn parse_with_service(
         .expect("a bounded expansion omits items instead of refusing the decode")
 }
 
-fn has_diagnostic(
-    diagnostics: &[crate::parse::ParseDiagnostic],
-    kind: ParseDiagnosticKind,
-    message: &str,
-) -> bool {
-    diagnostics
+/// The records dropped with the one given-up statement that starts with
+/// `text`.
+fn given_up_with(exchange: &crate::parse::Exchange, source: &str, text: &str) -> Vec<String> {
+    let statements = exchange
+        .given_up()
         .iter()
-        .any(|diagnostic| diagnostic.kind == kind && diagnostic.message == message)
+        .filter(|statement| source[statement.span.clone()].starts_with(text))
+        .collect::<Vec<_>>();
+    let [statement] = statements.as_slice() else {
+        panic!("one given-up statement starts with {text}");
+    };
+    statement
+        .dropped
+        .iter()
+        .map(|record| record.name.clone())
+        .collect()
+}
+
+/// The messages of the statements given up as undecoded at an expansion
+/// bound.
+fn bounded_messages(exchange: &crate::parse::Exchange) -> HashSet<&str> {
+    exchange
+        .given_up()
+        .iter()
+        .filter_map(|statement| match &statement.cause {
+            GiveUpCause::Content(Cause::Undecoded, message) => Some(message.as_str()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]
@@ -94,7 +117,7 @@ fn parameter_nesting_follows_the_session_depth() {
         with_policy_context(source.as_bytes(), &depth_policy(1024), |source, ctx| {
             let (exchange, _) =
                 crate::parse::parse(source, ctx).expect("the session admits 300 levels");
-            assert!(exchange.records().contains_key(&1));
+            assert!(exchange.records().contains_key(1));
         });
         with_policy_context(source.as_bytes(), &depth_policy(200), |source, ctx| {
             let (exchange, _) =
@@ -118,7 +141,7 @@ fn anchor_reference_depth_follows_the_session_depth() {
         for index in 1..300 {
             anchors.insert(
                 format!("a{index}"),
-                Value::List(vec![Value::Resource(format!("#a{}", index - 1))]),
+                Value::List(vec![Value::Resource(format!("#a{}", index - 1).into())].into()),
             );
         }
         let root = Value::Resource("#a299".into());
@@ -126,8 +149,8 @@ fn anchor_reference_depth_follows_the_session_depth() {
             let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
             let mut value = resolver.resolve_root(&root).expect("the session admits");
             let mut levels = 0;
-            while let Value::List(mut values) = value {
-                value = values.pop().expect("one nested value");
+            while let Value::List(values) = value {
+                value = values.into_vec().pop().expect("one nested value");
                 levels += 1;
             }
             assert_eq!(levels, 299);
@@ -144,7 +167,8 @@ fn anchor_reference_depth_follows_the_session_depth() {
 #[test]
 fn reference_expansion_depth_follows_the_session_depth() {
     on_large_stack(|| {
-        let mut anchors = BTreeMap::from([("r0".to_owned(), Value::List(vec![Value::Integer(1)]))]);
+        let mut anchors =
+            BTreeMap::from([("r0".to_owned(), Value::List(vec![Value::Integer(1)].into()))]);
         let mut references = vec![ReferenceEntry {
             name: ReferenceName::Value(1),
             uri: "#r0".into(),
@@ -152,7 +176,7 @@ fn reference_expansion_depth_follows_the_session_depth() {
         for index in 1..300 {
             anchors.insert(
                 format!("r{index}"),
-                Value::List(vec![Value::ExternalReference(index)]),
+                Value::List(vec![Value::ExternalReference(index)].into()),
             );
             references.push(ReferenceEntry {
                 name: ReferenceName::Value(index + 1),
@@ -167,8 +191,8 @@ fn reference_expansion_depth_follows_the_session_depth() {
                     .resolve_value(&root)
                     .expect("the session admits");
             let mut levels = 0;
-            while let Value::List(mut values) = value {
-                value = values.pop().expect("one nested value");
+            while let Value::List(values) = value {
+                value = values.into_vec().pop().expect("one nested value");
                 levels += 1;
             }
             assert_eq!(levels, 300);
@@ -188,7 +212,7 @@ fn anchor_memo_output_node_slice_is_bounded() {
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
             "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)]),
+            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
         )]);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
         let value = Value::Resource("#a".into());
@@ -210,7 +234,7 @@ fn anchor_first_expansion_output_node_slice_is_bounded() {
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
             "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)]),
+            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
         )]);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
         resolver.remaining_nodes = 2;
@@ -228,7 +252,7 @@ fn bounded_anchor_item_gives_back_its_nodes() {
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
             "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)]),
+            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
         )]);
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
         resolver.remaining_nodes = 4;
@@ -259,13 +283,13 @@ fn bounded_anchor_item_gives_back_its_nodes() {
 fn doubling_anchor_values(last: usize) -> BTreeMap<String, Value> {
     let mut anchors = BTreeMap::from([(
         "a0".to_owned(),
-        Value::List(vec![Value::Integer(1), Value::Integer(1)]),
+        Value::List(vec![Value::Integer(1), Value::Integer(1)].into()),
     )]);
     for index in 1..=last {
-        let previous = Value::Resource(format!("#a{}", index - 1));
+        let previous = Value::Resource(format!("#a{}", index - 1).into());
         anchors.insert(
             format!("a{index}"),
-            Value::List(vec![previous.clone(), previous]),
+            Value::List(vec![previous.clone(), previous].into()),
         );
     }
     anchors
@@ -346,10 +370,9 @@ fn omitted_anchor_items_past_the_discard_allowance_are_skipped() {
         for name in ["f", "g"] {
             anchors.insert(
                 name.into(),
-                Value::List(vec![
-                    Value::Resource("#a4".into()),
-                    Value::Resource("#a4".into()),
-                ]),
+                Value::List(
+                    vec![Value::Resource("#a4".into()), Value::Resource("#a4".into())].into(),
+                ),
             );
         }
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
@@ -386,11 +409,7 @@ fn repeated_bounded_reference_items_stop_before_copying() {
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
             "a".into(),
-            Value::List(vec![
-                Value::Integer(1),
-                Value::Integer(2),
-                Value::Integer(3),
-            ]),
+            Value::List(vec![Value::Integer(1), Value::Integer(2), Value::Integer(3)].into()),
         )]);
         let references = [ReferenceEntry {
             name: ReferenceName::Value(2),
@@ -432,7 +451,10 @@ fn omitted_reference_items_past_the_discard_allowance_are_skipped() {
     const DISCARD_BOUND: &str = "external reference expansions omitted at the node limit already copied 16000000 value nodes";
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([
-            ("big".into(), Value::List(vec![Value::Integer(1); 20])),
+            (
+                "big".into(),
+                Value::List(vec![Value::Integer(1); 20].into()),
+            ),
             ("small".into(), Value::Integer(1)),
         ]);
         let references = [
@@ -515,7 +537,7 @@ fn reference_output_node_slice_bounds_before_list_storage() {
     with_service_context(b"", |_, ctx| {
         let anchors = BTreeMap::from([(
             "a".into(),
-            Value::List(vec![Value::Integer(1), Value::Integer(2)]),
+            Value::List(vec![Value::Integer(1), Value::Integer(2)].into()),
         )]);
         let references = [ReferenceEntry {
             name: ReferenceName::Value(2),
@@ -562,7 +584,7 @@ fn bounded_reference_item_gives_back_its_nodes() {
 fn value_node_count_depth_follows_the_session_depth() {
     let mut value = Value::Integer(1);
     for _ in 0..300 {
-        value = Value::List(vec![value]);
+        value = Value::List(vec![value].into());
     }
     with_policy_context(b"", &depth_policy(1024), |_, ctx| {
         assert_eq!(
@@ -590,24 +612,14 @@ fn reference_expansion_limit_omits_the_record_and_its_dependents() {
         "@10=<#a4>;",
         "#1=ITEM((@10,@10,@10,@10,@10,@10,@10,@10,@10,@10));#2=ITEM(@10);#3=ITEM(#1);",
     );
-    let (exchange, diagnostics) = parse_with_service(&source);
+    let (exchange, _) = parse_with_service(&source);
 
-    assert!(has_diagnostic(
-        &diagnostics,
-        ParseDiagnosticKind::ExpansionBounded,
-        &format!("instance #1 omitted: {REFERENCE_BOUND}; exact source retained"),
+    assert!(bounded_messages(&exchange).contains(
+        format!("instance #1 omitted: {REFERENCE_BOUND}; exact source retained").as_str()
     ));
-    assert!(exchange
-        .omitted_spans()
-        .iter()
-        .any(|span| source[span.clone()].starts_with("#1=ITEM((@10,")));
-    assert!(exchange.records().contains_key(&2));
-    assert!(has_diagnostic(
-        &diagnostics,
-        ParseDiagnosticKind::RecordOmitted,
-        "instance #3 omitted: unresolved instance reference #1; exact source retained",
-    ));
-    assert!(!exchange.records().contains_key(&3));
+    assert_eq!(given_up_with(&exchange, &source, "#1=ITEM((@10,"), ["#3"]);
+    assert!(exchange.records().contains_key(2));
+    assert!(!exchange.records().contains_key(3));
 }
 
 #[test]
@@ -617,20 +629,13 @@ fn reference_to_a_bounded_anchor_omits_the_record() {
         "@10=<#a5>;",
         "#1=ITEM(@10);#2=ITEM(1);",
     );
-    let (exchange, diagnostics) = parse_with_service(&source);
+    let (exchange, _) = parse_with_service(&source);
 
-    assert!(has_diagnostic(
-        &diagnostics,
-        ParseDiagnosticKind::ExpansionBounded,
-        &format!("anchor <a5> omitted: {ANCHOR_BOUND}; exact source retained"),
-    ));
-    assert!(has_diagnostic(
-        &diagnostics,
-        ParseDiagnosticKind::ExpansionBounded,
-        "instance #1 omitted: REFERENCE @10 names anchor <a5>, omitted at its expansion limit; exact source retained",
-    ));
-    assert!(!exchange.records().contains_key(&1));
-    assert!(exchange.records().contains_key(&2));
+    assert!(bounded_messages(&exchange)
+        .contains(format!("anchor <a5> omitted: {ANCHOR_BOUND}; exact source retained").as_str()));
+    assert_eq!(given_up_with(&exchange, &source, "<a5>="), ["#1"]);
+    assert!(!exchange.records().contains_key(1));
+    assert!(exchange.records().contains_key(2));
 }
 
 #[test]
@@ -640,24 +645,17 @@ fn anchor_naming_a_bounded_instance_is_omitted_not_refused() {
         "",
         "#1=ITEM(<#a5>);#2=ITEM(1);",
     );
-    let (exchange, diagnostics) = parse_with_service(&source);
+    let (exchange, _) = parse_with_service(&source);
 
-    assert!(has_diagnostic(
-        &diagnostics,
-        ParseDiagnosticKind::ExpansionBounded,
-        &format!("instance #1 omitted: {ANCHOR_BOUND}; exact source retained"),
-    ));
-    assert!(has_diagnostic(
-        &diagnostics,
-        ParseDiagnosticKind::ExpansionBounded,
-        "anchor <b> omitted: depends on instance #1, omitted at its expansion limit; exact source retained",
-    ));
+    assert!(bounded_messages(&exchange)
+        .contains(format!("instance #1 omitted: {ANCHOR_BOUND}; exact source retained").as_str()));
+    assert_eq!(given_up_with(&exchange, &source, "#1="), ["<b>"]);
     assert!(exchange
         .omitted_spans()
         .iter()
         .any(|span| &source[span.clone()] == "<b>=#1;"));
     assert!(exchange.anchors().iter().all(|anchor| anchor.name != "b"));
-    assert!(exchange.records().contains_key(&2));
+    assert!(exchange.records().contains_key(2));
 }
 
 const LARGE_STRING_OCTETS: usize = 32_000;
@@ -681,7 +679,7 @@ fn large_string_exchange(references: &str, occurrence: &str) -> (String, usize) 
 }
 
 fn assert_payload_bounded(source: &str, allowance: usize, expansion: &str, occurrence: &str) {
-    let (exchange, diagnostics) = parse_with_service(source);
+    let (exchange, _) = parse_with_service(source);
     let kept = allowance / LARGE_STRING_OCTETS;
     assert_eq!(
         exchange.records().keys().copied().collect::<Vec<_>>(),
@@ -690,11 +688,7 @@ fn assert_payload_bounded(source: &str, allowance: usize, expansion: &str, occur
     let bound = format!(
         "{expansion} expansion exceeds {allowance} payload bytes (MAX_EXPANDED_PAYLOAD_PER_INPUT_BYTE)"
     );
-    let bounded = diagnostics
-        .iter()
-        .filter(|diagnostic| diagnostic.kind == ParseDiagnosticKind::ExpansionBounded)
-        .map(|diagnostic| diagnostic.message.as_str())
-        .collect::<HashSet<_>>();
+    let bounded = bounded_messages(&exchange);
     for id in kept + 1..=LARGE_STRING_RECORDS {
         assert!(
             bounded.contains(
@@ -705,16 +699,16 @@ fn assert_payload_bounded(source: &str, allowance: usize, expansion: &str, occur
     }
     let last = format!("#{LARGE_STRING_RECORDS}=ITEM({occurrence});");
     assert!(exchange
-        .omitted_spans()
+        .given_up()
         .iter()
-        .any(|span| source[span.clone()] == last));
+        .any(|statement| source[statement.span.clone()] == last));
 }
 
 #[test]
 fn payload_copied_by_an_omitted_item_stays_charged() {
     with_service_context(b"", |_, ctx| {
         let mut anchors = doubling_anchor_values(4);
-        anchors.insert("s".into(), Value::String(b"ABCD".to_vec()));
+        anchors.insert("s".into(), Value::String(b"ABCD".to_vec().into()));
         let mut resolver = AnchorResolver::new(&anchors, EXPANDED_PAYLOAD_BASE, ctx);
         let allowance = resolver.payload.remaining;
         resolver.remaining_nodes = 10;
@@ -753,7 +747,8 @@ fn unknown_record_gives_up_non_finite_real_at_lex_admission() {
         assert!(exchange.records().is_empty());
         assert!(exchange.given_up().iter().any(|statement| matches!(
             &statement.cause,
-            crate::parse::GiveUpCause::Syntax(message) if message.contains("finite binary64 range")
+            crate::parse::GiveUpCause::Unrepresentable(message)
+                if message.contains("finite binary64 range")
         )));
     });
 }

@@ -45,3 +45,39 @@ fn equal_deviations_state_no_tolerance_and_keep_the_stored_pair() {
         );
     }
 }
+
+#[test]
+fn decimal_places_state_decimals() {
+    let decimals = |annotation: &PmiAnnotation| {
+        let PmiDefinition::Dimension(dimension) = &annotation.definition else {
+            panic!("dimension definition");
+        };
+        dimension.decimals
+    };
+    let key = "sldprt:block_tolerance_decimal_places";
+    let mut root = semantic_root();
+    let entity = root.annotations.entities.get_mut(2).expect("diameter");
+    entity
+        .integers
+        .insert("BlockToleranceDecimalPlaces".into(), 3);
+    let annotations = project(&root);
+    let (annotation, _) = diameter(&annotations);
+    assert_eq!(decimals(annotation), Some(3));
+    assert!(!annotation.native_options.contains_key(key));
+
+    let entity = root.annotations.entities.get_mut(2).expect("diameter");
+    entity.doubles.insert("Nominal".into(), 5.0);
+    let annotations = project(&root);
+    let (annotation, _) = diameter(&annotations);
+    assert_eq!(decimals(annotation), Some(3));
+    assert!(!annotation.native_options.contains_key(key));
+
+    let entity = root.annotations.entities.get_mut(2).expect("diameter");
+    entity
+        .integers
+        .insert("BlockToleranceDecimalPlaces".into(), 300);
+    let annotations = project(&root);
+    let (annotation, _) = diameter(&annotations);
+    assert_eq!(decimals(annotation), None);
+    assert!(!annotation.native_options.contains_key(key));
+}

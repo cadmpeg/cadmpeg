@@ -50,7 +50,7 @@ use super::super::sweep::surfaces::{
     transfer_feature_extrusion_surfaces, transfer_saved_spline_curves,
 };
 use crate::decode::analytic::carriers::{
-    retain_unresolved_surface_carriers, transfer_topology_bound_planes,
+    report_non_visible_carriers, retain_unresolved_surface_carriers, transfer_topology_bound_planes,
 };
 use crate::decode::analytic::pcurves::{
     reconcile_support_apex_cone_parameter_branches, transfer_analytic_pcurve_carriers,
@@ -305,6 +305,7 @@ pub(super) fn transfer_and_record_scanned_geometry(
         source_carriers,
     )?;
     retain_unresolved_surface_carriers(ctx, scan, ir, annotations, source_carriers)?;
+    report_non_visible_carriers(ir, transfer_losses);
     let transferred_part_product = transfer_part_product(ctx, scan, ir, annotations)?;
     report_unresolved_round_carriers(scan, ir, transfer_losses);
     super::super::assembly::transfer_assembly_members(
@@ -334,8 +335,14 @@ pub(super) fn transfer_and_record_scanned_geometry(
                 .map_or(0, SolverSubtable::missing_rows)
         })
         .sum::<usize>();
+    let relations = || {
+        source_carriers
+            .sections()
+            .iter()
+            .flat_map(|section| &section.relations)
+    };
     let skamp_constraint_coverage =
-        design_constraint_transfer_coverage(&ir.model.sketch_constraints, ":skamp:", "creo:skamp:");
+        design_constraint_transfer_coverage(relations(), ":skamp:", "creo:skamp:");
     let decoded_feature_relation_count = scan
         .features
         .definitions
@@ -379,16 +386,10 @@ pub(super) fn transfer_and_record_scanned_geometry(
                 .map_or(0, SolverSubtable::missing_rows)
         })
         .sum::<usize>();
-    let relation_constraint_coverage = design_constraint_transfer_coverage(
-        &ir.model.sketch_constraints,
-        ":relation:",
-        "creo:relation:",
-    );
-    let equation_constraint_coverage = design_constraint_transfer_coverage(
-        &ir.model.sketch_constraints,
-        ":equation:",
-        "creo:equation:",
-    );
+    let relation_constraint_coverage =
+        design_constraint_transfer_coverage(relations(), ":relation:", "creo:relation:");
+    let equation_constraint_coverage =
+        design_constraint_transfer_coverage(relations(), ":equation:", "creo:equation:");
     let surface_coverage = surface_transfer_coverage(
         &scan.surfaces.rows,
         &ir.geometry.surfaces,
@@ -945,7 +946,6 @@ mod tests {
                 .expect("valid CircleCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
@@ -959,7 +959,6 @@ mod tests {
                 .expect("valid CylinderSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
 
         let arena = DecodeArena::new();

@@ -4,33 +4,33 @@
 use super::{closed_square_inventory, hinted_relation, solver_hint};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
-use crate::sketch::{
-    project, PmDcSketchConstraint, SketchProjection, PERPENDICULAR_TYPE, SKETCH_TYPE,
-};
+use crate::sketch::{project, SketchProjection as Projected};
+use crate::sketch::{PmDcSketchConstraint, PERPENDICULAR_TYPE, SKETCH_TYPE};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::serde_erase::json;
 
 /// The same record read as a perpendicular relation whose second operand is
 /// the reference `second`.
 fn as_perpendicular(relation: &PmDcSketchConstraint, second: u32) -> PmDcSketchConstraint {
-    let mut wire = serde_json::to_value(relation).expect("relation wire");
-    wire["kind"] = serde_json::json!({
+    let mut wire = json::to_value(relation).expect("relation wire");
+    wire["kind"] = cadmpeg_core::json!({
         "form": "perpendicular",
         "first": wire["kind"]["first"].clone(),
         "second": {"index": second, "qualified": true},
         "orientation": 0,
     });
-    serde_json::from_value(wire).expect("perpendicular wire")
+    json::from_value(wire).expect("perpendicular wire")
 }
 
 /// The same record read as a horizontal alignment.
 fn as_horizontal_alignment(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    let mut wire = serde_json::to_value(relation).expect("relation wire");
-    wire["kind"] = serde_json::json!({
+    let mut wire = json::to_value(relation).expect("relation wire");
+    wire["kind"] = cadmpeg_core::json!({
         "form": "horizontal_alignment",
         "first": wire["kind"]["first"].clone(),
         "second": wire["kind"]["second"].clone(),
     });
-    serde_json::from_value(wire).expect("alignment wire")
+    json::from_value(wire).expect("alignment wire")
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn a_perpendicular_hint_can_name_a_curve_end() {
 
 /// Projects the closed square with the hinted relation, read as a
 /// perpendicular relation between lines 8 and 9, listed by the sketch.
-fn project_square_with_hinted_perpendicular(code: u32) -> SketchProjection {
+fn project_square_with_hinted_perpendicular(code: u32) -> Projected {
     let (mut inventory, mut sketch) = closed_square_inventory();
     let mut relation = as_perpendicular(&hinted_relation(code), 9);
     relation.identity.type_id =
@@ -72,26 +72,26 @@ fn a_perpendicular_relation_with_a_solver_hint_projects() {
     let projected = project_square_with_hinted_perpendicular(2);
     assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_constraints, 0);
-    assert_eq!(projected.constraints.len(), 1);
+    assert_eq!(projected.reads.constraints.len(), 1);
 }
 
 #[test]
 fn a_perpendicular_relation_with_an_unknown_hint_code_stays_native() {
     let projected = project_square_with_hinted_perpendicular(3);
     assert_eq!(projected.unresolved_sketches, 1);
-    assert!(projected.constraints.is_empty());
+    assert!(projected.reads.constraints.is_empty());
 }
 
 /// The same record read as a perpendicular relation with the same operands.
 fn with_perpendicular_kind(relation: &PmDcSketchConstraint) -> PmDcSketchConstraint {
-    let mut wire = serde_json::to_value(relation).expect("relation wire");
-    wire["kind"] = serde_json::json!({
+    let mut wire = json::to_value(relation).expect("relation wire");
+    wire["kind"] = cadmpeg_core::json!({
         "form": "perpendicular",
         "first": wire["kind"]["first"].clone(),
         "second": wire["kind"]["second"].clone(),
         "orientation": 0,
     });
-    serde_json::from_value(wire).expect("perpendicular wire")
+    json::from_value(wire).expect("perpendicular wire")
 }
 
 #[test]

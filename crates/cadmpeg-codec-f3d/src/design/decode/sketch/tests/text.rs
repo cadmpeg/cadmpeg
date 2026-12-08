@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
 
 use crate::design::test_support::push_reference;
 use crate::test_support::lp_utf16;
@@ -35,9 +36,9 @@ fn skipped_text_charges_a_loss_and_keeps_its_sibling() {
         records: vec![primary_record(41, 0), primary_record(42, sibling_start)],
         secondary_records: Vec::new(),
     };
-    let mut losses = Vec::new();
+    let mut given_up = Vec::new();
     let texts =
-        decode_sketch_texts_from_stream(&unreadable, &meta, "Design/BulkStream.dat", &mut losses)
+        decode_sketch_texts_from_stream(&unreadable, &meta, "Design/BulkStream.dat", &mut given_up)
             .unwrap();
     assert_eq!(texts.len(), 1);
     assert_eq!(texts[0].record_index, 42);
@@ -45,11 +46,10 @@ fn skipped_text_charges_a_loss_and_keeps_its_sibling() {
         texts[0].placement().unwrap().anchor.get(),
         Point2::new(10.0, 20.0)
     );
-    assert_eq!(losses.len(), 1);
-    assert_eq!(
-        losses[0].code,
-        crate::loss::F3dLossCode::SketchTextUndecoded.kind()
-    );
+    let [frame] = given_up.as_slice() else {
+        panic!("one given-up text frame: {given_up:?}");
+    };
+    assert_eq!(frame.span(), ("Design/BulkStream.dat", 0..sibling_start));
 }
 
 use crate::design::decode::sketch::decode_sketch_points_from_stream;
@@ -61,10 +61,6 @@ use crate::design::decode::sketch::decode_sketch_curve_identities_from_stream;
 #[test]
 fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
     let cases = crate::test_support::sketch_text::text_fixture_records();
-    assert_eq!(
-        cases.len(),
-        crate::test_support::verification::case_count(6, 65)
-    );
     for case in cases {
         let text = case.decode();
         assert_eq!(text.text, case.text, "{}", case.label);
@@ -84,7 +80,7 @@ fn text_fixture_records_preserve_styles_and_refuse_unrepresented_orientation() {
             case.label
         );
         let replay: crate::records::sketch_geometry::SketchText =
-            serde_json::from_value(serde_json::to_value(&text).unwrap()).unwrap();
+            json::from_value(json::to_value(&text).unwrap()).unwrap();
         assert_eq!(replay, text, "{}", case.label);
     }
 }
@@ -113,7 +109,7 @@ fn txt_tag_font_weight_is_retained_without_a_neutral_weight_assignment() {
         .unwrap();
         assert_eq!(text.font_weight, weight);
         assert_eq!(text.raw_bytes.as_ref(), bytes);
-        assert!(cadmpeg_ir::sketches::SketchFontWeight::try_from(text.font_weight).is_err());
+        assert!(!crate::design::sketches::text_admits(&text));
     }
 }
 
@@ -125,11 +121,9 @@ fn native_sketch_text_refuses_zero_height() {
         None,
     ))
     .expect("sketch text record");
-    let mut zero_height = serde_json::to_value(&text).expect("serialize sketch text");
-    zero_height["height"] = serde_json::json!(0.0);
-    assert!(
-        serde_json::from_value::<crate::records::sketch_geometry::SketchText>(zero_height).is_err()
-    );
+    let mut zero_height = json::to_value(&text).expect("serialize sketch text");
+    zero_height["height"] = cadmpeg_core::json!(0.0);
+    assert!(json::from_value::<crate::records::sketch_geometry::SketchText>(zero_height).is_err());
 }
 
 #[test]
@@ -140,11 +134,10 @@ fn native_sketch_text_refuses_negative_width_factor() {
         None,
     ))
     .expect("sketch text record");
-    let mut negative_width = serde_json::to_value(&text).expect("serialize sketch text");
-    negative_width["width_factor"] = serde_json::json!(-1.0);
+    let mut negative_width = json::to_value(&text).expect("serialize sketch text");
+    negative_width["width_factor"] = cadmpeg_core::json!(-1.0);
     assert!(
-        serde_json::from_value::<crate::records::sketch_geometry::SketchText>(negative_width)
-            .is_err()
+        json::from_value::<crate::records::sketch_geometry::SketchText>(negative_width).is_err()
     );
 }
 
@@ -492,9 +485,14 @@ fn sketch_records_use_the_primary_index_live_copy() {
 
     let (bytes, mut meta, live_point_at, live_curve_at, live_text_at, nested_at) =
         indexed_sketch_fixture();
-    let points =
-        decode_sketch_points_from_stream(&bytes, &meta, "Design/BulkStream.dat", &mut Vec::new())
-            .expect("indexed sketch points");
+    let points = decode_sketch_points_from_stream(
+        &bytes,
+        &meta,
+        "Design/BulkStream.dat",
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .expect("indexed sketch points");
     assert_eq!(points.len(), 1);
     assert_eq!(points[0].byte_offset, u64_from_index(live_point_at));
     assert_eq!(points[0].coordinates(), Point2::new(70.0, -30.0));
@@ -506,6 +504,7 @@ fn sketch_records_use_the_primary_index_live_copy() {
         &bytes,
         &meta,
         "Design/BulkStream.dat",
+        &mut Vec::new(),
         &mut Vec::new()
     )
     .expect("structurally point-shaped foreign type")
@@ -518,24 +517,24 @@ fn sketch_records_use_the_primary_index_live_copy() {
     let mut malformed_point = bytes.clone();
     malformed_point[live_point_at + 70] = 0;
     let mut malformed_losses = Vec::new();
+    let mut malformed_given_up = Vec::new();
     assert!(decode_sketch_points_from_stream(
         &malformed_point,
         &meta,
         "Design/BulkStream.dat",
-        &mut malformed_losses
+        &mut malformed_losses,
+        &mut malformed_given_up,
     )
     .expect("an unreadable live point costs only that point")
     .is_empty());
-    assert_eq!(malformed_losses.len(), 1);
-    assert_eq!(
-        malformed_losses[0].code,
-        crate::loss::F3dLossCode::SketchPointUndecoded.kind()
-    );
+    assert!(malformed_losses.is_empty(), "{malformed_losses:?}");
+    assert_eq!(malformed_given_up.len(), 1);
 
     let curves = decode_sketch_curve_identities_from_stream(
         &bytes,
         &meta,
         "Design/BulkStream.dat",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .expect("indexed sketch curves");
@@ -561,6 +560,7 @@ fn sketch_records_use_the_primary_index_live_copy() {
         &meta,
         "Design/BulkStream.dat",
         &mut Vec::new(),
+        &mut Vec::new(),
     )
     .unwrap()
     .is_empty());
@@ -571,6 +571,7 @@ fn sketch_records_use_the_primary_index_live_copy() {
         &mismatched_secondary,
         &meta,
         "Design/BulkStream.dat",
+        &mut Vec::new(),
         &mut Vec::new(),
     )
     .unwrap();
@@ -586,8 +587,14 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_and_construction_reading
 
     let (bytes, meta, _, live_curve_at, _, _) = indexed_sketch_fixture();
     let mut losses = Vec::new();
-    decode_sketch_curve_identities_from_stream(&bytes, &meta, "Design/BulkStream.dat", &mut losses)
-        .expect("indexed sketch curves");
+    decode_sketch_curve_identities_from_stream(
+        &bytes,
+        &meta,
+        "Design/BulkStream.dat",
+        &mut losses,
+        &mut Vec::new(),
+    )
+    .expect("indexed sketch curves");
     assert!(losses.is_empty());
 
     let tail_at = live_curve_at + 133 + 96;
@@ -615,6 +622,7 @@ fn every_two_opaque_byte_planar_tail_charges_its_marker_and_construction_reading
             &short_meta,
             "Design/BulkStream.dat",
             &mut losses,
+            &mut Vec::new(),
         )
         .expect("indexed sketch curves with a short tail");
         assert_eq!(curves[0].tail_marker, Some(marker));
@@ -1032,8 +1040,8 @@ fn a_txt_tag_sketch_text_record_below_the_identity_key_version_stores_no_identit
 
 #[test]
 fn the_txt_tag_anchor_run_widens_with_the_class_version() {
-    // The run between the anchor and the text string is ten bytes below class
-    // version 4 and eleven from it, so a record read at the other version's
+    // The run between the anchor and the text string is ten bytes at class
+    // version 3 and eleven from class version 4, so a record read at the other version's
     // width does not end on its owning-sketch reference.
     for (written, read) in [(3u32, 4u32), (4, 3)] {
         assert!(decode_sketch_text_at(
@@ -1048,6 +1056,271 @@ fn the_txt_tag_anchor_run_widens_with_the_class_version() {
         )
         .is_none());
     }
+}
+
+/// One curve of a `txt_tag` glyph outline: two zero bytes, the degree, the fit
+/// tolerance, the knot, weight, and control-point arrays, an f64, two Boolean
+/// bytes, and the parameter interval.
+fn txt_tag_outline_curve(degree: u32, knots: &[f64], points: &[[f64; 3]]) -> Vec<u8> {
+    txt_tag_outline_curve_with_weights(degree, knots, &[], points)
+}
+
+fn txt_tag_outline_curve_with_weights(
+    degree: u32,
+    knots: &[f64],
+    weights: &[f64],
+    points: &[[f64; 3]],
+) -> Vec<u8> {
+    let mut bytes = vec![0; 2];
+    bytes.extend_from_slice(&degree.to_le_bytes());
+    bytes.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
+    let push_header = |bytes: &mut Vec<u8>, count: usize| {
+        let count = u32::try_from(count).expect("fixture value fits u32");
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&count.to_le_bytes());
+        bytes.extend_from_slice(&8u32.to_le_bytes());
+    };
+    push_header(&mut bytes, knots.len());
+    for knot in knots {
+        bytes.extend_from_slice(&knot.to_le_bytes());
+    }
+    push_header(&mut bytes, weights.len());
+    for weight in weights {
+        bytes.extend_from_slice(&weight.to_le_bytes());
+    }
+    push_header(&mut bytes, points.len());
+    for coordinate in points.iter().flatten() {
+        bytes.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    bytes.extend_from_slice(&1.0e-12f64.to_le_bytes());
+    bytes.extend_from_slice(&[1, 1]);
+    bytes.extend_from_slice(&knots[0].to_le_bytes());
+    bytes.extend_from_slice(&knots[knots.len() - 1].to_le_bytes());
+    bytes
+}
+
+/// A `txt_tag` glyph outline: the counted curve blocks and `lines` counted
+/// 48-byte lines.
+fn txt_tag_outline(curves: &[Vec<u8>], lines: u32) -> Vec<u8> {
+    let mut bytes = u32::try_from(curves.len())
+        .expect("fixture value fits u32")
+        .to_le_bytes()
+        .to_vec();
+    for curve in curves {
+        bytes.extend_from_slice(curve);
+    }
+    bytes.extend_from_slice(&lines.to_le_bytes());
+    for line in 0..lines {
+        for value in [f64::from(line), 0.5, 0.0, 0.25, 0.0, 0.0] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    bytes
+}
+
+/// A `txt_tag` record with `outline` stored between the eight-byte lane that
+/// follows its anchor and the two zero bytes ahead of its text.
+fn txt_tag_sketch_text_record_with_outline(outline: &[u8]) -> Vec<u8> {
+    let mut bytes =
+        txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3);
+    let mut text = Vec::new();
+    lp_utf16(&mut text, "sketch text");
+    let text_at = bytes
+        .windows(text.len())
+        .position(|window| window == text)
+        .expect("fixture text string");
+    bytes.splice(text_at - 2..text_at - 2, outline.iter().copied());
+    bytes
+}
+
+const OUTLINE_KNOTS: [f64; 8] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+const OUTLINE_POINTS: [[f64; 3]; 4] = [
+    [0.0, 0.0, 0.0],
+    [0.1, 0.2, 0.0],
+    [0.3, 0.2, 0.0],
+    [0.4, 0.0, 0.0],
+];
+
+#[test]
+fn a_class_version_two_txt_tag_record_stores_its_glyph_outline_ahead_of_the_text() {
+    let curve = txt_tag_outline_curve(3, &OUTLINE_KNOTS, &OUTLINE_POINTS);
+    let rational = txt_tag_outline_curve_with_weights(
+        3,
+        &OUTLINE_KNOTS,
+        &[1.0, 0.5, 0.5, 1.0],
+        &OUTLINE_POINTS,
+    );
+    for outline in [
+        txt_tag_outline(&[curve.clone(), rational], 3),
+        txt_tag_outline(&[curve.clone()], 0),
+        txt_tag_outline(&[], 2),
+        txt_tag_outline(&[], 0),
+    ] {
+        let bytes = txt_tag_sketch_text_record_with_outline(&outline);
+        let text = decode_sketch_text_at(&bytes, 2).expect("class-version-2 sketch text");
+        assert_eq!(text.class_version, 2);
+        assert_eq!(text.persistent_id, None);
+        assert_eq!(text.base_id, Some(300));
+        assert_eq!(text.text, "sketch text");
+        assert_eq!(text.font_family, "Arial");
+        assert_eq!(text.font_weight, 400);
+        assert_eq!(text.owner_reference, 201);
+        assert_eq!(
+            text.placement().map(|placement| placement.anchor.get()),
+            Some(cadmpeg_ir::math::Point2::new(2.5, -15.0))
+        );
+        assert!(decode_sketch_text_at(&bytes, 3).is_none());
+    }
+}
+
+#[test]
+fn a_class_version_two_txt_tag_record_requires_its_outline_counts() {
+    let plain =
+        txt_tag_sketch_text_record_at(&[("txt_tag_base", 300)], &[261], &[261], (0.25, -1.5), 3);
+    assert!(decode_sketch_text_at(&plain, 3).is_some());
+    assert!(decode_sketch_text_at(&plain, 2).is_none());
+}
+
+#[test]
+fn a_txt_tag_outline_curve_outside_its_block_form_is_refused() {
+    let curve = txt_tag_outline_curve(3, &OUTLINE_KNOTS, &OUTLINE_POINTS);
+    let decodes = |curve: &[u8], lines: u32| {
+        let outline = txt_tag_outline(&[curve.to_vec()], lines);
+        decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_some()
+    };
+    assert!(decodes(&curve, 1));
+
+    let mut prefixed = curve.clone();
+    prefixed[1] = 1;
+    assert!(!decodes(&prefixed, 1));
+
+    // Knot-array element size at offset 22: head 14, count 4, capacity 4.
+    let mut element_size = curve.clone();
+    element_size[22] = 4;
+    assert!(!decodes(&element_size, 1));
+
+    // Knot-array capacity at offset 18, after the count 8 at offset 14.
+    let mut capacity = curve.clone();
+    capacity[18..22].copy_from_slice(&9u32.to_le_bytes());
+    assert!(decodes(&capacity, 1));
+    capacity[18..22].copy_from_slice(&7u32.to_le_bytes());
+    assert!(!decodes(&capacity, 1));
+
+    let mut token = curve.clone();
+    token[6] = 0x96;
+    assert!(!decodes(&token, 1));
+
+    assert!(!decodes(
+        &txt_tag_outline_curve(2, &OUTLINE_KNOTS, &OUTLINE_POINTS),
+        1
+    ));
+    assert!(!decodes(
+        &txt_tag_outline_curve(3, &OUTLINE_KNOTS[1..], &OUTLINE_POINTS),
+        1
+    ));
+
+    for flag_at in [curve.len() - 18, curve.len() - 17] {
+        let mut flag = curve.clone();
+        flag[flag_at] = 2;
+        assert!(!decodes(&flag, 1));
+    }
+
+    for span_at in [curve.len() - 16, curve.len() - 8] {
+        let mut span = curve.clone();
+        span[span_at..span_at + 8].copy_from_slice(&0.5f64.to_le_bytes());
+        assert!(!decodes(&span, 1));
+    }
+    let mut negative_zero = curve.clone();
+    let first_at = curve.len() - 16;
+    negative_zero[first_at..first_at + 8].copy_from_slice(&(-0.0f64).to_le_bytes());
+    assert!(decodes(&negative_zero, 1));
+
+    assert!(!decodes(
+        &txt_tag_outline_curve_with_weights(3, &OUTLINE_KNOTS, &[1.0], &OUTLINE_POINTS),
+        1
+    ));
+    assert!(!decodes(
+        &txt_tag_outline_curve(0, &OUTLINE_KNOTS[..5], &OUTLINE_POINTS),
+        1
+    ));
+
+    // A curve count one above the stored blocks reads the line count as a curve.
+    let mut outline = txt_tag_outline(std::slice::from_ref(&curve), 1);
+    outline[0] = 2;
+    assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
+    let mut outline = txt_tag_outline(std::slice::from_ref(&curve), 1);
+    let line_count_at = 4 + curve.len();
+    outline[line_count_at + 3] = 1;
+    assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&outline), 2).is_none());
+}
+
+#[test]
+fn a_txt_tag_outline_stores_its_members_in_the_specified_order() {
+    let mut outline = Vec::new();
+    let u32_le = |bytes: &mut Vec<u8>, value: u32| bytes.extend_from_slice(&value.to_le_bytes());
+    let f64_le = |bytes: &mut Vec<u8>, values: &[f64]| {
+        for value in values {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+    };
+    // Curve count, then one curve block.
+    u32_le(&mut outline, 1);
+    outline.extend_from_slice(&[0, 0]);
+    u32_le(&mut outline, 1);
+    outline.extend_from_slice(&[0x95, 0xd6, 0x26, 0xe8, 0x0b, 0x2e, 0x11, 0x3e]);
+    // Knots: count 4, capacity 6, element size 8.
+    for header in [4, 6, 8] {
+        u32_le(&mut outline, header);
+    }
+    f64_le(&mut outline, &[2.0, 2.0, 5.0, 5.0]);
+    // Weights: count 2, capacity 2, element size 8.
+    for header in [2, 2, 8] {
+        u32_le(&mut outline, header);
+    }
+    f64_le(&mut outline, &[1.0, 0.75]);
+    // Control points: count 2, capacity 3, element size 8.
+    for header in [2, 3, 8] {
+        u32_le(&mut outline, header);
+    }
+    f64_le(&mut outline, &[0.5, 1.5, 0.0, 2.5, 3.5, 0.0]);
+    // The f64, the two Boolean bytes, and the first and last knot.
+    f64_le(&mut outline, &[1.0e-12]);
+    outline.extend_from_slice(&[1, 0]);
+    f64_le(&mut outline, &[2.0, 5.0]);
+    // Line count, then one line: start point and vector to the end point.
+    u32_le(&mut outline, 1);
+    f64_le(&mut outline, &[0.5, 1.5, 0.0, 2.0, 2.0, 0.0]);
+    assert_eq!(
+        outline.len(),
+        4 + 14 + 3 * 12 + 4 * 8 + 2 * 8 + 2 * 24 + 26 + 4 + 48
+    );
+
+    let bytes = txt_tag_sketch_text_record_with_outline(&outline);
+    let text = decode_sketch_text_at(&bytes, 2).expect("class-version-2 sketch text");
+    assert_eq!(text.text, "sketch text");
+    assert_eq!(text.owner_reference, 201);
+
+    // The first knot and the last knot close the block in that order.
+    let mut swapped = outline.clone();
+    let span_at = outline.len() - 4 - 48 - 16;
+    swapped[span_at..span_at + 8].copy_from_slice(&5.0f64.to_le_bytes());
+    swapped[span_at + 8..span_at + 16].copy_from_slice(&2.0f64.to_le_bytes());
+    assert!(decode_sketch_text_at(&txt_tag_sketch_text_record_with_outline(&swapped), 2).is_none());
+}
+
+#[test]
+fn a_class_version_two_txt_tag_outline_ends_on_two_zero_bytes() {
+    let outline = txt_tag_outline(&[], 1);
+    let mut bytes = txt_tag_sketch_text_record_with_outline(&outline);
+    assert!(decode_sketch_text_at(&bytes, 2).is_some());
+    let mut text = Vec::new();
+    lp_utf16(&mut text, "sketch text");
+    let text_at = bytes
+        .windows(text.len())
+        .position(|window| window == text)
+        .expect("fixture text string");
+    bytes[text_at - 1] = 1;
+    assert!(decode_sketch_text_at(&bytes, 2).is_none());
 }
 
 /// Build one sketch-text record: `properties` are the property-block keys in

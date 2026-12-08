@@ -65,12 +65,10 @@ fn plan(components: Vec<Vec<SheetLine>>) -> SheetPlan {
 
 fn validate(ir: &mut CadIr, annotations: &AnnotationBuilder) {
     ir.finalize();
-    let report = cadmpeg_ir::validate::validate_neutral_with_annotations(
-        ir,
-        annotations.annotations(),
-        Vec::new(),
-    )
-    .expect("validation completes");
+    cadmpeg_ir::examples::add_document_root(ir);
+    let report =
+        cadmpeg_ir::validate::validate_neutral_with_annotations(ir, annotations.annotations())
+            .expect("validation completes");
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 
@@ -109,7 +107,7 @@ fn disconnected_cycles_become_separate_open_sheet_bodies() {
         .coedges
         .iter()
         .all(|coedge| coedge.radial_next == coedge.id));
-    assert_eq!(annotations.annotations().provenance.len(), 42);
+    assert!(annotations.annotations().provenance.is_empty());
     assert!(annotations
         .annotations()
         .exactness()
@@ -272,7 +270,7 @@ fn source_scopes_and_existing_sheets_keep_distinct_entity_identities() {
     assert_eq!(&ir.geometry.bodies[..1], original.bodies.as_slice());
     let ids = annotations
         .annotations()
-        .provenance
+        .exactness()
         .keys()
         .collect::<HashSet<_>>();
     assert_eq!(ids.len(), ir.entity_count());
@@ -340,7 +338,7 @@ fn overflowing_chart_withholds_its_plan_and_retains_another_valid_plan() {
     .expect("geometric overflow withholds one candidate");
     assert_eq!(bodies, 1);
     assert_eq!(ir.entity_count(), 21);
-    assert_eq!(annotations.annotations().provenance.len(), 21);
+    assert!(annotations.annotations().provenance.is_empty());
     validate(&mut ir, &annotations);
 }
 

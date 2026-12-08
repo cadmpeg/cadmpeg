@@ -18,10 +18,10 @@ use serde::{Deserialize, Serialize};
 /// Cache-first shared-context fields absent from the context-first layout.
 // A source states raw scalars; a curve construction holds the admitted form,
 // whose scalars are `FiniteReal` values.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>"))]
+#[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub struct CacheFirstCurveForm<R = f64> {
     /// Positive serializer-revision integer selecting the cache-first layout.
@@ -38,7 +38,14 @@ pub struct CacheFirstCurveForm<R = f64> {
 }
 
 /// One support slot in a context-first spring construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
@@ -54,7 +61,14 @@ pub enum SpringSupport<R = f64> {
 }
 
 /// First pcurve slot in a context-first spring construction.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
@@ -70,7 +84,14 @@ pub enum SpringPcurve<R = f64> {
 }
 
 /// Mutually exclusive spring construction layouts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(
@@ -143,10 +164,12 @@ impl<R, I> SpringLayout<R, I> {
 /// intcurve context. This form stores no solved curve cache and no fit
 /// tolerance; it stores the curve interval followed by the closed-form enum, in
 /// the order the fields appear below.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, PartialEq, Serialize, Deserialize, Default, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "R: Deserialize<'de>"))]
+#[serde(bound(deserialize = "R: ::serde::de::DeserializeOwned"))]
 #[cfg_attr(feature = "schema", schemars(bound = "R: JsonSchema + Serialize"))]
 pub struct CacheFirstCurveParameterization<R = f64> {
     /// Curve interval, an ordered `[lo, hi]` pair of optional bounds. `None` is
@@ -157,7 +180,7 @@ pub struct CacheFirstCurveParameterization<R = f64> {
 }
 
 /// Family-independent tail fields carried by a cache-first surface curve.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SurfaceCurveTailWire")]
 pub struct SurfaceCurveTail {
@@ -272,8 +295,7 @@ impl SurfaceCurveTail {
 }
 
 /// Cache-first surface-curve tail paired with its family-specific flags.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[serde(deny_unknown_fields)]
 pub struct SurfaceCurveCacheFirst<F> {
     /// Family-independent cache-first fields.
@@ -282,8 +304,39 @@ pub struct SurfaceCurveCacheFirst<F> {
     pub flags: F,
 }
 
+#[cfg(feature = "schema")]
+#[doc(hidden)]
+/// Cache-first surface-curve tail paired with its family-specific flags.
+#[derive(JsonSchema)]
+#[serde(deny_unknown_fields)]
+
+pub struct SurfaceCurveCacheFirstSchema<F> {
+    /// Family-independent cache-first fields.
+    pub form: SurfaceCurveTail,
+    /// Flags admitted by the selected surface-curve family.
+    pub flags: F,
+}
+
+#[cfg(feature = "schema")]
+impl<F: JsonSchema> JsonSchema for SurfaceCurveCacheFirst<F> {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        let flags = F::schema_name();
+        let flags = match flags.as_ref() {
+            "boolean" => "SingleFlag",
+            "ParametricSurfaceCurveFlags" => "ParametricFlags",
+            other => other,
+        };
+        format!("SurfaceCurveCacheFirst_{flags}").into()
+    }
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        SurfaceCurveCacheFirstSchema::<F>::json_schema(generator)
+    }
+}
+
 /// Two terminating flags carried only by a parametric surface curve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct ParametricSurfaceCurveFlags {
@@ -299,7 +352,14 @@ pub struct ParametricSurfaceCurveFlags {
 }
 
 /// Mutually exclusive tail forms of a native projected intcurve.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProjectionTail<R = f64> {
@@ -320,7 +380,7 @@ pub enum ProjectionTail<R = f64> {
 }
 
 /// Support selected by a ranged projection tail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 pub enum ProjectionRole {
     /// First support surface.
@@ -366,7 +426,14 @@ impl<'de> Deserialize<'de> for ProjectionRole {
 
 /// Native surface-curve family with its support context and optional
 /// cache-first form.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SurfaceCurveFamily {
@@ -448,6 +515,17 @@ impl SurfaceCurveFamily {
         }
     }
 
+    /// Whether this family states an ASM cache-first tail.
+    #[must_use]
+    pub const fn has_cache_first_tail(&self) -> bool {
+        match self {
+            Self::Blend { tail, .. }
+            | Self::SurfaceConstrained { tail, .. }
+            | Self::Skin { tail, .. } => tail.is_some(),
+            Self::Parametric { tail, .. } => tail.is_some(),
+        }
+    }
+
     /// Borrow the shared support context.
     #[must_use]
     pub const fn context(&self) -> &IntcurveSupportContext {
@@ -507,7 +585,14 @@ impl SurfaceCurveFamily {
 }
 
 /// Native silhouette construction family and its exclusive tail fields.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Subdivision-surface control cages.
 
-use crate::features::geometry::FinitePoint3;
 use crate::ids::SubdId;
 use crate::math::{Point3, Vector3};
 use crate::provenance::SourceObjectAssociation;
 use crate::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use cadmpeg_derive::DeserializeName;
 #[cfg(feature = "schema")]
@@ -13,7 +13,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// A subdivision surface represented by its control cage.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdSurface {
@@ -30,13 +30,6 @@ pub struct SubdSurface {
         deserialize_with = "deserialize_source_object"
     )]
     pub source_object: Option<SourceObjectAssociation>,
-    /// The source record this surface projects.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_native_ref"
-    )]
-    pub native_ref: Option<String>,
 }
 
 /// Admission error in a subdivision control cage.
@@ -67,7 +60,9 @@ fn require_finite_point(field: &str, point: Point3) -> Result<FinitePoint3, Subd
 }
 
 /// A subdivision cage with valid local topology and numeric payloads.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdCageWire")]
 pub struct SubdCage {
@@ -160,6 +155,18 @@ impl SubdCage {
         Ok(())
     }
 
+    /// Control vertices in cage order.
+    #[must_use]
+    pub fn vertices(&self) -> &[SubdVertex] {
+        &self.vertices
+    }
+
+    /// Symmetries of the cage.
+    #[must_use]
+    pub fn symmetries(&self) -> &[SubdSymmetry] {
+        &self.symmetries
+    }
+
     /// Control edges in cage order.
     #[must_use]
     pub fn edges(&self) -> &[SubdEdge] {
@@ -170,6 +177,29 @@ impl SubdCage {
     #[must_use]
     pub fn faces(&self) -> &[SubdFace] {
         &self.faces
+    }
+
+    /// Whether every edge of the cage borders two of its faces, which makes
+    /// the body that holds the cage a solid rather than a sheet (§5.6).
+    #[must_use]
+    pub fn is_closed(&self) -> bool {
+        let mut bordered: Vec<[Option<usize>; 2]> = vec![[None, None]; self.edges.len()];
+        for (index, face) in self.faces.iter().enumerate() {
+            for edge_use in face.edge_uses() {
+                let Some(faces) = usize::try_from(edge_use.edge)
+                    .ok()
+                    .and_then(|edge| bordered.get_mut(edge))
+                else {
+                    return false;
+                };
+                match faces {
+                    [None, _] => faces[0] = Some(index),
+                    [Some(first), None] if *first != index => faces[1] = Some(index),
+                    _ => return false,
+                }
+            }
+        }
+        !bordered.is_empty() && bordered.iter().all(|faces| faces[1].is_some())
     }
 
     /// Atomically edit edge copies while preserving cage invariants.
@@ -344,7 +374,7 @@ fn normalize_user_knots(edges: &mut [SubdEdge]) {
 }
 
 /// A symmetry plane frame carried by a T-spline editor block.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdPlaneFrameWire")]
 pub struct SubdPlaneFrame {
@@ -401,10 +431,35 @@ impl SubdPlaneFrame {
             second_axis,
         })
     }
+
+    /// A point on the plane in document length units.
+    #[must_use]
+    pub const fn origin(&self) -> FinitePoint3 {
+        self.origin
+    }
+
+    /// The first unit in-plane axis.
+    #[must_use]
+    pub const fn first_axis(&self) -> UnitVector3 {
+        self.first_axis
+    }
+
+    /// The second unit in-plane axis.
+    #[must_use]
+    pub const fn second_axis(&self) -> UnitVector3 {
+        self.second_axis
+    }
 }
 
 /// Kind-specific controls for a T-spline symmetry block.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SubdSymmetryKind {
@@ -414,101 +469,32 @@ pub enum SubdSymmetryKind {
     Radial(SubdRadialSymmetry),
 }
 
-/// Admitted radial controls and selector-preserving maps.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(try_from = "SubdRadialSymmetryWire")]
-pub struct SubdRadialSymmetry {
-    segments: std::num::NonZeroU32,
-    sweep: crate::scalar::FiniteReal,
-    radial_maps: Vec<SubdRadialSymmetryMap>,
-}
-
-#[derive(Deserialize)]
+/// Radial controls and the native radial maps that the source stores.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
-struct SubdRadialSymmetryWire {
+pub struct SubdRadialSymmetry {
     /// Number of radial segments.
-    segments: std::num::NonZeroU32,
-    /// Finite native radial sweep.
-    sweep: f64,
-    /// Native maps with distinct selectors and distinct sources within each map.
-    radial_maps: Vec<SubdRadialSymmetryMap>,
-}
-
-impl TryFrom<SubdRadialSymmetryWire> for SubdRadialSymmetry {
-    type Error = SubdError;
-
-    fn try_from(wire: SubdRadialSymmetryWire) -> Result<Self, Self::Error> {
-        Self::new(wire.segments, wire.sweep, wire.radial_maps)
-    }
-}
-
-impl SubdRadialSymmetry {
-    fn new(
-        segments: std::num::NonZeroU32,
-        sweep: f64,
-        radial_maps: Vec<SubdRadialSymmetryMap>,
-    ) -> Result<Self, SubdError> {
-        let Some(sweep) = FiniteReal::new(sweep) else {
-            return Err(SubdError::Admission(
-                "kind.radial.sweep must be finite".to_owned(),
-            ));
-        };
-        Self::from_parts(segments, sweep, radial_maps)
-    }
-
-    fn from_parts(
-        segments: std::num::NonZeroU32,
-        sweep: FiniteReal,
-        radial_maps: Vec<SubdRadialSymmetryMap>,
-    ) -> Result<Self, SubdError> {
-        let mut selectors = std::collections::BTreeSet::new();
-        for map in &radial_maps {
-            if !selectors.insert(map.selector) {
-                return Err(SubdError::Admission(
-                    "radial_maps repeats a selector".to_owned(),
-                ));
-            }
-            let mut sources = std::collections::BTreeSet::new();
-            for [source, _] in &map.pairs {
-                if !sources.insert(*source) {
-                    return Err(SubdError::Admission(
-                        "radial_maps.pairs repeats a source".to_owned(),
-                    ));
-                }
-            }
-        }
-        Ok(Self {
-            segments,
-            sweep,
-            radial_maps,
-        })
-    }
-}
-
-impl SubdSymmetryKind {
-    /// Admit radial controls with finite sweep and distinct map selectors and sources.
-    pub fn radial(
-        segments: std::num::NonZeroU32,
-        sweep: f64,
-        radial_maps: Vec<SubdRadialSymmetryMap>,
-    ) -> Result<Self, SubdError> {
-        SubdRadialSymmetry::new(segments, sweep, radial_maps).map(Self::Radial)
-    }
-
-    /// Admit radial maps with a sweep that the reader already checked.
-    pub fn radial_from_parts(
-        segments: std::num::NonZeroU32,
-        sweep: FiniteReal,
-        radial_maps: Vec<SubdRadialSymmetryMap>,
-    ) -> Result<Self, SubdError> {
-        SubdRadialSymmetry::from_parts(segments, sweep, radial_maps).map(Self::Radial)
-    }
+    pub segments: std::num::NonZeroU32,
+    /// Native radial sweep.
+    pub sweep: crate::scalar::FiniteReal,
+    /// Native maps in source order.
+    pub radial_maps: Vec<SubdRadialSymmetryMap>,
 }
 
 /// Selector of one native radial-symmetry map.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    DeserializeName,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -528,7 +514,7 @@ pub enum SubdRadialMapSelector {
 }
 
 /// One selector-preserving native radial-symmetry map.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdRadialSymmetryMap {
@@ -539,7 +525,7 @@ pub struct SubdRadialSymmetryMap {
 }
 
 /// Typed editor symmetry state for one subdivision cage.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdSymmetryWire", into = "SubdSymmetryWire")]
 pub struct SubdSymmetry {
@@ -604,6 +590,30 @@ impl SubdSymmetry {
             vertex_pairs,
         })
     }
+
+    /// The symmetry mode and its radial controls.
+    #[must_use]
+    pub const fn kind(&self) -> &SubdSymmetryKind {
+        &self.kind
+    }
+
+    /// The forward face correspondences.
+    #[must_use]
+    pub fn face_pairs(&self) -> &[[u32; 2]] {
+        &self.face_pairs
+    }
+
+    /// The forward edge correspondences.
+    #[must_use]
+    pub fn edge_pairs(&self) -> &[[u32; 2]] {
+        &self.edge_pairs
+    }
+
+    /// The forward vertex correspondences.
+    #[must_use]
+    pub fn vertex_pairs(&self) -> &[[u32; 2]] {
+        &self.vertex_pairs
+    }
 }
 
 impl TryFrom<SubdSymmetryWire> for SubdSymmetry {
@@ -621,7 +631,9 @@ impl TryFrom<SubdSymmetryWire> for SubdSymmetry {
 }
 
 /// Subdivision scheme used by a control cage.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -634,7 +646,7 @@ pub enum SubdScheme {
 }
 
 /// A control-cage vertex and its subdivision tag.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdVertexWire")]
 pub struct SubdVertex {
@@ -683,7 +695,8 @@ impl SubdVertex {
         Ok(Self::from_parts(point, tag, secondary_grips))
     }
 
-    /// Construct a control vertex from its admitted finite position.
+    /// Construct a control vertex from its admitted finite position. A layout
+    /// with no wedges is stored as absent.
     #[must_use]
     pub fn from_parts(
         point: FinitePoint3,
@@ -693,7 +706,7 @@ impl SubdVertex {
         Self {
             point,
             tag,
-            secondary_grips,
+            secondary_grips: secondary_grips.filter(|layout| !layout.wedges.is_empty()),
         }
     }
 
@@ -706,10 +719,18 @@ impl SubdVertex {
     pub fn set_point(&mut self, point: FinitePoint3) {
         self.point = point;
     }
+
+    /// Secondary-grip topology owned by this vertex.
+    #[must_use]
+    pub const fn secondary_grips(&self) -> Option<&SubdVertexGripLayout> {
+        self.secondary_grips.as_ref()
+    }
 }
 
 /// Compass direction of the root edge in a control-cage grid frame.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -725,7 +746,7 @@ pub enum SubdGripDirection {
 }
 
 /// Typed secondary-grip layout for one subdivision vertex.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdVertexGripLayoutWire")]
 pub struct SubdVertexGripLayout {
@@ -754,16 +775,11 @@ impl TryFrom<SubdVertexGripLayoutWire> for SubdVertexGripLayout {
 }
 
 impl SubdVertexGripLayout {
-    /// Admit a nonempty cyclic fan with sector arity equal to adjacent spoke products.
+    /// Admit a cyclic fan with sector arity equal to adjacent spoke products.
     pub fn new(
         direction: SubdGripDirection,
         wedges: Vec<SubdGripWedge>,
     ) -> Result<Self, SubdError> {
-        if wedges.is_empty() {
-            return Err(SubdError::Admission(
-                "secondary_grips.wedges is empty".to_owned(),
-            ));
-        }
         let spoke_count = |wedge: &SubdGripWedge| match wedge {
             SubdGripWedge::Phantom {} => 0,
             SubdGripWedge::Slot { spokes, .. } => spokes.len(),
@@ -784,7 +800,14 @@ impl SubdVertexGripLayout {
 }
 
 /// One wedge in a secondary-grip layout.
-#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SubdGripWedge {
@@ -815,7 +838,7 @@ pub enum SubdGripWedge {
 }
 
 /// A secondary grip point and its source grip-array identity.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdSecondaryGripWire")]
 pub struct SubdSecondaryGrip {
@@ -876,7 +899,9 @@ impl SubdSecondaryGrip {
 }
 
 /// A control-cage vertex tag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -892,7 +917,7 @@ pub enum SubdVertexTag {
 }
 
 /// A control-cage edge with endpoint sharpness and sector coefficients.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdEdgeWire")]
 pub struct SubdEdge {
@@ -912,8 +937,9 @@ pub struct SubdEdge {
     /// User-knot extension state. Absence means that the extension is absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_knot: Option<SubdUserKnot>,
-    /// Sector coefficients at the two endpoints.
-    sector_coefficients: [FiniteReal; 2],
+    /// openNURBS sector coefficients at the start and end vertices.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sector_coefficients: Option<[FiniteReal; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -932,8 +958,9 @@ struct SubdEdgeWire {
     /// User-knot extension state.
     #[serde(default, deserialize_with = "deserialize_user_knot")]
     user_knot: Option<SubdUserKnot>,
-    /// Sector coefficients at the two endpoints.
-    sector_coefficients: [f64; 2],
+    /// openNURBS sector coefficients at the start and end vertices.
+    #[serde(default, deserialize_with = "deserialize_sector_coefficients")]
+    sector_coefficients: Option<[f64; 2]>,
 }
 
 impl TryFrom<SubdEdgeWire> for SubdEdge {
@@ -955,6 +982,24 @@ impl TryFrom<SubdEdgeWire> for SubdEdge {
 }
 
 impl SubdEdge {
+    /// Start and end vertex indices into the cage's vertices.
+    #[must_use]
+    pub const fn vertices(&self) -> [u32; 2] {
+        self.vertices
+    }
+
+    /// Crease sharpness at the start and at the end vertex.
+    #[must_use]
+    pub const fn sharpness(&self) -> [NonNegativeReal; 2] {
+        self.sharpness
+    }
+
+    /// Sector coefficients at the start and at the end vertex.
+    #[must_use]
+    pub const fn sector_coefficients(&self) -> Option<[FiniteReal; 2]> {
+        self.sector_coefficients
+    }
+
     /// The knot interval the edge states, before any user value.
     #[must_use]
     pub const fn knot_interval(&self) -> Option<PositiveReal> {
@@ -977,7 +1022,7 @@ impl SubdEdge {
         sharpness: [NonNegativeReal; 2],
         tag: SubdEdgeTag,
         knot_interval: Option<PositiveReal>,
-        sector_coefficients: [FiniteReal; 2],
+        sector_coefficients: impl Into<Option<[FiniteReal; 2]>>,
     ) -> Result<Self, SubdError> {
         if vertices[0] == vertices[1] {
             return Err(SubdError::Admission(
@@ -990,7 +1035,7 @@ impl SubdEdge {
             tag,
             knot_interval,
             user_knot: None,
-            sector_coefficients,
+            sector_coefficients: sector_coefficients.into(),
         })
     }
 
@@ -1000,7 +1045,7 @@ impl SubdEdge {
         sharpness: [f64; 2],
         tag: SubdEdgeTag,
         knot_interval: Option<f64>,
-        sector_coefficients: [f64; 2],
+        sector_coefficients: impl Into<Option<[f64; 2]>>,
     ) -> Result<Self, SubdError> {
         Self::admit_raw_controls(
             vertices,
@@ -1017,7 +1062,7 @@ impl SubdEdge {
                     })
                     .transpose()
             },
-            sector_coefficients,
+            sector_coefficients.into(),
         )
     }
 
@@ -1027,14 +1072,14 @@ impl SubdEdge {
         sharpness: [f64; 2],
         tag: SubdEdgeTag,
         knot_interval: Option<PositiveReal>,
-        sector_coefficients: [f64; 2],
+        sector_coefficients: impl Into<Option<[f64; 2]>>,
     ) -> Result<Self, SubdError> {
         Self::admit_raw_controls(
             vertices,
             sharpness,
             tag,
             || Ok(knot_interval),
-            sector_coefficients,
+            sector_coefficients.into(),
         )
     }
 
@@ -1043,7 +1088,7 @@ impl SubdEdge {
         sharpness: [f64; 2],
         tag: SubdEdgeTag,
         interval: impl FnOnce() -> Result<Option<PositiveReal>, SubdError>,
-        sector_coefficients: [f64; 2],
+        sector_coefficients: Option<[f64; 2]>,
     ) -> Result<Self, SubdError> {
         let error = |message: &str| SubdError::Admission(message.to_owned());
         if vertices[0] == vertices[1] {
@@ -1054,23 +1099,36 @@ impl SubdEdge {
             return Err(error("sharpness must be finite and non-negative"));
         };
         let knot_interval = interval()?;
-        let [first, second] = sector_coefficients.map(FiniteReal::new);
-        let (Some(first), Some(second)) = (first, second) else {
-            return Err(error("sector_coefficients must be finite"));
-        };
+        let sector_coefficients = sector_coefficients
+            .map(|values| {
+                let [first, second] = values.map(FiniteReal::new);
+                first
+                    .zip(second)
+                    .map(|(first, second)| [first, second])
+                    .ok_or_else(|| error("sector_coefficients must be finite"))
+            })
+            .transpose()?;
         Ok(Self {
             vertices,
             sharpness: [start, end],
             tag,
             knot_interval,
             user_knot: None,
-            sector_coefficients: [first, second],
+            sector_coefficients,
         })
     }
 }
 
 /// A user-supplied knot interval layered over an edge's base interval.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Serialize,
+    cadmpeg_derive::DeserializeTagged,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
     tag = "kind",
@@ -1087,7 +1145,9 @@ pub enum SubdUserKnot {
 }
 
 /// A control-cage edge tag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case")]
 #[serde(deny_unknown_fields)]
@@ -1102,7 +1162,7 @@ pub enum SubdEdgeTag {
 
 /// A subdivision face bounded by a directed edge ring, listed as its sides in
 /// boundary order.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "SubdFaceWire")]
 pub struct SubdFace {
@@ -1166,7 +1226,7 @@ impl SubdFace {
 
 /// One side of a subdivision face: its directed edge uses in boundary order.
 /// Each joint between two uses of one side is a T-junction.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdFaceSide {
@@ -1175,7 +1235,9 @@ pub struct SubdFaceSide {
 }
 
 /// One directed use of a subdivision edge in a face ring.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct SubdEdgeUse {
@@ -1200,7 +1262,6 @@ cadmpeg_core::named_optional_field!(
     "secondary_grips"
 );
 cadmpeg_core::named_optional_field!(deserialize_knot_interval, f64, "knot_interval");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_user_knot, SubdUserKnot, "user_knot");
 
 mod identity_rewrite;
@@ -1209,3 +1270,9 @@ mod serialization;
 
 cadmpeg_core::named_optional_field!(deserialize_sector_face, u32, "sector_face");
 cadmpeg_core::named_optional_field!(deserialize_edge, u32, "edge");
+
+cadmpeg_core::named_optional_field!(
+    deserialize_sector_coefficients,
+    [f64; 2],
+    "sector_coefficients"
+);

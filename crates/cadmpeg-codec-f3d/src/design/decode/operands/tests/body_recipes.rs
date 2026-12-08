@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::decode::u64_from_index;
+use cadmpeg_core::serde_erase::json;
 
 use crate::design::decode::operands::body_recipes::body_recipe_operand_end;
 use crate::design::decode::operands::body_recipes::body_recipe_prologue_end;
@@ -183,7 +184,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
             ordinal: 0,
         },
         PersistentSubentityTag {
-            id: "f3d:xref/Other/occurrence-0/design:persistent-subentity-tag#1".into(),
+            id: "f3d:Other/occurrence-0@design:persistent-subentity-tag#1".into(),
             target: AttributeTarget::Face(
                 FaceId::mint("test:model:face#other-stream").expect("identity grammar"),
             ),
@@ -237,7 +238,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
     {
         slot.operation = Some(crate::records::feature::combine::DesignCombineOperation {
             form: crate::records::feature::combine::DesignCombineForm::Standard,
-            operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+            operation: crate::records::feature::combine::BooleanKind::Join,
             operation_offset: 0,
             keep_tools: false,
             keep_tools_offset: 0,
@@ -247,6 +248,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
                 first: crate::records::feature::combine::DesignCombineBodySelection {
                     record_index: record.record_index,
                     external_identity: None,
+                    legacy_external_identity: None,
                     body_node: None,
                 },
                 additional: Vec::new(),
@@ -298,6 +300,20 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
         [FaceId::mint("test:model:face#same-stream").expect("identity grammar")]
     );
 
+    let mut typed_bytes = bytes.clone();
+    let mut typed_reference = 36u32.to_le_bytes().to_vec();
+    typed_reference.extend_from_slice(b"7ACC2A03-0261-4879-A14A-A93D661A5BDC");
+    typed_bytes.splice(58..58, typed_reference);
+    let mut typed_recipe = recipe.clone();
+    typed_recipe.byte_offset += 40;
+    let typed = parse_body_recipe_operand(&typed_bytes, &group, 0, &record, &typed_recipe)
+        .expect("typed nested body reference");
+    assert_eq!(typed.nested_record_index(), 103);
+    assert_eq!(typed.references().len(), 2);
+    assert_eq!(typed.references()[0].design_reference, 2265);
+    assert_eq!(typed.references()[1].design_reference, 2266);
+    assert_eq!(typed.next_byte_offset(), u64_from_index(next_at + 40));
+
     let mut nested = Vec::new();
     indexed_header(&mut nested, *b"302", 1);
     indexed_header(&mut nested, *b"305", 11);
@@ -310,8 +326,8 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
     );
 
     let stream_name = "FusionAssetName[Active]/Design1/BulkStream.dat";
-    let archive = crate::test_support::zip_test::f3d_with_configuration(
-        &crate::test_support::smbh_header_test::synthetic_smbh(),
+    let archive = crate::test_support::zip_fixture::f3d_with_configuration(
+        &crate::test_support::smbh_header_fixture::synthetic_smbh(),
         stream_name,
         &bytes,
     );
@@ -319,7 +335,7 @@ fn body_recipe_operand_decodes_counted_and_empty_reference_tables() {
     record.id = crate::ids::native_scoped_id(stream_name, "record", 100);
     recipe.id = crate::ids::native_scoped_id(stream_name, "construction-recipe", recipe_at);
     let output_id = crate::ids::native_scoped_id(stream_name, "design-body-recipe-operand", 0);
-    crate::test_support::zip_test::with_scan(&archive, |scan| {
+    crate::test_support::zip_fixture::with_scan(&archive, |scan| {
         let decoded = crate::design::decode::operands::body_recipes::decode_body_recipe_operands(
             scan,
             &[],
@@ -761,9 +777,9 @@ fn legacy_cut_body_recipe_closes_at_its_profile_group() {
     assert_eq!(operand.next_record_index(), 103);
     assert_eq!(operand.next_byte_offset(), u64_from_index(next_at));
     assert!(operand.references().is_empty());
-    let wire = serde_json::to_value(&operand).unwrap();
+    let wire = json::to_value(&operand).unwrap();
     let reloaded: crate::records::topology::body_recipe::DesignBodyRecipeOperand =
-        serde_json::from_value(wire).unwrap();
+        json::from_value(wire).unwrap();
     assert_eq!(reloaded, operand);
     assert!(read(&bytes, 104).is_none());
     bytes[serialization_at] = 1;

@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// The role of one archive entry in a multi-document session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,12 +69,18 @@ pub struct F3zDecodedMember {
     pub(super) decoded: Option<Result<Decoded, CodecError>>,
     operation_poses: OperationPoses,
     scene_sources: crate::scene::Sources,
+    joints: Vec<ScopeJoint>,
     trace: DecodeTrace,
 }
 
 /// Definition-local operation poses collected from one member document.
 pub(super) type OperationPoses = BTreeMap<String, crate::xref::operation_pose::OperationPose>;
-type MemberDecoded = (Decoded, OperationPoses, crate::scene::Sources);
+type MemberDecoded = (
+    Decoded,
+    OperationPoses,
+    crate::scene::Sources,
+    Vec<ScopeJoint>,
+);
 
 impl F3zDecodedMember {
     /// The stable archive member path.
@@ -264,9 +271,11 @@ impl<'a> F3zSession<'a> {
         let ctx = self.checkpoint.resume(&arena);
         let mut operation_poses = OperationPoses::new();
         let mut scene_sources = crate::scene::Sources::new();
+        let mut joints = Vec::new();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources)| {
+                |(decoded, poses, sources, scope_joints)| {
+                    joints = scope_joints;
                     scene_sources = sources;
                     operation_poses = poses;
                     decoded
@@ -280,15 +289,19 @@ impl<'a> F3zSession<'a> {
             decoded,
             operation_poses,
             scene_sources,
+            joints,
             trace: ctx.take_trace(),
         })
     }
 
-    /// Composes one result for every listed entry, in any arrival order.
+    /// Composes one result for every listed entry, in any arrival order,
+    /// and applies `strictness` to the completed report as
+    /// [`cadmpeg_ir::codec::Codec::decode`] does.
     /// Missing, duplicate, and foreign-session results are refused.
     pub fn compose(
         &self,
         members: impl IntoIterator<Item = F3zDecodedMember>,
+        strictness: &cadmpeg_ir::report::strictness::Strictness,
     ) -> Result<DecodeResult, DecodeFailure> {
         let arena = DecodeArena::new();
         let ctx = self.checkpoint.resume(&arena);
@@ -296,7 +309,9 @@ impl<'a> F3zSession<'a> {
         let result = self
             .compose_into(&ctx, members)
             .map_err(DecodeFailure::from)
-            .and_then(|decoded| DecodeResult::from_decoded(&ctx, decoded, FormatId::new("f3d")));
+            .and_then(|decoded| {
+                DecodeResult::from_decoded(&ctx, decoded, FormatId::new("f3d"), strictness)
+            });
         ctx.finish_session()?;
         result
     }
@@ -346,8 +361,14 @@ impl<'a> F3zSession<'a> {
                     }
                     rebinding::rebind_member(&mut decoded, spaces)
                 }) {
-                    return decoded
-                        .map(|decoded| (decoded, result.operation_poses, result.scene_sources));
+                    return decoded.map(|decoded| {
+                        (
+                            decoded,
+                            result.operation_poses,
+                            result.scene_sources,
+                            result.joints,
+                        )
+                    });
                 }
             }
         }
@@ -412,7 +433,8 @@ impl<'a> F3zSession<'a> {
                 }
                 let poses = std::mem::take(&mut decoded.operation_poses);
                 let sources = std::mem::take(&mut decoded.scene_sources);
-                Ok((decoded.into_decoded(), poses, sources))
+                let joints = std::mem::take(&mut decoded.joints);
+                Ok((decoded.into_decoded(), poses, sources, joints))
             })
         })
     }

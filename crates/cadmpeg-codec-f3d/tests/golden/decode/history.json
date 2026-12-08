@@ -5,7 +5,7 @@
     "scope": {
       "model": true,
       "design": true,
-      "process": true
+      "process": false
     },
     "source": {
       "identity": {
@@ -247,18 +247,6 @@
     },
     "model": {
       "assets": [],
-      "features": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "configurations": [],
-      "parameters": [],
-      "sketches": [],
-      "sketch_entities": [],
-      "sketch_constraints": [],
-      "spatial_sketches": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketch_constraints": [],
-      "spreadsheets": [],
       "product_definitions": [
         {
           "id": "f3d:model:product-definition#root",
@@ -271,17 +259,11 @@
             "f3d:brep:entity#1"
           ],
           "occurrences": [],
-          "instance_bodies": [],
-          "representations": [],
-          "sketches": []
+          "instance_bodies": []
         }
       ],
       "occurrences": [],
-      "assembly_joints": [],
       "drawings": [],
-      "semantic_annotations": [],
-      "presentation_documents": [],
-      "view_presentations": [],
       "tessellations": [],
       "appearances": [],
       "appearance_bindings": [],
@@ -296,8 +278,7 @@
       "physics_scenes": [],
       "solver_settings": [],
       "declared_measures": [],
-      "point_clouds": [],
-      "history_bodies": []
+      "point_clouds": []
     },
     "design": {
       "scopes": [],
@@ -464,11 +445,13 @@
         "design_face_source_groups": [],
         "design_feature_timelines": [],
         "design_fillet_radius_groups": [],
+        "design_hidden_occurrences": [],
         "design_intent_failures": [],
         "design_joint_motions": [],
         "design_loft_legacy_body_carriers": [],
         "design_material_assignments": [],
         "design_mesh_features": [],
+        "design_new_components": [],
         "design_parameter_companions": [],
         "design_parameter_owners": [],
         "design_parameter_scopes": [],
@@ -612,7 +595,7 @@
       }
     },
     "transfer": {
-      "kind": "full",
+      "kind": "design",
       "geometry_transferred": true
     },
     "coverage": {},
@@ -644,46 +627,39 @@
       "exactness": {
         "f3d:brep:entity#6": {
           "fields": {
-            "geometry.normal": "derived",
-            "geometry.u_axis": "derived"
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
           },
           "kind": "fields"
         }
       },
       "provenance": {
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-bulletin-board#0000001716:000000": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "BulletinBoard"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001716": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "delta_state"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-delta-state#0000001947": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "delta_state"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000000": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "entity_change"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-entity-change#0000001716:000000:000001": {
-          "offset": 1,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "entity_change"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-history#0000001628": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "history_stream"
         },
         "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh:asm-history-record#0000001903": {
-          "offset": 0,
-          "stream": "f3d:native",
+          "stream": "f3d:FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
           "tag": "history_payload"
         },
         "f3d:brep:entity#1": {

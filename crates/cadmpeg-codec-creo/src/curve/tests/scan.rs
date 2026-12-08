@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
 use crate::test_support::build_prt;
@@ -136,8 +136,7 @@ fn repeated_curve_rows_receive_source_offset_native_keys() {
         );
     }
     assert_ne!(rows[0].id(), rows[1].id());
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
 }
 
@@ -276,7 +275,7 @@ fn absent_pcurve_faces_remain_zero_in_native_records() {
         let records = &decoded.ir().native.namespace("creo").unwrap().arenas()["pcurve_endpoints"];
         assert_eq!(records.len(), 1);
         assert_eq!(
-            serde_json::to_string(&records[0].fields().unwrap()["faces"]).unwrap(),
+            json::to_string(&records[0].fields().unwrap()["faces"]).unwrap(),
             "[0,11]"
         );
     }

@@ -43,23 +43,16 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [
         {
           "id": "step:product:occurrence#12",
           "name": "First child",
-          "native_ref": "#12",
           "overrides": [],
           "prototype": "step:product:product#8",
           "transform": [
@@ -86,7 +79,6 @@
         {
           "id": "step:product:occurrence#13",
           "name": "Second child",
-          "native_ref": "#13",
           "overrides": [],
           "prototype": "step:product:product#8",
           "transform": [
@@ -111,12 +103,10 @@
           ]
         }
       ],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -126,14 +116,11 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Root assembly",
-          "native_ref": "#6",
           "occurrences": [
             "step:product:occurrence#12",
             "step:product:occurrence#13"
           ],
           "part_number": "ROOT",
-          "representations": [],
-          "sketches": [],
           "source_name": "Root assembly",
           "storage": {
             "document": {},
@@ -147,11 +134,8 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Child part",
-          "native_ref": "#10",
           "occurrences": [],
           "part_number": "CHILD",
-          "representations": [],
-          "sketches": [],
           "source_name": "Child part",
           "storage": {
             "kind": "embedded"
@@ -159,17 +143,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -188,7 +163,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -274,8 +249,7 @@
           "value": {
             "code": "geometry.document-angle-unit-unresolved",
             "kind": "geometry_not_transferred",
-            "namespace": "step",
-            "strict_floor": "warning"
+            "namespace": "step"
           }
         },
         "message": "the document plane-angle unit did not resolve; angles are unscaled and reported as radians",
@@ -287,7 +261,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

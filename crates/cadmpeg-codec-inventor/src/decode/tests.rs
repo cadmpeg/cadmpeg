@@ -17,8 +17,8 @@ use crate::native::{DatabaseIssueRecord, DatabaseRecord, VersionTupleRecord};
 use crate::property_set::PropertyValue;
 use crate::test_support::test_fixtures::{
     acis_kernel_stream, acis_sphere_kernel_stream, fixture, primary_envelope_fixture,
-    primary_envelope_fixture_with_design, primary_envelope_fixture_with_kernel,
-    EnvelopeDeclarations,
+    primary_envelope_fixture_with_design, primary_envelope_fixture_with_drawing,
+    primary_envelope_fixture_with_kernel, EnvelopeDeclarations,
 };
 use crate::InventorCodec;
 
@@ -155,11 +155,18 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
             .iter()
             .map(|loss| loss.code.clone())
             .collect::<Vec<_>>(),
-        // The structural fixture has no `RSeDb` stream and no segment, so it
-        // declares neither version this codec gates on and is admitted
-        // unverified.
-        [InventorLossCode::SourceDialectUnverified.kind()]
+        [
+            InventorLossCode::SourceDialectUnverified.kind(),
+            cadmpeg_ir::unknown::part::record_unreadable_kind(),
+        ]
     );
+    // The fixture declares no database dialect and has an empty registry stream.
+    assert!(container_only.report().losses[1]
+        .message
+        .contains("RSeSegInfo"));
+    assert!(container_only.report().losses[1]
+        .message
+        .contains("segment count"));
     let namespace = container_only
         .ir()
         .native
@@ -174,10 +181,14 @@ fn decode_distinguishes_container_only_from_untransferred_geometry() {
             crate::native::SegmentBulkFrame::Unavailable { .. }
         )
     }));
-    assert!(container_only
-        .source_fidelity()
-        .retained_records()
-        .is_empty());
+    let retained = container_only.source_fidelity().retained_records();
+    assert_eq!(retained.len(), 1);
+    let registry = retained
+        .values()
+        .next()
+        .expect("the given-up registry source");
+    assert_eq!(registry.stream(), "inventor:RSeStorage/RSeSegInfo");
+    assert_eq!(registry.byte_len(), 0);
 }
 
 #[test]
@@ -197,28 +208,37 @@ fn design_records_project_from_design_depth() {
             )
             .expect("synthetic design envelope decodes")
     };
-    let full = decode(DecodeDepth::Full);
+    let full = decode(DecodeDepth::Design);
     let design = decode(DecodeDepth::Design);
     let geometry = decode(DecodeDepth::Geometry);
     let container = decode(DecodeDepth::Container);
 
-    assert_eq!(full.report().depth(), DecodeDepth::Full);
-    let [parameter] = full.ir().model.parameters.as_slice() else {
-        panic!("one projected parameter: {:#?}", full.ir().model.parameters)
+    assert_eq!(full.report().depth(), DecodeDepth::Design);
+    let [parameter] = full.ir().design.parameters.as_slice() else {
+        panic!(
+            "one projected parameter: {:#?}",
+            full.ir().design.parameters
+        )
     };
-    assert_eq!(parameter.name, "ratio");
+    assert_eq!(
+        parameter
+            .name
+            .as_ref()
+            .map(cadmpeg_core::text::NonBlankString::as_str),
+        Some("ratio")
+    );
     assert_eq!(full.ir().geometry.faces.len(), 1);
 
     assert_eq!(design.report().depth(), DecodeDepth::Design);
     assert_eq!(design.ir().scope(), DecodeDepth::Design.scope());
-    assert_eq!(design.ir().model.parameters, full.ir().model.parameters);
+    assert_eq!(design.ir().design.parameters, full.ir().design.parameters);
 
     // A geometry request stops before design projection: the same geometry,
     // no design records.
     assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
     assert_eq!(geometry.ir().scope(), DecodeDepth::Geometry.scope());
     assert_eq!(geometry.ir().populated_arena(ArenaClass::Design), None);
-    assert!(geometry.ir().model.parameters.is_empty());
+    assert!(geometry.ir().design.parameters.is_empty());
     assert_eq!(geometry.ir().geometry.faces, full.ir().geometry.faces);
 
     assert_eq!(container.report().depth(), DecodeDepth::Container);
@@ -253,6 +273,57 @@ fn design_records_project_from_design_depth() {
         &[("design", source.clone())],
     );
     assert_eq!(summary.cut, 1, "{summary:?}");
+}
+
+#[test]
+fn drawing_records_are_delivered_at_geometry_depth() {
+    let source = primary_envelope_fixture_with_drawing(
+        &acis_sphere_kernel_stream(21_800),
+        &[([0x71; 16], vec![0_u8; 8])],
+    );
+    let decode = |depth| {
+        InventorCodec
+            .decode(
+                &mut std::io::Cursor::new(&source),
+                &DecodeOptions {
+                    depth,
+                    ..DecodeOptions::default()
+                },
+            )
+            .expect("synthetic drawing envelope decodes")
+    };
+    let drawing = |result: &cadmpeg_ir::codec::DecodeResult| {
+        let records = result
+            .ir()
+            .native
+            .namespace("inventor")
+            .expect("Inventor namespace")
+            .arenas()
+            .iter()
+            .filter(|(name, _)| name.as_str().starts_with("drawing_"))
+            .map(|(name, records)| (name.as_str().to_owned(), records.clone()))
+            .collect::<Vec<_>>();
+        let losses = result
+            .report()
+            .losses
+            .iter()
+            .map(|loss| (loss.code.to_string(), loss.message.clone()))
+            .filter(|(code, _)| code.starts_with("inventor/drawing."))
+            .collect::<Vec<_>>();
+        (records, losses)
+    };
+    let geometry = decode(DecodeDepth::Geometry);
+    let design = decode(DecodeDepth::Design);
+
+    assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
+    let (records, losses) = drawing(&geometry);
+    assert!(
+        losses
+            .iter()
+            .any(|(code, _)| code == "inventor/drawing.native-only"),
+        "{losses:?}"
+    );
+    assert_eq!((records, losses), drawing(&design));
 }
 
 #[test]
@@ -572,7 +643,7 @@ fn an_unverified_acis_carrier_recovers_the_same_solid_as_a_verified_one() {
 }
 
 #[test]
-fn a_kernel_carrier_kept_without_decoding_is_untyped_model_content() {
+fn an_undecoded_kernel_carrier_is_given_up_as_untyped_model_content() {
     let marks = |kernel: &[u8]| {
         let bytes = primary_envelope_fixture_with_kernel(EnvelopeDeclarations::default(), kernel);
         let (_, _, fidelity) = InventorCodec
@@ -592,11 +663,97 @@ fn a_kernel_carrier_kept_without_decoding_is_untyped_model_content() {
     };
     let sphere = acis_sphere_kernel_stream(21_800);
     assert!(marks(&sphere).is_empty());
+    let given_up = marks(&sphere[..sphere.len() / 2]);
+    assert_eq!(given_up.len(), 1);
+    assert!(given_up[0].0.starts_with("inventor:source:part#"));
+    assert_eq!(given_up[0].1, [cadmpeg_core::decode::ArenaClass::Model]);
+}
+
+#[test]
+fn a_bound_colour_reaches_the_faces_of_the_current_geometry_and_of_each_state() {
+    use cadmpeg_ir::topology::{Color, Face};
+    let face = |id: &str| -> Face {
+        cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
+            "id": id, "shell": "inventor:brep:entity#1", "surface": "inventor:brep:entity#2",
+            "sense": "forward", "loops": {"kind": "unspecified", "loops": []},
+        }))
+        .expect("face")
+    };
+    let topology = |ids: &[&str]| cadmpeg_ir::document::Topology {
+        faces: ids.iter().map(|id| face(id)).collect(),
+        ..Default::default()
+    };
+    let red = Color::new(1.0, 0.0, 0.0, 1.0).expect("red");
+    let blue = Color::new(0.0, 0.0, 1.0, 1.0).expect("blue");
+    let mut geometry = topology(&["inventor:brep:entity#30"]);
+    let mut states = std::collections::BTreeMap::from([(
+        4,
+        crate::feature::history_bodies::StateRecords {
+            geometry: topology(&["inventor:brep:entity#30", "inventor:brep:entity#31"]),
+            ..Default::default()
+        },
+    )]);
+    states.get_mut(&4).expect("state").geometry.faces[1].color = Some(blue);
+    let colours = std::collections::HashMap::from([
+        (face("inventor:brep:entity#30").id, red),
+        (face("inventor:brep:entity#31").id, red),
+    ]);
+    super::colour_faces(&mut geometry, &mut states, &colours);
+    let colours_of = |topology: &cadmpeg_ir::document::Topology| {
+        topology
+            .faces
+            .iter()
+            .map(|face| face.color)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(colours_of(&geometry), [Some(red)]);
+    assert_eq!(colours_of(&states[&4].geometry), [Some(red), Some(blue)]);
+}
+
+#[test]
+fn kernel_stats_report_assumed_helix_axes_and_undecoded_procedural_surfaces() {
+    let codes = |stats: &cadmpeg_asm::brep::stats::Stats| {
+        super::kernel_stats_losses(stats)
+            .into_iter()
+            .map(|loss| (loss.code, loss.message))
+            .collect::<Vec<_>>()
+    };
+    let mut stats = cadmpeg_asm::brep::stats::Stats::default();
+    assert!(codes(&stats).is_empty());
+    stats.helix_axes_assumed = 3;
+    let losses = codes(&stats);
+    assert_eq!(losses.len(), 1);
     assert_eq!(
-        marks(&sphere[..sphere.len() / 2]),
-        [(
-            "inventor:kernel:carrier#seg-0".to_owned(),
-            vec![cadmpeg_core::decode::ArenaClass::Model]
-        )]
+        losses[0].0,
+        InventorLossCode::GeometryHelixAxisAssumed.kind()
+    );
+    assert!(losses[0].1.starts_with("3 helix curve record(s) "));
+    stats.unknown_surface_kinds.insert("spline".into(), 2);
+    let losses = codes(&stats);
+    assert_eq!(losses.len(), 2);
+    assert_eq!(
+        losses[0].0,
+        InventorLossCode::GeometryProceduralSurfaceNotTransferred.kind()
+    );
+    assert!(losses[0].1.starts_with("2 face(s) "));
+}
+
+#[test]
+fn each_history_state_with_assumed_helix_axes_is_charged() {
+    let state = |helix_axes_assumed| crate::feature::history_bodies::StateRecords {
+        helix_axes_assumed,
+        ..Default::default()
+    };
+    let states = std::collections::BTreeMap::from([(2, state(0)), (5, state(3))]);
+    let losses = super::state_helix_losses(&states).collect::<Vec<_>>();
+    let [loss] = losses.as_slice() else {
+        panic!("one loss: {losses:#?}");
+    };
+    assert_eq!(loss.code, InventorLossCode::GeometryHelixAxisAssumed.kind());
+    assert!(
+        loss.message
+            .starts_with("history state 5: 3 helix curve record(s) "),
+        "{}",
+        loss.message
     );
 }

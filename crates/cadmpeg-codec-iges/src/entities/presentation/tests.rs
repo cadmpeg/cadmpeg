@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -258,7 +257,7 @@ fn color_definition_requires_definition_directory_fields() {
         .unwrap();
 
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::DisplayDataNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::DisplayDataNotProjected)
             && loss.message.contains("color definition Directory fields")
     }));
     assert!(!result
@@ -413,7 +412,7 @@ fn color_definition_requires_a_standard_fallback_color() {
         .unwrap();
 
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::DisplayDataNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::DisplayDataNotProjected)
             && loss.message.contains("color definition Directory fields")
     }));
     assert!(!result
@@ -530,8 +529,7 @@ fn decode_applies_standard_body_color_and_face_color_override() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1082,5 +1080,115 @@ fn decode_keeps_unattached_name_property_in_native_records() {
             .arenas()["properties"]
             .len(),
         1
+    );
+}
+
+#[test]
+fn free_carriers_state_color_blank_status_label_and_level() {
+    let blanked_line = |label: &str| OwnedTestEntity {
+        entity_type: 110,
+        form: 0,
+        label: label.into(),
+        status: "01000000",
+        parameters: "110,0.,0.,0.,1.,0.,0.;".into(),
+    };
+    let result = IgesCodec
+        .decode(
+            &mut Cursor::new(owned_test_file_with_directory_fields(
+                &[blanked_line("EDGE1"), blanked_line("EDGE2")],
+                &[(1, 2)],
+                &[],
+                &[(1, 5), (3, 7)],
+                &[],
+                &[],
+            )),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+    let ir = result.ir();
+    let curve = |object: &str| {
+        ir.geometry
+            .curves
+            .iter()
+            .find(|curve| {
+                curve
+                    .source_object
+                    .as_ref()
+                    .is_some_and(|source| source.object_id.as_str() == object)
+            })
+            .map_or_else(
+                || panic!("no curve of {object}: {:#?}", ir.geometry.curves),
+                |curve| curve.id.clone(),
+            )
+    };
+    let (colored, uncolored) = (curve("D1"), curve("D3"));
+
+    let bindings = &ir.model.appearance_bindings;
+    assert_eq!(bindings.len(), 1, "{bindings:#?}");
+    assert_eq!(
+        bindings[0].target.entity,
+        cadmpeg_ir::appearance::AppearanceTarget::Curve(colored.clone())
+    );
+    assert_eq!(bindings[0].visible, Some(false));
+    let appearance = ir
+        .model
+        .appearances
+        .iter()
+        .find(|appearance| appearance.id == bindings[0].appearance)
+        .unwrap();
+    assert_eq!(appearance.base_color, standard_color(2));
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == IgesLossCode::FreeGeometryBlankStatusNotStated.kind()));
+
+    let names = ir
+        .model
+        .attributes
+        .iter()
+        .map(|attribute| (attribute.target.entity.clone(), attribute.values.clone()))
+        .collect::<Vec<_>>();
+    let name = |label: &str| {
+        vec![Some(cadmpeg_ir::attributes::AttributeValue::String(
+            label.into(),
+        ))]
+    };
+    assert!(names.contains(&(
+        cadmpeg_ir::attributes::AttributeTarget::Curve(colored.clone()),
+        name("EDGE1")
+    )));
+    assert!(names.contains(&(
+        cadmpeg_ir::attributes::AttributeTarget::Curve(uncolored.clone()),
+        name("EDGE2")
+    )));
+
+    let layers = ir
+        .model
+        .presentation_layers
+        .iter()
+        .map(|layer| {
+            (
+                layer.name.as_str(),
+                layer
+                    .items
+                    .iter()
+                    .map(|item| item.entity.clone())
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        layers,
+        [
+            (
+                "5",
+                vec![cadmpeg_ir::presentation::PresentationItem::Curve { curve: colored }]
+            ),
+            (
+                "7",
+                vec![cadmpeg_ir::presentation::PresentationItem::Curve { curve: uncolored }]
+            ),
+        ]
     );
 }

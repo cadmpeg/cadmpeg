@@ -19,7 +19,7 @@ fn diff_reports_modified_entities_and_uses_diff_exit_codes() {
     let mut right = left.clone();
     let moved = right.geometry.points[0].position().get();
     right.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 0.5,
             moved.y,
             moved.z,
@@ -52,6 +52,35 @@ fn diff_reports_modified_entities_and_uses_diff_exit_codes() {
                 .and(predicate::str::contains("edges: +0 -0 ~1")),
         )
         .stderr(predicate::str::is_empty());
+}
+
+#[test]
+fn diff_reports_a_scope_change_and_notes_the_sub_full_scope() {
+    let dir = tempdir().unwrap();
+    let left = unit_cube().expect("unit cube fixture is admitted");
+    let mut right = left.clone();
+    right.set_scope(cadmpeg_core::decode::ContentScope::geometry());
+    let a = fixture(dir.path(), "a.json", &left);
+    let b = fixture(dir.path(), "b.json", &right);
+
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["diff", a.to_str().unwrap(), b.to_str().unwrap()])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains(
+            "scope: model, design, process → model",
+        ))
+        .stderr(predicate::str::contains(format!(
+            "note: {}: the document's scope excludes design, process",
+            b.display()
+        )));
+    Command::cargo_bin("cadmpeg")
+        .unwrap()
+        .args(["diff", "--json", a.to_str().unwrap(), b.to_str().unwrap()])
+        .assert()
+        .code(1)
+        .stdout(predicate::str::contains("\"scope_change\""));
 }
 
 #[test]

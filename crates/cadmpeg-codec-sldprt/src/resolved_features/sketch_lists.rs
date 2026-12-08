@@ -4,8 +4,7 @@
 //! An `sgSketch` object writes a 14-byte header (a little-endian u32 point
 //! count *N*, u16 `0`, a u16, u16 `0` and a little-endian u32), *N* point
 //! records, a little-endian u32 and its curve lists. In a curve record whose
-//! selector has bit 0 clear, other than the current-prefix 92-byte
-//! selector-4 line with locus `05 00 01 00` that §2 reads, the endpoint and
+//! selector has bit 0 clear, on either locus, the endpoint and
 //! centre fields are zero-based indices into the point records of its own
 //! sketch, and the sense word selects a line, a counterclockwise arc or a
 //! clockwise arc. A curve record of state `0` stands outside the sketch's
@@ -13,8 +12,9 @@
 //! from the record (`docs/formats/sldprt.md` §2, "A marker whose record is a
 //! point record or a curve record").
 
-use super::{SKETCH_ANGLE_TOLERANCE, SKETCH_MARKER};
+use super::SKETCH_ANGLE_TOLERANCE;
 use crate::brep::graph::LINEAR_RESOLUTION_MM;
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
 use crate::layout::{
     sketch_arc_record as arc, sketch_arc_record_legacy as legacy_arc, sketch_line_record as line,
     sketch_record_head as head,
@@ -25,7 +25,6 @@ use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition};
 use std::collections::{BTreeMap, HashSet};
 use std::f64::consts::TAU;
 
@@ -44,6 +43,7 @@ const I32_MINUS_TWO: [u8; 4] = [0xfe, 0xff, 0xff, 0xff];
 /// The length of the `sgSketch` header before the first point record.
 const SKETCH_HEADER_LEN: usize = 14;
 /// The largest point count read as an `sgSketch` header.
+// resource-cap: MAX_SKETCH_POINTS = 2
 const MAX_SKETCH_POINTS: usize = 4096;
 /// Where a record's fields start after a head with its eight zero bytes.
 const CURRENT_FIELDS: usize = arc::START;
@@ -104,59 +104,12 @@ pub(super) enum CurveForm {
 pub(super) struct SketchRecordList {
     points: Vec<usize>,
     curves: Vec<usize>,
-    /// Whether the curve records that §2 would read by object index are read
-    /// by point-record position instead ([`Self::indexed_by_position`]).
-    by_position: bool,
 }
 
 impl SketchRecordList {
     /// The stream offset of point record `index`.
     pub(super) fn point(&self, index: usize) -> Option<usize> {
         self.points.get(index).copied()
-    }
-
-    /// The u32 that stands just before the head of the point record at
-    /// `point`: its object index.
-    fn object_index(payload: &[u8], point: usize) -> Option<u32> {
-        point
-            .checked_sub(size_of::<u32>())
-            .and_then(|at| View::u32_le_at(payload, at))
-    }
-
-    /// The point records of this sketch, without the records projected from
-    /// outside it that stand among them.
-    fn stored_points<'a>(&'a self, payload: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
-        self.points
-            .iter()
-            .copied()
-            .filter(|&point| !external_record(payload, point))
-    }
-
-    /// Whether `index + 1` is the object index of a point record of this
-    /// sketch, for both of `indices`.
-    fn names_object_indices(&self, payload: &[u8], indices: [usize; 2]) -> bool {
-        indices.into_iter().all(|index| {
-            let Some(object) = index.checked_add(1).and_then(|id| u32::try_from(id).ok()) else {
-                return false;
-            };
-            self.stored_points(payload)
-                .any(|point| Self::object_index(payload, point) == Some(object))
-        })
-    }
-
-    /// Whether the sketch holds a point record with a null object index (the
-    /// u32 before its head, `ff ff ff ff`, the first point record's included)
-    /// and a curve record, in its first curve list or in `later` ones, that §2
-    /// would read by object index whose endpoint values plus one are not both
-    /// object indices of point records. The sketch is then indexed by
-    /// position as a whole, so that its records share one reading.
-    fn indexed_by_position(&self, payload: &[u8], later: &[usize]) -> bool {
-        self.stored_points(payload)
-            .any(|point| Self::object_index(payload, point) == Some(u32::MAX))
-            && self.curves.iter().chain(later).any(|&curve| {
-                object_index_line_indices(payload, curve)
-                    .is_some_and(|indices| !self.names_object_indices(payload, indices))
-            })
     }
 }
 
@@ -183,7 +136,7 @@ enum RecordPlace {
 
 /// Every `sgSketch` record list of one stream.
 #[derive(Debug, Clone, Default)]
-pub(super) struct SketchRecordLists {
+pub(crate) struct SketchRecordLists {
     lists: Vec<SketchRecordList>,
     /// Record offset to list index and place.
     records: BTreeMap<usize, (usize, RecordPlace)>,
@@ -193,7 +146,7 @@ impl SketchRecordLists {
     /// Find the `sgSketch` record lists of `payload`. A curve record after
     /// the first curve list belongs to the nearest sketch whose point records
     /// precede it.
-    pub(super) fn new(payload: &[u8]) -> Self {
+    pub(crate) fn new(payload: &[u8]) -> Self {
         let heads = record_heads(payload);
         let mut lists: Vec<SketchRecordList> = Vec::new();
         let mut later_curves = Vec::new();
@@ -220,7 +173,6 @@ impl SketchRecordLists {
         }
         let mut owner = None;
         let mut next = 0;
-        let mut later_of = vec![Vec::new(); lists.len()];
         for curve in later_curves {
             while lists
                 .get(next)
@@ -232,11 +184,7 @@ impl SketchRecordLists {
             }
             if let Some(owner) = owner {
                 records.insert(curve, (owner, RecordPlace::LaterCurveList));
-                later_of[owner].push(curve);
             }
-        }
-        for (list, later) in lists.iter_mut().zip(&later_of) {
-            list.by_position = list.indexed_by_position(payload, later);
         }
         Self { lists, records }
     }
@@ -253,7 +201,7 @@ impl SketchRecordLists {
     }
 
     /// Whether a curve record starts at `offset`.
-    fn is_curve(&self, payload: &[u8], offset: usize) -> bool {
+    pub(crate) fn is_curve(&self, payload: &[u8], offset: usize) -> bool {
         matches!(
             self.records.get(&offset),
             Some((_, RecordPlace::FirstCurveList | RecordPlace::LaterCurveList))
@@ -264,7 +212,7 @@ impl SketchRecordLists {
     /// starts at `offset`, when it is in the current layout with selector `4`
     /// or `12` and [`curve_form`] reads it as a line or an arc.
     pub(super) fn listed_curve(&self, payload: &[u8], offset: usize) -> Option<CurveForm> {
-        let &(list, RecordPlace::FirstCurveList) = self.records.get(&offset)? else {
+        let &(_, RecordPlace::FirstCurveList) = self.records.get(&offset)? else {
             return None;
         };
         let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
@@ -273,7 +221,7 @@ impl SketchRecordLists {
         {
             return None;
         }
-        curve_form_in(payload, offset, self.lists.get(list))
+        curve_form(payload, offset)
     }
 
     /// The kind of the curve record of a list that starts at `offset`,
@@ -358,19 +306,17 @@ fn sketch_at(payload: &[u8], heads: &[usize], first: usize) -> Option<SketchReco
     Some(SketchRecordList {
         points: points.to_vec(),
         curves,
-        by_position: false,
     })
 }
 
 /// The offsets of every record head: `ff ff`, the schema version `1f 00` or
 /// `07 00`, and f32 `-1` at +13 and at +31.
 fn record_heads(payload: &[u8]) -> Vec<usize> {
-    payload
-        .windows(2)
-        .enumerate()
-        .filter(|(_, pair)| pair == &[0xff, 0xff])
-        .map(|(offset, _)| offset)
-        .filter(|&offset| record_head(payload, offset))
+    let Some(end) = payload.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    memchr::memchr_iter(0xff, &payload[..end])
+        .filter(|&offset| payload[offset + 1] == 0xff && record_head(payload, offset))
         .collect()
 }
 
@@ -501,21 +447,9 @@ fn framed_curve(payload: &[u8], offset: usize) -> Option<(usize, FramedCurve)> {
 
 /// The form of the curve record at `offset`, in either head layout, when its
 /// selector has bit 0 clear: a line when the low half of its sense word is
-/// `0`, its endpoint indices differ and it is not the object-index line that
-/// §2 reads ([`object_index_line`]), and an arc when the word is `1` or `-1`
+/// `0` and its endpoint indices differ, and an arc when the word is `1` or `-1`
 /// and the centre index is followed by i32 `-2`.
 pub(super) fn curve_form(payload: &[u8], offset: usize) -> Option<CurveForm> {
-    curve_form_in(payload, offset, None)
-}
-
-/// [`curve_form`] for a record of `list`: a line that §2 would read by object
-/// index is read by §2 unless the list is indexed by position
-/// ([`SketchRecordList::indexed_by_position`]).
-pub(super) fn curve_form_in(
-    payload: &[u8],
-    offset: usize,
-    list: Option<&SketchRecordList>,
-) -> Option<CurveForm> {
     let fields = curve_fields(payload, offset)?;
     let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
     if selector & SELECTOR_OPEN_BIT != 0 {
@@ -538,12 +472,7 @@ pub(super) fn curve_form_in(
             counterclockwise: sense == COUNTERCLOCKWISE,
         });
     }
-    (sense & LINE_TYPE_MASK == 0
-        && start != end
-        && !(object_index_line(payload, offset, fields, selector)
-            && super::endpoints::wide_indexed_curve_endpoint_indices(payload, offset).is_some()
-            && list.is_none_or(|list| !list.by_position)))
-    .then_some(CurveForm::Line { start, end })
+    (sense & LINE_TYPE_MASK == 0 && start != end).then_some(CurveForm::Line { start, end })
 }
 
 /// Whether the record at `offset` has locus `05 00 01 00` at +23.
@@ -555,45 +484,10 @@ fn object_index_locus(payload: &[u8], offset: usize) -> bool {
     })
 }
 
-/// Whether the record at `offset` is a current-prefix 92-byte line with
-/// selector `4` and locus `05 00 01 00`, whose endpoint values plus one are
-/// object indices of point markers when §2 reads it.
-fn object_index_line(payload: &[u8], offset: usize, fields: usize, selector: u16) -> bool {
-    let prefix_end = offset.checked_add(SKETCH_MARKER.len());
-    let end = offset.checked_add(line::RECORD_ID + size_of::<u32>());
-    selector == 4
-        && Some(fields) == offset.checked_add(CURRENT_FIELDS)
-        && prefix_end.and_then(|end| payload.get(offset..end)) == Some(SKETCH_MARKER)
-        && object_index_locus(payload, offset)
-        && end.is_some_and(|end| end == payload.len() || record_head(payload, end))
-}
-
-/// The endpoint values of the record at `offset` when it is a line that §2
-/// reads by object index.
-fn object_index_line_indices(payload: &[u8], offset: usize) -> Option<[usize; 2]> {
-    let fields = curve_fields(payload, offset)?;
-    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
-    let sense = View::i32_le_at(payload, fields.checked_add(SENSE)?)?;
-    let start = usize::from(View::u16_le_at(payload, fields)?);
-    let end = usize::from(View::u16_le_at(payload, fields.checked_add(2)?)?);
-    (selector & SELECTOR_OPEN_BIT == 0
-        && sense != COUNTERCLOCKWISE
-        && sense != CLOCKWISE
-        && sense & LINE_TYPE_MASK == 0
-        && start != end
-        && object_index_line(payload, offset, fields, selector)
-        && super::endpoints::wide_indexed_curve_endpoint_indices(payload, offset).is_some())
-    .then_some([start, end])
-}
-
 /// The loss of a curve record on locus `05 00 01 00` that [`curve_form`]
 /// reads: its indices are taken as zero-based point-record positions.
-pub(super) fn point_record_index_basis_loss(
-    payload: &[u8],
-    offset: usize,
-    list: Option<&SketchRecordList>,
-) -> Option<LossNote> {
-    curve_form_in(payload, offset, list)?;
+pub(super) fn point_record_index_basis_loss(payload: &[u8], offset: usize) -> Option<LossNote> {
+    curve_form(payload, offset)?;
     object_index_locus(payload, offset).then(|| {
         SldprtLossCode::SketchPointRecordIndexBasisAssumed.note(format!(
             "curve record at {offset}: locus 05 00 01 00 uses assumed zero-based point-record positions in its sgSketch for endpoint and centre indices",
@@ -631,8 +525,11 @@ pub(super) struct ListedEntity {
     /// The stream offsets of the point records a line or an arc runs
     /// between, the first at the start of [`Self::geometry`].
     pub(super) endpoints: Option<[usize; 2]>,
-    /// The record is a curve record whose selector has bit 3 set.
-    pub(super) construction: bool,
+    /// The stream offset of the point record at the center of an arc or a
+    /// circle.
+    pub(super) center: Option<usize>,
+    /// Bit 3 of the curve selector, when the record is a curve.
+    pub(super) construction: Option<bool>,
     /// The record is a curve record of state `0`: a curve outside the
     /// sketch's profile.
     pub(super) outside_profile: bool,
@@ -644,7 +541,7 @@ pub(super) struct ListedEntity {
 /// Why the curve record of a marker gives it no entity, so that the marker
 /// keeps what another reading gives it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ChordConflict {
+pub(crate) enum ChordConflict {
     /// A point record the record indexes writes no planar coordinates, or an
     /// index lies past the point records.
     PointUnread,
@@ -765,25 +662,27 @@ fn read_listed_entity(
             geometry: SketchGeometry::try_from(SketchGeometryDefinition::Point { position })
                 .ok()?,
             endpoints: None,
-            construction: false,
+            center: None,
+            construction: None,
             outside_profile: false,
             index_basis_loss: None,
         }));
     };
-    let construction = construction_record(payload, offset);
+    let selector = View::u16_le_at(payload, offset.checked_add(SELECTOR)?)?;
+    let construction = Some(selector & SELECTOR_CONSTRUCTION_BIT != 0);
     let outside_profile =
         View::u16_le_at(payload, offset.checked_add(STATE)?)? == STATE_OUTSIDE_PROFILE;
-    let entity = |geometry, endpoints| {
+    let entity = |geometry, endpoints, center| {
         Some(Ok(ListedEntity {
             geometry,
             endpoints,
+            center,
             construction,
             outside_profile,
-            index_basis_loss: point_record_index_basis_loss(payload, offset, Some(sketch)),
+            index_basis_loss: point_record_index_basis_loss(payload, offset),
         }))
     };
-    let (start, end, center, counterclockwise) = match curve_form_in(payload, offset, Some(sketch))
-    {
+    let (start, end, center, counterclockwise) = match curve_form(payload, offset) {
         None => return unread_form_conflict(payload, offset).map(Err),
         Some(CurveForm::Line { start, end }) => {
             let start = sketch.point(start).filter(|&at| owns(at))?;
@@ -793,7 +692,7 @@ fn read_listed_entity(
                 end: project(point_coordinates(payload, end)?)?,
             })
             .ok()?;
-            return entity(geometry, Some([start, end]));
+            return entity(geometry, Some([start, end]), None);
         }
         Some(CurveForm::Arc {
             start,
@@ -819,7 +718,7 @@ fn read_listed_entity(
     };
     if start == end {
         return match arc_geometry(center_m, start_m, end_m, ArcSweep::Full, project) {
-            Some(circle) => entity(circle, None),
+            Some(circle) => entity(circle, None, Some(center_at)),
             None => Some(Err(ChordConflict::NoArc)),
         };
     }
@@ -859,11 +758,11 @@ fn read_listed_entity(
     } else if near(first, end_ir) && near(last, start_ir) {
         [end_at, start_at]
     } else if chord == ChordTest::Waived {
-        return entity(arc, None);
+        return entity(arc, None, Some(center_at));
     } else {
         return Some(Err(ChordConflict::MissesChord));
     };
-    entity(arc, Some(endpoints))
+    entity(arc, Some(endpoints), Some(center_at))
 }
 
 /// The conflict of the listed curve record at `offset` with a line that a
@@ -871,15 +770,15 @@ fn read_listed_entity(
 /// for an arc record and the form conflict for a record whose form
 /// [`curve_form`] does not read. `None` when the offset starts no listed
 /// curve record or the record states a line.
-pub(super) fn unchecked_record_conflict(
+pub(crate) fn unchecked_record_conflict(
     payload: &[u8],
     lists: &SketchRecordLists,
     offset: usize,
 ) -> Option<ChordConflict> {
-    let ListedRecord::Curve { sketch, .. } = lists.record(offset)? else {
+    let ListedRecord::Curve { .. } = lists.record(offset)? else {
         return None;
     };
-    match curve_form_in(payload, offset, Some(sketch)) {
+    match curve_form(payload, offset) {
         Some(CurveForm::Arc { .. }) => Some(ChordConflict::Unchecked),
         Some(CurveForm::Line { .. }) => None,
         None => unread_form_conflict(payload, offset),

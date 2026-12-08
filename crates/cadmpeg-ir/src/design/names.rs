@@ -18,10 +18,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize, Serializer};
 
 use super::ids::ContainerId;
-use super::read::{self, Ceiling};
 use super::refs::EntityRef;
-use crate::features::FeatureId;
-use crate::sketches::{SketchEntityId, SpatialSketchEntityId};
+use crate::design::ids::FeatureId;
+use crate::design::ids::{SketchEntityId, SpatialSketchEntityId};
 
 /// A text `codec:name` (§2.7): a codec id, `:`, and a name that holds a
 /// character that is not white space. Build a compile-time name with
@@ -29,6 +28,8 @@ use crate::sketches::{SketchEntityId, SpatialSketchEntityId};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
 #[serde(try_from = "String")]
 pub struct CodecName(String);
+
+one_zero_wrapper!(CodecName);
 
 /// A static `codec:name` whose form was admitted during const evaluation:
 /// a codec id, `:`, and a name that starts with an ASCII character that is
@@ -194,11 +195,17 @@ pub struct NameTable(
     BTreeMap<EntityRef, NameEntry>,
 );
 
+one_zero_wrapper!(NameTable);
+
 impl NameTable {
     /// The entries, in entity order.
     #[must_use]
     pub const fn entries(&self) -> &BTreeMap<EntityRef, NameEntry> {
         &self.0
+    }
+
+    pub(crate) fn entries_mut(&mut self) -> &mut BTreeMap<EntityRef, NameEntry> {
+        &mut self.0
     }
 }
 
@@ -242,6 +249,17 @@ pub struct NativeName {
     pub value: NativeNameValue,
 }
 
+impl NativeName {
+    /// A text name of `codec`.
+    #[must_use]
+    pub fn text(codec: CodecId, name: NonBlankString) -> Self {
+        Self {
+            codec,
+            value: NativeNameValue::Text(name),
+        }
+    }
+}
+
 /// The stored form of a native name.
 #[derive(
     Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, cadmpeg_derive::DeserializeTagged,
@@ -279,7 +297,7 @@ pub struct InstanceIndex(pub Vec<i32>);
     content = "value",
     rename_all = "snake_case",
     deny_unknown_fields,
-    try_from = "TopoNameWire"
+    from = "TopoNameWire"
 )]
 pub enum TopoName {
     /// An entity that a feature generates.
@@ -371,8 +389,7 @@ pub enum TopoName {
     },
 }
 
-/// The wire form of [`TopoName`]. Each nested name has passed the name
-/// ceiling; reading admits this one level above the deepest of them.
+/// The wire form of [`TopoName`].
 #[derive(cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(
@@ -527,12 +544,9 @@ struct MergedName {
     from: BTreeSet<TopoName>,
 }
 
-impl TryFrom<TopoNameWire> for TopoName {
-    type Error = String;
-
-    /// Admits a name nested no deeper than the name ceiling.
-    fn try_from(wire: TopoNameWire) -> Result<Self, Self::Error> {
-        let name = match wire {
+impl From<TopoNameWire> for TopoName {
+    fn from(wire: TopoNameWire) -> Self {
+        match wire {
             TopoNameWire::Generated {
                 kind,
                 feature,
@@ -578,34 +592,8 @@ impl TryFrom<TopoNameWire> for TopoName {
             },
             TopoNameWire::Merged(MergedName { feature, from }) => Self::Merged { feature, from },
             TopoNameWire::Root { container } => Self::Root { container },
-        };
-        read::within(Ceiling::Name, name.depth())?;
-        Ok(name)
+        }
     }
-}
-
-impl TopoName {
-    /// The levels of this name and the names nested in it.
-    fn depth(&self) -> u64 {
-        let below = match self {
-            Self::Generated { generator, .. } => match generator {
-                Some(Generator::Entity(name)) => name.depth(),
-                Some(Generator::SketchEntity(_) | Generator::SpatialSketchEntity(_)) | None => 0,
-            },
-            Self::Instance { of: from, .. }
-            | Self::Modified { from, .. }
-            | Self::Split { from, .. } => from.depth(),
-            Self::Blend { between, .. } => deepest(between),
-            Self::Bounded { faces, ends, .. } => deepest(faces).max(deepest(ends)),
-            Self::Meeting { faces, .. } | Self::Merged { from: faces, .. } => deepest(faces),
-            Self::Root { .. } => 0,
-        };
-        below + 1
-    }
-}
-
-fn deepest<'a>(names: impl IntoIterator<Item = &'a TopoName>) -> u64 {
-    names.into_iter().map(TopoName::depth).max().unwrap_or(0)
 }
 
 /// The kind of a named entity. `Surface` and `Curve` names identify carriers.
@@ -686,6 +674,7 @@ pub enum GenerationRole {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum HoleFaceRole {
     /// The bore's wall, a tapered bore's cone included.
     BoreWall,

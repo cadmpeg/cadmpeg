@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::loss::IgesLossCode;
 use crate::test_support::decode;
@@ -13,8 +12,8 @@ const GLOBAL_V5_0: &[u8] = b"1H,,1H;,7Hproduct,8Hpart.igs,7Hcadmpeg,3H0.1,32,38,
 
 fn has_entity_projection_loss(result: &cadmpeg_ir::codec::DecodeResult) -> bool {
     result.report().losses.iter().any(|loss| {
-        loss.code == IgesLossCode::EntityNotProjected.kind()
-            || loss.code == IgesLossCode::GeometryNotProjected.kind()
+        crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
+            || crate::test_support::reports(loss, IgesLossCode::GeometryNotProjected)
     })
 }
 
@@ -64,8 +63,8 @@ fn bounded_plane_builds_a_sheet_face_in_v4_and_v5() {
             .unwrap();
         assert_eq!(coedge.edge.as_str(), "iges:model:edge#bounded-plane-D1");
         assert!(!has_entity_projection_loss(&result), "{expected_version}");
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{expected_version}: {:#?}",
@@ -90,6 +89,38 @@ fn bounded_plane_requires_a_closed_boundary_curve() {
         .any(|surface| surface.id.as_str() == "iges:model:surface#D1"));
     assert!(result.ir().geometry.faces.is_empty());
     assert!(has_entity_projection_loss(&result));
+}
+
+#[test]
+fn a_rejected_bounded_plane_face_gives_up_no_decoded_plane() {
+    // The surface pass decodes the plane carrier; the structure pass rejects
+    // its face.
+    let result = decode(bounded_plane_entity_file(
+        GLOBAL_V5_0,
+        110,
+        "110,0,0,0,1,0,0;",
+    ));
+
+    assert!(result
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .any(|surface| surface.id.as_str() == "iges:model:surface#D1"));
+    assert!(result.report().losses.iter().any(|loss| {
+        crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
+            && loss
+                .message
+                .starts_with("record iges:model:face#bounded-plane-D1 ")
+    }));
+    assert!(
+        !result.report().losses.iter().any(|loss| {
+            cadmpeg_ir::unknown::part::gives_up(&loss.code)
+                && loss.message.starts_with("part entity \"D1\" ")
+        }),
+        "{:#?}",
+        result.report().losses
+    );
 }
 
 #[test]
@@ -125,8 +156,7 @@ fn bounded_plane_accepts_a_simple_piecewise_linear_nurbs_boundary() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -144,16 +174,25 @@ fn bounded_plane_rejects_a_self_intersecting_piecewise_linear_nurbs_boundary() {
 
 #[test]
 fn bounded_plane_over_the_pair_budget_is_skipped_with_a_loss() {
-    let result = decode(bounded_plane_entity_file(
-        GLOBAL_V5_0,
-        126,
-        &crate::test_support::test_curves_and_surfaces::closed_ring_linear_nurbs_parameters(32_770),
-    ));
+    // The 9 ring points need 9² pairs, over the pass's 80.
+    let result = crate::reader::decode_with_test_limits(
+        &bounded_plane_entity_file(
+            GLOBAL_V5_0,
+            126,
+            &crate::test_support::test_curves_and_surfaces::closed_ring_linear_nurbs_parameters(9),
+        ),
+        &cadmpeg_ir::codec::DecodeOptions::default(),
+        crate::reader::DecodeLimits::with_projection(crate::entities::geometry::ProjectionLimits {
+            planar_point_pairs: 80,
+            ..crate::entities::geometry::ProjectionLimits::DEFAULT
+        }),
+    )
+    .unwrap();
 
     assert!(result.ir().geometry.faces.is_empty());
     assert!(
         result.report().losses.iter().any(|loss| {
-            loss.code == IgesLossCode::EntityNotProjected.kind()
+            crate::test_support::reports(loss, IgesLossCode::EntityNotProjected)
                 && loss.message.contains("MAX_PLANAR_POINT_PAIRS")
         }),
         "{:#?}",
@@ -237,8 +276,7 @@ fn bounded_plane_accepts_a_simple_composite_line_boundary() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -323,4 +361,62 @@ fn linear_nurbs_boundary_points_close_a_square_loop() {
         .unwrap();
     assert_eq!(points.len(), 5);
     assert_eq!(points[0], points[4]);
+}
+
+#[test]
+fn a_rejected_bounded_plane_face_is_given_up_by_its_face_id() {
+    // The boundary line is open, so the plane has no face.
+    let result = decode(bounded_plane_entity_file(
+        GLOBAL_V5_0,
+        110,
+        "110,0,0,0,1,0,0;",
+    ));
+
+    assert!(result.ir().geometry.faces.is_empty());
+    let given_up = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .collect::<Vec<_>>();
+    assert_eq!(given_up.len(), 1, "{given_up:#?}");
+    assert!(
+        given_up[0]
+            .message
+            .starts_with("record iges:model:face#bounded-plane-D1 "),
+        "{}",
+        given_up[0].message
+    );
+}
+
+#[test]
+fn a_bounded_plane_face_is_dropped_with_its_given_up_boundary() {
+    let result = decode(bounded_plane_entity_file(GLOBAL_V5_0, 110, "110,0;"));
+
+    assert!(result
+        .ir()
+        .geometry
+        .surfaces
+        .iter()
+        .any(|surface| surface.id.as_str() == "iges:model:surface#D1"));
+    assert!(result.ir().geometry.faces.is_empty());
+    crate::test_support::assert_gives_up(result.report(), &[("entity", 3)]);
+    let given_up = result
+        .report()
+        .losses
+        .iter()
+        .find(|loss| loss.code == cadmpeg_ir::unknown::part::record_unreadable_kind())
+        .unwrap();
+    assert!(
+        given_up
+            .message
+            .ends_with("; dropped=[iges:model:face#bounded-plane-D1]"),
+        "{}",
+        given_up.message
+    );
+    assert!(!result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| cadmpeg_ir::unknown::part::needs(loss).is_some()));
 }

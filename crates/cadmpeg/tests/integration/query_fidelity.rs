@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg query fidelity` integration tests.
 
-#![allow(clippy::unwrap_used)]
-
+use cadmpeg_core::serde_erase::json;
 use std::fs;
 
 use predicates::prelude::{predicate, PredicateBooleanExt};
@@ -22,7 +21,7 @@ const FIDELITY_SIDECAR: &str = r#"{
   "ir_version": "11",
   "ir_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
   "report": {"identity": {"kind": "unclassified", "format": "f3d"},
-             "transfer": {"kind": "full", "geometry_transferred": true},
+             "transfer": {"kind": "design", "geometry_transferred": true},
              "coverage": {}, "losses": [], "notes": [],
              "transfer_ledger": {"entries": []}},
   "fidelity": {
@@ -105,6 +104,58 @@ fn fidelity_extracts_a_contiguous_stream_byte_exactly() {
         .unwrap();
     assert!(stdout.status.success());
     assert_eq!(stdout.stdout, b"ABCDEF");
+}
+
+#[test]
+fn fidelity_extracts_source_when_the_report_is_unread() {
+    let dir = tempdir().unwrap();
+    for report_change in [
+        cadmpeg_core::json!({"losses": [{"code": {"kind": "future_loss"}, "severity": "warning", "message": "future"}]}),
+        cadmpeg_core::json!({"coverage": "future coverage"}),
+    ] {
+        let mut sidecar: serde_json::Value = json::from_slice(FIDELITY_SIDECAR.as_bytes()).unwrap();
+        for (key, value) in report_change.as_object().unwrap() {
+            sidecar["report"][key] = value.clone();
+        }
+        sidecar["future"] = cadmpeg_core::json!(true);
+        let path = write(dir.path(), "unread.fidelity.json", &sidecar.to_string());
+        let output = cadmpeg()
+            .args([
+                "query",
+                "fidelity",
+                path.to_str().unwrap(),
+                "--stream",
+                "Contents/Config-0",
+                "--binary-stdout",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"ABCDEF");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("decode sidecar report is unread"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("decode sidecar member `future` is ignored"),
+            "{stderr}"
+        );
+        for view in ["losses", "coverage"] {
+            let result = cadmpeg()
+                .args(["query", view, path.to_str().unwrap()])
+                .output()
+                .unwrap();
+            assert!(!result.status.success());
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("decode sidecar report is unread")
+            );
+        }
+    }
 }
 
 #[test]
@@ -227,7 +278,7 @@ fn fidelity_rejects_non_sidecar_kinds_and_wraps_json() {
         .output()
         .unwrap();
     assert!(json.status.success());
-    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let value: serde_json::Value = json::from_slice(&json.stdout).unwrap();
     assert_eq!(value["command"], "query");
     assert_eq!(value["payload"]["annotations"]["provenance"], 1);
     assert_eq!(
@@ -238,24 +289,24 @@ fn fidelity_rejects_non_sidecar_kinds_and_wraps_json() {
         value["payload"]["decode_digest"],
         "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     );
-    assert_eq!(value["payload"]["file_digests"], serde_json::json!({}));
+    assert_eq!(value["payload"]["file_digests"], cadmpeg_core::json!({}));
     assert_eq!(
         value["payload"]["content_digest"],
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
     assert_eq!(
         value["payload"]["codec_digests"],
-        serde_json::json!({
+        cadmpeg_core::json!({
             "sldprt_native_history_sha256":
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         })
     );
     assert_eq!(
         value["payload"]["unrepresented"],
-        serde_json::json!(["model", "design"])
+        cadmpeg_core::json!(["model", "design"])
     );
     assert_eq!(
         value["payload"]["retained_records"][1]["untyped"],
-        serde_json::json!(["model"])
+        cadmpeg_core::json!(["model"])
     );
 }

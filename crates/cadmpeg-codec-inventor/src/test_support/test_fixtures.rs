@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
+use cadmpeg_protein::{
+    CONTINUATION_MARKER, PAGE_SIZE, RECORD_MARKER, STREAM_HEADER_LEN, TERMINAL_MARKER,
+};
 use cadmpeg_test_support::bytes::{put_u16, put_u32};
 
 const MAGIC: [u8; 8] = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
@@ -77,6 +80,44 @@ pub(crate) fn fixture_with_ufrx(ufrx: &[u8]) -> Vec<u8> {
     }
     file[3 * SECTOR_SIZE..3 * SECTOR_SIZE + ufrx.len()].copy_from_slice(ufrx);
     file
+}
+
+pub(crate) fn push_lp(bytes: &mut Vec<u8>, value: &str) {
+    bytes.extend_from_slice(
+        &(u32::try_from(value.len()).expect("fixture value fits u32")).to_le_bytes(),
+    );
+    bytes.extend_from_slice(value.as_bytes());
+}
+
+pub(crate) fn paged_instance(record: &[u8]) -> Vec<u8> {
+    const BODY_SIZE: usize = PAGE_SIZE - 8;
+    let mut bytes = (u32::try_from(PAGE_SIZE).expect("fixture value fits u32"))
+        .to_le_bytes()
+        .to_vec();
+    bytes.resize(STREAM_HEADER_LEN, 0);
+    let mut chunks = record.chunks(BODY_SIZE).peekable();
+    let first = chunks.next().expect("record is nonempty");
+    bytes.extend_from_slice(&[0, 0, 0, 0]);
+    bytes.extend_from_slice(RECORD_MARKER);
+    bytes.extend_from_slice(first);
+    bytes.resize(STREAM_HEADER_LEN + PAGE_SIZE, 0);
+    while let Some(chunk) = chunks.next() {
+        if chunks.peek().is_some() {
+            bytes.extend_from_slice(&[0, 0, 0, 0]);
+            bytes.extend_from_slice(CONTINUATION_MARKER);
+        } else {
+            bytes.extend_from_slice(TERMINAL_MARKER);
+            bytes.extend_from_slice(
+                &(u16::try_from(chunk.len()).expect("fixture value fits u16")).to_le_bytes(),
+            );
+            bytes.extend_from_slice(&[0, 0]);
+        }
+        bytes.extend_from_slice(chunk);
+        let page_bytes = bytes.len() - STREAM_HEADER_LEN;
+        let next_page = STREAM_HEADER_LEN + page_bytes.div_ceil(PAGE_SIZE) * PAGE_SIZE;
+        bytes.resize(next_page, 0);
+    }
+    bytes
 }
 
 fn directory_entry(
@@ -161,6 +202,18 @@ pub(crate) fn primary_envelope_fixture_with_broken_database() -> Vec<u8> {
     )
 }
 
+pub(crate) fn primary_envelope_fixture_with_unframed_foreign_database() -> Vec<u8> {
+    primary_envelope_fixture_with_kernel_and_failures(
+        EnvelopeDeclarations {
+            schema: 12,
+            ..EnvelopeDeclarations::default()
+        },
+        &asm_kernel_stream(),
+        true,
+        false,
+    )
+}
+
 pub(crate) fn primary_envelope_fixture_with_broken_metadata() -> Vec<u8> {
     primary_envelope_fixture_with_kernel_and_failures(
         EnvelopeDeclarations::default(),
@@ -184,7 +237,7 @@ pub(crate) fn primary_envelope_fixture_with_unavailable_carrier() -> Vec<u8> {
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations::default(),
         &[0_u8; 8],
-        &[],
+        (&DESIGN_SEGMENT, &[]),
         false,
         false,
         [1, 1],
@@ -210,7 +263,7 @@ pub(crate) fn primary_envelope_fixture_with_design_compression(
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations::default(),
         &kernel_carrier_fixture(kernel),
-        design,
+        (&DESIGN_SEGMENT, design),
         false,
         false,
         methods,
@@ -230,7 +283,7 @@ pub(crate) fn primary_envelope_fixture_with_design_version(
             ..EnvelopeDeclarations::default()
         },
         &kernel_carrier_fixture(kernel),
-        design,
+        (&DESIGN_SEGMENT, design),
         false,
         false,
         [1, 1],
@@ -238,10 +291,51 @@ pub(crate) fn primary_envelope_fixture_with_design_version(
     )
 }
 
+/// The primary envelope carrying `kernel` beside a second, drawing document
+/// segment whose records are `drawing`, framed in order at ordinals 0, 1, ...
+pub(crate) fn primary_envelope_fixture_with_drawing(
+    kernel: &[u8],
+    drawing: &[([u8; 16], Vec<u8>)],
+) -> Vec<u8> {
+    assert!(!drawing.is_empty(), "a drawing segment carries a record");
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations::default(),
+        &kernel_carrier_fixture(kernel),
+        (&DRAWING_SEGMENT, drawing),
+        false,
+        false,
+        [1, 1],
+        None,
+    )
+}
+
+/// A drawing envelope whose drawing segment stores the segment-pair,
+/// revision, and external-reference tables of `tables` in metadata
+/// sections 7, 8, and 10.
+pub(crate) fn primary_envelope_fixture_with_drawing_tables(
+    kernel: &[u8],
+    drawing: &[([u8; 16], Vec<u8>)],
+    tables: &BaseEnvelopeRecords,
+) -> Vec<u8> {
+    primary_envelope_fixture_with_carrier_and_failures(
+        EnvelopeDeclarations::default(),
+        &kernel_carrier_fixture(kernel),
+        (&DRAWING_SEGMENT, drawing),
+        false,
+        false,
+        [1, 1],
+        Some(tables),
+    )
+}
+
 pub(crate) struct BaseEnvelopeRecords {
     pub(crate) design_version: u8,
     pub(crate) brep: Vec<([u8; 16], Vec<u8>)>,
     pub(crate) pairs: Vec<u8>,
+    /// The stored count of the segment-pair section, in place of the count
+    /// of whole 32-byte entries in `pairs`.
+    pub(crate) pair_count: Option<u32>,
+    pub(crate) revision_count: Option<u32>,
     pub(crate) revisions: Vec<u8>,
     pub(crate) references: Vec<u8>,
 }
@@ -255,7 +349,7 @@ pub(crate) fn base_envelope_fixture(
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations::default(),
         &carrier,
-        design,
+        (&DESIGN_SEGMENT, design),
         false,
         false,
         [1, 1],
@@ -297,6 +391,12 @@ const DESIGN_SEGMENT: SegmentIdentity = SegmentIdentity {
     type_name: "PmDcSegmentType",
 };
 
+const DRAWING_SEGMENT: SegmentIdentity = SegmentIdentity {
+    display_name: "DlDocDcSegment",
+    segment_id: [0x5d; 16],
+    type_name: "DlDocDcSegmentType",
+};
+
 /// The type id the kernel-carrier record is framed under.
 const CARRIER_TYPE_ID: [u8; 16] = [
     0x5c, 0x59, 0x45, 0xf6, 0xd5, 0x11, 0x33, 0x13, 0x10, 0x00, 0x60, 0xa6, 0xbb, 0xa6, 0x47, 0xb5,
@@ -312,7 +412,7 @@ fn primary_envelope_fixture_with_kernel_and_failures(
     primary_envelope_fixture_with_carrier_and_failures(
         declarations,
         &carrier,
-        &[],
+        (&DESIGN_SEGMENT, &[]),
         break_database_body,
         break_metadata_body,
         [1, 1],
@@ -324,7 +424,7 @@ pub(crate) fn primary_envelope_with_compression(kernel: &[u8], methods: [u8; 2])
     primary_envelope_fixture_with_carrier_and_failures(
         EnvelopeDeclarations::default(),
         &kernel_carrier_fixture(kernel),
-        &[],
+        (&DESIGN_SEGMENT, &[]),
         false,
         false,
         methods,
@@ -332,10 +432,12 @@ pub(crate) fn primary_envelope_with_compression(kernel: &[u8], methods: [u8; 2])
     )
 }
 
+type SegmentRecords<'a> = &'a [([u8; 16], Vec<u8>)];
+
 fn primary_envelope_fixture_with_carrier_and_failures(
     declarations: EnvelopeDeclarations,
     carrier: &[u8],
-    design: &[([u8; 16], Vec<u8>)],
+    (second, design): (&SegmentIdentity, SegmentRecords<'_>),
     break_database_body: bool,
     break_metadata_body: bool,
     methods: [u8; 2],
@@ -387,7 +489,7 @@ fn primary_envelope_fixture_with_carrier_and_failures(
         registry_fixture(&[&BREP_SEGMENT], 18)
     } else {
         registry_fixture(
-            &[&BREP_SEGMENT, &DESIGN_SEGMENT],
+            &[&BREP_SEGMENT, second],
             base.map_or(declarations.design_version, |base| base.design_version),
         )
     };
@@ -420,7 +522,7 @@ fn primary_envelope_fixture_with_carrier_and_failures(
         streams.push((
             DESIGN_META,
             "Mdc",
-            meta_stream_fixture(&DESIGN_SEGMENT, &records, declarations, methods[0], base),
+            meta_stream_fixture(second, &records, declarations, methods[0], base),
         ));
     }
 
@@ -760,6 +862,12 @@ fn meta_table_body(records: &[([u8; 16], usize)], base: Option<&BaseEnvelopeReco
             payloads[index].clone_from(bytes);
             discriminators[index] =
                 u32::try_from(bytes.len() / width).expect("synthetic table count");
+        }
+        if let Some(count) = base.pair_count {
+            discriminators[2] = count;
+        }
+        if let Some(count) = base.revision_count {
+            discriminators[3] = count;
         }
     }
     push_u32(&mut body, discriminators[0]);

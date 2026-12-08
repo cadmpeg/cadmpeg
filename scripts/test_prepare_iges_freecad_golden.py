@@ -21,9 +21,7 @@ SPEC.loader.exec_module(MODULE)
 
 class GoldenMaterializerTests(unittest.TestCase):
     def setUp(self) -> None:
-        scratch = Path.home() / "side2" / "tmp" / "iges-l9"
-        scratch.mkdir(parents=True, exist_ok=True)
-        self.directory = tempfile.TemporaryDirectory(dir=scratch)
+        self.directory = tempfile.TemporaryDirectory()
         self.root = Path(self.directory.name)
         self.golden = self.root / "golden"
         self.golden.mkdir()
@@ -39,6 +37,35 @@ class GoldenMaterializerTests(unittest.TestCase):
     def test_all_writable_skips_refused_goldens(self) -> None:
         self.write_golden("point", {"output": "point"})
         self.write_golden("refused", {"encode_error": "unsupported"})
+
+        outputs = MODULE.all_writable_outputs(self.golden)
+
+        self.assertEqual(outputs, [(Path("point.igs"), "point")])
+
+    def test_all_writable_skips_empty_output_goldens(self) -> None:
+        self.write_golden("point", {"output": "point"})
+        self.write_golden(
+            "empty",
+            {
+                "output": "S0000001G0000003D0000000P0000000",
+                "report": {
+                    "losses": [
+                        {
+                            "code": {
+                                "kind": "namespaced",
+                                "value": {
+                                    "code": "output.empty",
+                                    "kind": "no_exportable_solids",
+                                    "namespace": "export",
+                                },
+                            },
+                            "message": "the written IGES file holds no entity",
+                            "severity": "warning",
+                        }
+                    ]
+                },
+            },
+        )
 
         outputs = MODULE.all_writable_outputs(self.golden)
 

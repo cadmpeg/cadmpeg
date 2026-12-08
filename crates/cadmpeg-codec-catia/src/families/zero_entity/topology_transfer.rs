@@ -6,7 +6,6 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -18,6 +17,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense,
     Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::assemble::annotate;
@@ -35,8 +35,10 @@ const MODEL_POINT_TOLERANCE: cadmpeg_ir::scalar::PositiveLength =
     };
 
 /// Minimum allowance for validating source-bound endpoint contributors.
+// resource-cap: MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS = 4
 const MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS: usize = 1_000_000;
 /// Comparison allowance per native support occurrence.
+// resource-cap: MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS_PER_SUPPORT = 4
 const MAX_ZERO_ENTITY_TOPOLOGY_OPERATIONS_PER_SUPPORT: usize = 256;
 
 fn push_vertex_point(
@@ -573,7 +575,6 @@ pub(super) fn transfer_closed_face_topology(
                 id: copied_id!(vertex_ids[index], VertexId),
                 point: copied_id!(point_ids[index], PointId),
                 tolerance: Some(MODEL_POINT_TOLERANCE),
-                native_ref: None,
             };
             ir.geometry.vertices.push(vertex);
         }
@@ -607,7 +608,6 @@ pub(super) fn transfer_closed_face_topology(
                     )?),
                     None,
                 ),
-                native_ref: None,
             };
             ir.geometry.pcurves.push(pcurve);
         }
@@ -658,7 +658,7 @@ pub(super) fn transfer_closed_face_topology(
                 Exactness::Derived
             ));
             admitted!(annotations
-                .derived(&edge_id, "curve")
+                .derived(&edge_id, "carrier.curve")
                 .map(|_| ())
                 .map_err(cadmpeg_core::CodecError::from));
             admitted!(annotations
@@ -671,7 +671,7 @@ pub(super) fn transfer_closed_face_topology(
                 .map_err(cadmpeg_core::CodecError::from));
             if param_range.is_some() {
                 admitted!(annotations
-                    .derived(&edge_id, "param_range")
+                    .derived(&edge_id, "carrier.param_range")
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
             }
@@ -690,7 +690,6 @@ pub(super) fn transfer_closed_face_topology(
                     copied_id!(oriented_vertices[1], VertexId),
                 )),
                 tolerance: Some(MODEL_POINT_TOLERANCE),
-                native_ref: None,
             };
             ir.geometry.edges.push(edge);
             edge_ids.push(edge_id);
@@ -764,7 +763,6 @@ pub(super) fn transfer_closed_face_topology(
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             };
             ir.geometry.faces.push(face_record);
 
@@ -806,11 +804,11 @@ pub(super) fn transfer_closed_face_topology(
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
                 admitted!(annotations
-                    .derived(loop_id, "coedges")
+                    .derived(loop_id, "boundary.coedges")
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
                 admitted!(annotations
-                    .derived(loop_id, "vertex_uses")
+                    .derived(loop_id, "boundary.vertex_uses")
                     .map(|_| ())
                     .map_err(cadmpeg_core::CodecError::from));
                 let ring =
@@ -822,7 +820,6 @@ pub(super) fn transfer_closed_face_topology(
                     id: copied_id!(loop_id, LoopId),
                     face: copied_id!(face_id, FaceId),
                     boundary: cadmpeg_ir::topology::LoopBoundary::Ring(ring),
-                    native_ref: None,
                 };
                 ir.geometry.loops.push(loop_entity);
 
@@ -922,10 +919,6 @@ pub(super) fn transfer_closed_face_topology(
                             .derived(&coedge_id, "use_curve")
                             .map(|_| ())
                             .map_err(cadmpeg_core::CodecError::from));
-                        admitted!(annotations
-                            .derived(&coedge_id, "use_curve_parameter_range")
-                            .map(|_| ())
-                            .map_err(cadmpeg_core::CodecError::from));
                     }
                     if let Err(error) = admission.charge() {
                         return Some(Err(error));
@@ -938,7 +931,6 @@ pub(super) fn transfer_closed_face_topology(
                         sense,
                         pcurves,
                         use_curve,
-                        native_ref: None,
                     };
                     ir.geometry.coedges.push(coedge);
                     coedges_by_support.insert(support_record_ordinal, coedge_id);
@@ -985,7 +977,7 @@ pub(super) fn transfer_closed_face_topology(
             name: None,
             color: None,
             visible: None,
-            native_ref: None, unstated: None,
+            unstated: None,
         };
         ir.geometry.bodies.push(body);
         admitted!(annotate(
@@ -1124,11 +1116,11 @@ mod tests {
     use super::super::records::ZeroEntitySupportRun;
     use super::{transfer_closed_face_topology, ZeroEntityClosedTopology};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::BodyKind;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn support(ordinal: u32, start: Point3, end: Point3) -> ZeroEntitySupportOccurrence {
@@ -1344,7 +1336,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         for run in &runs {
             for support in &run.supports {
@@ -1365,7 +1356,6 @@ mod tests {
                         .expect("valid LineCurve fixture"),
                     )),
                     source_object: None,
-                    native_ref: None,
                 });
             }
         }
@@ -1550,7 +1540,6 @@ mod tests {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         });
         for run in &runs {
             for support in &run.supports {
@@ -1585,7 +1574,6 @@ mod tests {
                     id: curve_ids[&support.record_ordinal].clone(),
                     geometry,
                     source_object: None,
-                    native_ref: None,
                 });
             }
         }
@@ -1657,7 +1645,6 @@ mod tests {
                     .expect("valid plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             let mut annotations = AnnotationBuilder::new();
             let mut admission = crate::families::FamilyEntityAdmission::new(ctx);
@@ -1710,7 +1697,6 @@ mod tests {
                     .expect("valid plane"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
             transfer_closed_face_topology(
                 &mut crate::families::FamilyEntityAdmission::new(ctx),

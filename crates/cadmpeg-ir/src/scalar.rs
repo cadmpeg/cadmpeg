@@ -85,6 +85,12 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct FiniteBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
 
+impl crate::one_zero::OneZero for FiniteBinary32 {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
+
 impl FiniteBinary32 {
     /// Zero in source precision.
     pub const ZERO: Self = Self(0.0);
@@ -140,6 +146,12 @@ impl From<FiniteBinary32> for FiniteReal {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
 pub struct UnitBinary32(#[serde(serialize_with = "crate::math::serialize_one_zero_f32")] f32);
+
+impl crate::one_zero::OneZero for UnitBinary32 {
+    fn one_zero(&mut self) {
+        crate::one_zero::OneZero::one_zero(&mut self.0);
+    }
+}
 
 impl UnitBinary32 {
     /// Admit a binary32 fraction in the closed unit interval.
@@ -201,10 +213,23 @@ impl From<UnitBinary32> for f32 {
 }
 
 /// A positive value in a native signed 64-bit integer lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize,
+    cadmpeg_derive::StructuralOrd,
+)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(try_from = "i64", into = "i64")]
 pub struct PositiveI64(i64);
+
+one_zero_wrapper!(PositiveI64);
 
 impl PositiveI64 {
     /// Admit a positive signed 64-bit integer.
@@ -239,11 +264,16 @@ impl From<PositiveI64> for i64 {
 macro_rules! checked_scalar {
     ($(#[$attribute:meta])* $name:ident, $value:ident, $condition:expr, $error:literal) => {
         $(#[$attribute])*
-        #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize)]
+        #[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, cadmpeg_derive::StructuralOrd)]
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(transparent)]
         pub struct $name(#[serde(serialize_with = "crate::math::serialize_one_zero")] f64);
         rewrite_scalar!($name);
+        impl crate::one_zero::OneZero for $name {
+            fn one_zero(&mut self) {
+                crate::one_zero::OneZero::one_zero(&mut self.0);
+            }
+        }
 
         impl $name {
             /// Admits a value within the scalar's domain.
@@ -1100,7 +1130,7 @@ impl crate::geometry::RecordBounds {
     }
 }
 
-impl crate::features::geometry::FinitePoint3 {
+impl crate::units::FinitePoint3 {
     /// Return the coordinates as finite reals. The point admits only finite
     /// coordinates, so nothing is checked. The route lives beside
     /// [`FiniteReal`] because only this module constructs one.
@@ -1115,7 +1145,7 @@ impl crate::features::geometry::FinitePoint3 {
     }
 }
 
-impl crate::features::geometry::FiniteVector3 {
+impl crate::units::FiniteVector3 {
     /// Return the components as finite reals. The vector admits only finite
     /// components, so nothing is checked. The route lives beside
     /// [`FiniteReal`] because only this module constructs one.

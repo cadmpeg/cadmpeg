@@ -1,14 +1,16 @@
 use super::super::sketch_lists::{
-    curve_form, curve_form_in, identifier_trailer_line, off_chord_arc,
-    point_record_index_basis_loss, CurveForm, ListedRecord, SketchRecordLists,
+    curve_form, identifier_trailer_line, off_chord_arc, point_record_index_basis_loss, CurveForm,
+    ListedRecord, SketchRecordLists,
 };
+use crate::design_read::sketches::{SketchGeometry, SketchGeometryDefinition};
+use crate::design_read::spatial_sketches::SpatialSketchGeometry;
 use crate::layout::{sketch_record_head as head, wide_spatial_marker_coordinate_prefix as xyz};
 use crate::records::FeatureInputLane;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::math::{Point2, Point3};
-use cadmpeg_ir::sketches::{SketchGeometry, SketchGeometryDefinition, SpatialSketchGeometry};
 
 const PATH_JOIN_TOLERANCE_MM: f64 = 1.0e-7;
+// resource-cap: MAX_SWEEP_PATH_CURVES = 4
 const MAX_SWEEP_PATH_CURVES: usize = 1024;
 
 /// A reading of a path curve record that the format does not establish.
@@ -120,7 +122,7 @@ pub(super) fn spatial(
 ) -> Option<Vec<Curve<SpatialSketchGeometry>>> {
     let payload = &lane.native_payload;
     let lists = SketchRecordLists::new(payload);
-    let points = spatial_primary_points(lane, &lists, owner);
+    let points = spatial_primary_points(lane, owner);
     let mut curves = Vec::new();
     for marker in lane
         .sketch_entities
@@ -150,7 +152,7 @@ pub(super) fn spatial(
             Some(_) => continue,
             None => None,
         };
-        let form = curve_form_in(payload, offset, sketch);
+        let form = curve_form(payload, offset);
         let CurveForm::Line { start, end } = (match (form, sketch) {
             // An unlisted primary point record is read through the point roster; any
             // other unlisted selected record may be a path member, so the path stays native.
@@ -178,7 +180,7 @@ pub(super) fn spatial(
             point3_at(payload, point + xyz::COORDINATES)
         };
         let assumed = match sketch {
-            Some(_) => point_record_index_basis_loss(payload, offset, sketch)
+            Some(_) => point_record_index_basis_loss(payload, offset)
                 .is_some()
                 .then_some(Assumption::IndexBasis),
             None => identifier_trailer_line(payload, offset).then_some(Assumption::Roster),
@@ -186,8 +188,8 @@ pub(super) fn spatial(
         let start = coordinate(start)?;
         let end = coordinate(end)?;
         let geometry = SpatialSketchGeometry::try_line_from_parts(
-            cadmpeg_ir::features::geometry::FinitePoint3::new(start)?,
-            cadmpeg_ir::features::geometry::FinitePoint3::new(end)?,
+            cadmpeg_ir::units::FinitePoint3::new(start)?,
+            cadmpeg_ir::units::FinitePoint3::new(end)?,
         )
         .ok()?;
         if curves.len() == MAX_SWEEP_PATH_CURVES {
@@ -205,9 +207,8 @@ pub(super) fn spatial(
     ordered(curves)
 }
 
-pub(super) fn spatial_primary_points(
+fn spatial_primary_points(
     lane: &FeatureInputLane,
-    lists: &SketchRecordLists,
     owner: &str,
 ) -> Option<Vec<(usize, Option<Point3>)>> {
     let payload = &lane.native_payload;
@@ -221,7 +222,6 @@ pub(super) fn spatial_primary_points(
         if !selected_curve(payload, offset)
             || View::u16_le_at(payload, offset + head::SELECTOR)? & 15 != 4
             || curve_form(payload, offset).is_some()
-            || matches!(lists.record(offset), Some(ListedRecord::Curve { .. }))
         {
             continue;
         }
@@ -246,8 +246,7 @@ fn point3_at(payload: &[u8], offset: usize) -> Option<Point3> {
         View::f64_le_at(payload, offset + 8)? * 1000.0,
         View::f64_le_at(payload, offset + 16)? * 1000.0,
     );
-    cadmpeg_ir::features::geometry::FinitePoint3::new(point)
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+    cadmpeg_ir::units::FinitePoint3::new(point).map(cadmpeg_ir::units::FinitePoint3::get)
 }
 
 fn coincident(left: Point3, right: Point3) -> bool {

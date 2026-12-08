@@ -39,7 +39,7 @@ enum Production {
     FinalTerminator,
 }
 
-#[derive(Deserialize)]
+#[derive(cadmpeg_derive::DeserializeTagged)]
 #[serde(tag = "production", rename_all = "snake_case", deny_unknown_fields)]
 enum MetadataWire {
     Map {
@@ -216,6 +216,36 @@ impl ParasolidDeltasMetadata {
     }
 }
 
+/// A stored Parasolid state: a mark of a Deltas stream, named by its
+/// metadata record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StoredState {
+    pub(crate) id: String,
+    pub(crate) identifier: u32,
+    pub(crate) forward: bool,
+}
+
+/// The marks of the Deltas streams of `namespace`, in stream order.
+pub(crate) fn stored_states(
+    ctx: &DecodeContext<'_>,
+    namespace: &NativeNamespace,
+) -> Result<Vec<StoredState>, NativeConvertError> {
+    let mut records = namespace
+        .arena_as_for_decode::<ParasolidDeltasMetadata>(ctx, "parasolid_deltas_metadata")?;
+    records.sort_unstable_by_key(|record| (record.stream_ordinal, record.inflated_offset));
+    Ok(records
+        .into_iter()
+        .filter_map(|record| match record.production {
+            Production::Pmark { state } => Some(StoredState {
+                id: record.id,
+                identifier: state.identifier(),
+                forward: state.delta_is_forward(),
+            }),
+            _ => None,
+        })
+        .collect())
+}
+
 pub(in crate::native) fn admit(
     ctx: &DecodeContext<'_>,
     namespace: &NativeNamespace,
@@ -244,7 +274,8 @@ pub(in crate::native) fn admit(
 mod tests {
     use super::*;
     use crate::test_support::with_decode_context;
-    use serde_json::json;
+    use cadmpeg_core::json;
+    use cadmpeg_core::serde_erase::json;
 
     fn map() -> serde_json::Value {
         json!({"id":"nx:s0:deltas-metadata#100", "stream_ordinal":0, "inflated_offset":100,
@@ -254,12 +285,12 @@ mod tests {
     #[test]
     fn wire_checks_identity_extents_values_and_unknown_fields() {
         let original = map();
-        let parsed: ParasolidDeltasMetadata = serde_json::from_value(original.clone()).unwrap();
-        assert_eq!(serde_json::to_value(parsed).unwrap(), original);
+        let parsed: ParasolidDeltasMetadata = json::from_value(original.clone()).unwrap();
+        assert_eq!(json::to_value(parsed).unwrap(), original);
         let mut widest = original.clone();
         widest["terminal_bytes"] = json!([255, 255, 255, 255]);
-        let parsed: ParasolidDeltasMetadata = serde_json::from_value(widest.clone()).unwrap();
-        assert_eq!(serde_json::to_value(parsed).unwrap(), widest);
+        let parsed: ParasolidDeltasMetadata = json::from_value(widest.clone()).unwrap();
+        assert_eq!(json::to_value(parsed).unwrap(), widest);
         for (key, value) in [
             ("id", json!("nx:s0:deltas-metadata#101")),
             ("stream_ordinal", json!(1)),
@@ -277,14 +308,14 @@ mod tests {
             let mut bad = original.clone();
             bad[key] = value;
             assert!(
-                serde_json::from_value::<ParasolidDeltasMetadata>(bad).is_err(),
+                json::from_value::<ParasolidDeltasMetadata>(bad).is_err(),
                 "{key}"
             );
         }
         let mut overflow = original.clone();
         overflow["inflated_offset"] = json!(u64::MAX);
         overflow["id"] = json!(format!("nx:s0:deltas-metadata#{}", u64::MAX));
-        assert!(serde_json::from_value::<ParasolidDeltasMetadata>(overflow).is_err());
+        assert!(json::from_value::<ParasolidDeltasMetadata>(overflow).is_err());
         let mut terminator = original;
         terminator.as_object_mut().unwrap().remove("entries");
         terminator.as_object_mut().unwrap().remove("terminal_bytes");
@@ -292,9 +323,9 @@ mod tests {
         terminator["byte_len"] = json!(4);
         terminator["closes"] = json!("leading");
         terminator["section_offset"] = json!(100);
-        assert!(serde_json::from_value::<ParasolidDeltasMetadata>(terminator.clone()).is_ok());
+        assert!(json::from_value::<ParasolidDeltasMetadata>(terminator.clone()).is_ok());
         terminator["section_offset"] = json!(101);
-        assert!(serde_json::from_value::<ParasolidDeltasMetadata>(terminator).is_err());
+        assert!(json::from_value::<ParasolidDeltasMetadata>(terminator).is_err());
     }
 
     #[test]

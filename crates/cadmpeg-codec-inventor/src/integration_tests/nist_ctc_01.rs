@@ -2,10 +2,11 @@
 //! NIST CTC-01 dimension and hole-note expectations from the CTC definitions
 //! workbook.
 
+use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 use std::path::Path;
 
-use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance as DimensionTolerance};
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiDefinition, PmiDimensionKind as DimensionKind, PmiTarget,
@@ -62,15 +63,104 @@ fn target_radius(topology: &Value, target: &PmiTarget) -> Option<f64> {
     geometry["value"]["radius"].as_f64()
 }
 
+/// Workbook dimensions, their tolerances and targets, frames and datums, and
+/// the same annotations at geometry depth, from one full decode.
 #[test]
-fn nist_ctc_01_transfers_dimension_tolerances_and_targets() {
+fn nist_ctc_01_transfers_its_annotations() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../corpus/nist-pmi/inventor/INV_nist_ctc_01_asme1_2021.ipt");
     let bytes = std::fs::read(path).expect("read Inventor specimen");
     let result = InventorCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .decode(&mut Cursor::new(&bytes), &DecodeOptions::default())
         .expect("decode Inventor specimen");
-    let topology = serde_json::to_value(&result.ir().geometry).expect("serialize geometry");
+    native_sketch_relation_operands(&result);
+    transfers_dimension_tolerances_and_targets(&result);
+    transfers_feature_control_frames_and_datums(&result);
+    states_its_annotations_at_geometry_depth(&bytes, &result);
+}
+
+fn native_sketch_relation_operands(result: &DecodeResult) {
+    use cadmpeg_ir::design::dimension::Dimension;
+    use cadmpeg_ir::design::names::CodecName;
+    use cadmpeg_ir::design::ops::sketch::{Operand, SketchRelation};
+    use cadmpeg_ir::design::options::NativeOption;
+    let ir = result.ir();
+    let namespace = ir.native.namespace("inventor").expect("native namespace");
+    let constraints: Vec<crate::sketch::PmDcSketchConstraint> = namespace
+        .arena_as("pm_dc_sketch_constraints")
+        .expect("native constraints");
+    let entities: Vec<crate::sketch::PmDcSketchEntity> = namespace
+        .arena_as("pm_dc_sketch_entities")
+        .expect("native entities");
+    let mut checked = false;
+    for target in &ir.design.sketch_constraints {
+        let SketchRelation::Native { operands, .. } = &target.relation else {
+            continue;
+        };
+        if operands.len() != 2 {
+            continue;
+        }
+        let Some(source) = constraints.iter().find(|source| {
+            target
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(source.id().as_str())
+        }) else {
+            continue;
+        };
+        let source_json = json::to_value(source).expect("native constraint");
+        let expected = (0..2)
+            .map(|position| {
+                let key = |name| {
+                    CodecName::new(
+                        &cadmpeg_ir::codec_id!("inventor"),
+                        &format!("operand.{position}.{name}"),
+                    )
+                    .expect("option key")
+                };
+                let NativeOption::Text(Dimension::Literal(field)) =
+                    target.native_options.get(&key("field"))?
+                else {
+                    return None;
+                };
+                let NativeOption::Integer(Dimension::Literal(index)) =
+                    target.native_options.get(&key("index"))?
+                else {
+                    return None;
+                };
+                let index = u32::try_from(*index).ok()?;
+                if source_json["kind"][field.as_str()]["index"].as_u64()? != u64::from(index) {
+                    return None;
+                }
+                let raw = entities.iter().find(|entity| {
+                    entity.identity.segment_token == source.identity.segment_token
+                        && entity.identity.record_ordinal.checked_add(1) == Some(index)
+                })?;
+                let mut matches = ir.design.sketch_entities.iter().filter(|entity| {
+                    entity.sketch == target.sketch
+                        && entity
+                            .native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            == Some(raw.id().as_str())
+                });
+                match (matches.next(), matches.next()) {
+                    (Some(entity), None) => Some(Operand::Entity(entity.id.clone())),
+                    _ => None,
+                }
+            })
+            .collect::<Option<Vec<_>>>();
+        if let Some(expected) = expected {
+            assert_eq!(operands, &expected);
+            checked = true;
+        }
+    }
+    assert!(checked, "a native relation with two matching operands");
+}
+
+fn transfers_dimension_tolerances_and_targets(result: &DecodeResult) {
+    let topology = json::to_value(&result.ir().geometry).expect("serialize geometry");
     let half_degree = 0.5_f64.to_radians();
     let expected = [
         (
@@ -178,19 +268,14 @@ fn nist_ctc_01_transfers_dimension_tolerances_and_targets() {
     }
 }
 
-#[test]
-fn nist_ctc_01_transfers_feature_control_frames_and_datums() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../corpus/nist-pmi/inventor/INV_nist_ctc_01_asme1_2021.ipt");
-    let bytes = std::fs::read(path).expect("read Inventor specimen");
-    let result = InventorCodec
-        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
-        .expect("decode Inventor specimen");
+fn transfers_feature_control_frames_and_datums(result: &DecodeResult) {
     let pmi = &result.ir().model.pmi;
     let mut datums: Vec<_> = pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => {
                 assert_eq!(annotation.targets.len(), 1, "{}", annotation.id.as_str());
                 Some(identification.as_str())
             }
@@ -200,9 +285,9 @@ fn nist_ctc_01_transfers_feature_control_frames_and_datums() {
     let labels: std::collections::HashMap<_, _> = pmi
         .iter()
         .filter_map(|annotation| match &annotation.definition {
-            PmiDefinition::Datum { identification } => {
-                Some((annotation.id.clone(), identification.as_str()))
-            }
+            PmiDefinition::Datum {
+                identification: Some(identification),
+            } => Some((annotation.id.clone(), identification.as_str())),
             _ => None,
         })
         .collect();
@@ -253,7 +338,7 @@ fn nist_ctc_01_transfers_feature_control_frames_and_datums() {
             } => Some((
                 annotation,
                 tolerance,
-                magnitude.get().value.get(),
+                magnitude.as_ref()?.get().value.get(),
                 datum_system,
             )),
             _ => None,
@@ -274,4 +359,19 @@ fn nist_ctc_01_transfers_feature_control_frames_and_datums() {
             .iter()
             .all(|(annotation, ..)| !annotation.targets.is_empty()));
     }
+}
+
+/// The annotations are model records: a geometry-depth decode states the same
+/// PMI as the full decode.
+fn states_its_annotations_at_geometry_depth(bytes: &[u8], full: &DecodeResult) {
+    let geometry = cadmpeg_test_support::depth::assert_geometry_agrees_with_decoded(
+        &InventorCodec,
+        bytes,
+        full,
+    );
+    assert_eq!(
+        geometry.report().depth(),
+        cadmpeg_core::decode::DecodeDepth::Geometry
+    );
+    assert_eq!(geometry.ir().model.pmi.len(), 24);
 }

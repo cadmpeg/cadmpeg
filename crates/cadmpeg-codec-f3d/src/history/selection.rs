@@ -291,13 +291,13 @@ pub(super) fn incident_loop_counts_satisfy_sides(counts: &[i64], required: &[Opt
 }
 
 pub(super) fn bind_face_selection(
-    selection: &mut cadmpeg_ir::features::selections::FaceSelection,
+    selection: &mut crate::design::face_resolve::FaceSelection,
     scope: &crate::records::feature::scope::DesignParameterScope,
     groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
     operands: &[crate::records::topology::face::DesignFaceOperand],
     updated_face_slots: &[i64],
 ) {
-    let cadmpeg_ir::features::selections::FaceSelection::Native(native) = selection else {
+    let crate::design::face_resolve::FaceSelection::Native(native) = selection else {
         return;
     };
     if native == &scope.id {
@@ -385,13 +385,13 @@ pub(super) fn bind_face_selection(
                 }),
                 _ => true,
             };
-        if let Some(resolved) = crate::design::feature_project::direct_face_selection(
+        if let Some(resolved) = crate::design::face_resolve::direct_face_selection(
             scope,
             operands.iter().filter(selected),
         ) {
             if !matches!(
                 resolved,
-                cadmpeg_ir::features::selections::FaceSelection::Native(_)
+                crate::design::face_resolve::FaceSelection::Native(_)
             ) {
                 *selection = resolved;
             }
@@ -495,92 +495,22 @@ pub(super) fn bind_face_selection(
         faces.push(candidate.clone());
     }
     if !faces.is_empty() {
-        *selection = cadmpeg_ir::features::selections::FaceSelection::Resolved {
+        *selection = crate::design::face_resolve::FaceSelection::Resolved {
             faces,
             native: native.to_owned(),
         };
     }
 }
 
-pub(super) fn bind_body_recipe_face_selection(
-    selection: &mut cadmpeg_ir::features::selections::FaceSelection,
-    feature_id: &cadmpeg_ir::features::FeatureId,
-    previous_state_id: i64,
-    scope: &crate::records::feature::scope::DesignParameterScope,
-    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
-    operands: &[crate::records::topology::body_recipe::DesignBodyRecipeOperand],
-) {
-    use cadmpeg_ir::features::selections::FaceSelection;
-
-    let FaceSelection::Native(native) = selection else {
-        return;
-    };
-    let mut matching_groups = groups.iter().filter(|group| {
-        group.id == *native
-            && group.scope_record_index == scope.record_index
-            && group.role() == DesignOperandRole::ROLE_0X5
-            && crate::ids::native_stream(&group.id) == crate::ids::native_stream(&scope.id)
-    });
-    let Some(group) = matching_groups.next() else {
-        return;
-    };
-    if matching_groups.next().is_some() || group.members().is_empty() {
-        return;
-    }
-    let stream = crate::ids::native_stream(&scope.id);
-    let mut slots = Vec::new();
-    for (ordinal, record_index) in group
-        .members()
-        .iter()
-        .map(|member| &member.value)
-        .enumerate()
-    {
-        let Ok(ordinal) = u32::try_from(ordinal) else {
-            return;
-        };
-        let mut matching_operands = operands.iter().filter(|operand| {
-            operand.owner.group() == Some((group.record_index, ordinal))
-                && operand.record_index() == *record_index
-                && crate::ids::native_stream(&operand.id) == stream
-        });
-        let Some(operand) = matching_operands.next() else {
-            return;
-        };
-        if matching_operands.next().is_some() {
-            return;
-        }
-        let Some(slot) = operand.resolved_face_slot else {
-            return;
-        };
-        if !slots.contains(&slot) {
-            slots.push(slot);
-        }
-    }
-    let prefix = crate::ids::feature_input_prefix(feature_id, previous_state_id);
-    let state = crate::ids::history_input_state_id(&prefix);
-    let mut faces = Vec::new();
-    for slot in slots {
-        let face = crate::ids::history_input_face_id(&prefix, slot);
-
-        faces.push(face);
-    }
-    let native = native.to_owned();
-    if let Ok(historical) =
-        cadmpeg_ir::features::selections::FaceSelection::historical(state, faces, native)
-    {
-        *selection = historical;
-    }
-}
-
 /// Membership in one topology family. Replayed families are in slot order and
 /// are searched in place; any other family is hashed.
-pub(super) enum FamilySlots<'a> {
+pub(crate) enum FamilySlots<'a> {
     Sorted(&'a [i64]),
     Hashed(HashSet<i64>),
 }
 
 impl<'a> FamilySlots<'a> {
-    pub(super) fn new(family: &'a [i64]) -> Self {
+    pub(crate) fn new(family: &'a [i64]) -> Self {
         if family.is_sorted() {
             Self::Sorted(family)
         } else {
@@ -588,7 +518,7 @@ impl<'a> FamilySlots<'a> {
         }
     }
 
-    pub(super) fn contains(&self, slot: i64) -> bool {
+    pub(crate) fn contains(&self, slot: i64) -> bool {
         match self {
             Self::Sorted(family) => family.binary_search(&slot).is_ok(),
             Self::Hashed(family) => family.contains(&slot),
@@ -827,6 +757,7 @@ pub(super) fn historical_identity_kind(
     HistoricalIdentityIndex::build(histories, [local_id]).identity_kind(local_id)
 }
 
+#[cfg(test)]
 pub(super) fn historical_selection_identity_kind(
     histories: &[AsmHistory],
     local_id: u64,
@@ -915,22 +846,66 @@ fn component_histories<'a>(
     Some(selected)
 }
 
-pub(crate) fn historical_extrude_selection_identity_kind(
-    member: &DesignExtrudeSelectionMember,
+pub(crate) fn extrude_selection_identity_kinds(
+    members: &[DesignExtrudeSelectionMember],
     naming_spaces: &[DesignComponentNamingSpace],
     body_bindings: &[DesignBodyBinding],
     histories: &[AsmHistory],
-) -> Option<(AsmHistoricalEntityKind, i64, Vec<i64>)> {
-    match component_histories(
-        member.context_id.as_str(),
-        naming_spaces,
-        body_bindings,
-        histories,
-    ) {
-        Some(selected) => HistoricalIdentityIndex::build(selected, [member.local_id])
-            .selection_identity_kind(member.local_id),
-        None => historical_selection_identity_kind(histories, member.local_id),
+) -> Vec<Option<(AsmHistoricalEntityKind, i64, Vec<i64>)>> {
+    if members.is_empty() {
+        return Vec::new();
     }
+    let mut resolved = vec![None; members.len()];
+    if naming_spaces.is_empty() {
+        let index =
+            HistoricalIdentityIndex::build(histories, members.iter().map(|member| member.local_id));
+        for (slot, member) in resolved.iter_mut().zip(members) {
+            *slot = index.selection_identity_kind(member.local_id);
+        }
+        return resolved;
+    }
+    let mut by_context: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut grouped_members: HashMap<Vec<usize>, Vec<usize>> = HashMap::new();
+    for (ordinal, member) in members.iter().enumerate() {
+        let context_key = member.context_id.as_str().to_ascii_lowercase();
+        let selected_indices = by_context.entry(context_key).or_insert_with(|| {
+            match component_histories(
+                member.context_id.as_str(),
+                naming_spaces,
+                body_bindings,
+                histories,
+            ) {
+                Some(selected) => selected
+                    .into_iter()
+                    .filter_map(|history| {
+                        histories
+                            .iter()
+                            .position(|candidate| std::ptr::eq(candidate, history))
+                    })
+                    .collect(),
+                None => (0..histories.len()).collect(),
+            }
+        });
+        if selected_indices.is_empty() {
+            continue;
+        }
+        grouped_members
+            .entry(selected_indices.clone())
+            .or_default()
+            .push(ordinal);
+    }
+    for (history_indices, member_ordinals) in grouped_members {
+        let index = HistoricalIdentityIndex::build(
+            history_indices.iter().map(|&idx| &histories[idx]),
+            member_ordinals
+                .iter()
+                .map(|&ordinal| members[ordinal].local_id),
+        );
+        for ordinal in member_ordinals {
+            resolved[ordinal] = index.selection_identity_kind(members[ordinal].local_id);
+        }
+    }
+    resolved
 }
 
 pub(crate) fn bind_extrude_selection_history(
@@ -939,20 +914,16 @@ pub(crate) fn bind_extrude_selection_history(
     body_bindings: &[DesignBodyBinding],
     histories: &[AsmHistory],
 ) {
-    for member in members {
-        member.historical = None;
-        if let Some((kind, entity_ref, states)) = historical_extrude_selection_identity_kind(
-            member,
-            naming_spaces,
-            body_bindings,
-            histories,
-        ) {
-            member.historical = Some(crate::records::topology::fillet::HistoricalBinding {
+    let resolved =
+        extrude_selection_identity_kinds(members, naming_spaces, body_bindings, histories);
+    for (member, resolved_kind) in members.iter_mut().zip(resolved) {
+        member.historical = resolved_kind.map(|(kind, entity_ref, states)| {
+            crate::records::topology::fillet::HistoricalBinding {
                 kind,
                 entity_ref,
                 state_ids: states,
-            });
-        }
+            }
+        });
     }
 }
 
@@ -964,6 +935,9 @@ pub(crate) fn bind_entity_selection_history(
     scopes: &[crate::records::feature::scope::DesignParameterScope],
     histories: &[AsmHistory],
 ) {
+    if operands.is_empty() {
+        return;
+    }
     let identities = HistoricalIdentityIndex::build(
         histories,
         operands
@@ -971,12 +945,29 @@ pub(crate) fn bind_entity_selection_history(
             .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
             .flat_map(|(primary, secondary)| std::iter::once(primary).chain(secondary)),
     );
-    let primaries = operands
-        .iter()
-        .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
-        .map(|(primary, _)| primary)
-        .collect::<Vec<_>>();
-    let identities_by_history = per_history_identities(histories, &primaries);
+    let owned_identities_by_history;
+    let identities_by_history: Vec<(&AsmHistory, &HistoricalIdentityIndex)> = match histories {
+        [only] => vec![(only, &identities)],
+        _ => {
+            let primaries = operands
+                .iter()
+                .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
+                .map(|(primary, _)| primary)
+                .collect::<Vec<_>>();
+            owned_identities_by_history = per_history_identities(histories, &primaries);
+            owned_identities_by_history
+                .iter()
+                .map(|(history, index)| (*history, index))
+                .collect()
+        }
+    };
+    let faces = StateFaces::new(
+        &identities_by_history,
+        operands
+            .iter()
+            .filter_map(crate::records::topology::entity_selection::DesignEntitySelectionOperand::topology_identities)
+            .map(|(primary, _)| primary),
+    );
     for operand in operands {
         operand.historical_edge_candidates.clear();
         operand.historical_face_candidates.clear();
@@ -984,8 +975,11 @@ pub(crate) fn bind_entity_selection_history(
         let Some((primary, secondary)) = operand.topology_identities() else {
             continue;
         };
-        operand.historical_face_candidates =
-            entity_selection_face_candidates(primary, &identities_by_history);
+        operand.historical_face_candidates = entity_selection_face_candidates_from_refs(
+            primary,
+            &identities_by_history,
+            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+        );
         let stream = crate::ids::native_stream(&operand.id);
         let mut matching_scopes = scopes.iter().filter(|scope| {
             scope.record_index == operand.scope_record_index
@@ -1033,6 +1027,11 @@ pub(crate) fn bind_hole_selection_history(
         .map(|selection| selection.primary_identity)
         .collect::<Vec<_>>();
     let identities_by_history = per_history_identities(histories, &primaries);
+    let identities_by_history = identities_by_history
+        .iter()
+        .map(|(history, index)| (*history, index))
+        .collect::<Vec<_>>();
+    let faces = StateFaces::new(&identities_by_history, primaries);
     for scope in scopes {
         let Some(construction) = scope.hole_construction_mut() else {
             continue;
@@ -1040,8 +1039,11 @@ pub(crate) fn bind_hole_selection_history(
         let Some(selection) = &mut construction.face_selection else {
             continue;
         };
-        selection.historical_face_candidates =
-            entity_selection_face_candidates(selection.primary_identity, &identities_by_history);
+        selection.historical_face_candidates = entity_selection_face_candidates_from_refs(
+            selection.primary_identity,
+            &identities_by_history,
+            |ordinal, _, index, identity| faces.face(ordinal, index, identity),
+        );
     }
 }
 
@@ -1459,8 +1461,8 @@ pub(crate) fn bind_mirror_selection_planes(
             continue;
         }
         let (Some(origin), Some(normal)) = (
-            cadmpeg_ir::features::geometry::FinitePoint3::new(plane.origin),
-            cadmpeg_ir::features::geometry::FiniteVector3::new(plane.normal),
+            cadmpeg_ir::units::FinitePoint3::new(plane.origin),
+            cadmpeg_ir::units::FiniteVector3::new(plane.normal),
         ) else {
             continue;
         };
@@ -1689,25 +1691,6 @@ pub(crate) fn design_geometry_origin_plane(ordinal: usize) -> Option<HistoricalM
         origin: cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
         normal,
     })
-}
-
-/// Model-space frame of a Design Geometry origin plane: the XY, XZ, and YZ
-/// planes take u axes `+x`, `+z`, and `+y`.
-pub(crate) fn design_geometry_origin_plane_frame(
-    ordinal: usize,
-) -> Option<cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame> {
-    let u_axis = match ordinal {
-        0 => cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
-        1 => cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
-        2 => cadmpeg_ir::math::Vector3::new(0.0, 1.0, 0.0),
-        _ => return None,
-    };
-    let plane = design_geometry_origin_plane(ordinal)?;
-    cadmpeg_ir::features::geometry::FeatureSupportPlaneFrame::new(
-        plane.origin,
-        plane.normal,
-        u_axis,
-    )
 }
 
 pub(super) fn historical_mirror_plane(
@@ -2013,34 +1996,121 @@ pub(super) fn entity_selection_face_candidates(
     local_id: u64,
     histories: &[(&AsmHistory, HistoricalIdentityIndex)],
 ) -> Vec<crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate> {
+    let refs = histories
+        .iter()
+        .map(|(history, index)| (*history, index))
+        .collect::<Vec<_>>();
+    entity_selection_face_candidates_from_refs(local_id, &refs, |_, history, index, identity| {
+        let topology = history.topology(history.states().get(index)?)?;
+        unique_identity_face(identity, topology)
+    })
+}
+
+/// The kind, entity, and state ids that `local_id` names in `identities`, and
+/// the index of the one member state of `history` with each state id.
+fn identity_states(
+    history: &AsmHistory,
+    identities: &HistoricalIdentityIndex,
+    local_id: u64,
+) -> Option<(AsmHistoricalEntityKind, i64, Vec<i64>, Vec<usize>)> {
+    let (kind, entity_ref, state_ids) = identities.selection_identity_kind(local_id)?;
+    let mut indexes = Vec::with_capacity(state_ids.len());
+    for state_id in &state_ids {
+        let mut states = history
+            .states()
+            .iter()
+            .enumerate()
+            .filter(|(_, state)| state.state_id == *state_id);
+        let (index, _) = states.next()?;
+        if states.next().is_some() {
+            return None;
+        }
+        indexes.push(index);
+    }
+    Some((kind, entity_ref, state_ids, indexes))
+}
+
+/// The face that the historical entity `identity` names in `topology`, when
+/// it names exactly one.
+fn unique_identity_face(
+    (kind, entity_ref): (AsmHistoricalEntityKind, i64),
+    topology: &AsmHistoricalTopology,
+) -> Option<i64> {
+    let mut faces = historical_identity_faces(kind, entity_ref, topology).into_iter();
+    let face = faces.next()?;
+    faces.next().is_none().then_some(face)
+}
+
+/// The faces that historical entities name in member states, read for a set
+/// of identities in one pass over the states of each history.
+struct StateFaces(HashMap<(usize, usize, AsmHistoricalEntityKind, i64), Option<i64>>);
+
+impl StateFaces {
+    fn new(
+        histories: &[(&AsmHistory, &HistoricalIdentityIndex)],
+        local_ids: impl IntoIterator<Item = u64>,
+    ) -> Self {
+        let local_ids = local_ids.into_iter().collect::<BTreeSet<_>>();
+        let mut faces = HashMap::new();
+        for (ordinal, (history, identities)) in histories.iter().enumerate() {
+            let mut queries = HashMap::<usize, HashSet<(AsmHistoricalEntityKind, i64)>>::new();
+            for &local_id in &local_ids {
+                if let Some((kind, entity_ref, _, indexes)) =
+                    identity_states(history, identities, local_id)
+                {
+                    for index in indexes {
+                        queries.entry(index).or_default().insert((kind, entity_ref));
+                    }
+                }
+            }
+            let wanted = queries.keys().copied().collect::<BTreeSet<_>>();
+            history.visit_topologies(&wanted, |index, topology| {
+                for &(kind, entity_ref) in &queries[&index] {
+                    let face = topology
+                        .and_then(|topology| unique_identity_face((kind, entity_ref), topology));
+                    faces.insert((ordinal, index, kind, entity_ref), face);
+                }
+            });
+        }
+        Self(faces)
+    }
+
+    fn face(
+        &self,
+        ordinal: usize,
+        index: usize,
+        (kind, entity_ref): (AsmHistoricalEntityKind, i64),
+    ) -> Option<i64> {
+        self.0
+            .get(&(ordinal, index, kind, entity_ref))
+            .copied()
+            .flatten()
+    }
+}
+
+/// The face candidates of `local_id` in each history, where `state_face`
+/// gives the face that a historical entity names in the member state at an
+/// index of the history at an ordinal of `histories`.
+fn entity_selection_face_candidates_from_refs(
+    local_id: u64,
+    histories: &[(&AsmHistory, &HistoricalIdentityIndex)],
+    mut state_face: impl FnMut(usize, &AsmHistory, usize, (AsmHistoricalEntityKind, i64)) -> Option<i64>,
+) -> Vec<crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate> {
     use crate::records::topology::entity_selection::DesignEntitySelectionFaceCandidate;
 
     let mut candidates = Vec::new();
-    'histories: for (history, identities) in histories {
-        let Some((kind, entity_ref, state_ids)) = identities.selection_identity_kind(local_id)
+    'histories: for (ordinal, (history, identities)) in histories.iter().enumerate() {
+        let Some((kind, entity_ref, state_ids, indexes)) =
+            identity_states(history, identities, local_id)
         else {
             continue;
         };
         let mut face_slot = None;
-        for state_id in &state_ids {
-            let mut states = history
-                .states()
-                .iter()
-                .filter(|state| state.state_id == *state_id);
-            let Some(state) = states.next() else {
+        for index in indexes {
+            let Some(state_face) = state_face(ordinal, history, index, (kind, entity_ref)) else {
                 continue 'histories;
             };
-            if states.next().is_some() {
-                continue 'histories;
-            }
-            let Some(topology) = history.topology(state) else {
-                continue 'histories;
-            };
-            let mut faces = historical_identity_faces(kind, entity_ref, topology).into_iter();
-            let Some(state_face) = faces.next() else {
-                continue 'histories;
-            };
-            if faces.next().is_some() || face_slot.is_some_and(|face| face != state_face) {
+            if face_slot.is_some_and(|face| face != state_face) {
                 continue 'histories;
             }
             face_slot = Some(state_face);
@@ -2152,6 +2222,9 @@ pub(crate) fn bind_edge_identity_history(
             })
             .or_insert(operand.layout().is_compact().then_some(1));
     }
+    if operands.is_empty() {
+        return;
+    }
     let local_ids = operands
         .iter()
         .map(|operand| operand.local_id)
@@ -2163,13 +2236,8 @@ pub(crate) fn bind_edge_identity_history(
         .collect::<Vec<_>>();
     let history_identities =
         HistoricalIdentityIndex::build(histories.get(), local_ids.iter().copied());
-    let identities_by_history = histories
-        .get()
-        .iter()
-        .map(|history| {
-            HistoricalIdentityIndex::build(std::slice::from_ref(history), local_ids.iter().copied())
-        })
-        .collect::<Vec<_>>();
+    let mut identities_by_history: HashMap<usize, HistoricalIdentityIndex> = HashMap::new();
+    let multi_history = histories.get().len() > 1;
     let mut jobs = Vec::new();
     for (position, operand) in operands.iter_mut().enumerate() {
         operand.historical = None;
@@ -2202,9 +2270,17 @@ pub(crate) fn bind_edge_identity_history(
                     .iter()
                     .position(|item| std::ptr::eq(item, history))
             });
-        let scoped_identities = bound_history
-            .and_then(|history_index| identities_by_history.get(history_index))
-            .unwrap_or(&history_identities);
+        let scoped_identities = match bound_history {
+            Some(history_index) if multi_history => identities_by_history
+                .entry(history_index)
+                .or_insert_with(|| {
+                    HistoricalIdentityIndex::build(
+                        std::slice::from_ref(&histories.get()[history_index]),
+                        local_ids.iter().copied(),
+                    )
+                }),
+            _ => &history_identities,
+        };
         if let Some((kind, entity_ref, states)) = scoped_identities
             .selection_identity_kind(operand.local_id)
             .filter(|(_, _, states)| {
@@ -2256,7 +2332,7 @@ pub(crate) fn bind_edge_identity_history(
             };
             let previous_state_id = previous_state.state_id;
             let scoped_identities = identities_by_history
-                .get(history_index)
+                .get(&history_index)
                 .unwrap_or(&history_identities);
             let mut treatment_cache = super::treatment_index::TreatmentCache::default();
             for (position, scope, current_state_id) in group {
@@ -2431,13 +2507,19 @@ pub(super) fn complete_compact_edge_treatment_deletions(
 
 /// Resolve a class-297 edge-treatment member whose persistent local identity
 /// names the member's embedded bounded-face recipe. The rule selects every
-/// deleted treatment edge on the recipe's exact preceding support face.
+/// coedge edge of every loop of the preceding face that the recipe's first
+/// reference names, in the treatment transition edge set. When the first
+/// reference names no unique preceding face, the rule selects the transition
+/// edges on the recipe's exact preceding support face. A Chamfer member drops
+/// each edge whose two adjacent faces meet with tangent continuity, and keeps
+/// each edge whose continuity is undetermined with a loss.
 pub(crate) fn bind_edge_identity_bounded_face_rules(
     operands: &mut [DesignEdgeIdentityOperand],
     face_operands: &[crate::records::topology::face::DesignFaceOperand],
-) {
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
     use crate::records::recipes::ConstructionRecipeKind;
 
+    let mut losses = Vec::new();
     for operand in operands {
         operand.resolved_edge_slots.clear();
         if operand.resolved_edge_slot.is_some() {
@@ -2457,33 +2539,6 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
         if matches.next().is_some() {
             continue;
         }
-        let [support] = face.historical_support_contexts.as_slice() else {
-            continue;
-        };
-        let mut unique_faces = HashSet::new();
-        for face in &support.preceding_face_slots {
-            unique_faces.insert(*face);
-        }
-        if support.preceding_face_slots.is_empty()
-            || support.changed_preceding_face_slots != support.preceding_face_slots
-            || support.preceding_face_boundaries.len() != support.preceding_face_slots.len()
-            || unique_faces.len() != support.preceding_face_slots.len()
-            || support.preceding_face_boundaries.iter().any(|boundary| {
-                support
-                    .preceding_face_boundaries
-                    .iter()
-                    .filter(|candidate| candidate.face_slot == boundary.face_slot)
-                    .count()
-                    != 1
-                    || !support.preceding_face_slots.contains(&boundary.face_slot)
-                    || boundary
-                        .loops
-                        .iter()
-                        .any(|loop_| loop_.boundary.coedges().next().is_none())
-            })
-        {
-            continue;
-        }
         let mut transition = HashSet::new();
         for edge in &operand.transition_edge_candidates {
             transition.insert(*edge);
@@ -2491,23 +2546,125 @@ pub(crate) fn bind_edge_identity_bounded_face_rules(
         if transition.is_empty() {
             continue;
         }
+        let boundaries =
+            match named_preceding_face_boundaries(&face.first_reference_support_contexts) {
+                NamedFace::Unique(boundaries) => boundaries,
+                NamedFace::Invalid => continue,
+                NamedFace::NotUnique => {
+                    let Some(boundaries) =
+                        support_face_boundaries(&face.historical_support_contexts)
+                    else {
+                        continue;
+                    };
+                    boundaries
+                }
+            };
         let mut seen = HashSet::new();
         let mut resolved = Vec::new();
-        for edge in support
-            .preceding_face_boundaries
+        for edge in boundaries
             .iter()
             .flat_map(|boundary| &boundary.loops)
             .flat_map(|loop_| loop_.boundary.coedges().map(|row| row.edge_slot))
         {
-            if transition.contains(&edge) && seen.insert(edge) {
+            if transition.contains(&edge)
+                && !face.tangent_boundary_edge_slots.contains(&edge)
+                && seen.insert(edge)
+            {
                 resolved.push(edge);
             }
+        }
+        let undetermined = resolved
+            .iter()
+            .filter(|edge| face.undetermined_continuity_edge_slots.contains(edge))
+            .count();
+        if undetermined != 0 {
+            losses.push(
+                crate::loss::F3dLossCode::HistoricalEdgeContinuityAssumedSharp.note(format!(
+                    "Chamfer face member {} keeps {undetermined} loop edge(s) of its face with the assumption that the edge is sharp, because the preceding topology does not give the continuity of the two faces at the edge.",
+                    operand.id
+                )),
+            );
         }
         operand.resolved_edge_slots = resolved;
         if !operand.resolved_edge_slots.is_empty() {
             operand.resolution_identity_id = Some(face.id.clone());
         }
     }
+    losses
+}
+
+/// The preceding face that the first recipe reference of a bounded-face
+/// edge-treatment member names.
+enum NamedFace<'a> {
+    /// The reference names one preceding face, and these are its boundaries.
+    Unique(&'a [crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext]),
+    /// The reference names one preceding face without a complete boundary.
+    Invalid,
+    /// The reference names zero or several preceding faces.
+    NotUnique,
+}
+
+fn named_preceding_face_boundaries(
+    contexts: &[crate::records::topology::historical_context::DesignHistoricalFaceSupportContext],
+) -> NamedFace<'_> {
+    let mut faces = contexts
+        .iter()
+        .flat_map(|context| &context.preceding_face_slots)
+        .copied()
+        .collect::<BTreeSet<_>>()
+        .into_iter();
+    let (Some(face_slot), None) = (faces.next(), faces.next()) else {
+        return NamedFace::NotUnique;
+    };
+    let Some(boundary) = contexts
+        .iter()
+        .flat_map(|context| &context.preceding_face_boundaries)
+        .find(|boundary| boundary.face_slot == face_slot)
+    else {
+        return NamedFace::Invalid;
+    };
+    if boundary.loops.is_empty()
+        || boundary
+            .loops
+            .iter()
+            .any(|loop_| loop_.boundary.coedges().next().is_none())
+    {
+        return NamedFace::Invalid;
+    }
+    NamedFace::Unique(std::slice::from_ref(boundary))
+}
+
+fn support_face_boundaries(
+    contexts: &[crate::records::topology::historical_context::DesignHistoricalFaceSupportContext],
+) -> Option<&[crate::records::topology::historical_context::DesignHistoricalFaceBoundaryContext]> {
+    let [support] = contexts else {
+        return None;
+    };
+    let mut unique_faces = HashSet::new();
+    for face in &support.preceding_face_slots {
+        unique_faces.insert(*face);
+    }
+    if support.preceding_face_slots.is_empty()
+        || support.changed_preceding_face_slots != support.preceding_face_slots
+        || support.preceding_face_boundaries.len() != support.preceding_face_slots.len()
+        || unique_faces.len() != support.preceding_face_slots.len()
+        || support.preceding_face_boundaries.iter().any(|boundary| {
+            support
+                .preceding_face_boundaries
+                .iter()
+                .filter(|candidate| candidate.face_slot == boundary.face_slot)
+                .count()
+                != 1
+                || !support.preceding_face_slots.contains(&boundary.face_slot)
+                || boundary
+                    .loops
+                    .iter()
+                    .any(|loop_| loop_.boundary.coedges().next().is_none())
+        })
+    {
+        return None;
+    }
+    Some(&support.preceding_face_boundaries)
 }
 
 pub(super) fn historical_identity_edge(
@@ -2689,95 +2846,4 @@ fn historical_identity_faces(
         faces.insert(face);
     }
     faces
-}
-
-pub(super) fn feature_selected_input_state_id(
-    feature: &cadmpeg_ir::features::Feature,
-) -> Option<i64> {
-    use cadmpeg_ir::features::selections::{BodySelection, EdgeSelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    let parse_state = |state: &cadmpeg_ir::ids::FeatureInputTopologyId| {
-        state
-            .as_str()
-            .rsplit_once(':')
-            .and_then(|(_, s)| s.parse::<i64>().ok())
-    };
-    let op = match feature.evaluation.definition() {
-        FeatureDefinition::Operation(op) => op,
-        FeatureDefinition::PostProcess { operation, .. } => operation,
-    };
-    match op {
-        FeatureOperation::BaseFeature {
-            bodies: BodySelection::Historical { state, .. },
-        } => {
-            return parse_state(state);
-        }
-        FeatureOperation::Fillet { groups } => {
-            for g in groups {
-                if let EdgeSelection::Historical { state, .. }
-                | EdgeSelection::HistoricalPartial { state, .. } = &g.edges
-                {
-                    if let Some(id) = parse_state(state) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-        FeatureOperation::Chamfer { groups, .. } => {
-            for g in groups {
-                if let EdgeSelection::Historical { state, .. }
-                | EdgeSelection::HistoricalPartial { state, .. } = &g.edges
-                {
-                    if let Some(id) = parse_state(state) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-        FeatureOperation::SplitBody {
-            targets:
-                BodySelection::Historical { state, .. } | BodySelection::HistoricalSet { state, .. },
-            ..
-        } => {
-            if let Some(id) = parse_state(state) {
-                return Some(id);
-            }
-        }
-        FeatureOperation::SplitFace { targets, tool, .. } => {
-            for selection in std::iter::once(targets).chain(match tool {
-                cadmpeg_ir::features::direct_edit::SplitFaceTool::Faces(faces) => Some(faces),
-                _ => None,
-            }) {
-                if let FaceSelection::Historical { state, .. }
-                | FaceSelection::HistoricalPartial { state, .. } = selection
-                {
-                    if let Some(id) = parse_state(state) {
-                        return Some(id);
-                    }
-                }
-            }
-        }
-        FeatureOperation::Shell {
-            removed_faces,
-            bodies,
-            ..
-        } => {
-            if let FaceSelection::Historical { state, .. } = removed_faces {
-                if let Some(id) = parse_state(state) {
-                    return Some(id);
-                }
-            }
-            if let Some(
-                BodySelection::Historical { state, .. }
-                | BodySelection::HistoricalSet { state, .. },
-            ) = bodies
-            {
-                if let Some(id) = parse_state(state) {
-                    return Some(id);
-                }
-            }
-        }
-        _ => {}
-    }
-    None
 }

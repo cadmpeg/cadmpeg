@@ -8,7 +8,7 @@ use super::super::super::graph::{
 };
 use super::super::edges::{
     b5_edge_support_definition, b5_supports_follow_edge, ordered_subrange,
-    orient_b5_supports_to_edge,
+    orient_b5_supports_to_edge, SupportLifts,
 };
 use super::super::faces::{orient_loop_members, ownership_plan};
 use super::super::surfaces::{rational_arc, revolve_nurbs};
@@ -30,16 +30,20 @@ use cadmpeg_ir::topology::BodyKind;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-fn transfer_vertex_tolerances(
+fn endpoint_gate_residuals(
     graph: &B5Graph,
     supports: &super::super::B5SupportPlan,
     surfaces: &BTreeMap<u32, SurfacePlan>,
     pcurves: &BTreeMap<u32, (PcurveGeometry, bool, [cadmpeg_ir::scalar::FiniteReal; 2])>,
 ) -> BTreeMap<usize, cadmpeg_ir::scalar::PositiveReal> {
     crate::test_support::with_service_context(|ctx| {
-        super::super::vertices::transfer_vertex_tolerances(ctx, graph, supports, surfaces, pcurves)
+        super::super::vertices::endpoint_gate_residuals(
+            &SupportLifts::new(ctx, surfaces, pcurves),
+            graph,
+            supports,
+        )
     })
-    .expect("transfer vertex tolerances")
+    .expect("endpoint gate residuals")
 }
 
 use super::super::referenced_surface_ids;
@@ -439,7 +443,7 @@ fn edge_parameters_follow_ordered_edge_refs_for_a_closed_vertex() {
         )
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::from([(30, [40, 41])]),
-        vertex_tolerances: BTreeMap::new(),
+        vertex_residuals: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
 
@@ -625,7 +629,7 @@ fn repeated_source_pcurve_retains_occurrence_ranges_and_directions() {
         )
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::from([(30, [40, 41]), (31, [41, 42]), (32, [42, 40])]),
-        vertex_tolerances: BTreeMap::new(),
+        vertex_residuals: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     graph.loops.get_mut(&2).expect("required loop").members[1].controls[2] = -1;
@@ -764,7 +768,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
             ),
         ),
     ]);
-    let (_, _, one_sided) = b5_edge_support_definition(
+    let (_, one_sided) = b5_edge_support_definition(
         &[(
             10,
             20,
@@ -777,7 +781,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
     .expect("one-sided surface curve");
     assert!(matches!(
         one_sided,
-        ProceduralCurveDefinition::SurfaceCurve { family }
+        ProceduralCurveDefinition::SurfaceCurve { family, .. }
             if family.context().parameter_range().endpoints() == [2.0, 4.0]
                 && family.context().sides()[0].surface == Some(surfaces[&10].clone())
                 && family.context().sides()[0]
@@ -788,7 +792,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
                 && family.context().sides()[1].surface.is_none()
     ));
 
-    let (_, _, intersection) = b5_edge_support_definition(
+    let (_, intersection) = b5_edge_support_definition(
         &[
             (
                 10,
@@ -820,7 +824,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
                 .iter()
                 .all(|side| side.pcurve_parameter_range().is_none())
     ));
-    let (_, _, independently_parameterized) = b5_edge_support_definition(
+    let (_, independently_parameterized) = b5_edge_support_definition(
         &[
             (
                 10,
@@ -845,7 +849,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
             && context.sides()[0].pcurve_parameter_range().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints) == Some([2.0, 4.0])
             && context.sides()[1].pcurve_parameter_range().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints) == Some([5.0, 2.0])
     ));
-    let (_, _, distance_parameterized) = b5_edge_support_definition(
+    let (_, distance_parameterized) = b5_edge_support_definition(
         &[(
             10,
             20,
@@ -858,7 +862,7 @@ fn edge_supports_preserve_one_sided_and_intersection_constructions() {
     .expect("distance-parameterized surface curve");
     assert!(matches!(
         distance_parameterized,
-        ProceduralCurveDefinition::SurfaceCurve { family }
+        ProceduralCurveDefinition::SurfaceCurve { family, .. }
             if family.context().parameter_range().endpoints() == [0.0, 8.0]
             && family.context().sides()[0].pcurve_parameter_range().map(cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange::endpoints) == Some([2.0, 4.0])
     ));
@@ -915,34 +919,28 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
     )];
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_follow_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &supports,
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-            [1.5e-3; 2],
-            &surfaces,
-            &pcurves,
+            [1.5e-3; 2]
         ))
         .expect("evaluator allocation succeeds")
     );
     assert!(
         !crate::test_support::with_service_context(|ctx| b5_supports_follow_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &supports,
             [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
-            [1.5e-3; 2],
-            &surfaces,
-            &pcurves,
+            [1.5e-3; 2]
         ))
         .expect("evaluator allocation succeeds")
     );
     assert!(
         !crate::test_support::with_service_context(|ctx| b5_supports_follow_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &supports,
             [[1.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
-            [1.5e-3; 2],
-            &surfaces,
-            &pcurves,
+            [1.5e-3; 2]
         ))
         .expect("evaluator allocation succeeds")
     );
@@ -953,12 +951,10 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
     )];
     crate::test_support::with_service_context(|ctx| {
         orient_b5_supports_to_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &mut reversed_supports,
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
             [1.5e-3; 2],
-            &surfaces,
-            &pcurves,
         )
     })
     .expect("evaluator allocation succeeds");
@@ -968,12 +964,10 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
     );
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_follow_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &reversed_supports,
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-            [1.5e-3; 2],
-            &surfaces,
-            &pcurves,
+            [1.5e-3; 2]
         ))
         .expect("evaluator allocation succeeds")
     );
@@ -984,12 +978,10 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
     )];
     crate::test_support::with_service_context(|ctx| {
         orient_b5_supports_to_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &mut tolerance_ambiguous_supports,
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
             [1.01; 2],
-            &surfaces,
-            &pcurves,
         )
     })
     .expect("evaluator allocation succeeds");
@@ -1011,12 +1003,10 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
     ];
     crate::test_support::with_service_context(|ctx| {
         orient_b5_supports_to_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &mut oppositely_parameterized_supports,
             [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
             [1.01; 2],
-            &surfaces,
-            &pcurves,
         )
     })
     .expect("evaluator allocation succeeds");
@@ -1026,21 +1016,17 @@ fn procedural_support_requires_physical_edge_endpoint_agreement() {
     );
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_agree(
-            ctx,
-            &oppositely_parameterized_supports,
-            &surfaces,
-            &pcurves,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
+            &oppositely_parameterized_supports
         ))
         .expect("evaluator allocation succeeds")
     );
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_follow_edge(
-            ctx,
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
             &supports,
             [[0.0, 1.0, 0.0], [1.0, 1.0, 0.0]],
-            [1.01; 2],
-            &surfaces,
-            &pcurves,
+            [1.01; 2]
         ))
         .expect("evaluator allocation succeeds")
     );
@@ -1148,7 +1134,7 @@ fn body_kind_requires_unique_complete_loop_ownership() {
         )
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
-        vertex_tolerances: BTreeMap::new(),
+        vertex_residuals: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
 
@@ -1279,7 +1265,7 @@ fn loop_orientation_reverses_member_order_and_rejects_frustrated_parity() {
         )
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::new(),
-        vertex_tolerances: BTreeMap::new(),
+        vertex_residuals: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     graph.loops.get_mut(&2).expect("required loop").members[1].controls[2] = -1;
@@ -1347,7 +1333,7 @@ fn loop_orientation_reverses_member_order_and_rejects_frustrated_parity() {
 }
 
 #[test]
-fn emitted_carriers_determine_logical_vertex_tolerance() {
+fn lifted_support_ends_set_the_endpoint_gate_residual() {
     let graph = B5Graph {
         complete: true,
         faces: Vec::new(),
@@ -1411,7 +1397,7 @@ fn emitted_carriers_determine_logical_vertex_tolerance() {
         )
         .expect("valid vertex bindings"),
         edge_parameter_incidences: BTreeMap::from([(3, [20, 21])]),
-        vertex_tolerances: BTreeMap::new(),
+        vertex_residuals: BTreeMap::new(),
         profiles: BTreeMap::new(),
     };
     let pcurves = BTreeMap::from([(
@@ -1454,7 +1440,7 @@ fn emitted_carriers_determine_logical_vertex_tolerance() {
         )],
     )]);
 
-    let tolerances = transfer_vertex_tolerances(&graph, &supports, &surfaces, &pcurves);
+    let tolerances = endpoint_gate_residuals(&graph, &supports, &surfaces, &pcurves);
     assert!((tolerances[&0].get() - (1e-4 + 1.0e-9)).abs() < 1.0e-12);
     assert!(!tolerances.contains_key(&1));
 }
@@ -1506,7 +1492,8 @@ fn b5_supports_with_an_overflowing_endpoint_agree_on_their_finite_endpoints() {
     ];
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_agree(
-            ctx, &supports, &surfaces, &pcurves
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
+            &supports
         ))
         .expect("evaluator allocation succeeds")
     );
@@ -1570,7 +1557,8 @@ fn b5_supports_with_an_overflowing_placed_endpoint_agree_on_their_finite_endpoin
     ];
     assert!(
         crate::test_support::with_service_context(|ctx| b5_supports_agree(
-            ctx, &supports, &surfaces, &pcurves
+            &SupportLifts::new(ctx, &surfaces, &pcurves),
+            &supports
         ))
         .expect("evaluator allocation succeeds")
     );

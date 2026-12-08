@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
@@ -29,8 +30,8 @@ fn alias_row_borrowed_wire_preserves_json_bytes() {
     let row = native.alias_rows.first().expect("alias row");
     let owned: crate::native::CatiaAliasRowWire = row.clone().into();
     assert_eq!(
-        serde_json::to_vec(row).expect("borrowed alias JSON"),
-        serde_json::to_vec(&owned).expect("owned alias JSON")
+        json::to_vec(row).expect("borrowed alias JSON"),
+        json::to_vec(&owned).expect("owned alias JSON")
     );
 }
 
@@ -39,7 +40,7 @@ fn alias_row_retained_limit_refuses_json_record() {
     let native = crate::native::CatiaNative::decode(&surface_alias_stream());
     let row = native.alias_rows.first().expect("alias row");
     let arena_name = "alias_rows";
-    let json_len = serde_json::to_vec(row).expect("alias JSON").len();
+    let json_len = json::to_vec(row).expect("alias JSON").len();
     let limit = u64::try_from(json_len - 1).expect("small JSON");
     let refused = crate::test_support::with_retained_limit(limit, |ctx| {
         let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -64,8 +65,8 @@ fn value_schema_selection_borrowed_wire_preserves_json_bytes() {
         .expect("selection");
     let owned: crate::native::CatiaValueSchemaSelectionWire = selection.clone().into();
     assert_eq!(
-        serde_json::to_vec(selection).expect("borrowed selection JSON"),
-        serde_json::to_vec(&owned).expect("owned selection JSON")
+        json::to_vec(selection).expect("borrowed selection JSON"),
+        json::to_vec(&owned).expect("owned selection JSON")
     );
 }
 
@@ -77,7 +78,7 @@ fn value_schema_selection_retained_limit_refuses_json_record() {
         .first()
         .expect("selection");
     let arena_name = "value_schema_selections";
-    let json_len = serde_json::to_vec(selection).expect("selection JSON").len();
+    let json_len = json::to_vec(selection).expect("selection JSON").len();
     let limit = u64::try_from(json_len - 1).expect("small JSON");
     let refused = crate::test_support::with_retained_limit(limit, |ctx| {
         let mut namespace = cadmpeg_ir::NativeNamespace::default();
@@ -326,17 +327,17 @@ fn native_load_rejects_noncanonical_value_block_views() {
         ));
     };
 
-    let mut invalid_wire = serde_json::to_value(&native.value_blocks[0]).unwrap();
-    invalid_wire["declared_len"] = serde_json::json!(native.value_blocks[0].declared_len() + 1);
-    assert!(serde_json::from_value::<crate::native::CatiaValueBlock>(invalid_wire).is_err());
+    let mut invalid_wire = json::to_value(&native.value_blocks[0]).unwrap();
+    invalid_wire["declared_len"] = cadmpeg_core::json!(native.value_blocks[0].declared_len() + 1);
+    assert!(json::from_value::<crate::native::CatiaValueBlock>(invalid_wire).is_err());
 
     let mut invalid_payload = native.clone();
     invalid_payload.value_blocks[0].payload.push(0x80);
     assert_rejected(invalid_payload);
 
-    let mut invalid_wire = serde_json::to_value(&native.value_blocks[0]).unwrap();
-    invalid_wire["fields"] = serde_json::json!([]);
-    assert!(serde_json::from_value::<crate::native::CatiaValueBlock>(invalid_wire).is_err());
+    let mut invalid_wire = json::to_value(&native.value_blocks[0]).unwrap();
+    invalid_wire["fields"] = cadmpeg_core::json!([]);
+    assert!(json::from_value::<crate::native::CatiaValueBlock>(invalid_wire).is_err());
 
     let mut invalid_selections = native;
     assert!(!invalid_selections.value_blocks[0]
@@ -525,14 +526,7 @@ fn schema_configuration_productions_retain_exact_same_graph_incidence() {
         ),
         0
     );
-    assert_eq!(
-        wire::coverage_count(
-            decoded.report(),
-            crate::coverage::TRANSFERRED_CONFIGURATION_COUNT.as_str()
-        ),
-        0
-    );
-    assert!(decoded.ir().model.configurations.is_empty());
+    assert!(decoded.ir().design.configurations.is_empty());
 }
 
 #[test]
@@ -938,7 +932,8 @@ fn native_store_paths_cover_every_declared_arena() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::CATIA_FAMILIES.len(), 54);
+    assert_eq!(crate::native::CATIA_FAMILIES.len(), 55);
+    assert!(catalogue_names.contains("feature_containers"));
     assert!(catalogue_names.contains("consolidated_a_class25_maps"));
     assert!(catalogue_names.contains("consolidated_a5_charts"));
     assert!(catalogue_names.contains("consolidated_rolling_ball_continuations"));

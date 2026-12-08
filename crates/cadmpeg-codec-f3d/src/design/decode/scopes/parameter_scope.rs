@@ -93,7 +93,7 @@ use crate::records::feature::direct_face;
 use crate::records::feature::scope;
 use crate::records::feature::scope::DesignParameterScope;
 use cadmpeg_core::container::ContainerRole;
-use cadmpeg_core::decode::View;
+use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use std::collections::{HashMap, HashSet};
 
@@ -122,9 +122,19 @@ pub(crate) struct DecodedParameterScopes {
 /// Decode every canonical sketch or construction-operation scope, including
 /// scopes that own no parameters and therefore have no owner-frame backlink.
 pub(crate) fn decode_parameter_scopes(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
     sources: &ParameterScopeSources<'_>,
+) -> Result<DecodedParameterScopes, CodecError> {
+    decode_parameter_scopes_for(ctx, scan, sources, None)
+}
+
+/// Decode configuration-linked scopes through the shared scope reader.
+pub(crate) fn decode_parameter_scopes_for(
+    ctx: &DecodeContext<'_>,
+    scan: &ContainerScan,
+    sources: &ParameterScopeSources<'_>,
+    selected: Option<&std::collections::BTreeSet<u32>>,
 ) -> Result<DecodedParameterScopes, CodecError> {
     let &ParameterScopeSources {
         entities,
@@ -177,20 +187,34 @@ pub(crate) fn decode_parameter_scopes(
         let split_face_frames = metadata
             .as_ref()
             .and_then(|metadata| {
-                crate::design::decode::meta::unambiguous_design_primary_frames(bytes, metadata).ok()
+                crate::design::decode::meta::scan_unambiguous_design_primary_frames(
+                    scan,
+                    &entry.name,
+                    metadata,
+                )
+                .ok()
             })
             .unwrap_or_default();
         let paste_metadata = metadata.as_ref().filter(|_| needs_browser_metadata);
         let paste_nodes = super::base_feature::PasteNodes {
             sources: paste_metadata
                 .and_then(|metadata| {
-                    crate::design::decode::presentation::browser_node_suffixes(bytes, metadata).ok()
+                    crate::design::decode::presentation::scan_browser_node_suffixes(
+                        scan,
+                        &entry.name,
+                        bytes,
+                        metadata,
+                    )
+                    .ok()
                 })
                 .unwrap_or_default(),
             copies: paste_metadata
                 .and_then(|metadata| {
-                    crate::design::decode::presentation::presentation_scene_node_guids(
-                        bytes, metadata,
+                    crate::design::decode::presentation::scan_presentation_scene_node_guids(
+                        scan,
+                        &entry.name,
+                        bytes,
+                        metadata,
                     )
                     .ok()
                 })
@@ -224,6 +248,9 @@ pub(crate) fn decode_parameter_scopes(
             }
         }
         for header in parameter_scope_candidate_headers(bytes, &records)? {
+            if selected.is_some_and(|selected| !selected.contains(&header.record_index)) {
+                continue;
+            }
             let Some(mut scope) = parse_parameter_scope_with_type_guid(
                 bytes,
                 &records,
@@ -239,15 +266,24 @@ pub(crate) fn decode_parameter_scopes(
                     .map(|row| row.type_guid.as_str()),
             )?
             else {
-                if let Some(tail_length) = unparsed_rigid_group_tail_length(
+                if let Some((tail_length, end)) = unparsed_rigid_group_frame(
                     bytes,
                     &records,
                     header.record_index,
                     header.byte_offset,
                 ) {
-                    losses.push(crate::loss::F3dLossCode::AssemblyRigidGroupFrameUnparsed.note(
-                        format!("Design rigid-group frame {} in {} at {} has no admitted layout ({tail_length}-byte tail).", header.record_index, entry.name, header.byte_offset),
-                    ));
+                    let start = usize::try_from(header.byte_offset)
+                        .map_err(|_| CodecError::malformed("F3D rigid-group frame offset"))?;
+                    let mut frames = Vec::new();
+                    crate::design::decode::record::RecordFrame::new(&entry.name, start, end)
+                        .give_up(
+                            cadmpeg_ir::unknown::part::Cause::Undecoded,
+                            format_args!("Design rigid-group frame {} in {} at {} has no admitted layout ({tail_length}-byte tail).", header.record_index, entry.name, header.byte_offset),
+                            &mut frames,
+                        );
+                    given_up.extend(crate::design::decode::record::give_up_frames(
+                        ctx, scan, frames,
+                    )?);
                 }
                 continue;
             };
@@ -259,6 +295,9 @@ pub(crate) fn decode_parameter_scopes(
             }
             scope.id =
                 design_record_id(&entry.name, ":design-parameter-scope#", scope.byte_offset());
+            if scope.companion_suppressed.is_some() {
+                losses.extend(reciprocal_hole_suppression_loss(bytes, &scope));
+            }
             let type_info = stream_types.get(&u64::from(scope.record_index)).copied();
             if scope.kind() == scope::DesignFeatureKind::BoundaryFill {
                 let construction =
@@ -1111,7 +1150,9 @@ pub(crate) fn design_primary_frame_offsets(
 /// index. An envelope is history-bound when it resolves to one ASM state pair
 /// through the history header links. Binding output is not read, so selection
 /// does not depend on whether history binding ran. Exactly one history-bound
-/// envelope is authoritative. Otherwise, with none history-bound, the later
+/// envelope is authoritative. Several envelopes bound to one ASM state pair,
+/// with no primary-indexed envelope, are selected as unbound envelopes.
+/// Otherwise, with none history-bound, the later
 /// envelope is authoritative when the envelopes are equivalent or differ only
 /// in their tail state bytes or Thread companion suppression flags; else the
 /// primary-indexed envelope; else the later envelope when the envelopes differ
@@ -1143,8 +1184,7 @@ pub(crate) fn admit_history_bound_scope_variants(
         if following.is_empty() {
             continue;
         }
-        let mut history_bound = None;
-        let mut multiple_history_bounds = false;
+        let mut bound = Vec::new();
         for index in indices {
             let scope = &scopes[*index];
             let Some(state_id) = scope.history_state_id() else {
@@ -1163,12 +1203,31 @@ pub(crate) fn admit_history_bound_scope_variants(
                 previous_state_id,
             )
             .is_some()
-                && history_bound.replace(*index).is_some()
             {
-                multiple_history_bounds = true;
-                break;
+                bound.push((*index, (state_id, previous_state_id)));
             }
         }
+        // Without a history binding, the envelope that the stream's primary
+        // record index names is the live one when it is unique in the group.
+        let mut primary = indices.iter().copied().filter(|index| {
+            let scope = &scopes[*index];
+            native_stream(&scope.id).is_some_and(|stream| {
+                primary_frames.contains(&(stream.to_owned(), scope.byte_offset()))
+            })
+        });
+        let primary_indexed = match (primary.next(), primary.next()) {
+            (Some(index), None) => Some(index),
+            _ => None,
+        };
+        let one_transition = bound.windows(2).all(|pair| pair[0].1 == pair[1].1);
+        let (history_bound, multiple_history_bounds) = match bound.as_slice() {
+            [] => (None, false),
+            [(index, _)] => (Some(*index), false),
+            // Envelopes bound to the same ASM transition are copies of one
+            // record state, so the binding does not choose between them.
+            _ if one_transition && primary_indexed.is_none() => (None, false),
+            [(index, _), ..] => (Some(*index), true),
+        };
         let mut comparison = EnvelopeComparison::Different;
         if history_bound.is_none() && !multiple_history_bounds {
             comparison = EnvelopeComparison::Equivalent;
@@ -1192,18 +1251,6 @@ pub(crate) fn admit_history_bound_scope_variants(
         });
         let count_overflow =
             || CodecError::Malformed("Design scope envelope count overflows".into());
-        // Without a history binding, the envelope that the stream's primary
-        // record index names is the live one when it is unique in the group.
-        let mut primary = indices.iter().copied().filter(|index| {
-            let scope = &scopes[*index];
-            native_stream(&scope.id).is_some_and(|stream| {
-                primary_frames.contains(&(stream.to_owned(), scope.byte_offset()))
-            })
-        });
-        let primary_indexed = match (primary.next(), primary.next()) {
-            (Some(index), None) => Some(index),
-            _ => None,
-        };
         let keep = match (
             history_bound,
             multiple_history_bounds,
@@ -1488,11 +1535,11 @@ fn scope_variant_json(
 ) -> Result<Option<serde_json::Value>, CodecError> {
     use serde::de::DeserializeSeed;
 
-    let Ok(bytes) = serde_json::to_vec(scope) else {
+    let Ok(text) = cadmpeg_core::serde_erase::to_json_string(scope) else {
         return Ok(None);
     };
     let mut refusal = None;
-    let mut deserializer = serde_json::Deserializer::from_slice(&bytes);
+    let mut deserializer = serde_json::Deserializer::from_str(&text);
     let parsed = crate::design::json_value::ValueSeed {
         ctx,
         refusal: &mut refusal,
@@ -1715,6 +1762,19 @@ fn scope_reference_table_ends_at(
             .any(|offset| start.checked_add(offset) == Some(count_at))
 }
 
+/// The associated-reference count and closing-reference presence of an
+/// `Assemble` scope tail longer than the 88-byte fixed form: each associated
+/// reference adds eleven bytes, and a closing reference to the scope adds ten
+/// (its eleven bytes replace one of the two closing zero bytes).
+pub(crate) fn assemble_extended_tail(tail_length: usize) -> Option<(usize, bool)> {
+    let extra = tail_length.checked_sub(88)?;
+    match (extra / 11, extra % 11) {
+        (associated @ 1.., 0) => Some((associated, false)),
+        (associated, 10) => Some((associated, true)),
+        _ => None,
+    }
+}
+
 pub(crate) fn parameter_scope_tail_length_is_valid(
     kind: impl AsRef<str>,
     tail_length: usize,
@@ -1724,6 +1784,10 @@ pub(crate) fn parameter_scope_tail_length_is_valid(
         return true;
     }
     match kind {
+        "Assemble" => {
+            matches!(tail_length, 72 | 76 | 77 | 78 | 87)
+                || assemble_extended_tail(tail_length).is_some()
+        }
         "CopyPasteBodies" => tail_length == 110,
         "Hole" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 109 | 119),
         "CoilPrimitive" => matches!(tail_length, 72 | 76 | 77 | 78 | 87 | 88),
@@ -1737,7 +1801,6 @@ pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
 pub(crate) fn parameter_scope_previous_history_offset(
     kind: impl AsRef<str>,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
     if kind.as_ref() == "Thread"
@@ -1746,12 +1809,7 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(
-        kind.as_ref(),
-        tail_length,
-        rigid_group,
-        second_tail_reference,
-    )
+    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -1776,47 +1834,47 @@ enum ScopeTailForm {
     TypedExtended,
 }
 
-fn unparsed_rigid_group_tail_length(
+/// The tail length and the frame end of a rigid-group record whose frame
+/// matches the ordinary layout up to an unadmitted tail.
+fn unparsed_rigid_group_frame(
     bytes: &[u8],
     records: &IndexedRecordOffsets,
     record_index: u32,
     byte_offset: u64,
-) -> Option<usize> {
+) -> Option<(usize, usize)> {
     use crate::layout::assembly_alternate_rigid_group_prefix as alternate;
     use crate::layout::assembly_rigid_as_built_scope as ordinary;
     let start = usize::try_from(byte_offset).ok()?;
     let paired =
         records.first_at_or_after(start.checked_add(ordinary::ZERO_RUN_8)?, record_index)?;
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
-    let known_tail = [
-        crate::layout::ordinary_rigid_group_tail_76::LEN,
-        crate::layout::ordinary_rigid_group_tail_77::LEN,
-        crate::layout::ordinary_rigid_group_tail_87::LEN,
-        crate::layout::ordinary_rigid_group_tail_88::LEN,
-        crate::layout::assembly_typed_rigid_group_scope::LEN
-            - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL,
-    ]
-    .into_iter()
-    .find_map(|tail_length| {
-        let kind_end = paired.checked_sub(tail_length)?;
-        let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
-        let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
-        if table < start.checked_add(ordinary::ZERO_RUN_8)? || View::u32_le_at(bytes, table)? != 0 {
-            return None;
-        }
-        let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
-        if kind != "As-built" || end != kind_end {
-            return None;
-        }
-        let guid_at = kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
-        let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
-        let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-        (guid_end.checked_add(padding)? == table
-            && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-        .then_some(tail_length)
-    });
-    if known_tail.is_some() {
-        return known_tail;
+    let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
+        - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
+    let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
+        .chain([typed_tail])
+        .find_map(|tail_length| {
+            let kind_end = paired.checked_sub(tail_length)?;
+            let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
+            let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
+            if table < start.checked_add(ordinary::ZERO_RUN_8)?
+                || View::u32_le_at(bytes, table)? != 0
+            {
+                return None;
+            }
+            let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
+            if kind != "As-built" || end != kind_end {
+                return None;
+            }
+            let guid_at =
+                kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
+            let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
+            let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            (guid_end.checked_add(padding)? == table
+                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
+            .then_some(tail_length)
+        });
+    if let Some(tail_length) = known_tail {
+        return Some((tail_length, paired));
     }
     let prologue_shift = if crate::bytes::local_reference_target(
         bytes,
@@ -1899,7 +1957,7 @@ fn unparsed_rigid_group_tail_length(
     {
         return None;
     }
-    paired.checked_sub(kind_end)
+    Some((paired.checked_sub(kind_end)?, paired))
 }
 
 /// The tail offsets of the timeline state of a feature item tail.
@@ -1965,12 +2023,12 @@ pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize
 fn fixed_tail_previous_history_offset(
     kind: &str,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
-    if rigid_group && kind == "As-built" {
-        return crate::design::assembly::OrdinaryRigidGroupTail::for_length(tail_length)
-            .map(|tail| tail.previous_history);
+    if kind == "Assemble" {
+        if let Some((associated, _)) = assemble_extended_tail(tail_length) {
+            return associated.checked_mul(11)?.checked_add(41);
+        }
     }
     match (kind, tail_length) {
         ("As-built", crate::layout::ordinary_rigid_group_tail_88::LEN) => {
@@ -2129,6 +2187,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                         record_index,
                     )
                     .is_some()));
+            // An unlabeled tail can carry associated references and a closing
+            // reference too (a joint whose second connector is its component's
+            // origin); no fixed length describes it.
+            let named_tail = named_tail
+                || (kind == "Assemble"
+                    && label_units == 0
+                    && !fixed_tail
+                    && tail_length <= 590
+                    && plain_scope_tail(bytes, kind_end, paired_at).is_some_and(|tail| {
+                        tail.references.extra_bytes().is_some_and(|extra| extra > 0)
+                    }));
             if named_tail
                 && named_candidate
                     .replace((at, kind_end, tail_length, ScopeTailForm::Named, label_units))
@@ -2306,12 +2375,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             && tail_form == ScopeTailForm::Fixed)
             .then(|| super::thread::hole_companion_tail(tail, record_index))
             .flatten();
-        let companion_history = match (&kind, tail_form) {
+        let reciprocal_hole_history = match (&kind, tail_form) {
             (scope::DesignFeatureKind::Hole, ScopeTailForm::Named) => {
                 named_reciprocal_hole_history(tail, record_index)
             }
-            _ => thread_companion.map(|companion| companion.previous_history_state),
+            (scope::DesignFeatureKind::Hole, ScopeTailForm::Fixed) => {
+                reciprocal_hole_tail(tail, record_index)
+            }
+            _ => None,
         };
+        let companion_history = reciprocal_hole_history
+            .or_else(|| thread_companion.map(|companion| companion.previous_history_state));
         let previous_history_state_id_offset = companion_history
             .or_else(|| match tail_form {
                 ScopeTailForm::Named => named.as_ref().map(|named| named.previous_history_state_id),
@@ -2322,10 +2396,16 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     )?
                     .checked_add(label_bytes)
                 }
+                ScopeTailForm::Fixed
+                    if kind == scope::DesignFeatureKind::AsBuilt
+                        && reference_members.is_empty() =>
+                {
+                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                        .map(|tail| tail.previous_history)
+                }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
                     tail_length,
-                    kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty(),
                     tail.get(FIXED_TAIL_SECOND_REFERENCE) == Some(&1),
                 ),
             })
@@ -2480,31 +2560,23 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 extent: coil_discriminators
                     .as_ref()
                     .and_then(|fields| fields.extent),
-                section: coil_discriminators
-                    .as_ref()
-                    .map(|fields| match fields.section_offset {
+                section: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section?;
+                    Some(match fields.section_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => {
-                            crate::records::identity::MaybeRecordedValue::Unlocated(fields.section)
-                        }
-                    }),
-                section_placement: coil_discriminators.as_ref().map(|fields| {
-                    match fields.section_placement_offset {
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
+                }),
+                section_placement: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section_placement?;
+                    Some(match fields.section_placement_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section_placement,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(
-                            fields.section_placement,
-                        ),
-                    }
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
                 }),
                 clockwise: coil_discriminators.as_ref().map(|fields| {
                     match fields.clockwise_offset {
@@ -2582,13 +2654,22 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         .ok()?;
         scope.source_kind = source_kind;
         scope.tail_flags = tail_flags;
-        scope.companion_suppressed = match thread_companion {
-            Some(companion) => Some(crate::records::identity::Located {
+        if let Some(companion) = thread_companion {
+            scope.companion_suppressed = Some(crate::records::identity::Located {
                 value: companion.suppressed,
                 offset: u64_from_index(kind_end.checked_add(thread_companion_tail::FLAGS)?),
-            }),
-            None => None,
-        };
+            });
+        } else if reciprocal_hole_history.is_some() {
+            let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
+            scope.companion_suppressed = Some(crate::records::identity::Located {
+                value: first == 1 || second == 1,
+                offset: if first == 0 && second == 1 {
+                    second_at
+                } else {
+                    first_at
+                },
+            });
+        }
         if let Some(prologue) = extrude_prologue {
             {
                 let construction = Some(scope::DesignExtrudeScope {
@@ -2730,6 +2811,25 @@ fn reciprocal_hole_members(
         && tail.get(closing_at + REFERENCE) == Some(&0)
         && tail.len() == closing_at + REFERENCE + 1)
         .then_some(history_at)
+}
+
+fn reciprocal_hole_flags(bytes: &[u8], scope: &DesignParameterScope) -> Option<[(u64, u8); 2]> {
+    let [first_at, second_at] = scope.reciprocal_hole_suppression_offsets()?;
+    let flag = |offset| Some((offset, *bytes.get(usize::try_from(offset).ok()?)?));
+    Some([flag(first_at)?, flag(second_at)?])
+}
+
+fn reciprocal_hole_suppression_loss(
+    bytes: &[u8],
+    scope: &DesignParameterScope,
+) -> Option<cadmpeg_ir::report::loss::LossNote> {
+    let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, scope)?;
+    (first != second).then(|| {
+        crate::loss::F3dLossCode::FeatureHoleSuppressionConflict.note(format!(
+            "Hole scope {} stores suppression flags {first} at byte {first_at} and {second} at byte {second_at}. Read the Hole as suppressed.",
+            scope.id,
+        ))
+    })
 }
 
 fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {

@@ -13,8 +13,9 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let codec = InventorCodec;
     let options = DecodeOptions {
-        depth: DecodeDepth::Full,
+        depth: DecodeDepth::Design,
         policy: DecodePolicy::service(),
+        ..DecodeOptions::default()
     };
     let arena = cadmpeg_core::decode::DecodeArena::new();
     if let Ok((ctx, root)) = cadmpeg_core::decode::DecodeContext::from_root_bytes(

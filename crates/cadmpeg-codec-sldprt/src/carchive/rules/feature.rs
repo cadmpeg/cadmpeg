@@ -5,6 +5,14 @@
 
 use super::super::reader::{bad, MarkOwner, ParameterRecord, Ptr, Reader, Res, Stop, V};
 use super::{ctx, sketch};
+use crate::layout::axis_tail_version_15000_prefix as tail_prefix;
+use crate::layout::cut_list_folder_tail as cut_tail;
+use crate::layout::cut_list_sort_head as sort_head;
+use crate::layout::revolution_line_reference_record_tail as record_tail;
+use crate::layout::revolution_turn_block as turn;
+use crate::layout::weldment_feature_own_bytes as weldment_own;
+
+mod hole_data;
 
 const FFFEFF: [u8; 3] = [0xff, 0xfe, 0xff];
 
@@ -88,6 +96,9 @@ pub(crate) const PLNDATA: &[&str] = &[
 pub(crate) const M12345: [u8; 12] = [
     0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff, 0xc7, 0xcf, 0xff, 0xff,
 ];
+
+/// How far an axis tail's direction may lie from unit length.
+const EPS_AXIS_TAIL_UNIT: f64 = 1e-9;
 
 /// The shared rule state.
 #[derive(Debug, Clone)]
@@ -183,8 +194,8 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
-/// `block`: the feature-object block; returns the children.
-pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+/// The counted inputs of a feature-object block.
+pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
     let _w4 = reader.u16()?;
     let count = reader.u16()?;
@@ -204,6 +215,35 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             reader.ptr(None)?;
         }
     }
+    if let Some((_, at)) = reader
+        .open
+        .last()
+        .filter(|(class, _)| matches!(class.as_ref(), "moRevolution_c" | "moRevCut_c"))
+    {
+        let mut profiles = kids
+            .iter()
+            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
+        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+            let profile = match kid {
+                Ptr::Ref { index, .. } => reader
+                    .positions
+                    .get(index)
+                    .and_then(|at| reader.names.get(at))
+                    .cloned(),
+                Ptr::Obj { value, .. } => value.get("name").as_str().map(str::to_owned),
+                Ptr::Null => None,
+            };
+            if let (Some(owner), Some(profile)) = (reader.names.get(at), profile) {
+                reader.profile_inputs.push((owner.clone(), profile));
+            }
+        }
+    }
+    Ok((count, kids))
+}
+
+/// The feature-object block and its children.
+pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+    let (count, mut kids) = block_inputs(reader, class)?;
     while count != 0
         && isclass(
             reader,
@@ -475,6 +515,15 @@ pub(crate) fn isver(r: &Reader<'_>, p: usize) -> bool {
         .is_ok_and(|x| (9000..=40000).contains(&x) && x % 100 == 0)
 }
 
+/// The end of a `moContourChooser_c` list: two zero bytes, or none when an
+/// object follows at once (parts of `swVersion` 10000; EV-49).
+pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
+    if r.zeros(r.p, 2) || !objat(r, r.p) {
+        r.expect_zeros(2, what)?;
+    }
+    Ok(())
+}
+
 /// `objat`: an object (a declaration or a known class's tag) at `q`.
 pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     if q + 2 > r.len() {
@@ -489,6 +538,23 @@ pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
 
 /// `axistail`.
 pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
+    if r.p >= tail_prefix::LEN
+        && r.pu32(r.p - tail_prefix::LEN + tail_prefix::VERSION)
+            .is_ok_and(|version| version == tail_prefix::VERSION_VALUE)
+        && r.eq(
+            r.p - tail_prefix::LEN + tail_prefix::ZEROS,
+            &tail_prefix::ZEROS_VALUE,
+        )
+        && unit_direction_at(r, r.p + record_tail::DIRECTION)
+        && r.eq(r.p + record_tail::ZERO, &record_tail::ZERO_VALUE)
+    {
+        let mut ax = Vec::new();
+        for _ in 0..7 {
+            ax.push(V::from(r.f64()?));
+        }
+        r.expect_bytes(&record_tail::ZERO_VALUE, "axis u8 0")?;
+        return Ok(V::List(ax));
+    }
     if r.p >= 8 && r.ffs(r.p - 8, 4) && r.zeros(r.p - 4, 8) && !r.zeros(r.p + 4, 8) {
         r.skip(4);
         let mut ax = Vec::new();
@@ -524,6 +590,18 @@ pub(crate) fn axistail(r: &mut Reader<'_>) -> Res<V> {
     }
     r.expect_bytes(&[0], "axis u8 0")?;
     Ok(V::List(ax))
+}
+
+/// Whether the three f64 at `at` are a unit direction.
+fn unit_direction_at(r: &Reader<'_>, at: usize) -> bool {
+    let mut square = 0.0;
+    for index in 0..3 {
+        let Ok(value) = r.pf64(at + 8 * index) else {
+            return false;
+        };
+        square += value * value;
+    }
+    (square - 1.0).abs() <= EPS_AXIS_TAIL_UNIT
 }
 
 /// `refblock`: a reference's handle block.
@@ -704,7 +782,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         for _ in 0..k {
             r.ptr(None)?;
         }
-        r.expect_bytes(&[0, 0], "geometry chooser zero")?;
+        chooser_end(r, "geometry chooser zero")?;
         return Ok(());
     }
     let w = r.pu16(r.p + 2)?;
@@ -884,14 +962,33 @@ pub(crate) fn zero12(r: &mut Reader<'_>, _c: Option<&str>) -> Res<V> {
     Ok(n)
 }
 
+/// `moWeldmentFeature_c`: the feature, then u32 `0` and u32 `1`, and the next object
+/// or the stream end.
+pub(crate) fn weldment(r: &mut Reader<'_>) -> Res<V> {
+    let n = feature(r, "moWeldmentFeature_c")?;
+    let at = r.p;
+    let end = at + weldment_own::LEN;
+    if !(r.eq(
+        at + weldment_own::ZERO,
+        &weldment_own::ZERO_VALUE.to_le_bytes(),
+    ) && r.eq(
+        at + weldment_own::ONE,
+        &weldment_own::ONE_VALUE.to_le_bytes(),
+    ) && (end == r.len() || objat(r, end)))
+    {
+        return Err(bad("weldment feature: u32 0, u32 1 and the next object"));
+    }
+    r.p = end;
+    Ok(n)
+}
+
 /// `moSolidBodyFolder_c`.
 pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
-    let n = feature(r, "moSolidBodyFolder_c")?;
-    if r.eq(r.p, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0])
-        && isclass(r, r.p + 10, &["moCutListSortOptions_c"])?
-    {
-        r.skip(10);
+    let mut n = feature(r, "moSolidBodyFolder_c")?;
+    if let Some(word) = cut_list_sort_head(r) {
+        r.skip(sort_head::LEN);
         r.ptr(None)?;
+        n.set("sort_word", V::from(word));
         return Ok(n);
     }
     r.expect_zeros(12, "twelve zero bytes")?;
@@ -900,6 +997,19 @@ pub(crate) fn solidfolder(r: &mut Reader<'_>) -> Res<V> {
         r.u16()?;
     }
     Ok(n)
+}
+
+/// The word of the cut-list sort head at the reader's position, when the head and its
+/// `moCutListSortOptions_c` stand there.
+fn cut_list_sort_head(r: &Reader<'_>) -> Option<u32> {
+    let word = r
+        .pu32(r.p + sort_head::WORD)
+        .ok()
+        .filter(|word| *word <= 1)?;
+    let sort = r.p + sort_head::LEN;
+    (r.eq(r.p + sort_head::ZEROS, &sort_head::ZEROS_VALUE)
+        && matches!(isclass(r, sort, &["moCutListSortOptions_c"]), Ok(true)))
+    .then_some(word)
 }
 
 /// `moInkMarkupFolder_c`.
@@ -1196,7 +1306,9 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(e))
 }
 
-/// `moHistoryFeatItemData_c`.
+/// `moHistoryFeatItemData_c` and `moHistoryCompItemData_c`, which write the
+/// same fields: the pointer is to a `moCompFeature_c` or to a
+/// `moChainComponent_c`.
 pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.u32()?;
@@ -1212,7 +1324,10 @@ pub(crate) fn histfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moHistoryFolder_c")?;
     let k = r.u16()?;
     for _ in 0..k {
-        r.obj(Some(&["moHistoryFeatItemData_c"]))?;
+        r.obj(Some(&[
+            "moHistoryFeatItemData_c",
+            "moHistoryCompItemData_c",
+        ]))?;
     }
     Ok(n)
 }
@@ -1426,15 +1541,30 @@ pub(crate) fn scale(r: &mut Reader<'_>) -> Res<V> {
         k.push(V::from(r.f64()?));
     }
     r.expect_zeros(6, "scale 6 zero")?;
-    r.expect_bytes(&[1, 0], "scale u16 1")?;
-    r.ptr(None)?;
+    scaled_bodies(r)?;
+    Ok(V::map([("n", n), ("factors", V::List(k))]))
+}
+
+/// The bytes of a `moScale_c` after its six zero bytes: the scaled bodies,
+/// the identifier list and, when the stream continues, i32 `-1` and twelve
+/// zero bytes.
+fn scaled_bodies(r: &mut Reader<'_>) -> Res<()> {
+    let bodies = r.u16()?;
+    if bodies > 1 {
+        return Err(bad(format!("scale body count {bodies}")));
+    }
+    for _ in 0..bodies {
+        r.ptr(None)?;
+    }
     let count = r.u32()?;
     for _ in 0..count {
         r.u32()?;
     }
+    if r.p == r.len() {
+        return Ok(());
+    }
     r.expect_bytes(&[0xff; 4], "scale -1")?;
-    r.expect_zeros(12, "scale 12 zero")?;
-    Ok(V::map([("n", n), ("factors", V::List(k))]))
+    r.expect_zeros(12, "scale 12 zero")
 }
 
 /// A body head's `g == 1` continuation: u32 count and that many body ids,
@@ -1585,15 +1715,52 @@ fn units_after_head(r: &mut Reader<'_>, hd: &V) -> Res<()> {
     Ok(())
 }
 
-/// `moLPattern_c`, `moCirPattern_c`, `moMirrorPattern_c`.
+/// `moLPattern_c`, `moCirPattern_c`, `moMirrorPattern_c`, with the parameter
+/// objects the pattern holds noted with its seed list.
 pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
+    let from = reader.parameters.len();
+    let lists = reader.pattern_seeds.len();
+    let circular = reader
+        .last_class()
+        .is_some_and(|class| &*class == "moCirPattern_c");
+    let opened = reader.counter;
+    match featpattern_body(reader) {
+        Ok(value) => {
+            reader.note_pattern_parameters(from, opened);
+            Ok(value)
+        }
+        Err(stop) => {
+            if circular {
+                reader.pattern_seeds.truncate(lists);
+            }
+            Err(stop)
+        }
+    }
+}
+
+/// The body of [`featpattern`].
+fn featpattern_body(reader: &mut Reader<'_>) -> Res<V> {
     let class = reader.last_class().ok_or(Stop::End(reader.p))?;
     let class = &*class;
     let count = feature(reader, class)?;
     let hd = bodyhead(reader, class)?;
     units_after_head(reader, &hd)?;
     reader.ptr(Some(&["moPMarkRecord_c"]))?;
-    reader.ptr(Some(&["suObList"]))?;
+    if class != "moCirPattern_c" {
+        if let Some(&(_, at)) = reader.open.last() {
+            reader
+                .pattern_seeds
+                .push(crate::carchive::reader::PatternSeedList {
+                    at,
+                    seeds: Vec::new(),
+                    parameters: Vec::new(),
+                    axis: None,
+                    other_sources: false,
+                });
+        }
+    }
+    let seeds = reader.ptr(Some(&["suObList"]))?;
+    reader.note_pattern_seeds(&seeds);
     reader.ptr(Some(&["suObList"]))?;
     if !reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0])
         && !reader.eq(reader.p, &[1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0])
@@ -1641,10 +1808,12 @@ pub(crate) fn featpattern(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_bytes(&[0, 0], "cirpattern u16 0")?;
         let ax = reader.ptr(None)?;
         item1(reader, &ax)?;
-        axistail(reader)?;
-        if reader.u8()? > 1 {
+        let tail = axistail(reader)?;
+        let flag = reader.u8()?;
+        if flag > 1 {
             return Err(bad("cirpattern flag byte"));
         }
+        reader.note_pattern_axis(&tail, flag);
         display_objects(reader)?;
         reader.expect_bytes(
             &[1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -1860,6 +2029,39 @@ fn is76_bytes(t: &[u8]) -> bool {
 
 const REVOLVES: &[&str] = &["moRevolution_c", "moRevCut_c", "moRevolutionThin_c"];
 
+/// Whether the bytes at `at` are a revolve's turn block with a `suObList`
+/// after it.
+fn is_turn_block(reader: &Reader<'_>, at: usize) -> Res<bool> {
+    if at
+        .checked_add(turn::LEN + 2)
+        .is_none_or(|end| end > reader.len())
+    {
+        return Ok(false);
+    }
+    Ok(reader.eq(at + turn::LEAD, &turn::LEAD_VALUE)
+        && matches!(reader.byte(at + turn::REVERSE)?, 0 | 1)
+        && reader.eq(at + turn::PAD, &turn::PAD_VALUE)
+        && matches!(reader.pu32(at + turn::WORD)?, 0 | 1)
+        && isclass(reader, at + turn::LEN, &["suObList"])?)
+}
+
+/// The turn block of a revolve that writes zero bytes in place of its
+/// `moPMarkRecord_c`: the first turn block at `at + 31` or later whose bytes
+/// before it are zero.
+fn turn_block_after_zeros(reader: &Reader<'_>, at: usize) -> Res<Option<usize>> {
+    const MIN_ZEROS: usize = 31;
+    let mut zeros = 0;
+    while at + zeros < reader.len() && reader.byte(at + zeros)? == 0 && zeros < 4096 {
+        zeros += 1;
+    }
+    for block in at + MIN_ZEROS..=at + zeros {
+        if is_turn_block(reader, block)? {
+            return Ok(Some(block));
+        }
+    }
+    Ok(None)
+}
+
 /// The extrusion family (`moExtrusion_c`, `moRevolution_c`, `moSweepCut_c`,
 /// `moSMBaseFlange_c`, ...).
 pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
@@ -1876,9 +2078,13 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
     if hx == Some(1) {
         units(reader)?;
     }
-    if REVOLVES.contains(&cls) && zrun_to(reader, reader.p, "suObList")? >= 40 {
-        let z = zrun_to(reader, reader.p, "suObList")?;
-        reader.skip(z - 9);
+    let zero_mark = if REVOLVES.contains(&cls) {
+        turn_block_after_zeros(reader, reader.p)?
+    } else {
+        None
+    };
+    if let Some(block) = zero_mark {
+        reader.p = block;
     } else if !REVOLVES.contains(&cls) && zrun_to(reader, reader.p, "moEndSpec_c")? >= 40 {
         // Zero bytes in place of the mark record (64; extruded cuts).
         let z = zrun_to(reader, reader.p, "moEndSpec_c")?;
@@ -1938,11 +2144,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         ]));
     }
     if REVOLVES.contains(&cls) {
-        if reader.zeros(reader.p, 5)
-            && reader.eq(reader.p + 5, &[1, 0, 0, 0])
-            && isclass(reader, reader.p + 9, &["suObList"])?
-        {
-            reader.skip(9);
+        if is_turn_block(reader, reader.p)? {
+            reader.skip(turn::LEN);
         } else {
             reader.expect_zeros(9, "revolve 9 zero")?;
         }
@@ -2676,6 +2879,12 @@ pub(crate) fn favhandle(r: &mut Reader<'_>) -> Res<V> {
         s.push(V::from(r.cstring()?));
         let mut l = if ver_or(r, 0) >= 16000 || r.ver.is_none() {
             18
+        } else if (13000..14000).contains(&ver_or(r, 0)) {
+            if r.zeros(r.p, 14) && !objat(r, r.p + 12) && objat(r, r.p + 14) {
+                14
+            } else {
+                12
+            }
         } else {
             14
         };
@@ -3191,11 +3400,11 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moFtrFolder_c")?;
     r.expect_zeros(12, "cut list 12 zero")?;
     let bodies = r.ptr(Some(SUOBLIST))?;
-    let mut tail = vec![1, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 2, 0, 0, 0];
-    tail.extend_from_slice(&[0; 23]);
-    tail.extend_from_slice(&[1, 0, 0, 0, 1, 0, 0, 0]);
     let mut items = Vec::new();
-    while !r.eq(r.p, &tail) {
+    loop {
+        if at_cut_list_tail(r) {
+            break;
+        }
         let mut k = None;
         for q in r.p..r.p + 80 {
             if isclass(r, q, &["moCompFeature_c", "moCompSolidBody_c"])? {
@@ -3213,12 +3422,34 @@ pub(crate) fn cutlist(r: &mut Reader<'_>) -> Res<V> {
         r.p = k;
         items.push(r.ptr(None)?);
     }
-    r.skip(tail.len());
+    let tail_word = r.pu32(r.p + cut_tail::WORD)?;
+    r.skip(cut_tail::LEN);
     Ok(V::map([
         ("n", n),
         ("bodies", V::from(bodies)),
         ("items", V::from(items)),
+        ("tail_word", V::from(tail_word)),
     ]))
+}
+
+/// Whether the bytes at the reader's position are a cut-list folder's tail.
+fn at_cut_list_tail(r: &Reader<'_>) -> bool {
+    let at = |offset| r.p + offset;
+    r.eq(at(cut_tail::ONE), &cut_tail::ONE_VALUE.to_le_bytes())
+        && r.eq(
+            at(cut_tail::MINUS_ONE),
+            &cut_tail::MINUS_ONE_VALUE.to_le_bytes(),
+        )
+        && matches!(r.pu32(at(cut_tail::WORD)), Ok(2 | 3))
+        && r.eq(at(cut_tail::ZEROS), &cut_tail::ZEROS_VALUE)
+        && r.eq(
+            at(cut_tail::ONE_AFTER_ZEROS),
+            &cut_tail::ONE_AFTER_ZEROS_VALUE.to_le_bytes(),
+        )
+        && r.eq(
+            at(cut_tail::ONE_LAST),
+            &cut_tail::ONE_LAST_VALUE.to_le_bytes(),
+        )
 }
 
 /// `moCutListSortOptions_c`.
@@ -3388,9 +3619,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         u32s(reader, 4)?;
     }
     reader.ptr(Some(PMARK))?;
-    reader.expect_zeros(6, "hole 6 zero")?;
-    let d1 = reader.f64()?;
-    reader.expect_bytes(&[1, 0, 0, 0], "hole u32 1")?;
+    let data_header = hole_data::read_header(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.u32()?;
@@ -3422,9 +3651,7 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
     reader.expect_zeros(52, "hole 52 zero")?;
     reader.cstring()?;
     reader.expect_zeros(12, "hole 12 zero")?;
-    let mut one_one = vec![1, 0, 0, 0, 1, 0, 0, 0];
-    one_one.extend_from_slice(&zff_zero(4, 8));
-    reader.expect_bytes(&one_one, "hole 1 1 -1")?;
+    let catalog_data = hole_data::read_catalog_tail(reader)?;
     reader.cstring()?;
     reader.cstring()?;
     reader.expect_zeros(4, "hole u32 0")?;
@@ -3439,21 +3666,16 @@ pub(crate) fn holewzd(reader: &mut Reader<'_>) -> Res<V> {
         reader.expect_zeros(12, "hole end 12 zero")?;
         reader.u32()?;
     }
-    let mut z = 0;
-    while reader.p + z < reader.len() && reader.byte(reader.p + z)? == 0 && z < 16 {
-        z += 1;
-    }
-    if !(reader.p + z >= reader.len() || objat(reader, reader.p + z)) {
-        return Err(bad(format!("hole end zeros {z}")));
-    }
-    reader.skip(z);
+    hole_data::finish(reader)?;
     Ok(V::map([
         ("n", count_),
         ("standard", V::from(std)),
         ("type", V::from(ftype)),
         ("size", V::from(size)),
         ("description", V::from(desc)),
-        ("diameter", V::from(d1)),
+        ("diameter", V::from(data_header.diameter)),
+        ("header_native", V::Bytes(data_header.native.to_vec())),
+        ("catalog_native", V::Bytes(catalog_data.to_vec())),
         ("instances", list(inst)),
     ]))
 }
@@ -3819,3 +4041,6 @@ pub(crate) fn lineaxis(r: &mut Reader<'_>) -> Res<V> {
     axistail(r)?;
     Ok(list(v))
 }
+
+#[cfg(test)]
+mod tests;

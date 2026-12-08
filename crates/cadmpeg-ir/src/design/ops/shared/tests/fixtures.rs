@@ -2,6 +2,7 @@
 //! Leaf sample values and the strict round trip that the operation tests
 //! share.
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
@@ -16,6 +17,7 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken};
+use crate::design::ids::ParameterId;
 use crate::design::options::{
     BodyForm, Boolean, BooleanOp, NativeOption, NativeOptions, SheetOutput, SolidOutput, Solidify,
 };
@@ -23,13 +25,12 @@ use crate::design::read;
 use crate::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::math::Point3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, NonZeroLength,
     PositiveLength, PositiveReal,
 };
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 pub(in crate::design::ops) fn id<T>(kind: &str, key: u32) -> T
@@ -206,6 +207,7 @@ pub(in crate::design::ops) fn expression() -> Expression {
     Expression::Source {
         dialect: ExpressionDialect::Inventor,
         tokens: vec![ExpressionToken::Text("2 * μ".to_owned())],
+        unplaced: Vec::new(),
     }
 }
 
@@ -214,10 +216,10 @@ pub(in crate::design::ops) fn expression() -> Expression {
 pub(in crate::design::ops) fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(
     value: &T,
 ) -> Result<(), String> {
-    let first = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let first = json::to_string(value).map_err(|error| error.to_string())?;
     let back: T = read::from_str(&first, &ResourceLimits::desktop())
         .map_err(|error| format!("{first}: {error}"))?;
-    let second = serde_json::to_string(&back).map_err(|error| error.to_string())?;
+    let second = json::to_string(&back).map_err(|error| error.to_string())?;
     if first != second {
         return Err(format!("{first} wrote back as {second}"));
     }
@@ -228,7 +230,7 @@ pub(in crate::design::ops) fn round_trip<T: Serialize + DeserializeOwned + Parti
 }
 
 pub(in crate::design::ops) fn to_value<T: Serialize>(value: &T) -> serde_json::Value {
-    serde_json::to_value(value).unwrap()
+    json::to_value(value).unwrap()
 }
 
 /// Reads `text`, requires a refusal, and returns its message.

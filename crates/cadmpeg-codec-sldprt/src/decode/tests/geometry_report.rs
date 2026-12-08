@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometry-report and native-relation design-loss tests.
-#![allow(clippy::unwrap_used)]
 
 use crate::container::ContainerScan;
 use crate::decode::append_design_losses;
@@ -8,6 +7,10 @@ use crate::decode::multiply_projected_sketch_relation_records;
 use crate::decode::unbound_feature_input_operation_objects;
 use crate::decode::unprojected_sketch_relation_records;
 use crate::decode::Brep;
+use crate::design_read::nodes::{Node, Role};
+use crate::design_read::parameters::{Parameter, ParameterValue, Pmi, PmiDimensionSubtype};
+use crate::design_read::sketches::{SketchEntity, SketchGeometry};
+use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -17,15 +20,8 @@ use crate::records::{
     FeatureInputRelationInstance, SketchInputEntity, SketchInputKind, SketchInputLink,
     SketchRelationKind,
 };
-use cadmpeg_ir::features::parameters::{
-    DesignParameter, ParameterPmi, ParameterValue, PmiDimensionSubtype,
-};
-use cadmpeg_ir::features::tree::FeatureTreeNodeRole;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchId, SpatialSketchEntity,
-    SpatialSketchEntityId, SpatialSketchGeometry, SpatialSketchGeometryDefinition, SpatialSketchId,
-};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -59,70 +55,19 @@ fn conflicting_display_reference_retains_exact_text() {
 }
 
 #[test]
-fn native_planar_and_spatial_sketch_geometry_is_reported() {
-    let mut ir = CadIr::empty();
-    ir.model.sketch_entities.push(
-        SketchEntity::new(
-            SketchEntityId::mint("synthetic:test:id#planar-entity").unwrap(),
-            SketchId::mint("synthetic:test:id#planar-sketch").unwrap(),
-            SketchGeometry::native(
-                cadmpeg_core::text::NonBlankString::new("SplineHandle")
-                    .expect("nonempty source identity"),
-            ),
-        )
-        .with_native_ref(Some("native:planar".into())),
-    );
-    ir.model.spatial_sketch_entities.push(
-        SpatialSketchEntity::new(
-            SpatialSketchEntityId::mint("synthetic:test:id#spatial-entity").unwrap(),
-            SpatialSketchId::mint("synthetic:test:id#spatial-sketch").unwrap(),
-            SpatialSketchGeometry::try_from(SpatialSketchGeometryDefinition::Native {
-                native_kind: cadmpeg_core::text::NonBlankString::new("ReferenceCurve")
-                    .expect("nonempty source identity"),
-            })
-            .unwrap(),
-        )
-        .with_native_ref(Some("native:spatial".into())),
-    );
-    let mut report = super::empty_report(true);
-
-    append_design_losses(
-        &cadmpeg_core::decode::test_support::service_decode_context(),
-        &ir,
-        &mut report,
-    )
-    .unwrap();
-
-    assert!(report.losses.iter().any(|loss| {
-        loss.message
-            == "2 sketch entity geometry record(s) retain native kinds without solved neutral geometry."
-    }));
-}
-
-#[test]
 fn only_sketch_owned_relation_records_without_constraints_are_counted() {
-    let mut ir = CadIr::empty();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#sketch-feature").expect("identity grammar"),
-        ordinal: 0,
+    let mut read = DesignRead::default();
+    read.nodes.push(Node {
+        id: FeatureId::mint("synthetic:test:id#sketch-feature").unwrap(),
         name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(
-                    SketchId::mint("synthetic:test:id#sketch").unwrap(),
-                )),
-            }),
-        ),
-        native_ref: Some("feature".into()),
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: Role::Sketch(Some(SketchId::mint("synthetic:test:id#sketch").unwrap())),
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     });
-    ir.model.sketch_entities.push(
+    read.sketch_entities.push(
         SketchEntity::new(
             SketchEntityId::mint("synthetic:test:id#represented-geometry").unwrap(),
             SketchId::mint("synthetic:test:id#sketch").unwrap(),
@@ -224,20 +169,15 @@ fn only_sketch_owned_relation_records_without_constraints_are_counted() {
         ..SldprtNative::default()
     };
 
-    assert_eq!(unprojected_sketch_relation_records(&ir, &native), 3);
+    assert_eq!(unprojected_sketch_relation_records(&read, &native), 3);
 
-    ir.model.features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::TreeNode {
-            role: FeatureTreeNodeRole::History,
-            children: cadmpeg_ir::features::tree::TreeChildren::default(),
-        }));
-    assert_eq!(unprojected_sketch_relation_records(&ir, &native), 0);
+    read.nodes[0].role = Role::Other;
+    assert_eq!(unprojected_sketch_relation_records(&read, &native), 0);
 }
 
 #[test]
 fn native_relation_records_have_at_most_one_neutral_owner() {
-    let mut ir = CadIr::empty();
+    let mut read = DesignRead::default();
     let entity = |id: &str, native_ref: &str| {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
@@ -249,7 +189,7 @@ fn native_relation_records_have_at_most_one_neutral_owner() {
         )
         .with_native_ref(Some(native_ref.into()))
     };
-    ir.model.sketch_entities = vec![
+    read.sketch_entities = vec![
         entity("synthetic:test:id#first", "relation-marker"),
         entity("synthetic:test:id#second", "relation-marker"),
         entity("synthetic:test:id#profile", "profile-stream-record"),
@@ -314,7 +254,10 @@ fn native_relation_records_have_at_most_one_neutral_owner() {
         ..SldprtNative::default()
     };
 
-    assert_eq!(multiply_projected_sketch_relation_records(&ir, &native), 1);
+    assert_eq!(
+        multiply_projected_sketch_relation_records(&read, &native),
+        1
+    );
 }
 
 #[test]
@@ -416,29 +359,20 @@ fn direct_feature_input_operations_require_unique_history_bindings() {
 
 #[test]
 fn native_dimension_subtypes_are_reported() {
-    let mut ir = CadIr::empty();
+    let ir = CadIr::empty();
+    let mut read = DesignRead::default();
     let owner = FeatureId::mint("synthetic:test:id#owner").expect("identity grammar");
-    ir.model.features.push(Feature {
-        product_definition: None,
+    read.nodes.push(Node {
         id: owner.clone(),
-        ordinal: 0,
         name: Some("Feature".into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::History,
-                children: cadmpeg_ir::features::tree::TreeChildren::default(),
-            }),
-        ),
-        native_ref: None,
+        suppressed: false,
+        native_ref: "feature".into(),
+        role: Role::Other,
+        component: None,
+        references: Vec::new(),
+        repeats: None,
     });
-    ir.model.parameters.push(DesignParameter {
-        product_definition: None,
+    read.parameters.push(Parameter {
         id: ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"),
         owner: Some(owner),
         ordinal: 0,
@@ -448,9 +382,9 @@ fn native_dimension_subtypes_are_reported() {
         value: Some(ParameterValue::Real(
             cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
         )),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
+        dependencies: Vec::new(),
         properties: BTreeMap::new(),
-        pmi: Some(ParameterPmi {
+        pmi: Some(Pmi {
             subtype: PmiDimensionSubtype::Native("Ordinate".into()),
             precision: 3,
             display_text: None,
@@ -466,6 +400,7 @@ fn native_dimension_subtypes_are_reported() {
     append_design_losses(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &ir,
+        &read,
         &mut report,
     )
     .unwrap();
@@ -624,7 +559,7 @@ fn a_relation_row_without_a_constraint_raises_the_unprojected_count() {
         ..SldprtNative::default()
     };
     assert_eq!(
-        unprojected_sketch_relation_records(&CadIr::empty(), &native),
+        unprojected_sketch_relation_records(&DesignRead::default(), &native),
         1
     );
 }

@@ -10,8 +10,6 @@ use cadmpeg_ir::document::{CadIr, SourceMeta};
 use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::SourceFidelity;
 
-/// Source attribute naming the stage up axis.
-const ATTRIBUTE_UP_AXIS: &str = "up_axis";
 /// Source attribute holding the metres per scene unit.
 const ATTRIBUTE_METERS_PER_UNIT: &str = "meters_per_unit";
 /// Source attribute naming the default prim.
@@ -20,18 +18,11 @@ const ATTRIBUTE_DEFAULT_PRIM: &str = "default_prim";
 pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Decoded, CodecError> {
     let mut source = crate::usdz::source::source(ctx, root)?;
     let layer = crate::usdz::source::parse(ctx, &mut source)?;
-    let mut losses = source.losses;
     let metrics = crate::model::metrics(&layer);
-    let mut attributes = BTreeMap::from([
-        (
-            cadmpeg_core::nonblank_const!(ATTRIBUTE_UP_AXIS),
-            metrics.up_axis.clone(),
-        ),
-        (
-            cadmpeg_core::nonblank_const!(ATTRIBUTE_METERS_PER_UNIT),
-            metrics.meters_per_unit.to_string(),
-        ),
-    ]);
+    let mut attributes = BTreeMap::from([(
+        cadmpeg_core::nonblank_const!(ATTRIBUTE_METERS_PER_UNIT),
+        metrics.meters_per_unit.to_string(),
+    )]);
     if let Some(default_prim) = &metrics.default_prim {
         attributes.insert(
             cadmpeg_core::nonblank_const!(ATTRIBUTE_DEFAULT_PRIM),
@@ -39,17 +30,20 @@ pub(crate) fn decode<'a>(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Deco
         );
     }
     let mut ir = CadIr::decoded(SourceMeta::classified(source.layers, attributes));
-    let mut transferred = false;
+    ir.up_axis = Some(metrics.up_axis);
+    let mut body = {
+        let mut body = DecodeBody::new(DecodeTransfer::at(ctx.depth(), false));
+        body.losses = source.losses;
+        body
+    };
     if !ctx.container_only() {
         let layers = crate::layers::load(ctx, layer, source.package.take())?;
-        transferred = crate::model::build(ctx, &layers, &metrics, &mut ir, &mut losses)?;
+        let transferred = crate::model::build(ctx, &layers, &metrics, &mut ir, &mut body)?;
+        body.transfer = DecodeTransfer::at(ctx.depth(), transferred);
     }
     Ok(Decoded {
         ir,
-        body: DecodeBody {
-            losses,
-            ..DecodeBody::new(DecodeTransfer::at(ctx.depth(), transferred))
-        },
+        body,
         source_fidelity: SourceFidelity::for_root(root),
     })
 }

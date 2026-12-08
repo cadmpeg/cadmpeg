@@ -3,14 +3,502 @@
     "design": {
       "arrangements": [],
       "configurations": [],
-      "containers": [],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "usd:stage:container#joints",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "usd:stage:joint#/Arm/Grip"
+              },
+              {
+                "kind": "feature",
+                "value": "usd:stage:joint#/Arm/Shoulder"
+              }
+            ]
+          }
+        }
+      ],
       "evaluations": [],
-      "features": [],
+      "features": [
+        {
+          "component": "usd:stage:definition#/Arm",
+          "definition": {
+            "operation": {
+              "kind": "joint",
+              "value": {
+                "connectors": [
+                  {
+                    "after": [
+                      {
+                        "kind": "fixed",
+                        "value": [
+                          [
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            1.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            0.0,
+                            1.0,
+                            20.0
+                          ]
+                        ]
+                      }
+                    ],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm/Link"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "target": {
+                                    "kind": "component"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "role": {
+                          "relation": {
+                            "kind": "coincident"
+                          },
+                          "subject": "whole"
+                        }
+                      }
+                    ],
+                    "kind": "frame",
+                    "resolved": {
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 20.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "y_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "z_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  },
+                  {
+                    "after": [
+                      {
+                        "kind": "fixed",
+                        "value": [
+                          [
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            1.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            0.0,
+                            1.0,
+                            0.0
+                          ]
+                        ]
+                      }
+                    ],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm/Finger"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "target": {
+                                    "kind": "component"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "role": {
+                          "relation": {
+                            "kind": "coincident"
+                          },
+                          "subject": "whole"
+                        }
+                      }
+                    ],
+                    "kind": "frame",
+                    "resolved": {
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "y_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "z_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                ],
+                "kind": {
+                  "kind": "motion",
+                  "value": {
+                    "drives": [],
+                    "limits": [
+                      {
+                        "axis": "x",
+                        "kind": "translation",
+                        "limits": {
+                          "max": {
+                            "kind": "literal",
+                            "value": 30.0
+                          },
+                          "min": {
+                            "kind": "literal",
+                            "value": 0.0
+                          }
+                        }
+                      }
+                    ],
+                    "motion": {
+                      "kind": "slider",
+                      "value": {
+                        "axis": "x"
+                      }
+                    },
+                    "offset": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "usd:stage:joint#/Arm/Grip",
+          "name": "Grip",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        },
+        {
+          "component": "usd:stage:definition#/Arm",
+          "definition": {
+            "operation": {
+              "kind": "joint",
+              "value": {
+                "connectors": [
+                  {
+                    "after": [
+                      {
+                        "kind": "fixed",
+                        "value": [
+                          [
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            1.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            0.0,
+                            1.0,
+                            20.0
+                          ]
+                        ]
+                      }
+                    ],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm/Base"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "target": {
+                                    "kind": "component"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "role": {
+                          "relation": {
+                            "kind": "coincident"
+                          },
+                          "subject": "whole"
+                        }
+                      }
+                    ],
+                    "kind": "frame",
+                    "resolved": {
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 20.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "y_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "z_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  },
+                  {
+                    "after": [
+                      {
+                        "kind": "fixed",
+                        "value": [
+                          [
+                            1.0,
+                            0.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            1.0,
+                            0.0,
+                            0.0
+                          ],
+                          [
+                            0.0,
+                            0.0,
+                            1.0,
+                            0.0
+                          ]
+                        ]
+                      }
+                    ],
+                    "inputs": [
+                      {
+                        "reference": {
+                          "kind": "picks",
+                          "value": {
+                            "at": {
+                              "kind": "current"
+                            },
+                            "picks": {
+                              "kind": "named",
+                              "value": [
+                                {
+                                  "context": {
+                                    "kind": "occurrence",
+                                    "value": [
+                                      {
+                                        "occurrence": {
+                                          "kind": "occurrence",
+                                          "value": "usd:stage:occurrence#/Arm/Link"
+                                        }
+                                      }
+                                    ]
+                                  },
+                                  "target": {
+                                    "kind": "component"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        },
+                        "role": {
+                          "relation": {
+                            "kind": "coincident"
+                          },
+                          "subject": "whole"
+                        }
+                      }
+                    ],
+                    "kind": "frame",
+                    "resolved": {
+                      "origin": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "x_axis": {
+                        "x": 1.0,
+                        "y": 0.0,
+                        "z": 0.0
+                      },
+                      "y_axis": {
+                        "x": 0.0,
+                        "y": 1.0,
+                        "z": 0.0
+                      },
+                      "z_axis": {
+                        "x": 0.0,
+                        "y": 0.0,
+                        "z": 1.0
+                      }
+                    },
+                    "resolved_in": {}
+                  }
+                ],
+                "kind": {
+                  "kind": "motion",
+                  "value": {
+                    "drives": [],
+                    "limits": [
+                      {
+                        "axis": "x",
+                        "kind": "rotation",
+                        "limits": {
+                          "max": {
+                            "kind": "literal",
+                            "value": 1.5707963267948966
+                          },
+                          "min": {
+                            "kind": "literal",
+                            "value": -1.5707963267948966
+                          }
+                        }
+                      }
+                    ],
+                    "motion": {
+                      "kind": "revolute",
+                      "value": {
+                        "axis": "x"
+                      }
+                    },
+                    "offset": {}
+                  }
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "usd:stage:joint#/Arm/Shoulder",
+          "name": "Shoulder",
+          "suppressed": {
+            "kind": "literal",
+            "value": false
+          }
+        }
+      ],
       "names": [],
       "parameters": [],
       "programs": [],
       "publications": [],
-      "scopes": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "usd:stage:root#stage",
+          "occurrences": {},
+          "roots": [
+            "usd:stage:container#joints"
+          ],
+          "unproduced": []
+        }
+      ],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
       "sketch_entities": [],
@@ -45,185 +533,12 @@
       "articulations": [
         {
           "id": "usd:stage:articulation#/Arm",
-          "native_ref": "/Arm",
           "root": {
             "entity": {
               "kind": "occurrence",
               "occurrence": "usd:stage:occurrence#/Arm"
             }
           }
-        }
-      ],
-      "assembly_joints": [
-        {
-          "drives": [],
-          "id": "usd:stage:joint#/Arm/Grip",
-          "native_ref": "/Arm/Grip",
-          "operands": {
-            "kind": "pair",
-            "value": {
-              "connectors": [
-                {
-                  "detached": false,
-                  "frame": [
-                    [
-                      0.0,
-                      0.0,
-                      1.0,
-                      0.0
-                    ],
-                    [
-                      1.0,
-                      0.0,
-                      0.0,
-                      0.0
-                    ],
-                    [
-                      0.0,
-                      1.0,
-                      0.0,
-                      20.0
-                    ]
-                  ],
-                  "operand": {
-                    "container": {
-                      "kind": "occurrence",
-                      "occurrence": "usd:stage:occurrence#/Arm/Link",
-                      "occurrence_path": []
-                    },
-                    "object": "/Arm/Link",
-                    "subelements": []
-                  }
-                },
-                {
-                  "detached": false,
-                  "frame": [
-                    [
-                      0.0,
-                      0.0,
-                      1.0,
-                      0.0
-                    ],
-                    [
-                      1.0,
-                      0.0,
-                      0.0,
-                      0.0
-                    ],
-                    [
-                      0.0,
-                      1.0,
-                      0.0,
-                      0.0
-                    ]
-                  ],
-                  "operand": {
-                    "container": {
-                      "kind": "occurrence",
-                      "occurrence": "usd:stage:occurrence#/Arm/Finger",
-                      "occurrence_path": []
-                    },
-                    "object": "/Arm/Finger",
-                    "subelements": []
-                  }
-                }
-              ],
-              "kind": {
-                "kind": "slider",
-                "linear_limits": {
-                  "kind": "range",
-                  "maximum": 30.0,
-                  "minimum": 0.0
-                }
-              }
-            }
-          },
-          "suppressed": false
-        },
-        {
-          "drives": [],
-          "id": "usd:stage:joint#/Arm/Shoulder",
-          "native_ref": "/Arm/Shoulder",
-          "operands": {
-            "kind": "pair",
-            "value": {
-              "connectors": [
-                {
-                  "detached": false,
-                  "frame": [
-                    [
-                      0.0,
-                      0.0,
-                      1.0,
-                      0.0
-                    ],
-                    [
-                      1.0,
-                      0.0,
-                      0.0,
-                      0.0
-                    ],
-                    [
-                      0.0,
-                      1.0,
-                      0.0,
-                      20.0
-                    ]
-                  ],
-                  "operand": {
-                    "container": {
-                      "kind": "occurrence",
-                      "occurrence": "usd:stage:occurrence#/Arm/Base",
-                      "occurrence_path": []
-                    },
-                    "object": "/Arm/Base",
-                    "subelements": []
-                  }
-                },
-                {
-                  "detached": false,
-                  "frame": [
-                    [
-                      0.0,
-                      0.0,
-                      1.0,
-                      0.0
-                    ],
-                    [
-                      1.0,
-                      0.0,
-                      0.0,
-                      0.0
-                    ],
-                    [
-                      0.0,
-                      1.0,
-                      0.0,
-                      0.0
-                    ]
-                  ],
-                  "operand": {
-                    "container": {
-                      "kind": "occurrence",
-                      "occurrence": "usd:stage:occurrence#/Arm/Link",
-                      "occurrence_path": []
-                    },
-                    "object": "/Arm/Link",
-                    "subelements": []
-                  }
-                }
-              ],
-              "kind": {
-                "angular_limits": {
-                  "kind": "range",
-                  "maximum": 1.5707963267948966,
-                  "minimum": -1.5707963267948966
-                },
-                "kind": "revolute"
-              }
-            }
-          },
-          "suppressed": false
         }
       ],
       "assets": [],
@@ -233,7 +548,6 @@
           "enabled": true,
           "id": "usd:stage:collider#/Arm/Base/Geom",
           "material": "usd:stage:physical-material#/Arm/Rubber",
-          "native_ref": "/Arm/Base/Geom",
           "shape": {
             "kind": "convex_decomposition"
           },
@@ -245,19 +559,13 @@
           }
         }
       ],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [
         {
           "id": "usd:stage:occurrence#/Arm",
           "name": "Arm",
-          "native_ref": "/Arm",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm",
           "transform": [
@@ -284,7 +592,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Base",
           "name": "Base",
-          "native_ref": "/Arm/Base",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Base",
           "transform": [
@@ -311,7 +618,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Base/Geom",
           "name": "Geom",
-          "native_ref": "/Arm/Base/Geom",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Base/Geom",
           "transform": [
@@ -338,7 +644,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Finger",
           "name": "Finger",
-          "native_ref": "/Arm/Finger",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Finger",
           "transform": [
@@ -365,7 +670,6 @@
         {
           "id": "usd:stage:occurrence#/Arm/Link",
           "name": "Link",
-          "native_ref": "/Arm/Link",
           "overrides": [],
           "prototype": "usd:stage:definition#/Arm/Link",
           "transform": [
@@ -390,13 +694,11 @@
           ]
         }
       ],
-      "parameters": [],
       "physical_materials": [
         {
           "dynamic_friction": 0.800000011920929,
           "id": "usd:stage:physical-material#/Arm/Rubber",
           "name": "Rubber",
-          "native_ref": "/Arm/Rubber",
           "static_friction": 0.8999999761581421
         }
       ],
@@ -409,13 +711,11 @@
           },
           "gravity_magnitude": 9810.0,
           "id": "usd:stage:physics-scene#/Arm/Scene",
-          "name": "Scene",
-          "native_ref": "/Arm/Scene"
+          "name": "Scene"
         }
       ],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -424,14 +724,11 @@
           "id": "usd:stage:definition#/Arm",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base",
             "usd:stage:occurrence#/Arm/Link",
             "usd:stage:occurrence#/Arm/Finger"
           ],
-          "representations": [],
-          "sketches": [],
           "source_name": "Arm",
           "storage": {
             "kind": "embedded"
@@ -443,12 +740,9 @@
           "id": "usd:stage:definition#/Arm/Base",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Base",
           "occurrences": [
             "usd:stage:occurrence#/Arm/Base/Geom"
           ],
-          "representations": [],
-          "sketches": [],
           "source_name": "Base",
           "storage": {
             "kind": "embedded"
@@ -460,10 +754,7 @@
           "id": "usd:stage:definition#/Arm/Base/Geom",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Arm/Base/Geom",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Geom",
           "storage": {
             "kind": "embedded"
@@ -475,10 +766,7 @@
           "id": "usd:stage:definition#/Arm/Finger",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Finger",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Finger",
           "storage": {
             "kind": "embedded"
@@ -490,10 +778,7 @@
           "id": "usd:stage:definition#/Arm/Link",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Arm/Link",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Link",
           "storage": {
             "kind": "embedded"
@@ -507,8 +792,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Arm"
           ],
-          "representations": [],
-          "sketches": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -520,7 +803,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Base",
           "kinematic": false,
-          "native_ref": "/Arm/Base",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -533,7 +815,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Finger",
           "kinematic": false,
-          "native_ref": "/Arm/Finger",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -546,7 +827,6 @@
           "enabled": true,
           "id": "usd:stage:rigid-body#/Arm/Link",
           "kinematic": false,
-          "native_ref": "/Arm/Link",
           "starts_asleep": false,
           "target": {
             "entity": {
@@ -556,14 +836,9 @@
           }
         }
       ],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [
         {
           "id": "usd:stage:solver-settings#/Arm.PhysxArticulationAPI",
-          "native_ref": "/Arm",
           "schema": "PhysxArticulationAPI",
           "solver": "physx",
           "target": {
@@ -585,7 +860,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Base.PhysxRigidBodyAPI",
-          "native_ref": "/Arm/Base",
           "schema": "PhysxRigidBodyAPI",
           "solver": "physx",
           "target": {
@@ -633,7 +907,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Base/Geom.PhysxCollisionAPI",
-          "native_ref": "/Arm/Base/Geom",
           "schema": "PhysxCollisionAPI",
           "solver": "physx",
           "target": {
@@ -661,7 +934,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Base/Geom.PhysxConvexDecompositionCollisionAPI",
-          "native_ref": "/Arm/Base/Geom",
           "schema": "PhysxConvexDecompositionCollisionAPI",
           "solver": "physx",
           "target": {
@@ -679,7 +951,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Grip.PhysxJointAPI",
-          "native_ref": "/Arm/Grip",
           "schema": "PhysxJointAPI",
           "solver": "physx",
           "target": {
@@ -713,7 +984,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Grip.PhysxMimicJointAPI%3AtransX",
-          "native_ref": "/Arm/Grip",
           "schema": "PhysxMimicJointAPI:transX",
           "solver": "physx",
           "target": {
@@ -762,7 +1032,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Rubber.PhysxMaterialAPI",
-          "native_ref": "/Arm/Rubber",
           "schema": "PhysxMaterialAPI",
           "solver": "physx",
           "target": {
@@ -780,7 +1049,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Scene.PhysxSceneAPI",
-          "native_ref": "/Arm/Scene",
           "schema": "PhysxSceneAPI",
           "solver": "physx",
           "target": {
@@ -812,7 +1080,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Shoulder.PhysicsJointStateAPI%3Aangular",
-          "native_ref": "/Arm/Shoulder",
           "schema": "PhysicsJointStateAPI:angular",
           "solver": "physx",
           "target": {
@@ -836,7 +1103,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Shoulder.PhysxJointAPI",
-          "native_ref": "/Arm/Shoulder",
           "schema": "PhysxJointAPI",
           "solver": "physx",
           "target": {
@@ -880,7 +1146,6 @@
         },
         {
           "id": "usd:stage:solver-settings#/Arm/Shoulder.PhysxLimitAPI%3Aangular",
-          "native_ref": "/Arm/Shoulder",
           "schema": "PhysxLimitAPI:angular",
           "solver": "physx",
           "target": {
@@ -913,10 +1178,6 @@
           }
         }
       ],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
       "tessellations": [
         {
           "channels": [],
@@ -977,8 +1238,7 @@
           "texture_coordinates": [],
           "triangle_groups": []
         }
-      ],
-      "view_presentations": []
+      ]
     },
     "native": {},
     "process": {
@@ -997,13 +1257,12 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
         "default_prim": "Arm",
-        "meters_per_unit": "0.01",
-        "up_axis": "Z"
+        "meters_per_unit": "0.01"
       },
       "identity": {
         "dialects": {
@@ -1030,7 +1289,8 @@
       "length": "millimeter",
       "mass": "kilogram",
       "time": "second"
-    }
+    },
+    "up_axis": "z"
   },
   "report": {
     "coverage": {},
@@ -1053,7 +1313,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::container;
 
@@ -105,7 +104,7 @@ fn feature_geometry_table_aggregation_collects_one_table() {
 fn feature_affected_id_aggregation_collects_one_record() {
     let body = b"\xe0\x01geoms_affected\0\xf8\x01\x2a";
     let row = feature_row_for_aggregate(body);
-    let records = super::feature_affected_ids(&[], std::slice::from_ref(&row));
+    let records = super::feature_affected_ids(&[], std::slice::from_ref(&row), &[]);
     assert_eq!(records.len(), 1);
 }
 
@@ -360,6 +359,7 @@ fn expanded_section_above_the_local_ceiling_stays_compressed() {
         assert!(expanded.is_empty());
         assert_eq!(losses.len(), 1);
         assert_eq!(losses[0].section_offset, 0);
+        assert_eq!(losses[0].cause, cadmpeg_ir::unknown::part::Cause::Undecoded);
         assert!(losses[0].message.contains("256 MiB section ceiling"));
         assert!(ctx.resource_refusal().is_none());
     });

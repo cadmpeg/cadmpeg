@@ -4,6 +4,7 @@ use crate::design::units::UnitSymbol;
 use crate::process::feature::{MachiningFeature, MachiningFeatureClass};
 use crate::process::groups::{GroupKind, ProcessGroup, ProcessOwner};
 use crate::process::operation::{GeometryCombine, Tooling};
+use crate::process::setup::{FunctionStep, NcFunction, ProgramStep, Step};
 use crate::process::tool::{NcNumbers, ToolPocket};
 use crate::validate::process::fixture::{
     assert_error, assert_no_process_finding, document, id, native, parameter, text,
@@ -16,8 +17,12 @@ fn tooling_and_machines_resolve() {
     assert_error(&ir, "which is no preset");
 
     let mut ir = document();
-    ir.process.presets[0].tool = id("tool", "missing");
+    ir.process.presets[0].tool = Some(id("tool", "missing"));
     assert_error(&ir, "preset's tool test:process:tool#missing is no tool");
+
+    let mut ir = document();
+    ir.process.presets[0].tool = None;
+    assert_no_process_finding(&ir);
 
     let mut ir = document();
     ir.process.setups[0].machine = Some(id("machine", "missing"));
@@ -83,7 +88,6 @@ fn machining_features_resolve_and_contain_no_cycle() {
         },
         native_kind: native("slot"),
         geometry: Vec::new(),
-        native_ref: None,
     });
     assert_error(&ir, "contains itself through `Replicate` and `Compound`");
 }
@@ -94,7 +98,6 @@ fn group(key: &str, kind: GroupKind) -> ProcessGroup {
         kind,
         name: None,
         parent: None,
-        native_ref: None,
     }
 }
 
@@ -182,4 +185,65 @@ fn native_kinds_name_any_codec_and_units_match_their_quantity() {
     ir.process.programs[0].output.unit =
         Some(crate::validate::process::fixture::constant(UnitSymbol::S));
     assert_error(&ir, "program's output unit `s` is no length unit");
+}
+
+/// A document whose `sldprt` namespace holds the one native record `record`.
+fn with_native_record(record: &str) -> crate::document::CadIr {
+    let mut ir = document();
+    ir.native
+        .namespace_mut(crate::codec_id!("sldprt"))
+        .arenas_mut()
+        .insert(
+            cadmpeg_core::nonblank_literal!("records"),
+            vec![crate::NativeRecord::new(
+                crate::ids::Identity::new(record).unwrap(),
+                serde_json::Map::new(),
+            )
+            .unwrap()],
+        );
+    ir.native.finalize();
+    ir
+}
+
+#[test]
+fn process_native_refs_resolve() {
+    let record = "sldprt:native:setup#0";
+    let missing = "sldprt:native:setup#missing";
+    let mut ir = with_native_record(record);
+    ir.process.setups[0].native_ref = Some(crate::ids::Identity::new(record).unwrap());
+    ir.process.operations[0].native_ref = Some(crate::ids::Identity::new(record).unwrap());
+    assert_no_process_finding(&ir);
+
+    ir.process.operations[0].native_ref = Some(crate::ids::Identity::new(missing).unwrap());
+    assert_error(
+        &ir,
+        "native_ref `sldprt:native:setup#missing` does not resolve",
+    );
+
+    let mut ir = with_native_record(record);
+    ir.process.programs[0].steps.push(ProgramStep::Group {
+        name: None,
+        steps: vec![ProgramStep::Function(FunctionStep {
+            function: NcFunction::Stop,
+            suppressed: None,
+            native_ref: Some(crate::ids::Identity::new(missing).unwrap()),
+        })],
+    });
+    assert_error(
+        &ir,
+        "native_ref `sldprt:native:setup#missing` does not resolve",
+    );
+
+    let mut ir = with_native_record(record);
+    ir.process.setups[0]
+        .steps
+        .push(Step::Function(FunctionStep {
+            function: NcFunction::Stop,
+            suppressed: None,
+            native_ref: Some(crate::ids::Identity::new(missing).unwrap()),
+        }));
+    assert_error(
+        &ir,
+        "native_ref `sldprt:native:setup#missing` does not resolve",
+    );
 }

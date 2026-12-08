@@ -8,25 +8,15 @@ use std::hash::{Hash, Hasher};
 use cadmpeg_core::decode::{DecodeContext, ResourceLimit};
 use cadmpeg_core::CodecError;
 
-use crate::annotations::Annotations;
+use crate::annotations::{AnnotationKey, Annotations};
 use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::document::{CadIr, Model, Topology};
 use crate::drawings::Drawing;
-use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
-use crate::features::parameters::{DesignConfiguration, DesignParameter};
-use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
-use crate::presentation::{PresentationDocument, ViewPresentation};
-use crate::products::{AssemblyJoint, Occurrence, ProductDefinition};
+use crate::products::{Occurrence, ProductDefinition};
 use crate::provenance::Exactness;
 use crate::schema::{EntityKind, EntitySchema};
-use crate::semantic_annotations::SemanticAnnotation;
-use crate::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
-    SpatialSketchEntity,
-};
-use crate::spreadsheets::Spreadsheet;
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
@@ -48,28 +38,16 @@ pub trait ArenaEntity: private::Sealed + EntitySchema + Sized {
 #[derive(Debug)]
 pub struct ModelCheckpoint {
     lengths: [usize; crate::document::MODEL_ARENA_COUNT],
-    feature_parents: crate::document::FeatureRegenerationParents,
 }
 
 impl ModelCheckpoint {
-    /// Capture a decoded document's arena lengths and feature-parent table.
+    /// Capture a decoded document's arena lengths.
     pub fn capture(document: &CadIr) -> Self {
-        Self::with_parents(
-            document,
-            document.model.feature_regeneration_parents.clone(),
-        )
-    }
-
-    fn with_parents(
-        document: &CadIr,
-        feature_parents: crate::document::FeatureRegenerationParents,
-    ) -> Self {
         macro_rules! capture_lengths {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { [$(document.$home.$field.len()),*] };
         }
         Self {
             lengths: crate::document::arena_registry!(capture_lengths),
-            feature_parents,
         }
     }
 
@@ -87,13 +65,12 @@ impl ModelCheckpoint {
         T::arena_mut(document).get_mut(self.length::<T>()..)
     }
 
-    /// Discards appended entities and restores captured feature-parent relations.
+    /// Discards appended entities.
     ///
     /// This is an append-only checkpoint, not a snapshot of existing entities.
     /// Between capture and discard, callers must not remove, reorder, or modify
     /// entities that preceded the checkpoint.
     pub fn discard_appended(&self, document: &mut CadIr) -> Result<(), CodecError> {
-        let parents = self.feature_parents.clone();
         macro_rules! admit_truncation {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                 if document.$home.$field.len() < self.length::<$ty>() {
@@ -102,21 +79,16 @@ impl ModelCheckpoint {
             )*};
         }
         crate::document::arena_registry!(admit_truncation);
-        self.restore(document, parents);
-        Ok(())
-    }
-
-    /// Compare captured arena lengths and feature-parent tables.
-    pub fn same_state(&self, other: &Self) -> bool {
-        self.lengths == other.lengths && self.feature_parents == other.feature_parents
-    }
-
-    fn restore(&self, document: &mut CadIr, parents: crate::document::FeatureRegenerationParents) {
         macro_rules! truncate_arenas {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => { $(document.$home.$field.truncate(self.length::<$ty>());)* };
         }
         crate::document::arena_registry!(truncate_arenas);
-        document.model.feature_regeneration_parents = parents;
+        Ok(())
+    }
+
+    /// Compare captured arena lengths.
+    pub fn same_state(&self, other: &Self) -> bool {
+        self.lengths == other.lengths
     }
 }
 
@@ -192,6 +164,7 @@ fn identity_index_contains(staged: &CadIr, index: &IdentityIndex, identity: &str
 
 /// Error returned before an atomic draft commit mutates its destination.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum DraftError {
     /// Decode storage or work exceeds its resource allowance.
     #[error("resource refusal: {0:?}")]
@@ -209,14 +182,6 @@ pub enum DraftError {
         owner: String,
         /// Missing target identity.
         target: String,
-    },
-    /// Model-owned feature parents do not form an admitted combined graph.
-    #[error("staged feature {owner} has invalid parent relations: {message}")]
-    FeatureParents {
-        /// Feature whose ownership or predecessor relation is invalid.
-        owner: crate::features::FeatureId,
-        /// The violated graph invariant and affected identities.
-        message: String,
     },
 }
 
@@ -244,7 +209,7 @@ pub struct ModelDraft<A = ()> {
 /// Exactness annotations that must accompany a draft commit.
 #[derive(Debug, Default)]
 pub struct DraftAccounting {
-    exactness: BTreeMap<String, Exactness>,
+    exactness: BTreeMap<AnnotationKey, Exactness>,
 }
 
 impl Default for ModelDraft {
@@ -373,7 +338,6 @@ impl<A> ModelDraft<A> {
 
     fn validate_with_contains(
         &mut self,
-        base: &Model,
         contains: impl Fn(&str) -> bool,
         ctx: &DecodeContext<'_>,
     ) -> Result<Result<(), DraftError>, CodecError> {
@@ -415,30 +379,18 @@ impl<A> ModelDraft<A> {
             };
         }
         crate::document::arena_registry!(validate_arenas);
-        if !self.staged.model.features.is_empty()
-            || self.staged.model.has_feature_regeneration_parents()
-        {
-            if let Err(error) =
-                crate::document::feature_parents::validate(&[base, &self.staged.model])
-            {
-                return Ok(Err(DraftError::FeatureParents {
-                    owner: error.owner().clone(),
-                    message: format!("{error}"),
-                }));
-            }
-        }
         Ok(Ok(()))
     }
 }
 
 impl ModelDraft<DraftAccounting> {
     /// Record staged exactness.
-    pub fn exactness(&mut self, identity: impl std::fmt::Display, exactness: Exactness) {
-        let identity = identity.to_string();
+    pub fn exactness(&mut self, key: impl Into<AnnotationKey>, exactness: Exactness) {
+        let key = key.into();
         if exactness == Exactness::ByteExact {
-            self.accounting.exactness.remove(&identity);
+            self.accounting.exactness.remove(&key);
         } else {
-            self.accounting.exactness.insert(identity, exactness);
+            self.accounting.exactness.insert(key, exactness);
         }
     }
 
@@ -446,7 +398,7 @@ impl ModelDraft<DraftAccounting> {
     pub fn retain_exactness(&mut self, mut keep: impl FnMut(&str) -> bool) {
         self.accounting
             .exactness
-            .retain(|identity, _| keep(identity));
+            .retain(|key, _| keep(key.as_str()));
     }
 
     /// Commit decoded entities and transfer their owned exactness entries.
@@ -721,13 +673,13 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         } else {
             None
         };
-        for (identity, exactness) in accounting.exactness {
+        for (key, exactness) in accounting.exactness {
             if let Some(Ok(owners)) = &annotation_owners {
-                annotations_admitted &= identity_index_contains(&staged, owners, &identity);
+                annotations_admitted &= identity_index_contains(&staged, owners, key.as_str());
             } else if annotation_owners.is_some() {
                 annotations_admitted = false;
             }
-            transaction.exactness(&identity, exactness);
+            transaction.exactness(key, exactness);
         }
         match self.state.commit_draft(
             ModelDraft {
@@ -798,7 +750,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
         &mut self,
         mut candidate: CadIr,
         changes: crate::annotations::SparseAnnotationTransaction<'ann>,
-        allowed: &[crate::report::check::Check],
+        allowed: &crate::validate::admit::Admission,
         accept: impl FnOnce(
             Result<&crate::report::check::ValidationReport, &crate::native::NativeConvertError>,
             crate::annotations::SparseAnnotationTransaction<'ann>,
@@ -811,8 +763,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .unknown_namespace
             .ok_or_else(|| CodecError::malformed("candidate admission needs a source namespace"))?;
         let annotations = changes.base();
-        let reuse =
-            allowed == crate::validate::admit::RHINO_DRAFT_CHECKS && candidate.native.0.is_empty();
+        let reuse = allowed == crate::validate::admit::RHINO_DRAFT && candidate.native.0.is_empty();
         let (mut state, unused) = match self.state.admission.take() {
             Some(state) if reuse && state.annotations_admitted => (Some(state), None),
             other => (None, other),
@@ -910,7 +861,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
     pub fn admit_appended(
         &mut self,
         annotations: &Annotations,
-        allowed: &[crate::report::check::Check],
+        allowed: &crate::validate::admit::Admission,
     ) -> Result<
         Result<crate::report::check::ValidationReport, crate::native::NativeConvertError>,
         CodecError,
@@ -924,10 +875,11 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
             .state
             .unknown_namespace
             .ok_or_else(|| CodecError::malformed("candidate admission needs a source namespace"))?;
-        let reuse = allowed == crate::RHINO_DRAFT_CHECKS || allowed == crate::RHINO_INSTANCE_CHECKS;
-        let mut state = self.state.admission.take().filter(|state| {
-            reuse && (allowed != crate::RHINO_DRAFT_CHECKS || state.annotations_admitted)
-        });
+        let reuse = allowed == crate::RHINO_DRAFT || allowed == crate::RHINO_INSTANCE;
+        let mut state =
+            self.state.admission.take().filter(|state| {
+                reuse && (allowed != crate::RHINO_DRAFT || state.annotations_admitted)
+            });
         let local = if let Some(admitted) = &mut state {
             let mut suffix = annotations.sparse_transaction();
             macro_rules! select_annotations {
@@ -935,7 +887,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                     for entity in self.state.base.borrow().$home.$field.get(admitted.lengths[<$ty as EntitySchema>::KIND.index()]..).ok_or_else(|| CodecError::malformed("admitted prefix was removed"))? { suffix.select(entity.identity()); }
                 )*};
             }
-            if allowed.contains(&crate::report::check::Check::Annotations) {
+            if allowed.annotations() {
                 crate::document::arena_registry!(select_annotations);
             }
             let starts = admitted.lengths;
@@ -962,11 +914,8 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 ctx,
                 self.state.base.borrow(),
                 (format, &self.state.unknowns),
-                allowed
-                    .contains(&crate::report::check::Check::Annotations)
-                    .then_some(annotations),
+                allowed.annotations().then_some(annotations),
                 allowed,
-                Vec::new(),
             )?,
         };
         if reuse
@@ -985,7 +934,7 @@ impl<'ctx, D: BorrowMut<CadIr>> CommitSession<'ctx, D> {
                 }
             }
             if let Some(admitted) = &mut state {
-                admitted.annotations_admitted = allowed == crate::RHINO_DRAFT_CHECKS
+                admitted.annotations_admitted = allowed == crate::RHINO_DRAFT
                     || admitted.annotation_owners_resolve(annotations);
             }
             self.state.admission = state;
@@ -1219,7 +1168,6 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
             .as_mut()
             .ok_or_else(|| CodecError::Malformed("committed identity index is absent".into()))?;
         if let Err(error) = draft.validate_with_contains(
-            &base.model,
             |identity| committed_identity_contains(base, &self.unknowns, identities, identity),
             ctx,
         )? {
@@ -1244,7 +1192,6 @@ impl<D: BorrowMut<CadIr>> CommitState<'_, D> {
 #[cfg(test)]
 mod tests {
     mod accounting;
-    mod feature_parents;
     mod native_identity_slots;
     mod owned_session;
     mod scaling;
@@ -1261,7 +1208,7 @@ mod tests {
     fn point(id: &str) -> Point {
         Point::new(
             PointId::mint(id).expect("valid identity"),
-            crate::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+            crate::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                 .expect("a finite position is a point"),
             None,
         )
@@ -1280,7 +1227,6 @@ mod tests {
                 id: id.try_into().expect("valid identity"),
                 point: point.try_into().expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             })
             .expect("insert vertex into draft");
         draft
@@ -1342,7 +1288,6 @@ mod tests {
     #[test]
     fn checkpoint_discards_appends_outside_the_geometry_arenas() {
         use crate::assets::{Asset, AssetContent, AssetData};
-        use crate::features::{Feature, FeatureDefinition, FeatureOperation};
 
         let mut ir = CadIr::empty();
         ir.geometry
@@ -1359,96 +1304,8 @@ mod tests {
             },
             native_ref: None,
         });
-        for (ordinal, key) in ["parent", "child"].into_iter().enumerate() {
-            ir.model.features.push(Feature {
-                product_definition: None,
-                id: format!("test:checkpoint:feature#{key}").try_into().unwrap(),
-                ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-                name: None,
-                suppressed: None,
-                dependencies: crate::features::selections::DistinctMembers::default(),
-                source_properties: std::collections::BTreeMap::default(),
-                source_tag: None,
-                source_text: None,
-                source_content: crate::features::FeatureContent::default(),
-                evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                ),
-                native_ref: None,
-            });
-        }
-        ir.model
-            .set_feature_regeneration_parent(
-                &("test:checkpoint:feature#child".try_into().unwrap()),
-                &("test:checkpoint:feature#parent".try_into().unwrap()),
-            )
-            .unwrap();
         checkpoint.discard_appended(&mut ir).unwrap();
         assert_eq!(ir, original);
-    }
-
-    #[test]
-    fn decoded_draft_accepts_the_same_feature_parent_graph() {
-        crate::test_support::with_service_decode_context(|ctx| {
-            let draft = feature_parents::parent_draft();
-            let expected = draft.model().clone();
-            let mut ir = CadIr::empty();
-            let mut session = CommitSession::new(&mut ir, ctx, None).unwrap();
-            session.commit_model(draft).unwrap().unwrap();
-            assert_eq!(session.document().model, expected);
-            Ok(())
-        })
-        .unwrap();
-    }
-
-    #[test]
-    fn draft_commit_preserves_admitted_feature_regeneration_parents() {
-        use crate::features::{Feature, FeatureDefinition, FeatureOperation};
-
-        let mut draft = ModelDraft::new();
-        for (ordinal, key) in ["parent", "child"].into_iter().enumerate() {
-            draft
-                .insert(Feature {
-                    product_definition: None,
-                    id: format!("test:draft:feature#{key}").try_into().unwrap(),
-                    ordinal: cadmpeg_core::decode::u64_from_index(ordinal),
-                    name: None,
-                    suppressed: None,
-                    dependencies: crate::features::selections::DistinctMembers::default(),
-                    source_properties: std::collections::BTreeMap::default(),
-                    source_tag: None,
-                    source_text: None,
-                    source_content: crate::features::FeatureContent::default(),
-                    evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-                        FeatureDefinition::Operation(FeatureOperation::StoredGeometry {}),
-                    ),
-                    native_ref: None,
-                })
-                .unwrap();
-        }
-        let child = "test:draft:feature#child".try_into().unwrap();
-        let parent = "test:draft:feature#parent".try_into().unwrap();
-        draft
-            .model_mut()
-            .set_feature_regeneration_parent(&(child), &(parent))
-            .unwrap();
-        let expected = draft.model().clone();
-        let mut ir = CadIr::empty();
-        draft
-            .commit_model(
-                &mut ir,
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(ir.model, expected);
-        let round_trip = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-        assert_eq!(
-            round_trip
-                .model
-                .feature_regeneration_parent(&"test:draft:feature#child".try_into().unwrap()),
-            Some(&"test:draft:feature#parent".try_into().unwrap())
-        );
     }
 
     #[test]
@@ -1504,7 +1361,6 @@ mod tests {
             id: owner.try_into().expect("valid identity"),
             point: target.try_into().expect("valid identity"),
             tolerance: None,
-            native_ref: None,
         });
         let mut ir = CadIr::empty();
 
@@ -1705,7 +1561,6 @@ mod tests {
                     .try_into()
                     .expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             })
             .expect("insert rejected vertex");
         assert!(!session.contains(rejected_identity).unwrap());

@@ -49,7 +49,10 @@ fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut V
         super::error(
             findings,
             entity,
-            format_args!("general tolerance states neither a linear nor an angular rule"),
+            crate::rule!(
+                "design.general-tolerance-states-neither-linear-nor",
+                "general tolerance states neither a linear nor an angular rule"
+            ),
         );
     }
     let linear = match &general.linear {
@@ -69,7 +72,8 @@ fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut V
                     super::error(
                         findings,
                         entity,
-                        format_args!(
+                        crate::rule!(
+                            "design.general-tolerance-decimals-rule-holds-no",
                             "general tolerance's {rule} `by_decimals` rule holds no entry"
                         ),
                     );
@@ -84,7 +88,8 @@ fn check_general_rule(entity: &str, general: &GeneralTolerance, findings: &mut V
                 super::error(
                     findings,
                     entity,
-                    format_args!(
+                    crate::rule!(
+                        "design.general-tolerance-lower-deviation-not-below",
                         "general tolerance's {rule} lower deviation {} is not below its upper deviation {}",
                         lower.get(),
                         upper.get()
@@ -101,8 +106,7 @@ enum Entries<'a> {
     Uniform(&'a Deviations),
 }
 
-/// A designation's `form_variance` holds capital letters only, and its
-/// `grade` is not empty.
+/// A designation's `form_variance` holds capital letters only.
 fn check_designation(
     entity: &str,
     what: &str,
@@ -110,18 +114,18 @@ fn check_designation(
     findings: &mut Vec<Finding>,
 ) {
     let letters = &designation.form_variance;
-    if letters.is_empty() || !letters.chars().all(|letter| letter.is_ascii_uppercase()) {
+    if !letters
+        .as_str()
+        .chars()
+        .all(|letter| letter.is_ascii_uppercase())
+    {
         super::error(
             findings,
             entity,
-            format_args!("parameter's {what} designation {letters:?} is not capital letters only"),
-        );
-    }
-    if designation.grade.is_empty() {
-        super::error(
-            findings,
-            entity,
-            format_args!("parameter's {what} designation states an empty grade"),
+            crate::rule!(
+                "design.parameter-designation-not-capital-letters-only",
+                "parameter's {what} designation {letters:?} is not capital letters only"
+            ),
         );
     }
 }
@@ -129,7 +133,7 @@ fn check_designation(
 /// ISO 2768-1 table 1's ranges with a value in each class: above 0.5 up to
 /// 2000 for `Fine`, to 4000 for `Medium` and `Coarse`, and above 3 up to 4000
 /// for `VeryCoarse`, whose first cell is empty (§8.1).
-fn iso2768_holds(class: LinearGeneralClass, size: f64) -> bool {
+pub(in crate::validate) const fn iso2768_holds(class: LinearGeneralClass, size: f64) -> bool {
     let (above, up_to) = match class {
         LinearGeneralClass::Fine => (0.5, 2000.0),
         LinearGeneralClass::Medium | LinearGeneralClass::Coarse => (0.5, 4000.0),
@@ -158,7 +162,7 @@ fn check_general(
         parameter.decimals.is_some_and(|key| map.contains_key(&key))
     };
     let entry = match (&parameter.kind, general) {
-        (ValueKind::Quantity(Quantity::LENGTH), Some(general)) => {
+        (Some(ValueKind::Quantity(Quantity::LENGTH)), Some(general)) => {
             general.linear.as_ref().map(|linear| match linear {
                 LinearGeneral::Iso2768(class) => match &parameter.value {
                     Some(ParameterValue::Number(size)) => iso2768_holds(*class, size.get()),
@@ -168,7 +172,7 @@ fn check_general(
                 LinearGeneral::Uniform(_) => true,
             })
         }
-        (ValueKind::Quantity(Quantity::ANGLE), Some(general)) => {
+        (Some(ValueKind::Quantity(Quantity::ANGLE)), Some(general)) => {
             general.angular.as_ref().map(|angular| match angular {
                 AngularGeneral::ByDecimals(map) => at_decimals(map),
                 AngularGeneral::Uniform(_) => true,
@@ -181,14 +185,16 @@ fn check_general(
         Some(false) => super::error(
             findings,
             id,
-            format_args!(
+            crate::rule!(
+                "design.parameter-tolerance-general-general-tolerance-states",
                 "parameter's tolerance is `general`, but the general tolerance of {scope} states no entry for it"
             ),
         ),
         None => super::error(
             findings,
             id,
-            format_args!(
+            crate::rule!(
+                "design.parameter-tolerance-general-states-no-general",
                 "parameter's tolerance is `general`, but {scope} states no general tolerance rule for its quantity"
             ),
         ),

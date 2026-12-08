@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use crate::framing::node_kind::NodeKind;
@@ -28,6 +27,7 @@ use crate::topology::{
 use crate::NxCodec;
 use cadmpeg_core::decode::View;
 
+mod give_ups;
 mod primary_edges;
 
 #[test]
@@ -341,8 +341,8 @@ fn topology_retains_shell_body_identity_without_body_record() {
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.bodies[0].id.as_str(), "nx:s0:body#2");
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -377,8 +377,8 @@ fn topology_accepts_complete_fixed_nodes_across_the_u32_identifier_domain() {
         .unwrap();
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     assert_eq!(result.ir().geometry.faces.len(), 1);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -568,8 +568,21 @@ fn topology_accepts_cached_last_face_and_implicit_region_identity() {
         "nx:s0:region#12"
     );
     assert_eq!(result.ir().geometry.faces.len(), 2);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let face = result
+        .ir()
+        .geometry
+        .faces
+        .iter()
+        .find(|face| face.id.as_str() == "nx:s0:face#20")
+        .expect("FACE 20 is kept");
+    assert!(face.loops.is_partial(), "{:?}", face.loops);
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == NxLossCode::TopologyFaceBoundaryUnstated.kind()));
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1505,8 +1518,8 @@ fn vertex_loop_fin_emits_a_vertex_boundary_beside_the_ring_loop() {
         .losses
         .iter()
         .any(|loss| loss.code == NxLossCode::TopologyVertexLoopUnresolved.kind()));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1543,6 +1556,7 @@ fn an_unresolved_vertex_loop_is_omitted_and_its_face_is_kept() {
         .find(|face| face.id.as_str() == "nx:s0:face#30")
         .expect("FACE 30 is kept");
     assert!(face.loops.stated().next().is_none(), "{:?}", face.loops);
+    assert!(face.loops.is_partial(), "{:?}", face.loops);
     assert!(model
         .loops
         .iter()
@@ -1560,8 +1574,8 @@ fn an_unresolved_vertex_loop_is_omitted_and_its_face_is_kept() {
             && loss.message.contains("LOOP 31 of FACE 30")
             && loss.message.contains("VERTEX 99")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1580,6 +1594,8 @@ fn a_face_keeps_its_ring_loop_when_its_vertex_loop_is_unresolved() {
         .map(cadmpeg_ir::ids::LoopId::as_str)
         .collect::<Vec<_>>();
     assert!(loops.len() == 1 && loops[0].ends_with("#5"), "{loops:?}");
+    // The face keeps the loop it read and states that one is not stated.
+    assert!(model.faces[0].loops.is_partial());
     assert!(model
         .bodies
         .iter()
@@ -1589,11 +1605,12 @@ fn a_face_keeps_its_ring_loop_when_its_vertex_loop_is_unresolved() {
         loss.code == NxLossCode::TopologyVertexLoopUnresolved.kind()
             && loss.message.contains("LOOP 21 of FACE 4")
     }));
-    assert!(!losses
+    assert!(model
+        .shells
         .iter()
-        .any(|loss| loss.code == NxLossCode::TopologyShellWithheld.kind()));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+        .any(|shell| shell.id.as_str() == "nx:s0:shell#3"));
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -1605,6 +1622,8 @@ fn one_face_shell_whose_face_has_no_surface_withholds_its_shell_and_body() {
         .expect("face")
         .pos();
     put_ref(&mut stream, face + 26, 1);
+    let graph = Graph::parse(&stream);
+    let shell = graph.get(NodeKind::Shell, 3).expect("shell");
     let mut input = Cursor::new(prt_with_partition(&stream));
     let result = NxCodec
         .decode(&mut input, &DecodeOptions::default())
@@ -1625,10 +1644,75 @@ fn one_face_shell_whose_face_has_no_surface_withholds_its_shell_and_body() {
         .iter()
         .any(|region| region.id.as_str() == "nx:s0:region#12"));
     let losses = &result.report().losses;
+    // The shell is a part of its stream; the body, dropped only because its
+    // one shell is given up, is named in that charge and has none of its own.
+    assert!(
+        !losses
+            .iter()
+            .any(|loss| loss.code == NxLossCode::TopologyShellWithheld.kind()),
+        "{losses:#?}"
+    );
+    let charges = losses
+        .iter()
+        .filter(|loss| loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind())
+        .collect::<Vec<_>>();
+    let shell_charge = charges
+        .iter()
+        .find(|loss| {
+            loss.message
+                .starts_with("part parasolid-record stream=\"nx:parasolid#0:")
+                && loss.message.contains(&format!(
+                    "\" offset={} length={} record=",
+                    shell.pos(),
+                    shell.end() - shell.pos()
+                ))
+        })
+        .unwrap_or_else(|| panic!("the shell is given up as a part: {losses:#?}"));
+    assert!(
+        shell_charge.message.contains("SHELL 3"),
+        "{shell_charge:#?}"
+    );
+    assert!(
+        shell_charge.message.contains("nx:s0:body#2"),
+        "{shell_charge:#?}"
+    );
+    assert_eq!(
+        charges
+            .iter()
+            .filter(|loss| loss
+                .message
+                .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | ','))
+                .any(|token| token == "nx:s0:body#2"))
+            .count(),
+        1,
+        "{charges:#?}"
+    );
+}
+
+#[test]
+fn a_withheld_face_leaves_no_loss_that_states_it_partial() {
+    // FACE 4's vertex loop names an unresolved VERTEX, and the face has no
+    // surface, so its shell and body are withheld: no loss states it partial.
+    let mut stream = vertex_loop_topology_partition_stream(99);
+    let face = Graph::parse(&stream)
+        .get(NodeKind::Face, 4)
+        .expect("face")
+        .pos();
+    put_ref(&mut stream, face + 26, 1);
+    let mut input = Cursor::new(prt_with_partition(&stream));
+    let result = NxCodec
+        .decode(&mut input, &DecodeOptions::default())
+        .expect("decode");
+    assert!(result.ir().geometry.faces.is_empty());
+    let losses = &result.report().losses;
     assert!(losses.iter().any(|loss| {
-        loss.code == NxLossCode::TopologyShellWithheld.kind() && loss.message.contains("SHELL 3")
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.message.contains("SHELL 3")
     }));
-    assert!(losses.iter().any(|loss| {
-        loss.code == NxLossCode::TopologyShellWithheld.kind() && loss.message.contains("BODY 2")
-    }));
+    assert!(
+        losses
+            .iter()
+            .all(|loss| !loss.message.contains("is stated partial")),
+        "{losses:#?}"
+    );
 }

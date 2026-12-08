@@ -11,7 +11,7 @@ use cadmpeg_ir::codec::{Codec, DecodeResult};
 
 use crate::loss::F3dLossCode;
 use crate::test_support::history_stream::DesignScale;
-use crate::test_support::zip_test::f3d_with_smbh;
+use crate::test_support::zip_fixture::f3d_with_smbh;
 use crate::F3dCodec;
 
 /// Fifty states over 901 entities.
@@ -69,7 +69,11 @@ fn decode_charged(bytes: &[u8], policy: &DecodePolicy) -> Charged {
     let (ctx, root) =
         DecodeContext::from_root_bytes(bytes, &arena, policy).expect("acquire the archive");
     let available = ctx.retained_bytes_available();
-    let result = F3dCodec.decode_with_context(&ctx, root);
+    let result = F3dCodec.decode_with_context(
+        &ctx,
+        root,
+        &cadmpeg_ir::report::strictness::Strictness::default(),
+    );
     let retained_bytes = available - ctx.retained_bytes_available();
     assert_eq!(
         ctx.resource_refusal(),

@@ -4,6 +4,7 @@
 //! whose volume readings conflict. Expectations come from the dumped
 //! document's own rings and shells; warnings never change the exit status.
 
+use cadmpeg_core::serde_erase::json;
 #[cfg(any(feature = "fcstd", feature = "iges"))]
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -29,7 +30,7 @@ fn check_json(path: &Path, args: &[&str]) -> Value {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    serde_json::from_slice(&output.stdout).unwrap()
+    json::from_slice(&output.stdout).unwrap()
 }
 
 /// The findings of one check, each a warning.
@@ -58,7 +59,7 @@ fn dumped(path: &Path) -> Value {
         .arg(&out)
         .assert()
         .success();
-    serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap()
+    json::from_slice(&std::fs::read(&out).unwrap()).unwrap()
 }
 
 #[cfg(any(feature = "fcstd", feature = "iges"))]
@@ -141,7 +142,7 @@ fn rings_listed_out_of_traversal_order_are_check_warnings() {
     assert!(!expected.is_empty());
     let dir = tempdir().unwrap();
     let path = dir.path().join("reversed.cadir.json");
-    std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    std::fs::write(&path, json::to_vec(&document).unwrap()).unwrap();
     let report = check_json(&path, &[]);
     let found: BTreeMap<String, String> = warnings(&report, "ring_order")
         .into_iter()
@@ -215,27 +216,35 @@ fn conflicting_void_solid(dir: &Path) -> std::path::PathBuf {
         }
     }
     let out = dir.join("conflicting.cadir.json");
-    std::fs::write(&out, serde_json::to_vec(&document).unwrap()).unwrap();
+    std::fs::write(&out, json::to_vec(&document).unwrap()).unwrap();
     out
 }
 
 #[cfg(feature = "iges")]
+/// Convert succeeds with the measurement warnings of its document, and
+/// reports them only under `--geometry-findings`.
 #[test]
-fn conversion_carries_measurement_warnings_and_succeeds() {
+fn conversion_carries_measurement_warnings_when_asked_and_succeeds() {
     let dir = tempdir().unwrap();
     let path = conflicting_void_solid(dir.path());
-    let report = dir.path().join("conversion.json");
-    super::cadmpeg()
-        .arg("convert")
-        .arg(&path)
-        .arg("-o")
-        .arg(dir.path().join("void.cadir.json"))
-        .arg("--report")
-        .arg(&report)
-        .assert()
-        .success();
-    let report: Value = serde_json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
-    assert_eq!(warnings(&report, "orientation").len(), 5);
+    for (name, args, expected) in [
+        ("default", &[][..], 0),
+        ("asked", &["--geometry-findings"][..], 5),
+    ] {
+        let report = dir.path().join(format!("{name}.json"));
+        super::cadmpeg()
+            .arg("convert")
+            .arg(&path)
+            .arg("-o")
+            .arg(dir.path().join(format!("{name}.cadir.json")))
+            .arg("--report")
+            .arg(&report)
+            .args(args)
+            .assert()
+            .success();
+        let report: Value = json::from_slice(&std::fs::read(&report).unwrap()).unwrap();
+        assert_eq!(warnings(&report, "orientation").len(), expected, "{args:?}");
+    }
 }
 
 #[cfg(feature = "step")]
@@ -291,7 +300,7 @@ fn declared_geometry_errors_fail_check_and_unresolved_targets_warn() {
         (1001.0, false, 1, Some("error")),
         (1000.0, true, 0, Some("warning")),
     ] {
-        let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+        let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
         let target = if unresolved {
             DeclaredTarget::Unresolved
         } else {
@@ -320,7 +329,7 @@ fn declared_geometry_errors_fail_check_and_unresolved_targets_warn() {
             "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report: Value = json::from_slice(&output.stdout).unwrap();
         let found: Vec<_> = report["check_report"]["findings"]
             .as_array()
             .unwrap()

@@ -2,7 +2,40 @@
   "decode": {
     "ir": {
       "design": {
-        "arrangements": [],
+        "arrangements": [
+          {
+            "appearances": [],
+            "id": "nx:arrangements:arrangement#0",
+            "moves": [],
+            "name": "Model",
+            "native_ref": "nx:arrangements-1:configuration#0",
+            "nested": [],
+            "overrides": {
+              "definitions": {},
+              "features": {},
+              "occurrences": {},
+              "parameters": {}
+            },
+            "scope": "nx:document:product-definition#root",
+            "unstated": "members"
+          },
+          {
+            "appearances": [],
+            "id": "nx:arrangements:arrangement#1",
+            "moves": [],
+            "name": "Exploded",
+            "native_ref": "nx:arrangements-1:configuration#1",
+            "nested": [],
+            "overrides": {
+              "definitions": {},
+              "features": {},
+              "occurrences": {},
+              "parameters": {}
+            },
+            "scope": "nx:document:product-definition#root",
+            "unstated": "members"
+          }
+        ],
         "configurations": [],
         "containers": [],
         "evaluations": [],
@@ -11,7 +44,18 @@
         "parameters": [],
         "programs": [],
         "publications": [],
-        "scopes": [],
+        "scopes": [
+          {
+            "active_arrangements": [],
+            "current": [],
+            "definition": "nx:document:product-definition#root",
+            "occurrences": {},
+            "roots": [],
+            "unproduced": [
+              "nx:s0:body#2"
+            ]
+          }
+        ],
         "sheet_metal_rules": [],
         "sketch_constraints": [],
         "sketch_entities": [],
@@ -170,50 +214,17 @@
         "appearance_bindings": [],
         "appearances": [],
         "articulations": [],
-        "assembly_joints": [],
         "assets": [],
         "attributes": [],
         "colliders": [],
-        "configurations": [
-          {
-            "active": false,
-            "feature_states": {},
-            "id": "nx:arrangements:configuration#0",
-            "name": "Model",
-            "native_ref": "nx:arrangements-1:configuration#0",
-            "ordinal": 0,
-            "parameter_overrides": {},
-            "parameter_values": {},
-            "properties": {},
-            "source_index": 0
-          },
-          {
-            "active": false,
-            "feature_states": {},
-            "id": "nx:arrangements:configuration#1",
-            "name": "Exploded",
-            "native_ref": "nx:arrangements-1:configuration#1",
-            "ordinal": 1,
-            "parameter_overrides": {},
-            "parameter_values": {},
-            "properties": {},
-            "source_index": 1
-          }
-        ],
         "declared_measures": [],
         "drawings": [],
-        "feature_input_topologies": [],
-        "feature_result_topologies": [],
-        "features": [],
-        "history_bodies": [],
         "mass_properties": [],
         "occurrences": [],
-        "parameters": [],
         "physical_materials": [],
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -225,8 +236,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
-            "sketches": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -234,17 +243,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
-        "sketch_constraints": [],
-        "sketch_entities": [],
-        "sketches": [],
         "solver_settings": [],
-        "spatial_sketch_constraints": [],
-        "spatial_sketch_entities": [],
-        "spatial_sketches": [],
-        "spreadsheets": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -254,6 +254,7 @@
               "is_default": true,
               "name": "Model",
               "source_entry": "/Root/part/arrangements",
+              "source_index": 0,
               "source_offset": 436
             },
             {
@@ -261,6 +262,7 @@
               "is_default": false,
               "name": "Exploded",
               "source_entry": "/Root/part/arrangements",
+              "source_index": 1,
               "source_offset": 477
             }
           ],
@@ -291,7 +293,7 @@
       "scope": {
         "design": true,
         "model": true,
-        "process": true
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -323,8 +325,8 @@
         }
       },
       "tolerances": {
-        "angular": 1e-10,
-        "linear": 1e-6
+        "angular": 1e-11,
+        "linear": 0.00001
       },
       "units": {
         "angle": "radian",
@@ -378,25 +380,36 @@
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "configuration.state-unresolved",
-              "kind": "feature_history_retained",
+              "code": "source.kernel-dialect-unverified",
+              "kind": "source_dialect_unverified",
               "namespace": "nx"
             }
           },
-          "message": "Arrangement-specific component suppression, its controlling expression, and positioning constraints remain unresolved for 2 NX arrangement(s).",
+          "message": "The Parasolid stream at stream@155 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
           "severity": "warning"
         },
         {
           "code": {
             "kind": "namespaced",
             "value": {
-              "code": "source.kernel-dialect-unverified",
-              "kind": "source_dialect_unverified",
-              "namespace": "nx",
-              "strict_floor": "warning"
+              "code": "body.resolution-unread",
+              "kind": "decode_diagnostic",
+              "namespace": "nx"
             }
           },
-          "message": "The Parasolid stream at stream@155 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",
+          "message": "body nx:s0:body#2 stores no res_linear value the decoder reads; the part's linear tolerance excludes it",
+          "severity": "warning"
+        },
+        {
+          "code": {
+            "kind": "namespaced",
+            "value": {
+              "code": "configuration.state-unresolved",
+              "kind": "feature_history_retained",
+              "namespace": "nx"
+            }
+          },
+          "message": "The decoder reads no component suppression and no positioning of the 2 NX arrangement(s).",
           "severity": "warning"
         }
       ],
@@ -406,7 +419,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -415,6 +428,32 @@
     "source_fidelity": {
       "annotations": {
         "exactness": {
+          "nx:arrangements-1:configuration#0": {
+            "fields": {
+              "source_index": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:arrangements-1:configuration#1": {
+            "fields": {
+              "source_index": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:arrangements:arrangement#0": {
+            "fields": {
+              "name": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:arrangements:arrangement#1": {
+            "fields": {
+              "name": "derived",
+              "native_ref": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:container:parasolid#0": {
             "entity": "derived",
             "fields": {
@@ -471,6 +510,16 @@
           }
         },
         "provenance": {
+          "nx:arrangements:arrangement#0": {
+            "offset": 436,
+            "stream": "nx:container",
+            "tag": "Arrangement"
+          },
+          "nx:arrangements:arrangement#1": {
+            "offset": 477,
+            "stream": "nx:container",
+            "tag": "Arrangement"
+          },
           "nx:container:parasolid#0": {
             "offset": 155,
             "stream": "nx:container",
@@ -658,8 +707,7 @@
           "value": {
             "code": "source.kernel-dialect-unverified",
             "kind": "source_dialect_unverified",
-            "namespace": "nx",
-            "strict_floor": "warning"
+            "namespace": "nx"
           }
         },
         "message": "The Parasolid stream at stream@155 declares schema \"SCH_TEST_1_9999\", which has no declared grammar. It was admitted as the `parasolid:unknown` residual layer without substituting another schema grammar; bounded structural recovery retains the source stream.",

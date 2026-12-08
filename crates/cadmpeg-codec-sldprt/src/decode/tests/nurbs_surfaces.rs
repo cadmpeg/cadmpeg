@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! NURBS, offset, blend, and compact-carrier surface decode tests.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -36,6 +35,8 @@ use crate::test_support::parasolid::untyped_triangle;
 use crate::test_support::parasolid::vertex_use;
 use crate::test_support::parasolid::world_point;
 use crate::SldprtCodec;
+
+const EPS_COORD: f64 = 1.0e-12;
 
 #[test]
 fn faces_decode_nurbs_surface() {
@@ -101,8 +102,8 @@ fn faces_decode_compact_counted_nurbs_surface_arrays() {
     let poles = surface.poles();
     assert_eq!(poles.len(), 4);
     assert_eq!(poles[3].z, 500.0);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -200,9 +201,9 @@ fn faces_decode_nested_offset_surface_with_hidden_support() {
         0.0,
     )
     .expect("nested offset evaluation");
-    assert!((point.z - 5.0).abs() < 1.0e-12);
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    assert!((point.z - 5.0).abs() < EPS_COORD);
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -374,8 +375,8 @@ fn blend_emits_typed_and_opaque_hidden_support_surfaces() {
         loss.message
             .contains("1 untyped surface carrier(s) are retained as opaque hidden supports")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -422,8 +423,8 @@ fn merged_sites_retain_procedural_surface_constructions() {
         loss.message
             .contains("2 untyped surface carrier(s) are retained as opaque hidden supports")
     }));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -566,14 +567,14 @@ fn face_on_untyped_surface_keeps_topology() {
         .losses
         .iter()
         .any(|l| l.code.taxonomy() == LossTaxonomy::GeometryNotTransferred));
-    let report = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let report =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(report.is_ok(), "findings: {:?}", report.findings);
 }
 
 #[test]
-fn strict_rejects_topology_decode_resting_on_untyped_surface() {
-    use cadmpeg_ir::report::loss::{LossTaxonomy, StrictConsequence};
+fn a_pinned_decode_admits_topology_resting_on_an_untyped_surface() {
+    use cadmpeg_ir::report::loss::LossTaxonomy;
 
     let mut body = Vec::new();
     body.extend(bridge(10, 20, 999));
@@ -603,19 +604,12 @@ fn strict_rejects_topology_decode_resting_on_untyped_surface() {
         .iter()
         .find(|l| l.code.taxonomy() == LossTaxonomy::GeometryNotTransferred)
         .expect("untyped support surface raises a census note");
-    assert_eq!(census.strict_consequence(), StrictConsequence::Reject);
+    assert!(!strict_options().strictness.refuses(census, false));
 
-    let error = SldprtCodec
+    let pinned = SldprtCodec
         .decode(&mut Cursor::new(fixture), &strict_options())
-        .expect_err("strict refuses the untyped-surface census");
-    let cadmpeg_ir::codec::DecodeFailure::StrictRejected { rejection } = &error else {
-        panic!("a strict refusal is a policy class, not a container defect: {error:?}");
-    };
-    assert!(
-        rejection.loss().code.to_string().starts_with("sldprt/"),
-        "unexpected: {}",
-        rejection.loss().code
-    );
+        .expect("the untyped-surface census pins no strict floor");
+    assert_eq!(pinned.ir().geometry.faces.len(), 1);
 }
 
 #[test]

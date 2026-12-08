@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use super::ReferenceOrigin;
 use crate::graph::expectation::{ExpectationLabel, ReferenceExpectation};
@@ -281,7 +280,7 @@ fn reference_target_id_streams_once_with_native_retained_limit() {
     };
     assert_native_limit(
         &record,
-        serde_json::json!({
+        cadmpeg_core::json!({
             "id": "iges:reference:edge#1",
             "edge": {
                 "kind": "transform", "raw_pointer": 1,

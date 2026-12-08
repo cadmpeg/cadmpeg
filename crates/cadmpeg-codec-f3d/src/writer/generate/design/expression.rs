@@ -8,8 +8,8 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::expr::{
     format_number, AddOp, Constant, ExpressionToken, MulOp, Node, UnaryOp,
 };
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::units::{Quantity, Unit, UnitSymbol};
-use cadmpeg_ir::features::ParameterId;
 
 /// The unit symbols Fusion spells as `UnitSymbol::name` does.
 const FUSION_UNITS: [UnitSymbol; 7] = [
@@ -91,7 +91,8 @@ pub(super) fn print<'a>(
 }
 
 /// The value of `node` in canonical units, over the subset [`print`] writes,
-/// with each reference's value as `value` gives it.
+/// with each reference's value as `value` gives it. The value is NaN where a
+/// step of the arithmetic is not finite.
 pub(super) fn evaluate(
     node: &Node<ParameterRef>,
     value: &impl Fn(&ParameterId) -> Option<f64>,
@@ -126,12 +127,12 @@ pub(super) fn evaluate(
         }
         _ => return None,
     };
-    result.is_finite().then_some(result)
+    Some(if result.is_finite() { result } else { f64::NAN })
 }
 
 /// The Fusion text of source tokens in the Fusion dialect, with each
 /// reference written as `name` gives it.
-pub(super) fn print_tokens<'a>(
+pub(in crate::writer::generate) fn print_tokens<'a>(
     tokens: &[ExpressionToken<ParameterRef>],
     name: &impl Fn(&ParameterId) -> Option<&'a str>,
 ) -> Option<String> {

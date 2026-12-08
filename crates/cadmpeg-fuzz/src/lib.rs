@@ -4,7 +4,8 @@
 pub mod seed_paths;
 pub mod seeds;
 
-/// Compare a reparsed canonical document with the admitted source after arena sorting.
+/// Compare a reparsed canonical document with the admitted source after arena
+/// sorting.
 pub fn check_ir_canonical_roundtrip(
     mut original: cadmpeg_ir::CadIr,
     canonical: &str,
@@ -22,8 +23,7 @@ pub fn check_ir_canonical_roundtrip(
 
 #[cfg(test)]
 mod tests {
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
+    use cadmpeg_ir::assets::{Asset, AssetContent, AssetData, AssetId};
 
     use super::check_ir_canonical_roundtrip;
 
@@ -37,25 +37,15 @@ mod tests {
             .contains("cannot be reparsed"));
 
         let mut changed = cadmpeg_ir::CadIr::empty();
-        changed.model.features.push(Feature {
-            product_definition: None,
-            id: FeatureId::mint("test:model:feature#changed").unwrap(),
-            ordinal: 0,
+        changed.model.assets.push(Asset {
+            id: AssetId::mint("test:model:asset#changed").unwrap(),
             name: None,
-            suppressed: None,
-            dependencies: Default::default(),
-            source_properties: Default::default(),
-            source_tag: None,
-            source_text: None,
-            source_content: Default::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::StoredGeometry {},
-            )),
+            media_type: None,
+            content: AssetContent::Embedded {
+                data: AssetData::new(vec![1, 2, 3]).unwrap(),
+            },
             native_ref: None,
         });
-        let mut earlier = changed.model.features[0].clone();
-        earlier.id = FeatureId::mint("test:model:feature#before").unwrap();
-        changed.model.features.push(earlier);
         let changed_canonical = changed.to_canonical_json().unwrap();
         assert!(check_ir_canonical_roundtrip(changed, &changed_canonical).is_ok());
         assert!(check_ir_canonical_roundtrip(original, &changed_canonical)

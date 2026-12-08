@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::families::FamilyEntityAdmission;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
@@ -16,8 +15,9 @@ use cadmpeg_ir::ids::UnknownId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::{BodyKind, IncreasingParameterInterval, Sense};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
-use cadmpeg_ir::{AnnotationBuilder, Exactness};
+use cadmpeg_ir::AnnotationBuilder;
 
 use super::graph::{
     bounded_occurrence_range, edge_pcurve_parameters, loop_chain_closes, pcurve_nurbs_knots,
@@ -41,7 +41,7 @@ use pcurves::{
     nurbs_isocurve, oriented_circle_plan, oriented_line_plan, oriented_nurbs_range,
     sphere_great_circle_geometry, sphere_great_circle_pcurve,
 };
-use vertices::transfer_vertex_tolerances;
+use vertices::endpoint_gate_residuals;
 
 /// CATIA's object-stream on-carrier incidence tolerance, in millimetres.
 const POINT_TOLERANCE: f64 = 1e-3;
@@ -49,7 +49,7 @@ const POINT_TOLERANCE: f64 = 1e-3;
 /// Acceptance radius for matching one lifted support endpoint to its edge
 /// endpoint.
 ///
-/// `vertex_tolerances` holds no source-stated tolerance. Every entry is an
+/// `endpoint_gate_residuals` holds no source-stated tolerance. Every entry is an
 /// evaluation residual this decoder computed from lifted pcurve geometry, and a
 /// vertex with no entry produced no residual at all. The radius is therefore
 /// the larger of that residual and the object-stream incidence tolerance: the
@@ -92,7 +92,6 @@ struct SurfacePlan {
 struct CurvePlan {
     geometry: CurveGeometry,
     parameter_range: Option<[f64; 2]>,
-    edge_tolerance: Option<cadmpeg_ir::scalar::PositiveReal>,
     cache_fit_tolerance: Option<cadmpeg_ir::geometry::legacy_cache::FitTolerance>,
 }
 
@@ -161,8 +160,6 @@ struct TransferPlan {
     edge_ids: BTreeSet<u32>,
     /// Solved member order and coedge senses per loop (read by `faces`).
     loop_orientation: BTreeMap<u32, OrientedLoop>,
-    /// Endpoint tolerances keyed by vertex index (read by `vertices`).
-    vertex_tolerances: BTreeMap<usize, cadmpeg_ir::scalar::PositiveReal>,
     /// Edges whose supports reproduce the edge endpoints (read by `edges`).
     exact_support_edges: HashSet<u32>,
     /// Edges whose supports reproduce the lifted curve (read by `edges`).
@@ -395,7 +392,6 @@ fn build_plan(
                                 CurvePlan {
                                     geometry,
                                     parameter_range: None,
-                                    edge_tolerance: None,
                                     cache_fit_tolerance: None,
                                 },
                             );
@@ -534,7 +530,6 @@ fn build_plan(
                     let plan = oriented_plan.unwrap_or(CurvePlan {
                         geometry,
                         parameter_range: None,
-                        edge_tolerance: None,
                         cache_fit_tolerance: None,
                     });
                     merge_curve_plan(
@@ -585,9 +580,6 @@ fn build_plan(
                                 helix.cache.clone(),
                             )),
                             parameter_range: Some(helix.parameter_range),
-                            edge_tolerance: Some(cadmpeg_ir::scalar::PositiveReal::new(
-                                helix.fit_tolerance.get(),
-                            )?),
                             cache_fit_tolerance: Some(helix.fit_tolerance),
                         },
                     );
@@ -634,31 +626,21 @@ fn build_plan(
             refusal.push_b5_faces_withheld(&withheld_faces);
             return None;
         }
-        let vertex_tolerances = admitted!(transfer_vertex_tolerances(
-            ctx,
-            graph,
-            &edge_support_plan,
-            &surface_plan,
-            &pcurve_plan
-        ));
+        let lifts = edges::SupportLifts::new(ctx, &surface_plan, &pcurve_plan);
+        let gate_residuals = admitted!(endpoint_gate_residuals(&lifts, graph, &edge_support_plan));
         for (&edge, supports) in &mut edge_support_plan {
             let vertices = graph.vertices.edges()[&edge];
             let [start, end] = graph.vertices.edge_points(edge)?;
             let tolerances = vertices.map(|vertex| {
                 endpoint_gate_radius(
-                    vertex_tolerances
+                    gate_residuals
                         .get(&vertex.combined_index(graph.vertices.raw_points().len()))
                         .copied(),
                 )
             });
-            if let Err(error) = orient_b5_supports_to_edge(
-                ctx,
-                supports,
-                [start, end],
-                tolerances,
-                &surface_plan,
-                &pcurve_plan,
-            ) {
+            if let Err(error) =
+                orient_b5_supports_to_edge(&lifts, supports, [start, end], tolerances)
+            {
                 return Some(Err(error));
             }
         }
@@ -672,19 +654,13 @@ fn build_plan(
             };
             let tolerances = vertices.map(|vertex| {
                 endpoint_gate_radius(
-                    vertex_tolerances
+                    gate_residuals
                         .get(&vertex.combined_index(graph.vertices.raw_points().len()))
                         .copied(),
                 )
             });
-            let follows = match b5_supports_follow_edge(
-                ctx,
-                supports,
-                [start, end],
-                tolerances,
-                &surface_plan,
-                &pcurve_plan,
-            ) {
+            let follows = match b5_supports_follow_edge(&lifts, supports, [start, end], tolerances)
+            {
                 Ok(follows) => follows,
                 Err(error) => return Some(Err(error)),
             };
@@ -695,8 +671,8 @@ fn build_plan(
         let mut exact_support_curves = HashSet::new();
         for (&edge, supports) in &edge_support_plan {
             let follows = match edge_curve_plan.get(&edge).map_or_else(
-                || b5_supports_agree(ctx, supports, &surface_plan, &pcurve_plan),
-                |plan| b5_supports_follow_curve(ctx, supports, plan, &surface_plan, &pcurve_plan),
+                || b5_supports_agree(&lifts, supports),
+                |plan| b5_supports_follow_curve(&lifts, supports, plan),
             ) {
                 Ok(follows) => follows,
                 Err(error) => return Some(Err(error)),
@@ -723,7 +699,6 @@ fn build_plan(
             edge_support_plan,
             edge_ids,
             loop_orientation,
-            vertex_tolerances,
             exact_support_edges,
             exact_support_curves,
             used_vertices,
@@ -1339,16 +1314,6 @@ pub(in crate::families) fn resolved_offset_surface(
         distance: offset.distance,
         parameter_bounds: offset.parameter_bounds,
     }))
-}
-
-fn annotate(
-    annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
-    id: impl std::fmt::Display,
-    stream: &str,
-    tag: &str,
-    exactness: Exactness,
-) -> Result<(), cadmpeg_core::CodecError> {
-    annotations.annotate(id, format_args!("catia:{stream}"), 0, tag, exactness)
 }
 
 fn vector(value: [f64; 3]) -> Vector3 {

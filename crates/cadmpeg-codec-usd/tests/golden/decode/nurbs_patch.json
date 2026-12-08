@@ -26,9 +26,9 @@
         {
           "color": {
             "a": 1.0,
-            "b": 0.800000011920929,
-            "g": 0.4000000059604645,
-            "r": 0.20000000298023224
+            "b": 0.9063317593127924,
+            "g": 0.6651850891023338,
+            "r": 0.48452920783154513
           },
           "id": "usd:stage:body#/Surfaces/Bilinear",
           "kind": "sheet",
@@ -872,23 +872,16 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [
         {
           "id": "usd:stage:occurrence#/Surfaces",
           "name": "Surfaces",
-          "native_ref": "/Surfaces",
           "overrides": [],
           "prototype": "usd:stage:definition#/Surfaces",
           "transform": [
@@ -915,7 +908,6 @@
         {
           "id": "usd:stage:occurrence#/Surfaces/Bilinear",
           "name": "Bilinear",
-          "native_ref": "/Surfaces/Bilinear",
           "overrides": [],
           "prototype": "usd:stage:definition#/Surfaces/Bilinear",
           "transform": [
@@ -942,7 +934,6 @@
         {
           "id": "usd:stage:occurrence#/Surfaces/Trimmed",
           "name": "Trimmed",
-          "native_ref": "/Surfaces/Trimmed",
           "overrides": [],
           "prototype": "usd:stage:definition#/Surfaces/Trimmed",
           "transform": [
@@ -967,12 +958,10 @@
           ]
         }
       ],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -981,13 +970,10 @@
           "id": "usd:stage:definition#/Surfaces",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "/Surfaces",
           "occurrences": [
             "usd:stage:occurrence#/Surfaces/Bilinear",
             "usd:stage:occurrence#/Surfaces/Trimmed"
           ],
-          "representations": [],
-          "sketches": [],
           "source_name": "Surfaces",
           "storage": {
             "kind": "embedded"
@@ -1001,10 +987,7 @@
           "id": "usd:stage:definition#/Surfaces/Bilinear",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Surfaces/Bilinear",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Bilinear",
           "storage": {
             "kind": "embedded"
@@ -1018,10 +1001,7 @@
           "id": "usd:stage:definition#/Surfaces/Trimmed",
           "instance_bodies": [],
           "kind": "object",
-          "native_ref": "/Surfaces/Trimmed",
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "source_name": "Trimmed",
           "storage": {
             "kind": "embedded"
@@ -1035,8 +1015,6 @@
           "occurrences": [
             "usd:stage:occurrence#/Surfaces"
           ],
-          "representations": [],
-          "sketches": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1044,17 +1022,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -1073,13 +1042,12 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
         "default_prim": "Surfaces",
-        "meters_per_unit": "0.001",
-        "up_axis": "Z"
+        "meters_per_unit": "0.001"
       },
       "identity": {
         "dialects": {
@@ -1106,7 +1074,8 @@
       "length": "millimeter",
       "mass": "kilogram",
       "time": "second"
-    }
+    },
+    "up_axis": "z"
   },
   "report": {
     "coverage": {},
@@ -1142,7 +1111,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

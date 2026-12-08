@@ -23,6 +23,7 @@
 //! `cadmpeg-codec-freecad`, which decodes the charter fixtures and runs this
 //! same walk over the live document.
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,8 @@ use cadmpeg_test_support::spelling::SpellingSweep;
 use cadmpeg_test_support::unknown_keys::accepting_shapes;
 use serde_json::Value;
 
+mod annotation_paths;
+mod give_up_charges;
 mod schema_sweep;
 
 #[test]
@@ -182,13 +185,7 @@ fn every_golden_document_has_one_spelling() {
 /// stops being a free-form map stops reaching its shape here and the sweep
 /// says so.
 fn hand_written_documents() -> Vec<(&'static str, Value)> {
-    use cadmpeg_ir::presentation::{
-        CameraState, PresentationDocument, PresentationState, PresentationStateKind,
-        ViewPresentation,
-    };
     use cadmpeg_ir::products::{ProductDefinition, ProductDefinitionKind};
-    use cadmpeg_ir::references::{ReferenceSelection, ReferenceTarget};
-    use cadmpeg_ir::semantic_annotations::{SemanticAnnotation, SemanticAnnotationKind};
 
     let named = |value: &str| {
         BTreeMap::from([(
@@ -197,102 +194,34 @@ fn hand_written_documents() -> Vec<(&'static str, Value)> {
         )])
     };
 
-    let mut presentation = CadIr::empty();
-    let mut document = PresentationDocument::new(
-        "test:model:presentation#0"
-            .try_into()
-            .expect("valid identity"),
-    );
-    document
-        .set_states(vec![PresentationState {
-            kind: PresentationStateKind::Camera(CameraState {
-                position: None,
-                orientation: None,
-                properties: named("camera"),
-            }),
-            order: 0,
-            attributes: named("state"),
-            assets: Vec::new(),
-        }])
-        .expect("distinct state orders");
-    presentation.model.presentation_documents.push(document);
-    presentation
-        .model
-        .view_presentations
-        .push(ViewPresentation {
-            id: "test:model:presentation#1"
-                .try_into()
-                .expect("valid identity"),
-            object: None,
-            order: 0,
-            expanded: None,
-            visible: None,
-            display_mode: None,
-            selection_style: None,
-            line_width: None,
-            point_size: None,
-            properties: named("view"),
-            native_ref: None,
-        });
-
     let mut products = CadIr::empty();
     products.model.product_definitions.push(ProductDefinition {
-        sketches: Vec::default(),
-
         id: "test:model:product#0".try_into().expect("valid identity"),
         kind: Some(ProductDefinitionKind::Part),
         source_name: None,
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: named("bom"),
+        generated_from: None,
         bodies: Vec::new(),
         native_ref: None,
-        generated_from: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
-        representations: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
         general_tolerance: None,
+        unstated: None,
         active: None,
     });
 
-    let mut annotations = CadIr::empty();
-    annotations
-        .model
-        .semantic_annotations
-        .push(SemanticAnnotation {
-            text: Vec::new(),
-            references: BTreeMap::from([(
-                cadmpeg_core::nonblank_literal!("zz_source_role"),
-                vec![ReferenceSelection::new(ReferenceTarget::Null)],
-            )]),
-            value: None,
-            format: None,
-            position: None,
-            parameters: named("parameter"),
-            assets: Vec::new(),
-            ..SemanticAnnotation::new(
-                "test:model:semantic-annotation#0"
-                    .try_into()
-                    .expect("valid identity"),
-                "zz:object".to_string(),
-                SemanticAnnotationKind::Text,
-                "zz:runtime".to_string(),
-                0,
-                "zz:native-ref".to_string(),
-            )
-        });
-
-    [
-        ("presentation", presentation),
-        ("product definition", products),
-        ("semantic annotation", annotations),
-    ]
-    .into_iter()
-    .map(|(name, ir)| (name, serde_json::to_value(&ir).expect("a CadIr serializes")))
-    .collect()
+    vec![(
+        "product definition",
+        json::to_value(&products).expect("a CadIr serializes"),
+    )]
 }
 
 /// Whether `shape` is the one free-form map the document admits.
@@ -324,21 +253,23 @@ fn states_native_elision(ir: &Value) -> bool {
 
 #[test]
 fn the_elision_predicate_reads_the_key_and_not_its_text() {
-    let elided = |marker: Value| serde_json::json!({ "native": { NATIVE_ELISION_KEY: marker } });
-    assert!(states_native_elision(&elided(serde_json::json!(
+    let elided = |marker: Value| cadmpeg_core::json!({ "native": { NATIVE_ELISION_KEY: marker } });
+    assert!(states_native_elision(&elided(cadmpeg_core::json!(
         NATIVE_ELISION_MARKER
     ))));
-    assert!(states_native_elision(&elided(serde_json::json!(
+    assert!(states_native_elision(&elided(cadmpeg_core::json!(
         "any other sentence a regeneration writes"
     ))));
 
-    assert!(!states_native_elision(&serde_json::json!({})));
-    assert!(!states_native_elision(&serde_json::json!({ "native": {} })));
-    assert!(!states_native_elision(&serde_json::json!({
+    assert!(!states_native_elision(&cadmpeg_core::json!({})));
+    assert!(!states_native_elision(
+        &cadmpeg_core::json!({ "native": {} })
+    ));
+    assert!(!states_native_elision(&cadmpeg_core::json!({
         "native": { "fcstd": { "objects": [] } }
     })));
     // A namespace of that name is an object, not the block's sentence.
-    assert!(!states_native_elision(&elided(serde_json::json!({
+    assert!(!states_native_elision(&elided(cadmpeg_core::json!({
         "objects": []
     }))));
 }

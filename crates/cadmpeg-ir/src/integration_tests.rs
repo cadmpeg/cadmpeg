@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Crate-wide IR tests with no single production owner.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::redundant_closure_for_method_calls)]
 #![allow(clippy::ignored_unit_patterns)]
 
+use cadmpeg_core::serde_erase::json;
 use proptest::prelude::{ProptestConfig, Strategy};
 use proptest::string::string_regex;
 use proptest::{prop_assert, prop_assert_eq, proptest};
@@ -23,6 +23,7 @@ use crate::topology::{Body, BodyKind, Point, Region, Shell, Vertex};
 use crate::validate::validate_neutral;
 
 const SEG: &str = "[a-z][a-z0-9_-]{0,7}";
+const FORMAT: &str = "[a-z][a-z0-9]{0,7}";
 
 fn config() -> ProptestConfig {
     ProptestConfig::with_cases(64)
@@ -30,7 +31,7 @@ fn config() -> ProptestConfig {
 
 fn id_strategy() -> impl Strategy<Value = String> {
     (
-        string_regex(SEG).unwrap(),
+        string_regex(FORMAT).unwrap(),
         string_regex(SEG).unwrap(),
         string_regex(SEG).unwrap(),
         string_regex(SEG).unwrap(),
@@ -64,9 +65,9 @@ fn source_association_is_a_free_carrier_root() {
             .expect("nonempty source identity"),
             instance_path: Vec::new(),
         }),
-        native_ref: None,
     });
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    crate::examples::add_document_root(&mut ir);
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{:?}", report.findings);
     let parsed = CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
     assert_eq!(parsed, ir);
@@ -75,7 +76,7 @@ fn source_association_is_a_free_carrier_root() {
 fn point(id: &str) -> Point {
     Point::new(
         PointId::mint(id.to_owned()).expect("valid identity"),
-        crate::features::geometry::FinitePoint3::new(Point3 {
+        crate::units::FinitePoint3::new(Point3 {
             x: 0.0,
             y: 0.0,
             z: 0.0,
@@ -93,6 +94,7 @@ fn ir_strategy() -> impl Strategy<Value = CadIr> {
             ir.geometry.points.push(point(&id));
         }
         ir.finalize();
+        crate::examples::add_document_root(&mut ir);
         ir
     })
 }
@@ -127,7 +129,6 @@ fn insert_free_vertex_shell(
             id: VertexId::mint(vertex_id).expect("valid identity"),
             point: PointId::mint(point_id).expect("valid identity"),
             tolerance: None,
-            native_ref: None,
         })
         .unwrap();
     draft
@@ -139,7 +140,6 @@ fn insert_free_vertex_shell(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
         })
         .unwrap();
     draft
@@ -163,7 +163,7 @@ proptest! {
 
     #[test]
     fn generated_documents_validate_clean(ir in ir_strategy()) {
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&ir).expect("validate the neutral model");
         prop_assert_eq!(
             report.error_count(),
             0,
@@ -176,7 +176,7 @@ proptest! {
     fn census_matches_arena_lengths(ir in ir_strategy()) {
         let census = ir.census();
         prop_assert_eq!(census["points"], ir.geometry.points.len());
-        let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let report = validate_neutral(&ir).expect("validate the neutral model");
         prop_assert_eq!(&census, &report.entity_counts);
     }
 
@@ -185,14 +185,14 @@ proptest! {
         {
             let malformed = strip_one_namespace_component(ir.geometry.points[0].id.as_str());
             prop_assert!(PointId::mint(malformed.clone()).is_err());
-            let wire = serde_json::to_string(&malformed).unwrap();
+            let wire = json::to_string(&malformed).unwrap();
             prop_assert!(serde_json::from_str::<PointId>(&wire).is_err());
         }
 
         {
             let mut broken = ir.clone();
             broken.geometry.points.push(broken.geometry.points[0].clone());
-            let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
+            let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
                 has_error(&report, Check::Identity),
                 "findings: {:?}",
@@ -203,7 +203,7 @@ proptest! {
         if ir.geometry.points.len() >= 2 {
             let mut broken = ir.clone();
             broken.geometry.points.swap(0, 1);
-            let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
+            let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
                 has_error(&report, Check::ArenaOrder),
                 "findings: {:?}",
@@ -217,10 +217,9 @@ proptest! {
                 id: "prop:test:vertex#dangling".try_into().expect("valid identity"),
                 point: PointId::mint("x:y:z#missing").expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             });
             broken.finalize();
-            let report = validate_neutral(&broken, Vec::new()).expect("validate the neutral model");
+            let report = validate_neutral(&broken).expect("validate the neutral model");
             prop_assert!(
                 has_error(&report, Check::ReferentialIntegrity),
                 "findings: {:?}",
@@ -231,8 +230,8 @@ proptest! {
 
     #[test]
     fn validation_is_deterministic(ir in ir_strategy()) {
-        let a = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
-        let b = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+        let a = validate_neutral(&ir).expect("validate the neutral model");
+        let b = validate_neutral(&ir).expect("validate the neutral model");
         prop_assert_eq!(a.findings, b.findings);
     }
 
@@ -257,7 +256,6 @@ proptest! {
                 id: vertex_id.clone().try_into().expect("valid identity"),
                 point: missing.try_into().expect("valid identity"),
                 tolerance: None,
-                native_ref: None,
             })
             .unwrap();
         let mut base = CadIr::empty();
@@ -284,7 +282,8 @@ proptest! {
         let mut base = CadIr::empty();
         draft.commit_model(&mut base, &cadmpeg_core::decode::test_support::service_decode_context()).unwrap().unwrap();
         base.finalize();
-        let report = validate_neutral(&base, Vec::new()).expect("validate the neutral model");
+        crate::examples::add_document_root(&mut base);
+        let report = validate_neutral(&base).expect("validate the neutral model");
         prop_assert_eq!(
             report.error_count(),
             0,
@@ -298,13 +297,10 @@ mod reports;
 
 mod geometry_admission;
 
-mod features_admission;
-
 mod borrowed_serialization;
 
 mod wire_form_census;
 
 mod repro;
 
-#[cfg(feature = "schema")]
-mod json_schema;
+mod give_up;

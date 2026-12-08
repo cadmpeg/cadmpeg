@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `cadmpeg measure`: geometric measurement of a loaded model.
 //!
-//! The command loads a native file or CADIR at geometry depth, refuses a
-//! document that holds no geometry, measures the selected rows under one
-//! session, and prints text, TSV or the JSON command report.
+//! The command loads a native file or CADIR at geometry depth, measures the
+//! selected rows under one session, and prints text, TSV or the JSON command
+//! report. A document whose scope holds no model class measures no body and
+//! charges `measure:output.empty`, which `--reject-empty` refuses.
 
 mod args;
 pub(crate) mod geometry_diff;
@@ -16,6 +17,7 @@ use std::process::ExitCode;
 use anyhow::anyhow;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodeDepth};
 use cadmpeg_ir::report::decode::DecodeReport;
+use cadmpeg_ir::report::strictness::{code_name, Strictness};
 use cadmpeg_ir::DecodeOptions;
 use cadmpeg_measure::report::MeasureReport;
 use cadmpeg_measure::{MeasureError, MeasureInput, MeasureOptions, Measurer, WorkProfile};
@@ -52,6 +54,8 @@ pub(crate) struct MeasureCommand<'a> {
     pub(crate) options: DecodeOptions,
     pub(crate) profile: WorkProfile,
     pub(crate) density: Option<cadmpeg_measure::Density>,
+    /// Refuse a measurement that charges `measure:output.empty`.
+    pub(crate) reject_empty: bool,
 }
 
 /// Where the measured document came from.
@@ -72,7 +76,8 @@ struct MeasureBody<'a> {
 /// The `measure` body of a command report.
 #[derive(Serialize)]
 pub(crate) struct MeasurePayload<'a> {
-    decode_report: Option<&'a DecodeReport>,
+    #[serde(flatten)]
+    load: crate::application::document::LoadReports<'a>,
     measure: MeasureBody<'a>,
 }
 
@@ -80,7 +85,7 @@ fn input_summary(document: &LoadedDocument) -> InputSummary<'_> {
     InputSummary {
         format: document.decode_report().map(DecodeReport::format),
         origin: match document.origin {
-            LoadOrigin::Neutral => "neutral",
+            LoadOrigin::Neutral | LoadOrigin::Read { .. } => "neutral",
             LoadOrigin::Restored { .. } => "restored",
             LoadOrigin::Decoded { .. } => "decoded",
         },
@@ -103,11 +108,10 @@ pub(crate) fn measure(
                 anyhow!("--tsv prints one table; select one of faces, edges or surfaces").into(),
             );
         }
-        let loaded = loader::load_artifact(inputs, command.path, command.options, command.forced)?;
+        let loaded = loader::load_artifact(inputs, command.path, &command.options, command.forced)?;
         if let Some(report) = loaded.decode_report() {
             print_decode_report(&mut io::stderr(), report)?;
         }
-        require_geometry(&loaded)?;
         let selection = command.selection.resolve(&loaded.ir)?;
         let geometry_transferred = loaded
             .decode_report()
@@ -117,11 +121,20 @@ pub(crate) fn measure(
                 options: &command.options,
                 profile: command.profile,
                 density: command.density,
+                reject_empty: command.reject_empty,
             },
             &loaded,
             &selection,
             geometry_transferred,
         )?;
+        for loss in report.losses() {
+            eprintln!(
+                "{}: {}: {}",
+                loss.severity,
+                code_name(&loss.code),
+                loss.message
+            );
+        }
         if !geometry_transferred {
             eprintln!("note: the decode transferred no geometry");
         }
@@ -129,7 +142,7 @@ pub(crate) fn measure(
             eprintln!("{note}");
         }
         let payload = MeasurePayload {
-            decode_report: loaded.decode_report(),
+            load: loaded.load_reports(),
             measure: MeasureBody {
                 input: input_summary(&loaded),
                 report: &report,
@@ -159,19 +172,34 @@ struct Session<'a> {
     options: &'a DecodeOptions,
     profile: WorkProfile,
     density: Option<cadmpeg_measure::Density>,
+    /// Refuse a measurement that charges `measure:output.empty`.
+    reject_empty: bool,
 }
 
-/// Refuse a document that holds no geometry.
+impl Session<'_> {
+    /// The measurement's strictness.
+    fn strictness(self) -> Strictness {
+        if self.reject_empty {
+            Strictness::default().with_code("measure:output.empty")
+        } else {
+            Strictness::default()
+        }
+    }
+}
+
+/// Refuse a document that holds no geometry, for `diff --geometry`.
 fn require_geometry(loaded: &LoadedDocument) -> Result<(), ApplicationError> {
     if !loaded.ir.scope().model {
-        return Err(ConversionRefusal::InsufficientMeasureDepth {
-            depth: DepthReport {
-                needed: DecodeDepth::Geometry,
-                recorded: DecodeDepth::Container,
-            },
-            decode_report: loaded.decode_report().cloned(),
-        }
-        .into());
+        return Err(
+            ApplicationError::from(ConversionRefusal::InsufficientMeasureDepth {
+                depth: DepthReport {
+                    needed: DecodeDepth::Geometry,
+                    recorded: DecodeDepth::Container,
+                },
+                decode_report: loaded.reported_decode().cloned(),
+            })
+            .with_load(loaded),
+        );
     }
     Ok(())
 }
@@ -183,35 +211,48 @@ fn run(
     selection: &cadmpeg_measure::Selection,
     geometry_transferred: bool,
 ) -> Result<MeasureReport, ApplicationError> {
-    let arena = DecodeArena::new();
-    let ctx = DecodeContext::for_loaded_input(&arena, &session.options.policy, loaded.input_bytes)
-        .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
-    let input = MeasureInput {
-        ir: &loaded.ir,
-        fidelity: loaded.fidelity(),
-        geometry_transferred,
-    };
-    let measured = Measurer::new(
-        input,
-        MeasureOptions {
-            work: session.profile,
-            density: session.density,
-        },
-    )
-    .measure(&ctx, selection);
-    let finished = ctx.finish_session();
-    let report = match measured {
-        Ok(report) => report,
-        Err(MeasureError::Codec(error)) => {
-            return Err(ApplicationError::from(error).at_stage(RefusalStage::Measure))
-        }
-        Err(MeasureError::OutsideScope { entity }) => {
-            return Err(anyhow!("{entity} is not in the --body scope").into())
-        }
-        Err(
-            error @ (MeasureError::UnknownEntity { .. } | MeasureError::OutsideOccurrence { .. }),
-        ) => return Err(anyhow!("{error}").into()),
-    };
-    finished.map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
-    Ok(report)
+    (|| {
+        let arena = DecodeArena::new();
+        let ctx =
+            DecodeContext::for_loaded_input(&arena, &session.options.policy, loaded.input_bytes)
+                .map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
+        let input = MeasureInput {
+            ir: &loaded.ir,
+            fidelity: loaded.fidelity(),
+            geometry_transferred,
+        };
+        let measured = Measurer::new(
+            input,
+            MeasureOptions {
+                work: session.profile,
+                density: session.density,
+                strictness: session.strictness(),
+            },
+        )
+        .measure(&ctx, selection);
+        let finished = ctx.finish_session();
+        let report = match measured {
+            Ok(report) => report,
+            Err(MeasureError::Codec(error)) => {
+                return Err(ApplicationError::from(error).at_stage(RefusalStage::Measure))
+            }
+            Err(MeasureError::StrictRejected { report, entry }) => {
+                return Err(ConversionRefusal::StrictMeasureRejected {
+                    decode_report: loaded.reported_decode().cloned(),
+                    loss: Box::new(report.losses()[entry].clone()),
+                }
+                .into())
+            }
+            Err(MeasureError::OutsideScope { entity }) => {
+                return Err(anyhow!("{entity} is not in the --body scope").into())
+            }
+            Err(
+                error @ (MeasureError::UnknownEntity { .. }
+                | MeasureError::OutsideOccurrence { .. }),
+            ) => return Err(anyhow!("{error}").into()),
+        };
+        finished.map_err(|error| ApplicationError::from(error).at_stage(RefusalStage::Measure))?;
+        Ok(report)
+    })()
+    .map_err(|error: ApplicationError| error.with_load(loaded))
 }

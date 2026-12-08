@@ -791,11 +791,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -844,11 +839,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -897,11 +887,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -950,11 +935,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1003,11 +983,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1056,11 +1031,6 @@
           "definition": {
             "family": {
               "context": {
-                "discontinuities": [
-                  [],
-                  [],
-                  []
-                ],
                 "parameter_range": [
                   0.0,
                   1.0
@@ -1186,25 +1156,17 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assembly_joints": [],
       "assets": [],
       "attributes": [],
       "colliders": [],
-      "configurations": [],
       "declared_measures": [],
       "drawings": [],
-      "feature_input_topologies": [],
-      "feature_result_topologies": [],
-      "features": [],
-      "history_bodies": [],
       "mass_properties": [],
       "occurrences": [],
-      "parameters": [],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1215,8 +1177,6 @@
           "id": "catia:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
-          "sketches": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1224,17 +1184,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
-      "sketch_constraints": [],
-      "sketch_entities": [],
-      "sketches": [],
       "solver_settings": [],
-      "spatial_sketch_constraints": [],
-      "spatial_sketch_entities": [],
-      "spatial_sketches": [],
-      "spreadsheets": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "catia": {
@@ -1272,6 +1223,7 @@
         "e5_nurbs_limit_programs": [],
         "entity_records": [],
         "external_references": [],
+        "feature_containers": [],
         "finjpl_segments": [],
         "inline_fields": [],
         "legacy_entity_runs": [],
@@ -1324,7 +1276,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {},
@@ -1640,12 +1592,10 @@
       "supported_surface_roster_record_count": 0,
       "transferred_appearance_asset_count": 0,
       "transferred_appearance_binding_count": 0,
-      "transferred_configuration_count": 0,
       "transferred_consolidated_line_profile_count": 0,
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -1657,7 +1607,6 @@
       "transferred_relation_program_input_parameter_count": 0,
       "transferred_sketch_constraint_count": 0,
       "transferred_sketch_count": 0,
-      "transferred_sketch_entity_count": 0,
       "typed_object_stream_class_21_pcurve_suffix_scalar_count": 6,
       "typed_object_stream_edge_terminal_control_01_count": 0,
       "typed_object_stream_edge_terminal_control_02_count": 0,
@@ -1749,8 +1698,7 @@
           "value": {
             "code": "topology.b5-gauge-substituted",
             "kind": "topology_not_transferred",
-            "namespace": "catia",
-            "strict_floor": "warning"
+            "namespace": "catia"
           }
         },
         "message": "B5 topology was transferred. Its carrier-relative face-sense choices and inferred body kind do not establish outward-shell orientation or source body dimension. Gauged b5 03 5f face records, by object id (1): 500.",
@@ -1765,7 +1713,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -1885,49 +1833,49 @@
         },
         "catia:b5:edge#300": {
           "fields": {
+            "carrier.param_range": "derived",
             "ends.end": "derived",
-            "ends.start": "derived",
-            "param_range": "derived"
+            "ends.start": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:edge#301": {
           "fields": {
+            "carrier.param_range": "derived",
             "ends.end": "derived",
-            "ends.start": "derived",
-            "param_range": "derived"
+            "ends.start": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:edge#302": {
           "fields": {
+            "carrier.param_range": "derived",
             "ends.end": "derived",
-            "ends.start": "derived",
-            "param_range": "derived"
+            "ends.start": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:edge#303": {
           "fields": {
+            "carrier.param_range": "derived",
             "ends.end": "derived",
-            "ends.start": "derived",
-            "param_range": "derived"
+            "ends.start": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:edge#304": {
           "fields": {
+            "carrier.param_range": "derived",
             "ends.end": "derived",
-            "ends.start": "derived",
-            "param_range": "derived"
+            "ends.start": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:edge#305": {
           "fields": {
+            "carrier.param_range": "derived",
             "ends.end": "derived",
-            "ends.start": "derived",
-            "param_range": "derived"
+            "ends.start": "derived"
           },
           "kind": "fields"
         },
@@ -1942,55 +1890,53 @@
         },
         "catia:b5:loop#400": {
           "fields": {
-            "boundary_role": "derived",
-            "coedges": "derived",
-            "face": "derived",
-            "vertex_uses": "derived"
+            "boundary.coedges": "derived",
+            "boundary.vertex_uses": "derived",
+            "face": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:loop#401": {
           "fields": {
-            "boundary_role": "derived",
-            "coedges": "derived",
-            "face": "derived",
-            "vertex_uses": "derived"
+            "boundary.coedges": "derived",
+            "boundary.vertex_uses": "derived",
+            "face": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:pcurve#200": {
           "fields": {
-            "parameter_range": "derived"
+            "metadata.form.parameter_range": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:pcurve#201": {
           "fields": {
-            "parameter_range": "derived"
+            "metadata.form.parameter_range": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:pcurve#202": {
           "fields": {
-            "parameter_range": "derived"
+            "metadata.form.parameter_range": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:pcurve#203": {
           "fields": {
-            "parameter_range": "derived"
+            "metadata.form.parameter_range": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:pcurve#204": {
           "fields": {
-            "parameter_range": "derived"
+            "metadata.form.parameter_range": "derived"
           },
           "kind": "fields"
         },
         "catia:b5:pcurve#205": {
           "fields": {
-            "parameter_range": "derived"
+            "metadata.form.parameter_range": "derived"
           },
           "kind": "fields"
         },
@@ -2042,7 +1988,6 @@
         "catia:b5:surface-curve#300": {
           "entity": "derived",
           "fields": {
-            "curve": "derived",
             "definition": "derived"
           },
           "kind": "entity"
@@ -2050,7 +1995,6 @@
         "catia:b5:surface-curve#301": {
           "entity": "derived",
           "fields": {
-            "curve": "derived",
             "definition": "derived"
           },
           "kind": "entity"
@@ -2058,7 +2002,6 @@
         "catia:b5:surface-curve#302": {
           "entity": "derived",
           "fields": {
-            "curve": "derived",
             "definition": "derived"
           },
           "kind": "entity"
@@ -2066,7 +2009,6 @@
         "catia:b5:surface-curve#303": {
           "entity": "derived",
           "fields": {
-            "curve": "derived",
             "definition": "derived"
           },
           "kind": "entity"
@@ -2074,7 +2016,6 @@
         "catia:b5:surface-curve#304": {
           "entity": "derived",
           "fields": {
-            "curve": "derived",
             "definition": "derived"
           },
           "kind": "entity"
@@ -2082,7 +2023,6 @@
         "catia:b5:surface-curve#305": {
           "entity": "derived",
           "fields": {
-            "curve": "derived",
             "definition": "derived"
           },
           "kind": "entity"
@@ -2132,254 +2072,9 @@
         }
       },
       "provenance": {
-        "catia:b5:body#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "single_body"
-        },
-        "catia:b5:coedge#400-0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#400-1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#400-2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#401-0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#401-1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:coedge#401-2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "serialized_loop_member"
-        },
-        "catia:b5:curve#300": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#301": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#302": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#303": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#304": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:curve#305": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "pcurve_lifted_3d_curve"
-        },
-        "catia:b5:edge#300": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#301": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#302": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#303": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#304": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:edge#305": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5e_edge"
-        },
-        "catia:b5:face#500": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5f_face"
-        },
-        "catia:b5:loop#400": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "62_loop"
-        },
-        "catia:b5:loop#401": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "62_loop"
-        },
-        "catia:b5:pcurve#200": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#201": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#202": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#203": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#204": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:pcurve#205": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "21_pcurve"
-        },
-        "catia:b5:point#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#3": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#4": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:point#5": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:region#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "derived_region"
-        },
-        "catia:b5:shell#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "derived_shell"
-        },
-        "catia:b5:surface#100": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "face_surface"
-        },
-        "catia:b5:surface-curve#300": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#301": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#302": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#303": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#304": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:surface-curve#305": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "parametric_surface_curve"
-        },
-        "catia:b5:vertex#0": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#1": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#2": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#3": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#4": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
-        "catia:b5:vertex#5": {
-          "offset": 0,
-          "stream": "catia:object_stream_b5_03",
-          "tag": "5d_logical_vertex"
-        },
         "catia:payload:unknown#freeform": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:float-packed-inner-no-fbb"
         }
       }
@@ -2395,7 +2090,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

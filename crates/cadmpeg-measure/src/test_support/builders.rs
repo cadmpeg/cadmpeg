@@ -219,15 +219,13 @@ impl Builder {
         let [x, y, z] = position;
         self.ir.geometry.points.push(Point::new(
             point.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(x, y, z))
-                .expect("finite"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(x, y, z)).expect("finite"),
             None,
         ));
         self.ir.geometry.vertices.push(Vertex {
             id: vertex.clone(),
             point,
             tolerance: None,
-            native_ref: None,
         });
         vertex
     }
@@ -258,7 +256,6 @@ impl Builder {
             geometry: CurveGeometry::Solved(geometry),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         curve
     }
@@ -271,7 +268,6 @@ impl Builder {
             carrier,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: None,
-            native_ref: None,
         });
         edge
     }
@@ -544,7 +540,6 @@ impl Builder {
             id: pcurve.clone(),
             geometry,
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         let loop_id = self
             .ir
@@ -638,7 +633,6 @@ impl Builder {
                 )),
             },
             source_object: None,
-            native_ref: None,
         });
         surface
     }
@@ -662,7 +656,6 @@ impl Builder {
                     vertex: vertex.clone(),
                     pcurves: Vec::new(),
                 },
-                native_ref: None,
             });
             loops.push(loop_id);
         }
@@ -747,7 +740,6 @@ impl Builder {
             id: surface.clone(),
             geometry: SurfaceGeometry::Solved(geometry),
             source_object: None,
-            native_ref: None,
         });
         surface
     }
@@ -779,7 +771,6 @@ impl Builder {
                     sense: *coedge_sense,
                     pcurves: Vec::new(),
                     use_curve: None,
-                    native_ref: None,
                 });
                 coedges.push(coedge);
             }
@@ -787,7 +778,6 @@ impl Builder {
                 id: loop_id.clone(),
                 face: face.clone(),
                 boundary: LoopBoundary::Ring(LoopRing::new(coedges, Vec::new()).expect("ring")),
-                native_ref: None,
             });
             loops.push(loop_id);
         }
@@ -807,7 +797,6 @@ impl Builder {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         self.faces.push(face.clone());
         face
@@ -868,7 +857,6 @@ impl Builder {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         let coedges = self.ir.geometry.coedges.clone();
@@ -1057,6 +1045,61 @@ fn placed_cuboid(
     builder.finish(BodyKind::Solid)
 }
 
+/// The solid right prism over the regular polygon of `sides` corners on the
+/// unit circle in `z = 0`, from `z = 0` to `z = 1`: plane faces whose
+/// carriers face outward, listed bottom, top, then side `i` from corner `i`
+/// to corner `i + 1`.
+pub(crate) fn prism(sides: usize) -> CadIr {
+    let mut builder = Builder::new();
+    let step = std::f64::consts::TAU / f64::from(u32::try_from(sides).expect("side count"));
+    let corner = |index: usize, z: f64| {
+        let angle = step * f64::from(u32::try_from(index % sides).expect("corner"));
+        [angle.cos(), angle.sin(), z]
+    };
+    let bottom: Vec<VertexId> = (0..sides)
+        .map(|index| builder.vertex(corner(index, 0.0)))
+        .collect();
+    let top: Vec<VertexId> = (0..sides)
+        .map(|index| builder.vertex(corner(index, 1.0)))
+        .collect();
+    let next = |index: usize| (index + 1) % sides;
+    let bottom_edges: Vec<EdgeId> = (0..sides)
+        .map(|index| builder.line(&bottom[index], &bottom[next(index)]))
+        .collect();
+    let top_edges: Vec<EdgeId> = (0..sides)
+        .map(|index| builder.line(&top[index], &top[next(index)]))
+        .collect();
+    let vertical: Vec<EdgeId> = (0..sides)
+        .map(|index| builder.line(&bottom[index], &top[index]))
+        .collect();
+    let x_axis = [1.0, 0.0, 0.0];
+    let surface = builder.plane([0.0, 0.0, 0.0], [0.0, 0.0, -1.0], x_axis);
+    let ring: Vec<(EdgeId, Sense)> = std::iter::once(0)
+        .chain((1..sides).rev())
+        .map(|index| (bottom_edges[index].clone(), Sense::Reversed))
+        .collect();
+    builder.face(&surface, Sense::Forward, &[ring], true);
+    let surface = builder.plane([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], x_axis);
+    let ring: Vec<(EdgeId, Sense)> = top_edges
+        .iter()
+        .map(|edge| (edge.clone(), Sense::Forward))
+        .collect();
+    builder.face(&surface, Sense::Forward, &[ring], true);
+    for index in 0..sides {
+        let mid = step * (f64::from(u32::try_from(index).expect("side")) + 0.5);
+        let (sin, cos) = mid.sin_cos();
+        let surface = builder.plane(corner(index, 0.0), [cos, sin, 0.0], [-sin, cos, 0.0]);
+        let ring = vec![
+            (bottom_edges[index].clone(), Sense::Forward),
+            (vertical[next(index)].clone(), Sense::Forward),
+            (top_edges[index].clone(), Sense::Reversed),
+            (vertical[index].clone(), Sense::Reversed),
+        ];
+        builder.face(&surface, Sense::Forward, &[ring], true);
+    }
+    builder.finish(BodyKind::Solid)
+}
+
 /// The solid right circular cylinder of `radius` about `+z` through the
 /// origin, from `z = 0` to `z = height`: a seam-cut side and two discs.
 pub(crate) fn cylinder_solid(radius: f64, height: f64) -> CadIr {
@@ -1190,8 +1233,35 @@ pub(crate) fn renamed(ir: &CadIr, from: &str, to: &str) -> CadIr {
     copy
 }
 
-/// The neutral arenas of `a` and `b` in one document; `b`'s IDs must not
-/// collide with `a`'s.
+/// `later`'s list members appended to `earlier`'s same-named lists; every
+/// other field of the two records is equal.
+fn joined(earlier: &mut serde_json::Value, later: &serde_json::Value, arena: &str) {
+    let (Some(fields), Some(others)) = (earlier.as_object_mut(), later.as_object()) else {
+        panic!("`{arena}` states a record that is no object");
+    };
+    for (name, other) in others {
+        match (fields.get_mut(name), other) {
+            (Some(serde_json::Value::Array(members)), serde_json::Value::Array(more)) => {
+                for member in more {
+                    if !members.contains(member) {
+                        members.push(member.clone());
+                    }
+                }
+            }
+            (Some(value), other) => assert_eq!(
+                value, other,
+                "`{arena}` states `{name}` differently for one id in the two documents"
+            ),
+            (None, other) => {
+                fields.insert(name.clone(), other.clone());
+            }
+        }
+    }
+}
+
+/// The neutral arenas of `a` and `b` in one document. A record both state
+/// under one id appears once, with the members of its lists joined; `b`'s
+/// other IDs must not collide with `a`'s.
 pub(crate) fn merged(a: &CadIr, b: &CadIr) -> CadIr {
     let mut first: serde_json::Value =
         serde_json::from_str(&a.to_canonical_json().expect("json")).expect("value");
@@ -1213,6 +1283,13 @@ pub(crate) fn merged(a: &CadIr, b: &CadIr) -> CadIr {
             ) {
                 target.extend(records.iter().cloned());
                 target.sort_by(|left, right| left["id"].as_str().cmp(&right["id"].as_str()));
+                target.dedup_by(|later, earlier| {
+                    let repeated = later["id"] == earlier["id"];
+                    if repeated {
+                        joined(earlier, later, arena);
+                    }
+                    repeated
+                });
             }
         }
     }

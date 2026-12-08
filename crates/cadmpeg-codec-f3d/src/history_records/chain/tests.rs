@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::history_records::*;
+use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::math::{Point3, Vector3};
 
 fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
@@ -173,6 +174,21 @@ fn topology(keys: &[i64], changed: bool) -> AsmHistoricalTopology {
                 carrier: None,
             })
             .collect(),
+        face_samples: keys
+            .iter()
+            .map(|&key| AsmHistoricalFaceSample {
+                face: key,
+                surface: crate::history_records::HistoricalFaceSurface::Plane(
+                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
+                        origin,
+                        axis,
+                        Vector3::new(1.0, 0.0, 0.0),
+                    )
+                    .unwrap(),
+                ),
+                reversed: changed,
+            })
+            .collect(),
         ..AsmHistoricalTopology::default()
     };
     for attribute in [10, 20] {
@@ -292,6 +308,7 @@ fn expected_topology(state_id: i64, scope: AsmTopologyScope) -> Option<AsmHistor
         expected.vertex_points.clear();
         expected.point_positions.clear();
         expected.edge_samples.clear();
+        expected.face_samples.clear();
         if !expected.has_retained_rows() {
             return None;
         }
@@ -347,6 +364,26 @@ fn cache_only_materializes_requested_members_and_resets() {
     assert!(history.clone().materialized.states.get().is_none());
     history.release_topologies();
     assert!(history.materialized.states.get().is_none());
+}
+
+#[test]
+fn the_states_that_hold_a_body_are_named() {
+    let mut history = chain();
+    assert_eq!(
+        history.body_states(),
+        ["state-0", "state-1", "state-2", "state-3"]
+    );
+    // Without the body of the oldest state, the state that deletes it has no
+    // topology.
+    let oldest = history
+        .states
+        .iter_mut()
+        .find(|state| state.state_id == 0)
+        .and_then(|state| state.transition.as_mut())
+        .expect("the oldest transition");
+    oldest.topology.bodies.inserted.clear();
+    history.invalidate_all_caches();
+    assert_eq!(history.body_states(), ["state-1"]);
 }
 
 #[test]
@@ -413,11 +450,11 @@ fn transition_and_history_serde_preserve_data_and_clear_cache() {
     for state in history.states() {
         assert!(history.topology(state).is_some());
         let transition = state.transition.as_ref().unwrap();
-        let bytes = serde_json::to_vec(transition).unwrap();
-        assert_eq!(*transition, serde_json::from_slice(&bytes).unwrap());
+        let bytes = json::to_vec(transition).unwrap();
+        assert_eq!(*transition, json::from_slice(&bytes).unwrap());
     }
-    let bytes = serde_json::to_vec(&history).unwrap();
-    let decoded: AsmHistory = serde_json::from_slice(&bytes).unwrap();
+    let bytes = json::to_vec(&history).unwrap();
+    let decoded: AsmHistory = json::from_slice(&bytes).unwrap();
     assert_eq!(decoded, history);
     assert!(decoded.materialized.states.get().is_none());
     for state in decoded.states() {
@@ -1106,7 +1143,7 @@ fn carrier_groups_preserve_membership_multiplicity_changes() {
             assert_eq!(transition.rows.surface_repeats.removed, [2]);
         }
         let mut decoded: AsmHistoricalTransition =
-            serde_json::from_slice(&serde_json::to_vec(&transition).unwrap()).unwrap();
+            json::from_slice(&json::to_vec(&transition).unwrap()).unwrap();
         decoded.apply_versions(&mut materialized_versions).unwrap();
         decoded.apply_topology(&mut materialized).unwrap();
         assert_eq!(materialized, topologies[index]);
@@ -1183,7 +1220,7 @@ fn shared_carrier_slot_rows_change_as_groups() {
             assert_eq!(transition.rows.surface_axes.removed, [2]);
         }
         let decoded: AsmHistoricalTransition =
-            serde_json::from_slice(&serde_json::to_vec(&transition).unwrap()).unwrap();
+            json::from_slice(&json::to_vec(&transition).unwrap()).unwrap();
         decoded.apply_topology(&mut materialized).unwrap();
         assert_eq!(materialized, topologies[index], "state {index}");
         memberships.apply(&decoded).unwrap();
@@ -1417,4 +1454,38 @@ fn a_changed_envelope_bound_has_a_row_delta() {
     let delta = AsmHistoricalRowDelta::between(&[before], std::slice::from_ref(&after)).unwrap();
     assert_eq!(delta.set, vec![after]);
     assert!(delta.removed.is_empty());
+}
+
+#[test]
+fn visiting_states_matches_their_materializations() {
+    let mut broken = chain();
+    transition_mut(&mut broken, 3)
+        .rows
+        .face_surfaces
+        .removed
+        .push(99);
+    for mut history in [chain(), broken] {
+        for _ in 0..2 {
+            let wanted = (0..=history.states().len()).collect::<BTreeSet<_>>();
+            let mut visited = BTreeMap::new();
+            history.visit_topologies(&wanted, |index, topology| {
+                assert!(visited.insert(index, topology.cloned()).is_none());
+            });
+            assert!(history.materialized.states.get().is_none());
+            let expected = wanted
+                .iter()
+                .map(|&index| {
+                    let state = history.states().get(index);
+                    (
+                        index,
+                        state.and_then(|state| history.topology(state)).cloned(),
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            assert_eq!(visited, expected);
+            assert!(expected.values().any(Option::is_some));
+            assert!(expected.values().any(Option::is_none));
+            crate::history::discard_projection_caches(std::slice::from_mut(&mut history));
+        }
+    }
 }

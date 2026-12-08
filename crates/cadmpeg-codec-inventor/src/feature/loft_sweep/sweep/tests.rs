@@ -120,55 +120,13 @@ impl Fixture {
         )
     }
 
-    fn validates(&self, definition: &FeatureDefinition) -> bool {
-        validates(
-            &self.source,
-            definition,
-            |r| {
-                self.properties
-                    .iter()
-                    .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
-            },
-            |r| (r.record_ordinal() == Some(3)).then_some((&self.parameter, &self.value)),
-            |r| (r.record_ordinal() == Some(20)).then_some(&self.dimension),
-        )
-    }
-
     fn change_kind(&mut self, i: usize, edit: impl FnOnce(&mut PmDcFeaturePropertyKind)) {
         self.properties[i] = edited(&self.properties[i], |p| edit(&mut p.kind));
     }
 }
 
-fn definition() -> FeatureDefinition {
-    FeatureDefinition::Operation(FeatureOperation::Sweep {
-        shape: SweepShape::Solid {
-            op: SolidSweepOperation::NewBody,
-            section: SweepSection::Profile(
-                cadmpeg_ir::features::profiles::PlanarProfileRef::native(
-                    "synthetic:profile#p".into(),
-                ),
-            ),
-            sections: Vec::new(),
-        },
-        path: Some(cadmpeg_ir::features::profiles::PathRef::Native(
-            "synthetic:path#p".into(),
-        )),
-        orientation: None,
-        transition: None,
-        transformation: None,
-        path_tangent: false,
-        linearize: false,
-        twist: None,
-        path_extent: None,
-        guide_rail: None,
-        taper: None,
-        scale: None,
-        allow_multi_profile_faces: None,
-    })
-}
-
 #[test]
-fn circular_operands_and_validator_share_every_control_gate() {
+fn circular_operands_check_every_control_gate() {
     let f = Fixture::new();
     assert_eq!(
         f.admitted(),
@@ -177,13 +135,11 @@ fn circular_operands_and_validator_share_every_control_gate() {
             path: reference(101)
         })
     );
-    assert!(f.validates(&definition()));
     for property in [1, 9] {
         let mut f = Fixture::new();
         f.properties[property].identity.type_id =
             RecordTypeId::from_bytes(crate::feature::PLATE_PROFILE_SELECTION_TYPE);
         assert!(f.admitted().is_ok());
-        assert!(f.validates(&definition()));
     }
     for (property, slot) in [(2, 2), (3, 4), (5, 8), (6, 9), (7, 10)] {
         for discriminator in [false, true] {
@@ -202,7 +158,6 @@ fn circular_operands_and_validator_share_every_control_gate() {
                 }
             });
             assert_eq!(f.admitted(), Err(NativeReason::Slot(slot)));
-            assert!(!f.validates(&definition()));
         }
         let mut f = Fixture::new();
         f.properties[property].identity.type_id = RecordTypeId::from_bytes(SWEEP_SCALING_TYPE);
@@ -210,7 +165,6 @@ fn circular_operands_and_validator_share_every_control_gate() {
             f.properties[property].identity.type_id = RecordTypeId::from_bytes(SWEEP_MODE_TYPE);
         }
         assert_eq!(f.admitted(), Err(NativeReason::Slot(slot)));
-        assert!(!f.validates(&definition()));
     }
 }
 
@@ -227,12 +181,10 @@ fn angle_and_dimension_refusals_check_nominal_model_units_and_reference() {
             _ => f.parameter.identity.type_id = RecordTypeId::from_bytes(SWEEP_MODE_TYPE),
         }
         assert_eq!(f.admitted(), Err(NativeReason::Angle));
-        assert!(!f.validates(&definition()));
     }
     let mut f = Fixture::new();
     f.dimension = edited(&f.dimension, |d| d.parameter = reference(5));
     assert_eq!(f.admitted(), Err(NativeReason::Dimension));
-    assert!(!f.validates(&definition()));
     let mut f = Fixture::new();
     f.change_kind(4, |kind| {
         *kind = PmDcFeaturePropertyKind::References {
@@ -241,7 +193,6 @@ fn angle_and_dimension_refusals_check_nominal_model_units_and_reference() {
         }
     });
     assert_eq!(f.admitted(), Err(NativeReason::Dimension));
-    assert!(!f.validates(&definition()));
 }
 
 #[test]
@@ -259,14 +210,12 @@ fn selection_result_and_extra_slot_refusals_are_ordered() {
             _ => panic!("selection or result"),
         });
         assert_eq!(f.admitted(), Err(reason));
-        assert!(!f.validates(&definition()));
     }
     let mut f = Fixture::new();
     f.source = test_feature(30, 16, &[(5, 11), (15, 15)]);
     assert_eq!(f.admitted(), Err(NativeReason::Slot(5)));
     f.source = test_feature(30, 15, &[]);
     assert_eq!(f.admitted(), Err(NativeReason::Slots));
-    assert!(!f.validates(&definition()));
 }
 
 #[test]
@@ -307,20 +256,11 @@ fn projection_emits_the_first_refused_sweep_check() {
         &label,
         &index,
         crate::feature::FeatureFamily::Sweep,
+        |_| None,
         &mut losses
     )
     .is_none());
     assert_eq!(losses, vec![NativeReason::ResultCollection.note()]);
-}
-
-#[test]
-fn validator_refuses_unrepresented_sweep_controls() {
-    for field in ["path_tangent", "linearize"] {
-        let mut value = serde_json::to_value(definition()).expect("definition");
-        value["value"]["value"][field] = serde_json::json!(true);
-        let value = serde_json::from_value(value).expect("changed definition");
-        assert!(!Fixture::new().validates(&value));
-    }
 }
 
 #[test]
@@ -330,7 +270,6 @@ fn versioned_extent_and_absent_dimension_keep_the_same_predicate() {
         s.save_version_major = crate::feature::EXTENT_TYPE_12_FIRST_MAJOR;
     });
     assert_eq!(f.admitted(), Err(NativeReason::Slot(4)));
-    assert!(!f.validates(&definition()));
     f.change_kind(3, |kind| {
         let PmDcFeaturePropertyKind::Enumeration { type_value, .. } = kind else {
             panic!("extent")
@@ -338,7 +277,6 @@ fn versioned_extent_and_absent_dimension_keep_the_same_predicate() {
         *type_value = 12;
     });
     assert!(f.admitted().is_ok());
-    assert!(f.validates(&definition()));
     f.source = edited(&f.source, |s| {
         let mut items = s.properties.references().to_vec();
         items[7] = reference(0);
@@ -351,7 +289,6 @@ fn versioned_extent_and_absent_dimension_keep_the_same_predicate() {
         .expect("property vector");
     });
     assert!(f.admitted().is_ok());
-    assert!(f.validates(&definition()));
 }
 
 #[test]
@@ -366,7 +303,6 @@ fn selection_dimension_and_result_types_have_adjacent_refusal_tests() {
         let mut f = Fixture::new();
         f.properties[property].identity.type_id = RecordTypeId::from_bytes(SWEEP_MODE_TYPE);
         assert_eq!(f.admitted(), Err(reason));
-        assert!(!f.validates(&definition()));
     }
     let mut f = Fixture::new();
     f.change_kind(8, |kind| {
@@ -376,5 +312,4 @@ fn selection_dimension_and_result_types_have_adjacent_refusal_tests() {
         *items = reference_list(&[0]);
     });
     assert_eq!(f.admitted(), Err(NativeReason::ResultCollection));
-    assert!(!f.validates(&definition()));
 }

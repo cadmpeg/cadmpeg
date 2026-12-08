@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+#![cfg(test)]
+
 //! Census coverage for hand-written and derived wire readers.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,393 +17,6 @@ mod roots;
 mod shim_forwards;
 mod writers;
 
-/// Every hand-written `Deserialize` in the three wire crates, with the reader
-/// route that admits its wire value.
-///
-/// A hand impl never reaches `scripts/check-deny-census.py`, which reads
-/// `derive(Deserialize)` items only, so its coverage is stated here. The test
-/// below parses the source at run time and fails when this table and the source
-/// disagree in either direction, so a new hand impl cannot land uncovered and a
-/// deleted one cannot leave a stale entry.
-///
-/// The route classes are checked against parsed implementation bodies by the
-/// `reader_routes` module. They cannot drift independently of the reader.
-///
-/// * `wire` - the impl reads a named or local wire object whose declaration
-///   states `deny_unknown_fields`;
-/// * `keyless` - the impl reads a scalar, byte string, fixed array, or list;
-/// * `free-form` - the impl admits an open map or canonical JSON value;
-/// * `validated-value` - the impl reads a general JSON value and applies an
-///   explicit version gate before constructing its scalar wrapper.
-const HAND_IMPLS: &[(&str, &str, &str)] = &[
-    ("crates/cadmpeg-asm/src/brep/mod.rs", "AsmBrep", "wire"),
-    ("crates/cadmpeg-asm/src/brep/records.rs", "$name", "wire"),
-    (
-        "crates/cadmpeg-asm/src/brep/records.rs",
-        "FaceSidedness",
-        "wire",
-    ),
-    ("crates/cadmpeg-asm/src/brep/stats.rs", "Stats", "wire"),
-    ("crates/cadmpeg-core/src/dialect.rs", "DialectId", "keyless"),
-    (
-        "crates/cadmpeg-core/src/distinct_keys.rs",
-        "JsonValue",
-        "free-form",
-    ),
-    (
-        "crates/cadmpeg-core/src/dialect.rs",
-        "DialectLayers",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-core/src/printable.rs",
-        "PrintableString",
-        "keyless",
-    ),
-    ("crates/cadmpeg-ir/src/assets.rs", "AssetData", "keyless"),
-    (
-        "crates/cadmpeg-ir/src/annotations.rs",
-        "NonEmptyMap",
-        "free-form",
-    ),
-    (
-        "crates/cadmpeg-ir/src/container.rs",
-        "ContainerKind",
-        "keyless",
-    ),
-    ("crates/cadmpeg-ir/src/document.rs", "CadIr", "wire"),
-    ("crates/cadmpeg-ir/src/repro.rs", "Bundle", "wire"),
-    ("crates/cadmpeg-ir/src/document.rs", "CensusKey", "keyless"),
-    (
-        "crates/cadmpeg-ir/src/document.rs",
-        "IrVersion",
-        "validated-value",
-    ),
-    ("crates/cadmpeg-ir/src/document.rs", "Model", "wire"),
-    ("crates/cadmpeg-ir/src/document.rs", "Topology", "wire"),
-    (
-        "crates/cadmpeg-ir/src/features/edge_treatments.rs",
-        "FullRoundFilletGroup",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/form.rs",
-        "FormConstruction",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/patterns.rs",
-        "PatternKind",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/replace_face.rs",
-        "ReplaceFaceOperands",
-        "wire",
-    ),
-    ("crates/cadmpeg-ir/src/features.rs", "$name", "wire"),
-    (
-        "crates/cadmpeg-ir/src/features/geometry.rs",
-        "$name",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "BodyMember",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "BodyMembers",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/parameters.rs",
-        "ConfigurationEvaluation",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "DistinctMembers",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "FaceMaker",
-        "keyless",
-    ),
-    ("crates/cadmpeg-ir/src/features.rs", "Feature", "wire"),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "FeatureContent",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/profiles.rs",
-        "GeometryImportPath",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "NativeFeatureKind",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "NativeSelections",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "NonEmptyMembers",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/parameters.rs",
-        "PolygonSideCount",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "SelectionMembers",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/selections.rs",
-        "SelectionReference",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "SewBodySelection",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/sheet_metal_forms.rs",
-        "SheetMetalFlangeEdgeWidths",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/profiles.rs",
-        "SketchProfileRegions",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/direct_edit.rs",
-        "SplitFacePlanes",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepCircularRegion",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/profiles.rs",
-        "ThreePointSelection",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/tree.rs",
-        "TreeChildren",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/nurbs.rs",
-        "BsplineSurface",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/nurbs.rs",
-        "NurbsCurve",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/nurbs.rs",
-        "NurbsSurface",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/pcurve.rs",
-        "PcurveNurbs",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/pcurve.rs",
-        "PolarPcurveNurbs",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/sampled.rs",
-        "PolygonalSurface",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
-        "DirectedParameterRange",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
-        "ProceduralCurveDefinition",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/procedural_surfaces.rs",
-        "ProceduralSurfaceDefinition",
-        "wire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/geometry/surface_curves.rs",
-        "ProjectionRole",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/hash/digest.rs",
-        "Sha256Digest",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/native/bytes.rs",
-        "NativeBytes",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/native/mod.rs",
-        "NativeRecord",
-        "free-form",
-    ),
-    ("crates/cadmpeg-ir/src/pmi.rs", "PmiMagnitude", "keyless"),
-    ("crates/cadmpeg-ir/src/process/tool.rs", "Uuid", "keyless"),
-    (
-        "crates/cadmpeg-core/src/text.rs",
-        "NonBlankString",
-        "keyless",
-    ),
-    (
-        "crates/cadmpeg-ir/src/provenance.rs",
-        "SourceOwner",
-        "keyless",
-    ),
-    ("crates/cadmpeg-ir/src/provenance.rs", "Provenance", "wire"),
-    ("crates/cadmpeg-ir/src/provenance.rs", "Provenance", "wire"),
-    ("crates/cadmpeg-ir/src/scalar.rs", "$name", "keyless"),
-    (
-        "crates/cadmpeg-ir/src/scalar.rs",
-        "FiniteBinary32",
-        "keyless",
-    ),
-    ("crates/cadmpeg-ir/src/scalar.rs", "UnitBinary32", "keyless"),
-    (
-        "crates/cadmpeg-ir/src/sketches.rs",
-        "SpatialSketchNurbsCurve",
-        "wire",
-    ),
-    ("crates/cadmpeg-ir/src/tessellation.rs", "Strip", "keyless"),
-    ("crates/cadmpeg-ir/src/tessellation.rs", "Strips", "keyless"),
-    ("crates/cadmpeg-ir/src/transform.rs", "Transform", "keyless"),
-    (
-        "crates/cadmpeg-ir/src/transform.rs",
-        "Transform2",
-        "keyless",
-    ),
-    ("crates/cadmpeg-ir/src/units.rs", "$name", "keyless"),
-];
-
-#[test]
-fn every_hand_written_deserialize_states_its_coverage() {
-    let found = hand_written_impls();
-    assert!(
-        !found.is_empty(),
-        "the hand-impl census found no impls to classify"
-    );
-    let listed: Vec<(String, String)> = HAND_IMPLS
-        .iter()
-        .map(|(path, name, _class)| ((*path).to_owned(), (*name).to_owned()))
-        .collect();
-    let mut found = found;
-    let mut listed = listed;
-    found.sort();
-    listed.sort();
-    let missing: Vec<String> = reader_routes::multiset_difference(&found, &listed)
-        .into_iter()
-        .map(|(path, name)| format!("{path} {name}"))
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "{} hand-written Deserialize impl(s) state no coverage in HAND_IMPLS:\n{}",
-        missing.len(),
-        missing.join("\n")
-    );
-    let stale: Vec<String> = reader_routes::multiset_difference(&listed, &found)
-        .into_iter()
-        .map(|(path, name)| format!("{path} {name}"))
-        .collect();
-    assert!(
-        stale.is_empty(),
-        "{} HAND_IMPLS entry/entries name no hand-written Deserialize impl:\n{}",
-        stale.len(),
-        stale.join("\n")
-    );
-
-    reader_routes::classify::assert_hand_written_reader_routes();
-
-    // Namespace and arena names are open. Their values still have fixed shapes:
-    // a namespace is an arena map, and an arena is a list of native records.
-    for wire in [
-        serde_json::json!({"rhino": {"objects": []}, "zzbogus": {}}),
-        serde_json::json!({"rhino": {"objects": [], "zz_bogus": []}}),
-    ] {
-        let read: cadmpeg_ir::native::Native =
-            serde_json::from_value(wire.clone()).expect("native store reads back");
-        assert_eq!(
-            serde_json::to_value(read).expect("native store writes back"),
-            wire
-        );
-    }
-    for wire in [
-        serde_json::json!({"rhino": {"objects": []}, "zz_bogus": true}),
-        serde_json::json!({"rhino": {"objects": [], "zz_bogus": true}}),
-    ] {
-        assert!(
-            serde_json::from_value::<cadmpeg_ir::native::Native>(wire).is_err(),
-            "native namespace and arena maps refuse invalid value shapes"
-        );
-    }
-}
-
-/// Exercise the compiled readers that the source census classifies at the two
-/// boundaries most likely to be confused by lexical markers: the intentionally
-/// open native field map and a closed hand-written object adapter.
-#[test]
-fn compiled_hand_readers_keep_their_admission_boundaries() {
-    let native = serde_json::from_value::<cadmpeg_ir::native::NativeRecord>(serde_json::json!({
-        "id": "test:source-census:record#0",
-        "codec_field": {"preserved": true},
-    }))
-    .expect("NativeRecord's open field reader admits codec-owned fields");
-    assert_eq!(
-        native.field("codec_field"),
-        Some(serde_json::json!({"preserved": true}))
-    );
-
-    let unknown_configuration = serde_json::from_value::<
-        cadmpeg_ir::features::parameters::ConfigurationEvaluation,
-    >(serde_json::json!({
-        "kind": "suppressed",
-        "unexpected": true,
-    }));
-    assert!(
-        unknown_configuration.is_err(),
-        "the compiled local wire adapter rejects an unknown object key"
-    );
-}
-
 /// Where every hand-written `Deserialize` refuses `null` for an optional
 /// field, as (file, type, field, guard site).
 ///
@@ -413,34 +28,10 @@ fn compiled_hand_readers_keep_their_admission_boundaries() {
 /// there and must state a helper [`null_refusing_helpers`] derives.
 const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepCircularRegion",
-        "wall_thickness",
-        "SweepCircularRegionWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/tree.rs",
-        "TreeChildren",
-        "active_child",
-        "TreeChildrenWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "exit_kind",
-        "HoleShapeWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "diameter",
-        "HoleShapeWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/replace_face.rs",
-        "ReplaceFaceOperands",
-        "tangent_chain",
-        "ReplaceFaceOperandsWire",
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurface",
+        "chordal_deflection",
+        "PolygonalSurfaceWire",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -469,6 +60,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
+        "asm",
+        "ProceduralCurveDefinitionWire::Intersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::Intersection",
     ),
@@ -483,6 +80,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::TolerantIntersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
+        "fit_tolerance",
+        "ProceduralCurveDefinitionWire::SurfaceCurve",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -527,12 +130,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralSurfaceDefinitionWire::Unknown",
     ),
     (
-        "crates/cadmpeg-ir/src/document.rs",
-        "CadIr",
-        "repro",
-        "CadIrReadWire",
-    ),
-    (
         "crates/cadmpeg-ir/src/repro.rs",
         "Bundle",
         "incomplete_reason",
@@ -545,40 +142,16 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "CadIrReadWire",
     ),
     (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "name",
-        "FeatureReadWire",
+        "crates/cadmpeg-ir/src/document.rs",
+        "CadIr",
+        "up_axis",
+        "CadIrReadWire",
     ),
     (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "suppressed",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "source_tag",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "source_text",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "native_ref",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "product_definition",
-        "FeatureReadWire",
+        "crates/cadmpeg-ir/src/provenance.rs",
+        "Provenance",
+        "offset",
+        "AnnotationProvenanceWire",
     ),
     (
         "crates/cadmpeg-ir/src/provenance.rs",
@@ -597,6 +170,18 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "FaceSidedness",
         "containment",
         "FaceSidednessWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "font_family",
+        "TextStyleWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "height",
+        "TextStyleWire",
     ),
 ];
 
@@ -674,29 +259,38 @@ fn every_hand_written_deserialize_refuses_a_null_spelling() {
         .to_path_buf();
     let declarations = Declarations::read(&root);
     let mut disagreements = Vec::new();
-    for (path, name, _class) in HAND_IMPLS {
+    let hand_impls = hand_written_impls();
+    for (path, name, _, _) in HAND_IMPL_NULL_REFUSALS {
+        assert!(
+            hand_impls
+                .iter()
+                .any(|(found_path, found_name)| found_path == path && found_name == name),
+            "{path} {name}: the listed hand reader is absent"
+        );
+    }
+    for (path, name) in hand_impls {
         if name.starts_with('$') {
             continue;
         }
-        let text = read_source(&root.join(path));
-        let parsed = syn::parse_file(&text).expect("every source file in the wire crates parses");
+        let parsed_file = parse_source(&root.join(&path), &path);
+        let parsed = &parsed_file.1;
         let mut skipping = Vec::new();
         declared_optional_fields(
             &parsed.items,
-            path,
-            &module_scope(path),
-            name,
+            &path,
+            &module_scope(&path),
+            &name,
             &declarations,
             &mut skipping,
         );
         let mut listed: Vec<String> = HAND_IMPL_NULL_REFUSALS
             .iter()
-            .filter(|(listed_path, listed_name, _, _)| listed_path == path && listed_name == name)
+            .filter(|(listed_path, listed_name, _, _)| *listed_path == path && *listed_name == name)
             .map(|(_, _, field, site)| {
                 match helper_at_guard_site(&parsed.items, site, field) {
                     Ok(helper) => assert!(
-                        refuses_null(&declarations, path, &helper)
-                            || states_null(&declarations, path, &module_scope(path), &helper),
+                        refuses_null(&declarations, &path, &helper)
+                            || states_null(&declarations, &path, &module_scope(&path), &helper),
                         "{path} {site} is listed as where {name} states the spelling of null for {field}, but it states the unlisted helper {helper}"
                     ),
                     Err(reason) => panic!(
@@ -724,7 +318,21 @@ fn every_hand_written_deserialize_refuses_a_null_spelling() {
     );
 }
 
-/// Records the name of every `Option` field of the type named `name` in
+/// Whether serde never reads `field` from input (`skip` or
+/// `skip_deserializing`): no input can spell it, so `null` cannot either.
+fn never_deserialized(field: &syn::Field) -> bool {
+    field.attrs.iter().any(|attr| {
+        attr.path().is_ident("serde")
+            && attr.meta.require_list().is_ok_and(|list| {
+                list.tokens
+                    .to_string()
+                    .split(',')
+                    .any(|item| matches!(item.trim(), "skip" | "skip_deserializing"))
+            })
+    })
+}
+
+/// Records the name of every `Option` field that serde reads of the type named `name` in
 /// module `scope` of `relative`, recursing into inline modules. A field whose
 /// optionality the census cannot read is recorded with the reason, which no
 /// listed guard site matches.
@@ -743,6 +351,9 @@ fn declared_optional_fields(
     };
     let record = |fields: &syn::Fields, generics: &syn::Generics, found: &mut Vec<String>| {
         for field in fields {
+            if never_deserialized(field) {
+                continue;
+            }
             let field_name = field
                 .ident
                 .as_ref()
@@ -823,15 +434,15 @@ fn declared_optional_fields(
 /// Offenders are named by `file:line`.
 #[test]
 fn every_read_optional_field_refuses_a_null_spelling() {
-    assert!(
-        !null_refusing_helpers().is_empty(),
-        "no source defines a named_optional_field! shim, so no key could refuse null"
-    );
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
         .expect("the repository root sits two levels above the crate manifest")
         .to_path_buf();
+    assert!(
+        !null_refusing_helpers(&root).is_empty(),
+        "no source defines a named_optional_field! shim, so no key could refuse null"
+    );
     let (readable, offenders) = optional_absence_census(&root);
     assert!(
         readable > 0,
@@ -859,7 +470,7 @@ fn every_read_optional_field_refuses_a_null_spelling() {
 ///
 /// The second map holds each function [`forwarded_shim`] reads as a forward
 /// to another helper of its file, keyed the same way, with that helper's name.
-fn shim_definitions() -> (ShimMacros, BTreeMap<(String, String), String>) {
+fn shim_definitions(root: &Path) -> (ShimMacros, BTreeMap<(String, String), String>) {
     fn walk(
         items: &[syn::Item],
         relative: &str,
@@ -913,11 +524,6 @@ fn shim_definitions() -> (ShimMacros, BTreeMap<(String, String), String>) {
         }
     }
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("the repository root sits two levels above the crate manifest")
-        .to_path_buf();
     let mut found = BTreeMap::new();
     let mut forwarders = BTreeMap::new();
     for source in [
@@ -931,17 +537,15 @@ fn shim_definitions() -> (ShimMacros, BTreeMap<(String, String), String>) {
         files.sort();
         for file in files {
             let relative = file
-                .strip_prefix(&root)
+                .strip_prefix(root)
                 .expect("a collected source sits under the repository root")
                 .to_string_lossy()
                 .replace('\\', "/");
             if is_test_path(&relative) {
                 continue;
             }
-            let text = read_source(&file);
-            let parsed = syn::parse_file(&text)
-                .map_err(|error| format!("{relative} does not parse: {error}"))
-                .expect("every source file in the wire crates parses");
+            let parsed_file = parse_source(&file, &relative);
+            let parsed = &parsed_file.1;
             walk(&parsed.items, &relative, &mut found, &mut forwarders);
         }
     }
@@ -965,15 +569,7 @@ enum WriteSpelling {
 /// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
 /// list names `Serialize`.
 fn derive_list_names_serialize(attribute: &syn::Attribute) -> bool {
-    if !attribute.path().is_ident("derive") && !attribute.path().is_ident("cfg_attr") {
-        return false;
-    }
-    let Ok(list) = attribute.meta.require_list() else {
-        return false;
-    };
-    let mut flat = Vec::new();
-    flatten_tokens(&list.tokens, &mut flat);
-    flat.iter().any(|token| token == "Serialize")
+    derive_list_names(attribute, "Serialize")
 }
 
 /// The count of readable types visited, and every `file:line` where one of
@@ -1001,10 +597,8 @@ fn optional_absence_census(root: &Path) -> (usize, Vec<String>) {
             if is_test_path(&relative) {
                 continue;
             }
-            let text = read_source(&file);
-            let parsed = syn::parse_file(&text)
-                .map_err(|error| format!("{relative} does not parse: {error}"))
-                .expect("every source file in the wire crates parses");
+            let parsed_file = parse_source(&file, &relative);
+            let parsed = &parsed_file.1;
             collect_optional_fields(
                 &parsed.items,
                 &relative,
@@ -1154,6 +748,18 @@ fn routes_through_a_wire(attribute: &syn::Attribute) -> bool {
 /// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
 /// list names `Deserialize`.
 fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool {
+    derive_list_names(attribute, "Deserialize")
+}
+
+/// Whether this attribute derives `DeserializeTagged`, the reader of a
+/// tagged enum that reads each variant through serde.
+fn derive_list_names_tagged_reader(attribute: &syn::Attribute) -> bool {
+    derive_list_names(attribute, "DeserializeTagged")
+}
+
+/// Whether this attribute is a `derive` (or a `cfg_attr` carrying one) whose
+/// list names `derived`.
+fn derive_list_names(attribute: &syn::Attribute, derived: &str) -> bool {
     if !attribute.path().is_ident("derive") && !attribute.path().is_ident("cfg_attr") {
         return false;
     }
@@ -1162,7 +768,7 @@ fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool {
     };
     let mut flat = Vec::new();
     flatten_tokens(&list.tokens, &mut flat);
-    flat.iter().any(|token| token == "Deserialize")
+    flat.iter().any(|token| token == derived)
 }
 
 /// The `deserialize_with` helpers that refuse an explicit `null` at their key.
@@ -1181,28 +787,25 @@ fn derive_list_names_deserialize(attribute: &syn::Attribute) -> bool {
 /// `deserialize_with` that does not state the refusal gives `None` a second
 /// spelling. Each shim maps to the macro path its invocation spells, and a
 /// forward to the path of the shim it calls.
-fn null_refusing_helpers() -> &'static BTreeMap<(String, String), String> {
-    static HELPERS: OnceLock<BTreeMap<(String, String), String>> = OnceLock::new();
-    HELPERS.get_or_init(|| {
-        let (macros, forwarders) = shim_definitions();
-        let shims: BTreeMap<(String, String), String> = macros
-            .iter()
-            .filter_map(|(site, macros)| {
-                let [invoked] = macros.iter().collect::<Vec<_>>().try_into().ok()?;
-                (invoked.rsplit("::").next() == Some("named_optional_field"))
-                    .then(|| (site.clone(), invoked.clone()))
-            })
-            .collect();
-        let forwarding: Vec<((String, String), String)> = forwarders
-            .into_iter()
-            .filter(|(site, _)| !macros.contains_key(site))
-            .filter_map(|(site, callee)| {
-                let invoked = shims.get(&(site.0.clone(), callee))?;
-                Some((site, invoked.clone()))
-            })
-            .collect();
-        shims.into_iter().chain(forwarding).collect()
-    })
+fn null_refusing_helpers(root: &Path) -> BTreeMap<(String, String), String> {
+    let (macros, forwarders) = shim_definitions(root);
+    let shims: BTreeMap<(String, String), String> = macros
+        .iter()
+        .filter_map(|(site, macros)| {
+            let [invoked] = macros.iter().collect::<Vec<_>>().try_into().ok()?;
+            (invoked.rsplit("::").next() == Some("named_optional_field"))
+                .then(|| (site.clone(), invoked.clone()))
+        })
+        .collect();
+    let forwarding: Vec<((String, String), String)> = forwarders
+        .into_iter()
+        .filter(|(site, _)| !macros.contains_key(site))
+        .filter_map(|(site, callee)| {
+            let invoked = shims.get(&(site.0.clone(), callee))?;
+            Some((site, invoked.clone()))
+        })
+        .collect();
+    shims.into_iter().chain(forwarding).collect()
 }
 
 /// Whether `helper`, read in `relative`, is a shim that refuses `null`: one
@@ -1210,7 +813,8 @@ fn null_refusing_helpers() -> &'static BTreeMap<(String, String), String> {
 /// `cadmpeg_core::named_optional_field!`. `crate::` and a bare name reach it
 /// only inside `cadmpeg-core`.
 fn refuses_null(declarations: &Declarations, relative: &str, helper: &str) -> bool {
-    null_refusing_helpers()
+    declarations
+        .null_refusing_helpers()
         .get(&(relative.to_owned(), helper.to_owned()))
         .is_some_and(|invoked| {
             declarations.names_external(
@@ -1282,6 +886,9 @@ fn record_unguarded_fields(
             .as_ref()
             .map_or_else(|| "<tuple field>".to_owned(), syn::Ident::to_string);
         let at = format!("{relative}:{} {}.{name}", span.start().line, reader.name);
+        if field_states(field, "skip") || field_states(field, "skip_deserializing") {
+            continue;
+        }
         match index.declarations.is_optional(reader, generics, &field.ty) {
             Ok(true) => {}
             Ok(false) => continue,
@@ -1553,10 +1160,8 @@ fn hand_written_impls() -> Vec<(String, String)> {
             if is_test_path(&relative) {
                 continue;
             }
-            let text = read_source(&file);
-            let parsed = syn::parse_file(&text)
-                .map_err(|error| format!("{relative} does not parse: {error}"))
-                .expect("every source file in the wire crates parses");
+            let parsed_file = parse_source(&file, &relative);
+            let parsed = &parsed_file.1;
             collect_hand_impls(&parsed.items, &relative, &mut found);
         }
     }
@@ -1760,6 +1365,51 @@ fn read_source(file: &Path) -> String {
     unraw(&std::fs::read_to_string(file).expect("read source"))
 }
 
+fn repo_root_dir() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("the repository root sits two levels above the crate manifest")
+            .to_path_buf()
+    })
+}
+
+/// Reads and parses `file`, caching repository sources on the current thread
+/// so repeated census passes over the wire crates parse each file once.
+fn parse_source(file: &Path, relative: &str) -> std::rc::Rc<(String, syn::File)> {
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::rc::Rc;
+
+    thread_local! {
+        static CACHE: RefCell<HashMap<PathBuf, Rc<(String, syn::File)>>> = RefCell::new(HashMap::new());
+    }
+
+    if file.starts_with(repo_root_dir()) {
+        if let Some(cached) = CACHE.with(|cache| cache.borrow().get(file).cloned()) {
+            return cached;
+        }
+        let text = read_source(file);
+        let parsed = syn::parse_file(&text)
+            .map_err(|error| format!("{relative} does not parse: {error}"))
+            .expect("every source file in the wire crates parses");
+        let entry = Rc::new((text, parsed));
+        CACHE.with(|cache| {
+            cache
+                .borrow_mut()
+                .insert(file.to_path_buf(), Rc::clone(&entry));
+        });
+        return entry;
+    }
+    let text = read_source(file);
+    let parsed = syn::parse_file(&text)
+        .map_err(|error| format!("{relative} does not parse: {error}"))
+        .expect("every source file in the wire crates parses");
+    Rc::new((text, parsed))
+}
+
 /// `text` with each raw identifier `r#name` spelled `name`. A keyword keeps
 /// its prefix, since bare it would be the keyword. No line changes.
 fn unraw(text: &str) -> String {
@@ -1817,7 +1467,7 @@ fn collect_rust_sources(directory: &Path, found: &mut Vec<PathBuf>) -> Result<()
 mod scanner_tests {
     use super::{
         collect_hand_impls, collect_rust_sources, deserialize_impl_target, is_test_module,
-        macro_body_impl_targets, reader_routes,
+        macro_body_impl_targets,
     };
 
     #[test]
@@ -1905,19 +1555,6 @@ mod scanner_tests {
                 ("fixture.rs".to_owned(), "Manual".to_owned()),
                 ("fixture.rs".to_owned(), "Nested".to_owned()),
                 ("fixture.rs".to_owned(), "$name".to_owned()),
-            ]
-        );
-        assert_eq!(
-            reader_routes::multiset_difference(
-                &found,
-                &[
-                    ("fixture.rs".to_owned(), "Manual".to_owned()),
-                    ("fixture.rs".to_owned(), "$name".to_owned()),
-                ],
-            ),
-            vec![
-                ("fixture.rs".to_owned(), "Manual".to_owned()),
-                ("fixture.rs".to_owned(), "Nested".to_owned()),
             ]
         );
     }

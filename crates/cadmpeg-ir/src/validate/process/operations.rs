@@ -9,6 +9,7 @@ use cadmpeg_core::text::NonBlankString;
 
 use super::records::ProcessRecords;
 use crate::design::dimension::{Dimension, ParamRef, ParameterRef, RefTarget};
+use crate::design::ids::ToolId;
 use crate::design::names::NameKind;
 use crate::design::parameter::ParameterValue;
 use crate::design::selection::{Ordered, Picks, PrincipalEntity, Selection};
@@ -22,7 +23,7 @@ use crate::process::operation::{
 use crate::process::settings::{LineTurn, PlungeKind};
 use crate::process::stock::{Wcs, WcsOrientation, WcsOrigin};
 use crate::process::technology::{StepRule, TabPlacement, Technology};
-use crate::process::tool::ToolClass;
+use crate::process::tool::{Preset, ToolClass};
 use crate::process::toolpath::{Motion, ToolpathContent};
 use crate::process::Choice;
 use crate::process::ProcessDimension;
@@ -38,17 +39,128 @@ pub(super) fn check_operations(records: &ProcessRecords<'_>, findings: &mut Vec<
     for operation in &process.operations {
         check_operation(records, operation, findings);
     }
+    for tool in &process.tools {
+        check_tool(tool, findings);
+    }
     for preset in &process.presets {
-        let tool = records
-            .tools
-            .get(preset.tool.as_str())
-            .map(|tool| &tool.class);
-        check_technology(preset.id.as_str(), &preset.technology, tool, findings);
+        let jet = preset_may_cut_by_jet(records, preset);
+        check_technology(preset.id.as_str(), &preset.technology, jet, findings);
     }
     for toolpath in &process.toolpaths {
         if let ToolpathContent::Motions { motions, .. } = &toolpath.content {
             check_motions(toolpath.id.as_str(), motions, findings);
         }
+    }
+}
+
+fn check_tool(tool: &crate::process::tool::Tool, findings: &mut Vec<Finding>) {
+    let id = tool.id.as_str();
+    let cutter = &tool.cutter;
+    for (name, value, zero_allowed) in [
+        ("cutter.diameter", cutter.diameter.as_ref(), false),
+        ("cutter.corner_radius", cutter.corner_radius.as_ref(), true),
+        ("cutter.flute_length", cutter.flute_length.as_ref(), false),
+        (
+            "cutter.overall_length",
+            cutter.overall_length.as_ref(),
+            false,
+        ),
+        (
+            "cutter.shank_diameter",
+            cutter.shank_diameter.as_ref(),
+            false,
+        ),
+        ("cutter.tip_diameter", cutter.tip_diameter.as_ref(), true),
+        ("cutter.thread_pitch", cutter.thread_pitch.as_ref(), false),
+    ] {
+        check_tool_length(id, name, value, zero_allowed, findings);
+    }
+    if matches!(cutter.flutes, Some(Dimension::Literal(0))) {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "process.tool-flute-count-positive",
+                "tool's flute count is zero"
+            ),
+        );
+    }
+    if let Some(insert) = &tool.insert {
+        for (name, value, valid) in [
+            ("shape", insert.shape, "ABCDEHKLMOPRSTVW"),
+            ("relief", insert.relief, "ABCDEFGNOP"),
+            ("tolerance", insert.tolerance, "ACEFGHJKLMNU"),
+            ("cross_section", insert.cross_section, "ABCFGHJMNQRTUWX"),
+        ] {
+            if value.is_some_and(|letter| !valid.contains(letter)) {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "process.insert-designation-letter",
+                        "insert's {name} is not an ISO 1832 letter"
+                    ),
+                );
+            }
+        }
+        for (name, value, zero_allowed) in [
+            (
+                "insert.inscribed_diameter",
+                insert.inscribed_diameter.as_ref(),
+                false,
+            ),
+            ("insert.thickness", insert.thickness.as_ref(), false),
+            ("insert.corner_radius", insert.corner_radius.as_ref(), true),
+            ("insert.width", insert.width.as_ref(), false),
+            ("insert.thread_pitch", insert.thread_pitch.as_ref(), false),
+        ] {
+            check_tool_length(id, name, value, zero_allowed, findings);
+        }
+        for (name, duplicated) in [
+            (
+                "corner_radius",
+                cutter.corner_radius.is_some() && insert.corner_radius.is_some(),
+            ),
+            (
+                "thread_pitch",
+                cutter.thread_pitch.is_some() && insert.thread_pitch.is_some(),
+            ),
+            (
+                "tip_angle",
+                cutter.tip_angle.is_some() && insert.tip_angle.is_some(),
+            ),
+        ] {
+            if duplicated {
+                super::error(
+                    findings,
+                    id,
+                    crate::rule!(
+                        "process.insert-cutter-dimension-repeated",
+                        "tool states {name} in both its cutter and insert"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+fn check_tool_length(
+    id: &str,
+    name: &str,
+    value: Option<&ProcessDimension<Length>>,
+    zero_allowed: bool,
+    findings: &mut Vec<Finding>,
+) {
+    if matches!(value, Some(Dimension::Literal(length)) if length.get() < 0.0 || (!zero_allowed && length.get() == 0.0))
+    {
+        super::error(
+            findings,
+            id,
+            crate::rule!(
+                "process.tool-dimension-range",
+                "tool's {name} is outside its allowed range"
+            ),
+        );
     }
 }
 
@@ -161,7 +273,10 @@ fn check_slot(operation: &Operation, slot: &str, wanted: SlotSource, findings: &
         super::error(
             findings,
             id,
-            format_args!("slot `{slot}` names no geometry of the operation"),
+            crate::rule!(
+                "process.slot-names-no-geometry-operation",
+                "slot `{slot}` names no geometry of the operation"
+            ),
         );
         return;
     };
@@ -169,7 +284,10 @@ fn check_slot(operation: &Operation, slot: &str, wanted: SlotSource, findings: &
         super::error(
             findings,
             id,
-            format_args!("slot `{slot}` names geometry whose role is not `reference`"),
+            crate::rule!(
+                "process.slot-names-geometry-role-not-reference",
+                "slot `{slot}` names geometry whose role is not `reference`"
+            ),
         );
     }
     let (source, empty) = match &geometry.source {
@@ -187,13 +305,19 @@ fn check_slot(operation: &Operation, slot: &str, wanted: SlotSource, findings: &
         super::error(
             findings,
             id,
-            format_args!("slot `{slot}` names geometry that holds no {wanted_name}"),
+            crate::rule!(
+                "process.slot-names-geometry-holds-no",
+                "slot `{slot}` names geometry that holds no {wanted_name}"
+            ),
         );
     } else if empty {
         super::error(
             findings,
             id,
-            format_args!("slot `{slot}` names geometry that holds none of its {wanted_name}"),
+            crate::rule!(
+                "process.slot-names-geometry-holds-none",
+                "slot `{slot}` names geometry that holds none of its {wanted_name}"
+            ),
         );
     }
 }
@@ -238,7 +362,8 @@ fn check_operation(
         super::error(
             findings,
             id,
-            format_args!(
+            crate::rule!(
+                "process.operation-states-class-does-not-admit",
                 "operation states `{}`, which its class does not admit",
                 field.name()
             ),
@@ -260,7 +385,7 @@ fn check_operation(
                     super::error(
                         findings,
                         id,
-                        format_args!(
+                        crate::rule!("process.height-measured-operation-machine-geometry-does", 
                             "a height is measured from the operation's `machine` geometry, which it does not hold"
                         ),
                     );
@@ -279,7 +404,8 @@ fn check_operation(
             super::error(
                 findings,
                 id,
-                format_args!(
+                crate::rule!(
+                    "process.slot-names-two-geometries-operation",
                     "slot `{}` names two geometries of the operation",
                     slot.as_str()
                 ),
@@ -291,7 +417,10 @@ fn check_operation(
             super::error(
                 findings,
                 id,
-                format_args!("a literal `linking.lift` is negative; a lift raises the tool"),
+                crate::rule!(
+                    "process.literal-linking-lift-negative-lift-raises",
+                    "a literal `linking.lift` is negative; a lift raises the tool"
+                ),
             );
         }
         if let Some(clearance) = &linking.pass_clearance {
@@ -299,7 +428,10 @@ fn check_operation(
                 super::error(
                     findings,
                     id,
-                    format_args!("`pass_clearance` states neither `radial` nor `axial`"),
+                    crate::rule!(
+                        "process.pass-clearance-states-neither-radial-nor",
+                        "`pass_clearance` states neither `radial` nor `axial`"
+                    ),
                 );
             }
         }
@@ -316,7 +448,8 @@ fn check_operation(
             super::error(
                 findings,
                 id,
-                format_args!(
+                crate::rule!(
+                    "process.plunge-helix-taper-stated-plunge-kind",
                     "`plunge.helix_taper` is stated on a plunge whose kind is not `helix`"
                 ),
             );
@@ -328,15 +461,31 @@ fn check_operation(
     if let Some(frame) = &operation.tool_frame {
         check_wcs(id, frame, findings);
     }
-    let tool = match &operation.tooling {
-        Some(Tooling::Tool(tool)) => records.tools.get(tool.as_str()),
+    let jet = match &operation.tooling {
+        Some(Tooling::Tool(tool)) => is_jet_cutter(records, tool),
         Some(Tooling::Preset(preset)) => records
             .presets
             .get(preset.as_str())
-            .and_then(|preset| records.tools.get(preset.tool.as_str())),
-        None => None,
+            .is_some_and(|preset| preset_may_cut_by_jet(records, preset)),
+        None => operation.unstated.is_some(),
     };
-    check_technology(id, technology, tool.map(|tool| &tool.class), findings);
+    check_technology(id, technology, jet, findings);
+}
+
+fn is_jet_cutter(records: &ProcessRecords<'_>, tool: &ToolId) -> bool {
+    records
+        .tools
+        .get(tool.as_str())
+        .is_some_and(|tool| matches!(tool.class, ToolClass::JetCutter))
+}
+
+/// Whether the preset's tool is a jet cutter, or is one that the document does
+/// not state.
+fn preset_may_cut_by_jet(records: &ProcessRecords<'_>, preset: &Preset) -> bool {
+    match &preset.tool {
+        Some(tool) => is_jet_cutter(records, tool),
+        None => preset.unstated.is_some(),
+    }
 }
 
 /// A profile curve whose carrier is a line, a parabola, or a hyperbola, or a
@@ -346,7 +495,7 @@ fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
         .geometry
         .iter()
         .filter_map(|geometry| match &geometry.source {
-            GeometrySource::Profile { curves, .. } => Some(curves),
+            GeometrySource::Profile(profile) => Some(&profile.curves),
             _ => None,
         })
         .flatten()
@@ -363,7 +512,10 @@ fn check_profile_ranges(operation: &Operation, findings: &mut Vec<Finding>) {
             super::error(
                 findings,
                 operation.id.as_str(),
-                format_args!("a profile curve on an unbounded carrier states no `range`"),
+                crate::rule!(
+                    "process.profile-curve-unbounded-carrier-states-no",
+                    "a profile curve on an unbounded carrier states no `range`"
+                ),
             );
         }
     }
@@ -385,7 +537,8 @@ fn check_radii(operation: &Operation, findings: &mut Vec<Finding>) {
         super::error(
             findings,
             id,
-            format_args!(
+            crate::rule!(
+                "process.positions-base-radial-roles-base-most",
                 "`positions` is the base of {} radial roles; it is the base of at most one",
                 positions.len()
             ),
@@ -398,14 +551,14 @@ fn check_radii(operation: &Operation, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        format_args!("radial limit {role:?} names role {target:?}, which is its own or not stated"),
+                        crate::rule!("process.radial-limit-names-role-own-not", "radial limit {role:?} names role {target:?}, which is its own or not stated"),
                     );
                 }
                 if positions.contains(&target) {
                     super::error(
                         findings,
                         id,
-                        format_args!("radial limit {role:?} names role {target:?}, whose base is `positions`"),
+                        crate::rule!("process.radial-limit-names-role-base-positions", "radial limit {role:?} names role {target:?}, whose base is `positions`"),
                     );
                 }
             }
@@ -414,7 +567,7 @@ fn check_radii(operation: &Operation, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        format_args!("radial limit {role:?} is based on `positions`, which only `inner` or `outer` is"),
+                        crate::rule!("process.radial-limit-based-positions-only-inner", "radial limit {role:?} is based on `positions`, which only `inner` or `outer` is"),
                     );
                 }
                 check_slot(operation, slot.as_str(), SlotSource::Points, findings);
@@ -431,7 +584,10 @@ fn check_radii(operation: &Operation, findings: &mut Vec<Finding>) {
                     super::error(
                         findings,
                         id,
-                        format_args!("radial limit {role:?} reaches itself through `limit` bases"),
+                        crate::rule!(
+                            "process.radial-limit-reaches-itself-through-limit",
+                            "radial limit {role:?} reaches itself through `limit` bases"
+                        ),
                     );
                     break;
                 }
@@ -464,12 +620,15 @@ fn check_leads(
         else {
             continue;
         };
-        if let Dimension::Literal(angle) = angle {
+        if let Some(Dimension::Literal(angle)) = angle.as_ref() {
             if !(0.0..=std::f64::consts::FRAC_PI_2).contains(&angle.get()) {
                 super::error(
                     findings,
                     id,
-                    format_args!("a literal lead angle lies outside 0° to 90°"),
+                    crate::rule!(
+                        "process.literal-lead-angle-lies-outside-0",
+                        "a literal lead angle lies outside 0° to 90°"
+                    ),
                 );
             }
         }
@@ -481,7 +640,10 @@ fn check_leads(
             super::error(
                 findings,
                 id,
-                format_args!("a lead with an arc states a `LineTurn::Angle`"),
+                crate::rule!(
+                    "process.lead-arc-states-lineturn-angle",
+                    "a lead with an arc states a `LineTurn::Angle`"
+                ),
             );
         }
         let spindle = matches!(
@@ -495,7 +657,7 @@ fn check_leads(
             super::error(
                 findings,
                 id,
-                format_args!("a lead angle is measured from the spindle axis on an operation that is not turning"),
+                crate::rule!("process.lead-angle-measured-spindle-axis-operation", "a lead angle is measured from the spindle axis on an operation that is not turning"),
             );
         }
     }
@@ -515,7 +677,8 @@ fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: 
         super::error(
             findings,
             id,
-            format_args!(
+            crate::rule!(
+                "process.operation-states-cycle-only-drilling-probing",
                 "operation states a `cycle`, which only a drilling or probing operation states"
             ),
         );
@@ -533,14 +696,20 @@ fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: 
             super::error(
                 findings,
                 id,
-                format_args!("a probing operation's `cycle` states `probe_at` and no other field"),
+                crate::rule!(
+                    "process.probing-operation-cycle-states-probe-no",
+                    "a probing operation's `cycle` states `probe_at` and no other field"
+                ),
             );
         }
     } else if cycle.probe_at.is_some() {
         super::error(
             findings,
             id,
-            format_args!("`cycle.probe_at` is stated on an operation that is not probing"),
+            crate::rule!(
+                "process.cycle-probe-stated-operation-not-probing",
+                "`cycle.probe_at` is stated on an operation that is not probing"
+            ),
         );
     }
     if let Some(Choice {
@@ -552,20 +721,31 @@ fn check_cycle(operation: &Operation, class: Option<&OperationClass>, findings: 
     }
     if let Some(depth) = &cycle.depth {
         if depth.tip_through.is_none() && depth.break_through.is_none() {
-            super::error(findings, id, format_args!("`cycle.depth` states no field"));
+            super::error(
+                findings,
+                id,
+                crate::rule!(
+                    "process.cycle-depth-states-no-field",
+                    "`cycle.depth` states no field"
+                ),
+            );
         }
         if matches!(&depth.break_through, Some(Dimension::Literal(b)) if b.get() < 0.0) {
             super::error(
                 findings,
                 id,
-                format_args!("a literal `cycle.depth.break_through` is negative"),
+                crate::rule!(
+                    "process.literal-cycle-depth-break-through-negative",
+                    "a literal `cycle.depth.break_through` is negative"
+                ),
             );
         }
         if !operation.heights.contains_key(&HeightRole::Bottom) {
             super::error(
                 findings,
                 id,
-                format_args!(
+                crate::rule!(
+                    "process.operation-cycle-states-depth-operation-states",
                     "operation's cycle states `depth`, but the operation states no `bottom` height"
                 ),
             );
@@ -612,7 +792,10 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
         super::error(
             findings,
             id,
-            format_args!("{what} picks {class}; it picks {wanted}"),
+            crate::rule!(
+                "process.picks-picks",
+                "{what} picks {class}; it picks {wanted}"
+            ),
         );
     }
     let Some(count) = named_picks(&selection.selection) else {
@@ -622,13 +805,19 @@ fn check_tool_axis(operation: &Operation, findings: &mut Vec<Finding>) {
         super::error(
             findings,
             id,
-            format_args!("{what} picks {count} entities; it picks one"),
+            crate::rule!(
+                "process.picks-entities-picks-one",
+                "{what} picks {count} entities; it picks one"
+            ),
         );
     } else if !one && count == 0 {
         super::error(
             findings,
             id,
-            format_args!("{what} picks nothing; it picks at least one face"),
+            crate::rule!(
+                "process.picks-nothing-picks-least-one-face",
+                "{what} picks nothing; it picks at least one face"
+            ),
         );
     }
 }
@@ -682,19 +871,17 @@ fn check_wcs(holder: &str, wcs: &Wcs, findings: &mut Vec<Finding>) {
         super::error(
             findings,
             holder,
-            format_args!("WCS origin `frame_origin` is stated without a `frame` orientation"),
+            crate::rule!(
+                "process.wcs-origin-frame-origin-stated-without",
+                "WCS origin `frame_origin` is stated without a `frame` orientation"
+            ),
         );
     }
 }
 
 /// The literal ranges of a technology; `ConstantEngagement` only in
-/// `stepover_rule`; `jet_cut` only with a jet cutter.
-fn check_technology(
-    holder: &str,
-    technology: &Technology,
-    tool: Option<&ToolClass>,
-    findings: &mut Vec<Finding>,
-) {
+/// `stepover_rule`; `jet_cut` only with a jet cutter (`jet`).
+fn check_technology(holder: &str, technology: &Technology, jet: bool, findings: &mut Vec<Finding>) {
     let negative =
         |d: &ProcessDimension<Length>| matches!(d, Dimension::Literal(v) if v.get() < 0.0);
     let not_positive =
@@ -715,11 +902,11 @@ fn check_technology(
             "a literal `roughing_pass_count` is 0",
         ),
         (
-            tabs.is_some_and(|tabs| not_positive(&tabs.height)),
+            tabs.is_some_and(|tabs| tabs.height.as_ref().is_some_and(not_positive)),
             "a literal `tabs.height` is not positive",
         ),
         (
-            tabs.is_some_and(|tabs| not_positive(&tabs.width)),
+            tabs.is_some_and(|tabs| tabs.width.as_ref().is_some_and(not_positive)),
             "a literal `tabs.width` is not positive",
         ),
         (
@@ -738,12 +925,16 @@ fn check_technology(
             technology
                 .chamfer
                 .as_ref()
-                .is_some_and(|chamfer| negative(&chamfer.width)),
+                .is_some_and(|chamfer| chamfer.width.as_ref().is_some_and(negative)),
             "a literal `chamfer.width` is negative",
         ),
     ];
     for (_, message) in ranges.into_iter().filter(|(refused, _)| *refused) {
-        super::error(findings, holder, format_args!("{message}"));
+        super::error(
+            findings,
+            holder,
+            crate::rule!("process.technology-value-ranges", "{message}"),
+        );
     }
     if matches!(
         technology.stepdown_rule,
@@ -755,16 +946,20 @@ fn check_technology(
         super::error(
             findings,
             holder,
-            format_args!(
+            crate::rule!(
+                "process.stepdown-rule-constant-engagement-only-stepover",
                 "`stepdown_rule` is `constant_engagement`, which only `stepover_rule` states"
             ),
         );
     }
-    if technology.jet_cut.is_some() && !matches!(tool, Some(ToolClass::JetCutter)) {
+    if technology.jet_cut.is_some() && !jet {
         super::error(
             findings,
             holder,
-            format_args!("`jet_cut` is stated where the technology's tool is no jet cutter"),
+            crate::rule!(
+                "process.jet-cut-stated-where-technology-tool",
+                "`jet_cut` is stated where the technology's tool is no jet cutter"
+            ),
         );
     }
 }
@@ -787,7 +982,8 @@ fn check_motion_cycle(holder: &str, cycle: &Cycle, findings: &mut Vec<Finding>) 
                 super::error(
                     findings,
                     holder,
-                    format_args!(
+                    crate::rule!(
+                        "process.cycle-not-probe-cycle-states-probe",
                         "a cycle that is not a probe cycle states a probe clearance or overtravel"
                     ),
                 );
@@ -815,7 +1011,10 @@ fn check_probe_target(holder: &str, target: &ProbeTarget, findings: &mut Vec<Fin
         super::error(
             findings,
             holder,
-            format_args!("a probe target's width, diameter, or spacing is not positive"),
+            crate::rule!(
+                "process.probe-target-width-diameter-spacing-not",
+                "a probe target's width, diameter, or spacing is not positive"
+            ),
         );
     }
 }

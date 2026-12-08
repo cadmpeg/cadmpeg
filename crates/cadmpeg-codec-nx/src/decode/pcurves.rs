@@ -21,9 +21,10 @@ use super::offset::{
     refine_offset_surface_parameters_with_index_and_budget, surface_parameter_domain_with_index,
     surface_parameter_periods_with_index,
 };
+use super::procedural_owners::index_curve_owners;
 use super::support_uv::{
     blend_spine_cache_fit_tolerance_with_index, linear_knots,
-    parameterization_equivalent_surfaces_with_index, pcurve_requires_completion,
+    parameterization_equivalent_surfaces_with_index, pcurve_holds_null_parameter,
 };
 use crate::framing::node_kind::NodeKind;
 use crate::topology::{Graph, Node};
@@ -40,7 +41,6 @@ use cadmpeg_ir::eval::nurbs_surface_parameter_within_nonnegative_tolerance_with_
 use cadmpeg_ir::eval::pcurve_tangent;
 use cadmpeg_ir::eval::surface_second_partials;
 use cadmpeg_ir::eval::EvaluationFailure;
-use cadmpeg_ir::features::geometry::FiniteVector3;
 use cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionParameterization;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
 use cadmpeg_ir::geometry::pcurve::{
@@ -57,6 +57,7 @@ use cadmpeg_ir::ids::{
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FiniteVector3;
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -170,6 +171,7 @@ impl IntersectionIncidenceIndex {
         self.index_new_pcurves(ir, starts.pcurves);
 
         let mut affected_curves = BTreeSet::new();
+        let curve_owners = index_curve_owners(&ir.geometry.curves);
         for (index, procedural) in ir
             .geometry
             .procedural_curves
@@ -177,7 +179,7 @@ impl IntersectionIncidenceIndex {
             .enumerate()
             .skip(starts.procedural_curves)
         {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let owner_key = owner.clone();
@@ -305,6 +307,7 @@ impl IntersectionIncidenceIndex {
                         .pcurves
                         .get(*carrier_index)
                         .map(|carrier| carrier.geometry.clone())
+                        .filter(|geometry| !pcurve_holds_null_parameter(geometry))
                     else {
                         continue;
                     };
@@ -464,9 +467,10 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             pcurves_by_id.entry(pcurve_key).or_insert(index);
         }
         let model_index = cadmpeg_ir::index::ModelIndex::new_model_only(ir);
+        let curve_owners = index_curve_owners(&ir.geometry.curves);
         let mut replacements = Vec::new();
         for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
-            let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+            let Some(owner) = curve_owners.owner(&procedural.id) else {
                 continue;
             };
             let ProceduralCurveDefinition::TolerantIntersection {
@@ -585,8 +589,7 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
                         support: &supports[side],
                         pcurve: &carriers[side].geometry,
                         range: first_range,
-                        endpoints: (*endpoints)
-                            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                        endpoints: (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
                         tolerance: endpoint_tolerance,
                     },
                     geometry_budget,
@@ -610,15 +613,22 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         replacements
     };
 
+    let mut procedural_indices =
+        std::collections::HashMap::with_capacity(ir.geometry.procedural_curves.len());
+    for (index, procedural) in ir.geometry.procedural_curves.iter().enumerate() {
+        procedural_indices
+            .entry(procedural.id.clone())
+            .or_insert(index);
+    }
+    let mut edge_indices = std::collections::HashMap::with_capacity(ir.geometry.edges.len());
+    for (index, edge) in ir.geometry.edges.iter().enumerate() {
+        edge_indices.entry(edge.id.clone()).or_insert(index);
+    }
     for (procedural_id, edge_id, edge_reversed, parameterization) in replacements {
-        let Some(procedural) = ir
-            .geometry
-            .procedural_curves
-            .iter_mut()
-            .find(|procedural| procedural.id == procedural_id)
-        else {
+        let Some(&procedural_index) = procedural_indices.get(&procedural_id) else {
             continue;
         };
+        let procedural = &mut ir.geometry.procedural_curves[procedural_index];
         let range = procedural.edit_definition(|definition| {
             let ProceduralCurveDefinition::TolerantIntersection {
                 parameterization: slot,
@@ -637,7 +647,8 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
         let Some(range) = range else {
             continue;
         };
-        if let Some(edge) = ir.geometry.edges.iter_mut().find(|edge| edge.id == edge_id) {
+        if let Some(&edge_index) = edge_indices.get(&edge_id) {
+            let edge = &mut ir.geometry.edges[edge_index];
             if edge_reversed {
                 if let Some(ends) = &mut edge.ends {
                     std::mem::swap(&mut ends.start, &mut ends.end);
@@ -645,7 +656,7 @@ pub(super) fn complete_tolerant_intersection_pcurves_from_serialized_branches_fo
             }
             edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
             annotations
-                .derived(&edge.id, "param_range")
+                .derived(&edge.id, "carrier.param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
@@ -1225,9 +1236,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
         else {
             continue;
         };
-        let missing = context.sides().each_ref().map(|side| {
-            pcurve_requires_completion(side.pcurve.as_ref().map(|pcurve| &pcurve.geometry))
-        });
+        let missing = context.sides().each_ref().map(|side| side.pcurve.is_none());
         if transfer_budget_exhausted(transfer_budget) {
             continue;
         }
@@ -1260,6 +1269,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
             .then_with(|| first.2.cmp(&second.2))
     });
     let candidate_count = candidates.len();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     let mut replacements = Vec::new();
     for (candidate_index, (_, _, procedural_index)) in candidates.into_iter().enumerate() {
         // Plain `-`: `candidate_index` enumerates the vector `candidate_count`
@@ -1273,7 +1283,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
                 let Some(procedural) = ir.geometry.procedural_curves.get(procedural_index) else {
                     return Ok(None);
                 };
-                let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+                let Some(owner) = curve_owners.owner(&procedural.id) else {
                     return Ok(None);
                 };
                 let ProceduralCurveDefinition::Intersection { context, .. } =
@@ -1284,9 +1294,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
                 if transfer_budget_exhausted(transfer_budget) {
                     return Ok(None);
                 }
-                let missing = context.sides().each_ref().map(|side| {
-                    pcurve_requires_completion(side.pcurve.as_ref().map(|pcurve| &pcurve.geometry))
-                });
+                let missing = context.sides().each_ref().map(|side| side.pcurve.is_none());
                 let target = match missing {
                     [true, false] => 0,
                     [false, true] => 1,
@@ -1378,12 +1386,7 @@ pub(super) fn complete_intersection_pcurves_from_opposite_charts_with_budget(
             let ProceduralCurveDefinition::Intersection { context, .. } = definition else {
                 return false;
             };
-            if pcurve_requires_completion(
-                context.sides()[side]
-                    .pcurve
-                    .as_ref()
-                    .map(|pcurve| &pcurve.geometry),
-            ) {
+            if context.sides()[side].pcurve.is_none() {
                 context.set_unmapped_pcurve(side, Some(pcurve));
                 true
             } else {
@@ -1448,32 +1451,6 @@ fn blend_boundary_transfer_available(
     Ok(false)
 }
 
-fn reverse_blend_boundary_transfer_available(
-    index: &cadmpeg_ir::index::ModelIndex<'_>,
-    source_surface: &SurfaceId,
-    target_surface: &SurfaceId,
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-) -> Result<bool, cadmpeg_core::decode::ResourceLimit> {
-    let Some(CircularBlendDefinition {
-        supports,
-        spine,
-        radius,
-        ..
-    }) = blend_surface_definition_with_index(index, source_surface)
-    else {
-        return Ok(false);
-    };
-    for support in supports {
-        if parameterization_equivalent_surfaces_with_index(index, support, target_surface)?
-            && spine_contact_pcurve_with_index(index, target_surface, spine, radius, 0, ctx)?
-                .is_some()
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 #[cfg(test)]
 pub(super) fn complete_exact_boundary_intersection_pcurves(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
@@ -1509,9 +1486,10 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
         procedural_indices.entry(procedural_key).or_insert(index);
     }
     let mut blend_parameter_grids = BlendParameterGridCache::new();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     let mut replacements = Vec::new();
     for procedural in ir.geometry.procedural_curves.iter().skip(procedural_start) {
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         let Some(edge_indices) = edges_by_curve.get(owner) else {
@@ -1525,9 +1503,7 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
         };
         let (supports, endpoints, range, admitted_tolerance) = match procedural.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => {
-                if !context.sides().iter().all(|side| {
-                    pcurve_requires_completion(side.pcurve.as_ref().map(|pcurve| &pcurve.geometry))
-                }) {
+                if !context.sides().iter().all(|side| side.pcurve.is_none()) {
                     continue;
                 }
                 let [Some(first_support), Some(second_support)] =
@@ -1584,7 +1560,7 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
                 };
                 (
                     supports.each_ref(),
-                    (*endpoints).map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                    (*endpoints).map(cadmpeg_ir::units::FinitePoint3::get),
                     range,
                     tolerance,
                 )
@@ -1729,9 +1705,7 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
         let mut tolerant_range = None;
         let completed = procedural.edit_definition(|definition| match definition {
             ProceduralCurveDefinition::Intersection { context, .. }
-                if context.sides().iter().all(|side| {
-                    pcurve_requires_completion(side.pcurve.as_ref().map(|pcurve| &pcurve.geometry))
-                }) =>
+                if context.sides().iter().all(|side| side.pcurve.is_none()) =>
             {
                 for (side, pcurve) in pcurves.into_iter().enumerate() {
                     context.set_unmapped_pcurve(side, Some(pcurve));
@@ -1771,7 +1745,7 @@ pub(super) fn complete_exact_boundary_intersection_pcurves_with_budget(
         if let Some(edge) = ir.geometry.edges.get_mut(*edge_index) {
             edge.set_param_range(Some(cadmpeg_ir::topology::ParameterInterval::from(range)));
             annotations
-                .derived(&edge.id, "param_range")
+                .derived(&edge.id, "carrier.param_range")
                 .map_err(cadmpeg_core::CodecError::from)?;
         }
     }
@@ -2938,6 +2912,7 @@ const COMPLETION_TRANSFER_SAMPLES_PER_CHART: usize = 8;
 /// The candidate-scaled slice prevents a large valid model from starving
 /// later charts behind an arbitrary fixed prefix. The ceiling still bounds
 /// models whose charts or adaptive subdivisions are pathological.
+// resource-cap: MAX_COMPLETION_TRANSFER_SAMPLES = 4
 pub(super) const MAX_COMPLETION_TRANSFER_SAMPLES: usize = 65_536;
 
 pub(super) fn completion_transfer_budget_limit(chart_count: usize) -> usize {
@@ -2957,6 +2932,7 @@ pub(super) fn completion_transfer_budget_limit(chart_count: usize) -> usize {
 /// A partial pcurve would not satisfy the fit contract. This model-wide ceiling
 /// keeps unusually curved boundaries from consuming an unbounded amount of
 /// work while preserving the adaptive budget needed by valid carriers.
+// resource-cap: MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES = 4
 pub(super) const MAX_EXACT_BOUNDARY_TRANSFER_SAMPLES: usize = 131_072;
 
 #[derive(Clone, Copy)]
@@ -3136,14 +3112,48 @@ fn transfer_intersection_pcurve_with_budget<'a>(
         tolerance,
     } = pcurve_transfer;
 
-    let blend_boundary_transfer =
-        blend_boundary_transfer_available(index, source_surface, target_surface)?
-            || reverse_blend_boundary_transfer_available(
-                index,
-                source_surface,
-                target_surface,
-                geometry_budget.ctx,
-            )?;
+    let target_blend = blend_surface_definition_with_index(index, target_surface);
+    let target_is_blend = target_blend.is_some();
+    let mut target_blend_matches = 0_usize;
+    if let Some(CircularBlendDefinition { supports, .. }) = target_blend {
+        for support in supports {
+            if parameterization_equivalent_surfaces_with_index(index, support, source_surface)? {
+                target_blend_matches += 1;
+            }
+        }
+    }
+    let source_blend = blend_surface_definition_with_index(index, source_surface);
+    let mut source_blend_matches = 0_usize;
+    let mut reverse_blend_boundary_transfer = false;
+    if let Some(CircularBlendDefinition {
+        supports,
+        spine,
+        radius,
+        ..
+    }) = source_blend
+    {
+        for support in supports {
+            if parameterization_equivalent_surfaces_with_index(index, support, target_surface)? {
+                source_blend_matches += 1;
+                if !reverse_blend_boundary_transfer
+                    && spine_contact_pcurve_with_index(
+                        index,
+                        target_surface,
+                        spine,
+                        radius,
+                        0,
+                        geometry_budget.ctx,
+                    )?
+                    .is_some()
+                {
+                    reverse_blend_boundary_transfer = true;
+                }
+            }
+        }
+    }
+    let blend_boundary_transfer = target_blend_matches > 0 || reverse_blend_boundary_transfer;
+    let source_blend_unique_support = source_blend_matches == 1;
+    let target_blend_unique_support = target_blend_matches == 1;
     let continuation_steps = if blend_boundary_transfer {
         BLEND_BOUNDARY_CONTINUATION_STEPS
     } else {
@@ -3159,18 +3169,22 @@ fn transfer_intersection_pcurve_with_budget<'a>(
     {
         return Ok(None);
     }
+    let fit = TransferredPcurveFit {
+        curve,
+        source_surface,
+        source_pcurve,
+        target_surface,
+        source_geometry,
+        target_geometry,
+        tolerance,
+        blend_contact,
+        source_blend_unique_support,
+        target_blend_unique_support,
+        target_is_blend,
+    };
     let Some(first) = transferred_pcurve_sample_with_budget(
         index,
-        &TransferredPcurveFit {
-            curve,
-            source_surface,
-            source_pcurve,
-            target_surface,
-            source_geometry,
-            target_geometry,
-            tolerance,
-            blend_contact,
-        },
+        &fit,
         &PcurveSampleSeed {
             parameter: parameter_range[0],
             seed: None,
@@ -3193,16 +3207,7 @@ fn transfer_intersection_pcurve_with_budget<'a>(
         };
         let Some(sample) = transferred_pcurve_sample_with_budget(
             index,
-            &TransferredPcurveFit {
-                curve,
-                source_surface,
-                source_pcurve,
-                target_surface,
-                source_geometry,
-                target_geometry,
-                tolerance,
-                blend_contact,
-            },
+            &fit,
             &PcurveSampleSeed {
                 parameter,
                 seed: coarse.last().map(|sample| sample.1),
@@ -3221,16 +3226,7 @@ fn transfer_intersection_pcurve_with_budget<'a>(
     for pair in coarse.windows(2) {
         let Some(()) = append_transferred_pcurve_segment_with_budget(
             index,
-            &TransferredPcurveFit {
-                curve,
-                source_surface,
-                source_pcurve,
-                target_surface,
-                source_geometry,
-                target_geometry,
-                tolerance,
-                blend_contact,
-            },
+            &fit,
             &TransferSegment {
                 first: pair[0],
                 last: pair[1],
@@ -3316,6 +3312,9 @@ struct TransferredPcurveFit<'inputs, 'a> {
     target_geometry: Option<&'inputs SolvedSurfaceGeometry>,
     tolerance: f64,
     blend_contact: Option<BlendTransferContact<'inputs>>,
+    source_blend_unique_support: bool,
+    target_blend_unique_support: bool,
+    target_is_blend: bool,
 }
 
 struct PcurveSampleSeed {
@@ -3343,6 +3342,9 @@ fn transferred_pcurve_sample_with_budget<'a>(
         target_geometry,
         tolerance,
         blend_contact,
+        source_blend_unique_support,
+        target_blend_unique_support,
+        target_is_blend,
     } = transferred_pcurve_fit;
 
     if !budget.charge() {
@@ -3386,7 +3388,7 @@ fn transferred_pcurve_sample_with_budget<'a>(
                     model_curve_point_by_id(admission, index, curve, parameter)
                 }),
         )?
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+        .map(cadmpeg_ir::units::FinitePoint3::get);
     }
     let Some(point) = point else {
         return Ok(None);
@@ -3416,44 +3418,63 @@ fn transferred_pcurve_sample_with_budget<'a>(
     } else {
         None
     };
-    let reverse_contact_target_uv = blend_support_parameter_from_source_pcurve(
-        index,
-        &crate::decode::blend::SourcePcurveSample {
-            blend: source_surface,
-            support: target_surface,
-            source_pcurve,
-            curve_parameter: parameter,
-        },
-        target,
-        contact_seeds,
-        geometry_budget,
-    )?;
+    let reverse_contact_target_uv = if source_blend_unique_support {
+        blend_support_parameter_from_source_pcurve(
+            index,
+            &crate::decode::blend::SourcePcurveSample {
+                blend: source_surface,
+                support: target_surface,
+                source_pcurve,
+                curve_parameter: parameter,
+            },
+            target,
+            contact_seeds,
+            geometry_budget,
+        )?
+    } else {
+        None
+    };
     let (target_uv, target_certified) = if reverse_contact_target_uv.is_some() {
         (reverse_contact_target_uv, true)
     } else if contact_target_uv.is_some() {
         (contact_target_uv, true)
-    } else if let Some(target_uv) = blend_boundary_parameter_from_support_pcurve_with_budget(
-        index,
-        target_surface,
-        source_surface,
-        source_pcurve,
-        parameter,
-        target,
-        geometry_budget,
-    )? {
-        (Some(target_uv), true)
-    } else if let Some(target_uv) =
-        blend_boundary_parameter_from_support_spine_with_index_and_budget(
+    } else if target_blend_unique_support {
+        if let Some(target_uv) = blend_boundary_parameter_from_support_pcurve_with_budget(
             index,
             target_surface,
             source_surface,
-            point,
-            seed,
-            tolerance,
+            source_pcurve,
+            parameter,
+            target,
             geometry_budget,
-        )?
-    {
-        (Some(target_uv), true)
+        )? {
+            (Some(target_uv), true)
+        } else if let Some(target_uv) =
+            blend_boundary_parameter_from_support_spine_with_index_and_budget(
+                index,
+                target_surface,
+                source_surface,
+                point,
+                seed,
+                tolerance,
+                geometry_budget,
+            )?
+        {
+            (Some(target_uv), true)
+        } else {
+            (
+                surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
+                    index,
+                    target_surface,
+                    point,
+                    seed,
+                    tolerance,
+                    geometry_budget,
+                    blend_parameter_grids,
+                )?,
+                false,
+            )
+        }
     } else {
         (
             surface_parameters_for_fit_with_index_and_budget_and_grid_cache(
@@ -3498,14 +3519,15 @@ fn transferred_pcurve_sample_with_budget<'a>(
             )?;
         }
         candidate.is_some_and(|candidate| Point3::distance(candidate, point) <= tolerance)
-            || blend_boundary_spine_geometry_matches_with_index_and_budget(
-                index,
-                target_surface,
-                target_uv,
-                point,
-                tolerance,
-                geometry_budget,
-            )?
+            || (target_is_blend
+                && blend_boundary_spine_geometry_matches_with_index_and_budget(
+                    index,
+                    target_surface,
+                    target_uv,
+                    point,
+                    tolerance,
+                    geometry_budget,
+                )?)
     };
     Ok(accepted.then_some((parameter, target_uv, point)))
 }
@@ -3735,6 +3757,9 @@ fn append_transferred_pcurve_segment_with_budget<'a>(
         target_geometry,
         tolerance,
         blend_contact,
+        source_blend_unique_support: _,
+        target_blend_unique_support: _,
+        target_is_blend,
     } = transferred_pcurve_fit;
 
     let midpoint_parameter = f64::midpoint(first.0, last.0);
@@ -3811,7 +3836,7 @@ fn append_transferred_pcurve_segment_with_budget<'a>(
                             model_curve_point_by_id(admission, index, curve, parameter)
                         }),
                     )?
-                    .map(cadmpeg_ir::features::geometry::FinitePoint3::get);
+                    .map(cadmpeg_ir::units::FinitePoint3::get);
                 }
                 let Some(source_point) = source_point else {
                     return Ok(false);
@@ -3836,14 +3861,16 @@ fn append_transferred_pcurve_segment_with_budget<'a>(
                     continue;
                 }
             }
-            if blend_boundary_spine_geometry_matches_with_index_and_budget(
-                index,
-                target_surface,
-                uv,
-                source_point,
-                tolerance,
-                geometry_budget,
-            )? {
+            if target_is_blend
+                && blend_boundary_spine_geometry_matches_with_index_and_budget(
+                    index,
+                    target_surface,
+                    uv,
+                    source_point,
+                    tolerance,
+                    geometry_budget,
+                )?
+            {
                 continue;
             }
             let mut target_point = if let Some(geometry) = target_geometry {
@@ -4283,6 +4310,10 @@ pub(super) fn attach_tolerant_edge_intersections_with_budget(
         candidates
     };
 
+    let mut edge_indices = std::collections::HashMap::with_capacity(ir.geometry.edges.len());
+    for (index, edge) in ir.geometry.edges.iter().enumerate() {
+        edge_indices.entry(edge.id.clone()).or_insert(index);
+    }
     for (xmt, edge_id, supports, endpoints, tolerance) in candidates {
         let Ok(admitted_intersection) =
             cadmpeg_ir::geometry::intersection_curves::TolerantIntersectionConstruction::try_new(
@@ -4305,18 +4336,14 @@ pub(super) fn attach_tolerant_edge_intersections_with_budget(
                 cache: None,
             },
         );
-        let Some(edge) = ir
-            .geometry
-            .edges
-            .iter_mut()
-            .find(|candidate| candidate.id == edge_id)
-        else {
+        let Some(&edge_index) = edge_indices.get(&edge_id) else {
             continue;
         };
+        let edge = &mut ir.geometry.edges[edge_index];
         edge.set_curve(Some(curve_id.clone()))
             .map_err(cadmpeg_core::CodecError::malformed)?;
         annotations
-            .derived(&edge_id, "curve")
+            .derived(&edge_id, "carrier.curve")
             .map_err(cadmpeg_core::CodecError::from)?;
         if let Some(node) = graph.get(NodeKind::Edge, xmt) {
             annotations.note(
@@ -4347,7 +4374,6 @@ pub(super) fn attach_tolerant_edge_intersections_with_budget(
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
 
         let _attached = procedural_admission.add_curve(&mut ir.geometry, &curve_id, procedural)?;
@@ -4676,7 +4702,6 @@ mod tests {
                 cache: None,
             },
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -4684,7 +4709,7 @@ mod tests {
                 ProceduralCurve::new(
                     procedural_id,
                     ProceduralCurveDefinition::Intersection {
-                        context: IntcurveSupportContext::try_new(
+                        context: IntcurveSupportContext::without_discontinuities(
                             [
                                 IntcurveSupportSide {
                                     surface: Some(known_surface),
@@ -4696,10 +4721,9 @@ mod tests {
                                 },
                             ],
                             [0.0, 1.0],
-                            [Vec::new(), Vec::new(), Vec::new()],
                         )
                         .unwrap(),
-                        discontinuity_flag: false,
+                        asm: None,
                         cache: None,
                     },
                 ),
@@ -4717,7 +4741,6 @@ mod tests {
                 parameter_range: None,
             }],
             use_curve: None,
-            native_ref: None,
         });
 
         ({
@@ -4741,7 +4764,6 @@ mod tests {
                 name: None,
                 color: None,
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.loops.push(Loop {
                 id: loop_id,
@@ -4753,7 +4775,6 @@ mod tests {
                     )
                     .expect("valid loop ring"),
                 ),
-                native_ref: None,
             });
             ir.geometry.edges.push(Edge {
                 id: edge_id,
@@ -4765,7 +4786,6 @@ mod tests {
                     vertex_id,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             ir.geometry.pcurves.push(Pcurve {
                 id: pcurve_id,
@@ -4777,7 +4797,6 @@ mod tests {
                     .unwrap(),
                 ),
                 metadata: cadmpeg_ir::geometry::pcurve::PcurveMetadata::default(),
-                native_ref: None,
             });
 
             index.complete_from_stream(&mut ir, later_starts);

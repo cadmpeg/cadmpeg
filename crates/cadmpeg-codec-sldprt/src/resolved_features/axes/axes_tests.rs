@@ -9,10 +9,11 @@ use super::{
     bounded_profile_axis_endpoints, common_generated_surface_axis,
     compact_line_reference_directions, enrich_history_revolution_inputs,
     profile_roster_construction_axis, profile_roster_origin_axis_endpoints,
-    profile_roster_principal_axis_endpoints, revolution_axis_off_profile_plane_note,
+    profile_roster_principal_axis_endpoints,
     revolution_line_reference_inputs as typed_revolution_line_reference_inputs,
-    temporary_axis_reference as typed_temporary_axis_reference,
+    temporary_axis_reference as typed_temporary_axis_reference, PlacedProfile,
 };
+use crate::design_read::sketches::Sketch;
 use crate::layout::temporary_axis_reference_nine_scalar as temporary_axis;
 use crate::records::FeatureSource;
 use crate::records::ObjectId;
@@ -20,10 +21,12 @@ use crate::records::{
     Feature, FeatureHistory, FeatureInputLane, FeatureInputName, SketchInputEntity,
     SketchInputKind, SketchRelationKind,
 };
+use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchId};
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3, UnitVector3};
 use std::collections::{BTreeMap, HashSet};
 
 fn compact_line_reference_directions_test(
@@ -57,8 +60,15 @@ fn profile_roster_construction_axis_test(
     profile_native: &str,
     sketch: &Sketch,
     surfaces: &[Surface],
-) -> Option<cadmpeg_ir::features::revolve::RevolutionAxis> {
-    profile_roster_construction_axis(lane, profile_native, sketch, surfaces, &[])
+) -> Option<(FinitePoint3, NonzeroVector3)> {
+    let profile = PlacedProfile {
+        record: profile_native,
+        sketch: &sketch.id,
+        frame: sketch.resolved_placement()?,
+        local: false,
+    };
+    let axis = profile_roster_construction_axis(lane, &profile, surfaces)?;
+    Some((axis.origin, axis.direction.into()))
 }
 
 fn temporary_axis_reference(
@@ -148,6 +158,248 @@ fn write_source_cell(payload: &mut [u8], source: usize, identity: u32, token: u1
     payload[source + 4..source + 8].copy_from_slice(&identity.to_le_bytes());
     payload[source + 8..source + 10].copy_from_slice(&token.to_le_bytes());
     payload[source + 12..source + 16].copy_from_slice(&[0xff; 4]);
+}
+
+const TEN_SCALAR_VALUES: [f64; 10] = [0.0, 0.0, 0.0, 0.025, 0.01, -0.02, 0.03, 0.0, 0.0, -1.0];
+
+fn ten_scalar_axis() -> (u32, Point3, Vector3) {
+    (
+        SOURCE,
+        Point3::new(10.0, -20.0, 30.0),
+        Vector3::new(0.0, 0.0, -1.0),
+    )
+}
+
+fn nine_scalar_values() -> [f64; 9] {
+    [
+        0.0,
+        0.0,
+        length(2),
+        length(3),
+        -length(4),
+        length(5),
+        0.0,
+        1.0,
+        0.0,
+    ]
+}
+
+fn nine_scalar_axis() -> (u32, Point3, Vector3) {
+    (
+        SOURCE,
+        Point3::new(mm(3), -mm(4), mm(5)),
+        Vector3::new(0.0, 1.0, 0.0),
+    )
+}
+
+#[test]
+fn ten_scalar_axis_reference_binds_the_profile_and_axis() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let values = TEN_SCALAR_VALUES;
+    for handles in [2, 3] {
+        for padding in [0, 4, 8] {
+            for declared in [false, true] {
+                let payload =
+                    revolution_axis_reference(SOURCE, handles, padding, &values, 1, declared);
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        payload.len(),
+                        &HashSet::from([SOURCE])
+                    ),
+                    Some(ten_scalar_axis())
+                );
+                assert_eq!(
+                    revolution_line_reference_inputs(&payload, 0, payload.len(), &HashSet::new()),
+                    None
+                );
+                let record_end = 64 + handles * 4 + 8 + padding + values.len() * 8;
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        record_end - 8,
+                        &HashSet::from([SOURCE])
+                    ),
+                    None
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn shorter_axis_records_followed_by_zero_padding_keep_their_own_axis() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let nine = nine_scalar_values();
+    let eight = [
+        0.0,
+        length(1),
+        -length(2),
+        length(3),
+        length(4),
+        0.0,
+        0.0,
+        1.0,
+    ];
+    let eight_axis = Some((
+        SOURCE,
+        Point3::new(-mm(2), mm(3), mm(4)),
+        Vector3::new(0.0, 0.0, 1.0),
+    ));
+    for (values, axis) in [
+        (nine.as_slice(), Some(nine_scalar_axis())),
+        (eight.as_slice(), eight_axis),
+    ] {
+        for handles in [2, 3] {
+            for trailing_zeros in [8, 16] {
+                let payload =
+                    revolution_axis_reference(SOURCE, handles, 0, values, trailing_zeros, false);
+                assert_eq!(
+                    revolution_line_reference_inputs(
+                        &payload,
+                        0,
+                        payload.len(),
+                        &HashSet::from([SOURCE])
+                    ),
+                    axis,
+                    "{} values, {handles} handles, {trailing_zeros} zero bytes",
+                    values.len()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ten_scalar_axis_reference_requires_zero_leading_values() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    for index in 0..3 {
+        let mut values = TEN_SCALAR_VALUES;
+        values[index] = -length(index);
+        let payload = revolution_axis_reference(SOURCE, 2, 8, &values, 1, false);
+        assert_eq!(
+            revolution_line_reference_inputs(&payload, 0, payload.len(), &HashSet::from([SOURCE])),
+            None
+        );
+    }
+}
+
+#[test]
+fn ten_scalar_axis_reference_rejects_invalid_records() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let sources = HashSet::from([SOURCE, word(1)]);
+    for padding in [0, 4, 8] {
+        let valid = revolution_axis_reference(SOURCE, 2, padding, &TEN_SCALAR_VALUES, 8, false);
+        assert_eq!(
+            revolution_line_reference_inputs(&valid, 0, valid.len(), &sources),
+            Some(ten_scalar_axis())
+        );
+
+        let record_end = 64 + 2 * 4 + 8 + padding + TEN_SCALAR_VALUES.len() * 8;
+        let mut padded = valid.clone();
+        padded[record_end + 3] = 1;
+        assert_eq!(
+            revolution_line_reference_inputs(&padded, 0, padded.len(), &sources),
+            None
+        );
+
+        let mut values = TEN_SCALAR_VALUES;
+        values[9] = -2.0;
+        let non_unit = revolution_axis_reference(SOURCE, 2, padding, &values, 8, false);
+        assert_eq!(
+            revolution_line_reference_inputs(&non_unit, 0, non_unit.len(), &sources),
+            None
+        );
+
+        let mut conflicting = valid.clone();
+        conflicting[..4].copy_from_slice(&word(1).to_le_bytes());
+        conflicting[4..8].copy_from_slice(&word(2).to_le_bytes());
+        conflicting[8..10].copy_from_slice(&token(0).to_le_bytes());
+        conflicting[12..16].copy_from_slice(&[0xff; 4]);
+        assert_eq!(
+            revolution_line_reference_inputs(&conflicting, 0, conflicting.len(), &sources),
+            None
+        );
+        assert_eq!(
+            revolution_line_reference_inputs(
+                &conflicting,
+                0,
+                conflicting.len(),
+                &HashSet::from([SOURCE])
+            ),
+            Some(ten_scalar_axis())
+        );
+
+        let mut other = TEN_SCALAR_VALUES;
+        other[4] = length(6);
+        let mut two_records = valid.clone();
+        two_records.extend(revolution_axis_reference(
+            SOURCE, 3, padding, &other, 8, false,
+        ));
+        assert_eq!(
+            revolution_line_reference_inputs(&two_records, 0, two_records.len(), &sources),
+            None
+        );
+    }
+}
+
+#[test]
+fn axis_record_boundary_may_lie_past_the_object_end() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let mut payload = revolution_axis_reference(SOURCE, 2, 0, &nine_scalar_values(), 1, false);
+    payload.truncate(payload.len() - 2);
+    let marker = payload.len();
+    payload.extend_from_slice(CLASS_MARKER);
+    payload.extend_from_slice(&[0; 16]);
+    for end in marker..marker + CLASS_MARKER.len() {
+        assert_eq!(
+            revolution_line_reference_inputs(&payload, 0, end, &HashSet::from([SOURCE])),
+            Some(nine_scalar_axis()),
+            "object end {end}"
+        );
+    }
+    assert_eq!(
+        revolution_line_reference_inputs(&payload, 0, marker - 2, &HashSet::from([SOURCE])),
+        None
+    );
+}
+
+#[test]
+fn revolution_binds_the_profile_and_axis_of_a_ten_scalar_line_reference() {
+    use crate::test_support::history::revolution_axis_reference;
+
+    let mut payload = vec![0; 200];
+    payload.extend(revolution_axis_reference(
+        23,
+        2,
+        8,
+        &TEN_SCALAR_VALUES,
+        1,
+        false,
+    ));
+    let (mut histories, mut lane) = revolution_with_payload(payload);
+    lane.names.remove(0);
+
+    let notes = enrich_history_revolution_inputs_test(&mut histories, &[lane]);
+
+    let revolution = &histories[0].features[1];
+    assert_eq!(revolution.properties.get("Profile"), Some(&"23".into()));
+    assert_eq!(
+        revolution.properties.get("AxisOrigin"),
+        Some(&"10mm,-20mm,30mm".into())
+    );
+    assert_eq!(
+        revolution.properties.get("AxisDirection"),
+        Some(&"0,0,-1".into())
+    );
+    assert!(notes.is_empty(), "{notes:?}");
 }
 
 #[test]
@@ -446,6 +698,11 @@ fn revolution_line_reference_inputs_decode_declared_post_handle_address() {
 /// record at handle `+16` holds `[source cell ... handles, 0, address]`
 /// followed by eight or nine values and one zero byte before the next class.
 fn two_handle_axis_payload(values: &[f64]) -> Vec<u8> {
+    two_handle_axis_payload_padded(values, 1)
+}
+
+/// [`two_handle_axis_payload`] with `padding` zero bytes before the next class.
+fn two_handle_axis_payload_padded(values: &[f64], padding: usize) -> Vec<u8> {
     let mut payload = vec![0; 320];
     let handles = 128;
     let source = handles - 48;
@@ -458,7 +715,7 @@ fn two_handle_axis_payload(values: &[f64]) -> Vec<u8> {
     }
     payload[handles + 12..handles + 16].copy_from_slice(&word(25).to_le_bytes());
     write_values(&mut payload, handles + 16, values);
-    let class = handles + 16 + values.len() * 8 + 1;
+    let class = handles + 16 + values.len() * 8 + padding;
     payload[class..class + 4].copy_from_slice(CLASS_MARKER);
     payload
 }
@@ -485,6 +742,29 @@ fn two_handle_axis_record_takes_nine_values_over_eight() {
             Point3::new(0.0, -mm(7), 0.0),
             Vector3::new(0.0, 1.0, 0.0)
         ))
+    );
+}
+
+#[test]
+fn two_handle_eight_value_record_keeps_its_axis_before_long_zero_padding() {
+    // Sixteen zero bytes after an eight-value record also end a nine-value
+    // read; that read starts with a nonzero second value, so it is not the
+    // record.
+    let values = [0.0, length(6), 0.0, -length(7), 0.0, 0.0, 1.0, 0.0];
+    let expected = Some((
+        SOURCE,
+        Point3::new(0.0, -mm(7), 0.0),
+        Vector3::new(0.0, 1.0, 0.0),
+    ));
+    let short = two_handle_axis_payload_padded(&values, 1);
+    assert_eq!(
+        revolution_line_reference_inputs(&short, 32, short.len(), &HashSet::from([SOURCE])),
+        expected
+    );
+    let padded = two_handle_axis_payload_padded(&values, 16);
+    assert_eq!(
+        revolution_line_reference_inputs(&padded, 32, padded.len(), &HashSet::from([SOURCE])),
+        expected
     );
 }
 
@@ -650,28 +930,22 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
     let markers = lane.sketch_entities.iter().collect::<Vec<_>>();
     assert_eq!(
@@ -700,15 +974,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 
     lane.native_payload[200..292].fill(0);
@@ -728,15 +997,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Vertical));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 
     lane.native_payload[200..312].fill(0);
@@ -762,15 +1026,10 @@ fn indexed_profile_construction_line_places_a_revolution_axis() {
     lane.sketch_entities[3].reclassify(SketchInputKind::Relation(SketchRelationKind::Horizontal));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
 }
 
@@ -835,28 +1094,22 @@ fn compact_profile_construction_role_places_a_revolution_axis() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 19.5)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(1.0, 0.0, 0.0)).unwrap()
+        ))
     );
     lane.sketch_entities[0].reclassify(SketchInputKind::Arc);
     assert!(profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]).is_some());
@@ -928,28 +1181,22 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         id: SketchId::mint("synthetic:test:id#sketch").unwrap(),
         name: None,
         configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
+        placement: crate::design_read::sketches::SketchPlacement::try_resolved(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, -1.0, 0.0),
             Vector3::new(0.0, 0.0, -1.0),
         )
         .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
 
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.sketch_entities.push(marker(
@@ -1039,15 +1286,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
         .push(marker("axis-end", 460, None, Some([0.0, 0.02])));
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.sketch_entities.truncate(4);
@@ -1059,15 +1301,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.native_payload[curve + 58..curve + 60].copy_from_slice(&2u16.to_le_bytes());
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 
     lane.native_payload[76..80].copy_from_slice(&1u32.to_le_bytes());
@@ -1075,15 +1312,10 @@ fn bounded_profile_chords_place_implicit_revolution_axes() {
     lane.native_payload[curve + 58..curve + 60].copy_from_slice(&3u16.to_le_bytes());
     assert_eq!(
         profile_roster_construction_axis_test(&lane, "profile-native", &sketch, &[]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                0.0, 0.0, 1.0
-            ))
-            .unwrap(),
-            reference: None,
-        })
+        Some((
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            cadmpeg_ir::units::NonzeroVector3::new(Vector3::new(0.0, 0.0, 1.0)).unwrap()
+        ))
     );
 }
 
@@ -1101,7 +1333,6 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     };
     let first = cylinder("first", Point3::new(0.0, 0.0, 0.0));
     let second = cylinder("second", Point3::new(10.0, 0.0, 0.0));
@@ -1112,14 +1343,9 @@ fn generated_revolution_axis_requires_multiple_coaxial_surfaces() {
     );
     assert_eq!(
         common_generated_surface_axis(&[first.clone(), second]),
-        Some(cadmpeg_ir::features::revolve::RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .unwrap(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                1.0, 0.0, 0.0
-            ))
-            .unwrap(),
-            reference: None,
+        Some(AxisValue {
+            origin: cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0)).unwrap(),
+            direction: UnitVector3::X_AXIS,
         })
     );
     assert_eq!(
@@ -1311,111 +1537,6 @@ fn revolution_consumes_the_preceding_profile_object() {
     );
 }
 
-#[test]
-fn revolution_axis_outside_the_profile_plane_is_named_and_kept() {
-    use cadmpeg_ir::features::extents::AngularTermination;
-    use cadmpeg_ir::features::profiles::PlanarProfileRef;
-    use cadmpeg_ir::features::revolve::{RevolutionAxis, RevolveConstruction, RevolveExtent};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    let sketch_id = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let sketch = Sketch {
-        id: sketch_id.clone(),
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: cadmpeg_ir::sketches::SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: None,
-    };
-    let feature = |id: &str, name: &str, definition| cadmpeg_ir::features::Feature {
-        product_definition: None,
-        id: cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: Some(name.into()),
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: None,
-    };
-    let profile = feature(
-        "synthetic:test:id#profile",
-        "Sketch1",
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id)),
-        }),
-    );
-    let revolve = |origin: Point3| {
-        feature(
-            "synthetic:test:id#revolve",
-            "Revolve1",
-            FeatureDefinition::Operation(FeatureOperation::Revolve {
-                construction: RevolveConstruction::Resolved {
-                    profile: PlanarProfileRef::Feature(profile.id.clone()),
-                    axis: RevolutionAxis {
-                        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin).unwrap(),
-                        direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(
-                            Vector3::new(0.0, 1.0, 0.0),
-                        )
-                        .unwrap(),
-                        reference: None,
-                    },
-                    extent: RevolveExtent::OneSided {
-                        termination: AngularTermination::ThroughAll {},
-                    },
-                    solid: Some(true),
-                    face_maker: None,
-                    fuse_order: None,
-                    allow_multi_profile_faces: None,
-                },
-                op: cadmpeg_ir::features::operation_settings::BooleanOp::Join,
-            }),
-        )
-    };
-    let sketches = [sketch];
-
-    let in_plane = [profile.clone(), revolve(Point3::new(6.0, 0.0, 0.0))];
-    assert!(revolution_axis_off_profile_plane_note(&in_plane, [], &sketches).is_none());
-
-    // Positions within the linear resolution coincide.
-    let resolution = crate::brep::graph::LINEAR_RESOLUTION_MM;
-    let within = [
-        profile.clone(),
-        revolve(Point3::new(6.0, 0.0, 0.5 * resolution)),
-    ];
-    assert!(revolution_axis_off_profile_plane_note(&within, [], &sketches).is_none());
-    let beyond = [
-        profile.clone(),
-        revolve(Point3::new(6.0, 0.0, 2.0 * resolution)),
-    ];
-    assert!(revolution_axis_off_profile_plane_note(&beyond, [], &sketches).is_some());
-
-    // The first triple of a nine-value record, (0, 0, t), read as the point.
-    let off_plane = [profile.clone(), revolve(Point3::new(0.0, 0.0, 6.0))];
-    let note = revolution_axis_off_profile_plane_note(&off_plane, [], &sketches)
-        .expect("an axis outside the profile plane is named");
-    assert_eq!(
-        note.code,
-        crate::loss::SldprtLossCode::FeatureRevolveAxisOffProfilePlane.kind()
-    );
-    assert_eq!(
-        note.message,
-        "1 revolution(s) keep a stored axis that lies outside the plane the decoder \
-         binds their profile sketch to (sldprt-open-items.md DI-85): Revolve1."
-    );
-}
-
 /// A profile object and a revolution object whose interval holds, at each
 /// handle offset, an `moLineRef_w` record without a source cell: two handle
 /// words, 24 zero bytes and a tail stating `point` (metres) and `direction`,
@@ -1593,4 +1714,65 @@ fn temporary_axis_handles_are_not_read_as_a_line_reference_tail() {
         Some(&"0,1,0".into())
     );
     assert!(notes.is_empty(), "{notes:?}");
+}
+
+/// [`revolution_with_tail_records`] of one tail axis along `direction`, with
+/// a turn block whose reverse byte is `reverse` at lane offset 220.
+fn revolution_turning(
+    direction: [f64; 3],
+    reverse: Option<u8>,
+) -> ([FeatureHistory; 1], FeatureInputLane) {
+    let (histories, mut lane) =
+        revolution_with_tail_records(&[(300, [0.0, length(9), 0.0], direction)]);
+    if let Some(reverse) = reverse {
+        let mut payload = lane.native_payload.to_vec();
+        let mut block = vec![0, 0, reverse, 0, 0, 0, 0, 0, 0, 0x52, 0x80, 0, 0];
+        block.extend(3u32.to_le_bytes());
+        block.extend(1u32.to_le_bytes());
+        block.extend(CLASS_MARKER);
+        payload[220..220 + block.len()].copy_from_slice(&block);
+        lane.native_payload = payload.into();
+    }
+    (histories, lane)
+}
+
+#[test]
+fn the_reverse_byte_turns_the_stored_axis_direction() {
+    for (reverse, direction, sense) in [
+        (Some(0), "0,0,-1", Some("Stored")),
+        (Some(1), "0,0,1", Some("Reversed")),
+        (None, "0,0,-1", None),
+    ] {
+        let (mut histories, lane) = revolution_turning([0.0, 0.0, -1.0], reverse);
+        enrich_history_revolution_inputs_test(&mut histories, &[lane]);
+        let revolution = &histories[0].features[1];
+        assert_eq!(
+            revolution
+                .properties
+                .get("AxisDirection")
+                .map(String::as_str),
+            Some(direction)
+        );
+        assert_eq!(
+            revolution.properties.get("TurnSense").map(String::as_str),
+            sense
+        );
+    }
+}
+
+#[test]
+fn lanes_that_disagree_on_the_turn_state_no_sense() {
+    let (mut histories, stored) = revolution_turning([0.0, 0.0, -1.0], Some(0));
+    let (_, mut reversed) = revolution_turning([0.0, 0.0, -1.0], Some(1));
+    reversed.id = "lane-2".into();
+    enrich_history_revolution_inputs_test(&mut histories, &[stored, reversed]);
+    let revolution = &histories[0].features[1];
+    assert_eq!(
+        revolution
+            .properties
+            .get("AxisDirection")
+            .map(String::as_str),
+        Some("0,0,-1")
+    );
+    assert_eq!(revolution.properties.get("TurnSense"), None);
 }

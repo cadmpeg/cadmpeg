@@ -113,7 +113,7 @@ impl TryFrom<AsmHistorySerde> for AsmHistory {
             binding_budget_exceeded: wire.binding_budget_exceeded,
             states: wire.states,
             topology_scope: wire.topology_scope,
-            materialized: crate::history_records::MaterializedTopologies::default(),
+            materialized: MaterializedTopologies::default(),
         })
     }
 }
@@ -317,6 +317,9 @@ pub(crate) struct AsmHistoricalTopology {
     pub(crate) edge_vertices: Vec<AsmHistoricalEdge>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) face_surfaces: Vec<AsmHistoricalCarrierBinding>,
+    /// Whether each face's normal agrees with its surface carrier's normal.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) face_senses: Vec<AsmHistoricalFaceSense>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) edge_curves: Vec<AsmHistoricalOptionalCarrierBinding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -329,6 +332,9 @@ pub(crate) struct AsmHistoricalTopology {
     /// Model-space samples of the bounded curve carriers of edges in this state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) edge_samples: Vec<AsmHistoricalEdgeSample>,
+    /// Model-space carrier surfaces of faces in this state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) face_samples: Vec<AsmHistoricalFaceSample>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -397,7 +403,7 @@ pub(crate) struct AsmHistoricalPersistentSubentityTag {
     pub(crate) entity_ref: i64,
     pub(crate) selector: i64,
     pub(crate) token: String,
-    #[serde(default, skip_serializing_if = "crate::history_records::is_default")]
+    #[serde(default, skip_serializing_if = "is_default")]
     pub(crate) token_integer: u32,
     pub(crate) design_references: Vec<i64>,
     pub(crate) ordinal: u32,
@@ -480,7 +486,107 @@ pub(crate) struct AsmHistoricalEdgeSample {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_edge_sample_carrier"
     )]
-    pub(crate) carrier: Option<cadmpeg_ir::features::evaluation::HistoricalEdgeCarrier>,
+    pub(crate) carrier: Option<HistoricalEdgeCarrier>,
+}
+
+/// Carrier of one historical edge: a curve that holds no arena references,
+/// and the parameter interval of the edge on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct HistoricalEdgeCarrier {
+    pub(crate) curve: HistoricalEdgeCurve,
+    /// Parameter interval of the edge on `curve`, lower endpoint first.
+    pub(crate) range: cadmpeg_ir::topology::ParameterInterval,
+}
+
+/// Shape of a historical edge's carrier curve.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub(crate) enum HistoricalEdgeCurve {
+    Line(cadmpeg_ir::geometry::analytic::LineCurve),
+    Circle(cadmpeg_ir::geometry::analytic::CircleCurve),
+    Ellipse(cadmpeg_ir::geometry::analytic::EllipseCurve),
+    Parabola(cadmpeg_ir::geometry::analytic::ParabolaCurve),
+    Hyperbola(cadmpeg_ir::geometry::analytic::HyperbolaCurve),
+    Nurbs(cadmpeg_ir::geometry::nurbs::NurbsCurve),
+}
+
+impl HistoricalEdgeCurve {
+    /// The carrier of `geometry`, absent for a carrier that refers to other
+    /// curves or holds no closed-form shape.
+    pub(crate) fn from_solved(
+        geometry: &cadmpeg_ir::geometry::SolvedCurveGeometry,
+    ) -> Option<Self> {
+        use cadmpeg_ir::geometry::SolvedCurveGeometry as Solved;
+        match geometry {
+            Solved::Line(curve) => Some(Self::Line(*curve)),
+            Solved::Circle(curve) => Some(Self::Circle(*curve)),
+            Solved::Ellipse(curve) => Some(Self::Ellipse(*curve)),
+            Solved::Parabola(curve) => Some(Self::Parabola(*curve)),
+            Solved::Hyperbola(curve) => Some(Self::Hyperbola(*curve)),
+            Solved::Nurbs(curve) => Some(Self::Nurbs(curve.clone())),
+            Solved::Degenerate(_)
+            | Solved::Composite { .. }
+            | Solved::Polyline(_)
+            | Solved::Transformed(_)
+            | Solved::Unknown { .. } => None,
+        }
+    }
+}
+
+/// Shape of a historical face's carrier surface, in millimetres in the frame
+/// of the body before the feature applies.
+#[derive(Debug, Clone, PartialEq, Serialize, cadmpeg_derive::DeserializeTagged)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub(crate) enum HistoricalFaceSurface {
+    Plane(cadmpeg_ir::geometry::analytic::PlaneSurface),
+    Cylinder(cadmpeg_ir::geometry::analytic::CylinderSurface),
+    Cone(cadmpeg_ir::geometry::analytic::ConeSurface),
+    Sphere(cadmpeg_ir::geometry::analytic::SphereSurface),
+    Torus(cadmpeg_ir::geometry::analytic::TorusSurface),
+    Nurbs(cadmpeg_ir::geometry::nurbs::NurbsSurface),
+}
+
+impl HistoricalFaceSurface {
+    /// The carrier of `geometry`, absent for a carrier that refers to other
+    /// surfaces or holds no closed-form shape.
+    pub(crate) fn from_solved(
+        geometry: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
+    ) -> Option<Self> {
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry as Solved;
+        match geometry {
+            Solved::Plane(surface) => Some(Self::Plane(*surface)),
+            Solved::Cylinder(surface) => Some(Self::Cylinder(*surface)),
+            Solved::Cone(surface) => Some(Self::Cone(*surface)),
+            Solved::Sphere(surface) => Some(Self::Sphere(*surface)),
+            Solved::Torus(surface) => Some(Self::Torus(*surface)),
+            Solved::Nurbs(surface) => Some(Self::Nurbs(surface.clone())),
+            Solved::Polygonal(_) | Solved::Transformed(_) | Solved::Unknown { .. } => None,
+        }
+    }
+
+    /// The carrier as solved surface geometry, for evaluation.
+    pub(crate) fn to_solved(&self) -> cadmpeg_ir::geometry::SolvedSurfaceGeometry {
+        use cadmpeg_ir::geometry::SolvedSurfaceGeometry as Solved;
+        match self {
+            Self::Plane(surface) => Solved::Plane(*surface),
+            Self::Cylinder(surface) => Solved::Cylinder(*surface),
+            Self::Cone(surface) => Solved::Cone(*surface),
+            Self::Sphere(surface) => Solved::Sphere(*surface),
+            Self::Torus(surface) => Solved::Torus(*surface),
+            Self::Nurbs(surface) => Solved::Nurbs(surface.clone()),
+        }
+    }
+}
+
+/// Carrier surface of one face and the face's sense on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AsmHistoricalFaceSample {
+    pub(crate) face: i64,
+    pub(crate) surface: HistoricalFaceSurface,
+    pub(crate) reversed: bool,
 }
 
 /// Ordered stable entity-slot relation in a historical B-rep.
@@ -514,6 +620,14 @@ pub(crate) struct AsmHistoricalEdge {
 pub(crate) struct AsmHistoricalCarrierBinding {
     pub(crate) entity: i64,
     pub(crate) carrier: i64,
+}
+
+/// Orientation of one face relative to its surface carrier.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct AsmHistoricalFaceSense {
+    pub(crate) face: i64,
+    /// The face normal agrees with the carrier normal.
+    pub(crate) forward: bool,
 }
 
 /// Stable binding from a topology entity to its optional geometry carrier.
@@ -959,6 +1073,7 @@ impl From<AsmEntityChange> for AsmEntityChangeSerde {
 #[cfg(test)]
 mod tests {
     use super::AsmDeltaState;
+    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn transient_envelopes_preserve_topology_identity_and_wire() {
@@ -978,8 +1093,8 @@ mod tests {
         });
         assert_eq!(empty, cached);
         assert_eq!(
-            serde_json::to_vec(&empty).unwrap(),
-            serde_json::to_vec(&cached).unwrap()
+            json::to_vec(&empty).unwrap(),
+            json::to_vec(&cached).unwrap()
         );
         let rows = AsmHistoricalRowsDelta {
             face_envelopes: AsmHistoricalRowDelta {
@@ -992,8 +1107,8 @@ mod tests {
         let empty_rows = AsmHistoricalRowsDelta::default();
         assert_eq!(rows, empty_rows);
         assert_eq!(
-            serde_json::to_vec(&rows).unwrap(),
-            serde_json::to_vec(&empty_rows).unwrap()
+            json::to_vec(&rows).unwrap(),
+            json::to_vec(&empty_rows).unwrap()
         );
     }
 
@@ -1020,10 +1135,7 @@ mod tests {
                 raw_bytes: (b"history payload".to_vec()).into(),
             };
             let old = AsmHistoryRecordWire::from(record.clone());
-            assert_eq!(
-                serde_json::to_vec(&record).unwrap(),
-                serde_json::to_vec(&old).unwrap()
-            );
+            assert_eq!(json::to_vec(&record).unwrap(), json::to_vec(&old).unwrap());
         }
     }
 
@@ -1043,7 +1155,7 @@ mod tests {
             },
             raw_bytes: (vec![0xab; 4096]).into(),
         };
-        let needed = serde_json::to_vec(&record).unwrap().len();
+        let needed = json::to_vec(&record).unwrap().len();
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
@@ -1076,8 +1188,8 @@ mod tests {
             .unwrap();
         let stored = &namespace.arenas()["asm_history_records"][0];
         assert_eq!(
-            serde_json::to_value(stored).unwrap(),
-            serde_json::to_value(&record).unwrap()
+            json::to_value(stored).unwrap(),
+            json::to_value(&record).unwrap()
         );
     }
 
@@ -1098,8 +1210,8 @@ mod tests {
             };
             let owned = AsmEntityChangeSerde::from(change.clone());
             assert_eq!(
-                serde_json::to_vec(&change).unwrap(),
-                serde_json::to_vec(&owned).unwrap()
+                json::to_vec(&change).unwrap(),
+                json::to_vec(&owned).unwrap()
             );
         }
     }
@@ -1114,7 +1226,7 @@ mod tests {
             byte_offset: 12,
             kind: super::AsmEntityChangeKind::Update { old: 8, new: 7 },
         };
-        let needed = serde_json::to_vec(&change).unwrap().len();
+        let needed = json::to_vec(&change).unwrap().len();
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::service();
         policy.limits.max_retained_bytes = u64::try_from(needed).unwrap() - 1;
@@ -1146,8 +1258,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            serde_json::to_value(&namespace.arenas()["asm_entity_changes"][0]).unwrap(),
-            serde_json::to_value(&change).unwrap()
+            json::to_value(&namespace.arenas()["asm_entity_changes"][0]).unwrap(),
+            json::to_value(&change).unwrap()
         );
     }
 
@@ -1156,7 +1268,7 @@ mod tests {
         let wire = r#"{"id":"state","parent":"history","byte_offset":0,"state_id":1,"version_flag":1,"state_flag":0,"node_index":1,"owner_ref":0,"bulletin_boards":[],"records":[]}"#;
         let state: AsmDeltaState = serde_json::from_str(wire).unwrap();
         assert!(state.transition.is_none());
-        assert_eq!(serde_json::to_string(&state).unwrap(), wire);
+        assert_eq!(json::to_string(&state).unwrap(), wire);
     }
     #[test]
     fn history_record_framing_preserves_wire_and_rejects_opaque_metadata() {
@@ -1168,7 +1280,7 @@ mod tests {
         ] {
             let wire = format!("{prefix}{fields},\"raw_bytes\":\"\"}}");
             let record: super::AsmHistoryRecord = serde_json::from_str(&wire).unwrap();
-            assert_eq!(serde_json::to_string(&record).unwrap(), wire);
+            assert_eq!(json::to_string(&record).unwrap(), wire);
         }
         for fields in [
             r#""edge","framing_error":"invalid frame""#,
@@ -1189,7 +1301,7 @@ cadmpeg_core::named_optional_field!(deserialize_edge_sample_tangent, Vector3, "t
 cadmpeg_core::named_optional_field!(deserialize_edge_sample_bounds, [Point3; 2], "bounds");
 cadmpeg_core::named_optional_field!(
     deserialize_edge_sample_carrier,
-    cadmpeg_ir::features::evaluation::HistoricalEdgeCarrier,
+    HistoricalEdgeCarrier,
     "carrier"
 );
 cadmpeg_core::named_optional_field!(deserialize_history_entry_count, i64, "history_entry_count");
@@ -1319,6 +1431,8 @@ pub(crate) struct AsmHistoricalRowsDelta {
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) face_surfaces: AsmHistoricalRowDelta<AsmHistoricalCarrierBinding>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
+    pub(crate) face_senses: AsmHistoricalRowDelta<AsmHistoricalFaceSense>,
+    #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) vertex_points: AsmHistoricalRowDelta<AsmHistoricalCarrierBinding>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) edge_curves: AsmHistoricalRowDelta<AsmHistoricalOptionalCarrierBinding>,
@@ -1328,6 +1442,8 @@ pub(crate) struct AsmHistoricalRowsDelta {
     pub(crate) point_positions: AsmHistoricalRowDelta<AsmHistoricalPoint>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) edge_samples: AsmHistoricalRowDelta<AsmHistoricalEdgeSample>,
+    #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
+    pub(crate) face_samples: AsmHistoricalRowDelta<AsmHistoricalFaceSample>,
 }
 
 impl AsmHistoricalRow for AsmHistoricalEntityTags {
@@ -1339,6 +1455,12 @@ impl AsmHistoricalRow for AsmHistoricalEntityTags {
 impl AsmHistoricalRow for AsmHistoricalCarrierBinding {
     fn key(&self) -> i64 {
         self.entity
+    }
+}
+
+impl AsmHistoricalRow for AsmHistoricalFaceSense {
+    fn key(&self) -> i64 {
+        self.face
     }
 }
 
@@ -1371,6 +1493,12 @@ impl AsmHistoricalRow for AsmHistoricalEdge {
 impl AsmHistoricalRow for AsmHistoricalEdgeSample {
     fn key(&self) -> i64 {
         self.edge
+    }
+}
+
+impl AsmHistoricalRow for AsmHistoricalFaceSample {
+    fn key(&self) -> i64 {
+        self.face
     }
 }
 

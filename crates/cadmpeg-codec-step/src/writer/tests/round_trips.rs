@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer round-trip and emission tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 use std::io::Cursor;
@@ -270,7 +269,7 @@ fn align_sheet_edge_to_pcurve(
             .find(|point| point.id == point_id)
             .expect("sheet edge point")
             .set_position(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
     }
@@ -282,7 +281,7 @@ fn emit_surface_only(g: &SurfaceGeometry) -> String {
     let mut e = crate::writer::Emitter::new();
     crate::geometry::surface(&mut e, g.solved().expect("solved surface"))
         .expect("surface geometry is writable");
-    e.into_lines().expect("finite reals").join("\n")
+    e.into_lines().join("\n")
 }
 
 #[test]
@@ -452,7 +451,7 @@ fn emit_curve_only(g: &CurveGeometry) -> String {
     let mut e = crate::writer::Emitter::new();
     crate::geometry::curve(&mut e, g.solved().expect("solved curve"))
         .expect("curve geometry is writable");
-    e.into_lines().expect("finite reals").join("\n")
+    e.into_lines().join("\n")
 }
 
 fn buf_line_count(buf: &[u8]) -> usize {
@@ -479,7 +478,6 @@ pub(super) fn cylinder_surface_doc() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir
 }
@@ -712,7 +710,7 @@ pub(crate) fn writer_round_trips_product_body_ownership() {
     product.label = Some("Cube part".into());
     product.part_number = Some("PART-001".into());
     product.bodies = vec![ir.geometry.bodies[0].id.clone()];
-    ir.model.product_definitions.push(product);
+    ir.model.product_definitions = vec![product];
     let options = StepWriteOptions {
         ..StepWriteOptions::default()
     };
@@ -799,8 +797,8 @@ pub(crate) fn writer_round_trips_edge_based_wire_bodies() {
         decoded.ir().geometry.bodies[0].color,
         Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0).expect("valid color"))
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -934,14 +932,12 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
             id: CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
             geometry: parabola.clone(),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
             id: CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
             geometry: hyperbola.clone(),
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -984,7 +980,6 @@ pub(crate) fn standalone_geometry_uses_general_shape_representation() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let output = export(&ir);
     assert!(output.contains("SHAPE_REPRESENTATION('',"));
@@ -1186,7 +1181,6 @@ fn writer_round_trips_binding_scoped_appearance_visibility() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#hidden-face"
@@ -1196,7 +1190,6 @@ fn writer_round_trips_binding_scoped_appearance_visibility() {
         appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: Some(false),
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1251,7 +1244,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearances.push(Appearance {
         id: second_appearance.clone(),
@@ -1267,7 +1259,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#transparent-face"
@@ -1277,7 +1268,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1290,7 +1280,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         appearance: second_appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1337,7 +1326,7 @@ fn writer_round_trips_presentation_layer_visibility() {
         parent: None,
         description: Some("layer visibility".into()),
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 
@@ -1381,7 +1370,7 @@ fn writer_round_trips_empty_presentation_layer_label() {
         parent: None,
         description: Some("unnamed layer".into()),
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 
@@ -1482,7 +1471,6 @@ fn analytic_surfaces_map_to_their_step_entities() {
             id: SurfaceId::mint("test:model:surface#s").expect("identity grammar"),
             geometry: geom,
             source_object: None,
-            native_ref: None,
         });
         // Surfaces alone aren't reachable from a shell, so they won't be emitted
         // by the topology walk; emit directly via the geometry module instead.
@@ -1643,8 +1631,8 @@ fn writer_orders_edge_loop_coedges_by_oriented_endpoints() {
         decoded.ir().geometry.faces.len(),
         source.geometry.faces.len()
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1715,219 +1703,6 @@ fn exporting_a_salvaged_noncanonical_unit_repairs_partial_order() {
     );
 }
 
-/// The sweep vector's components are finite, and its length is past the
-/// largest finite `f64`.
-#[test]
-fn a_linear_sweep_whose_magnitude_overflows_is_refused() {
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-    use cadmpeg_ir::geometry::surface_payloads::LinearSweepSurfaceConstruction;
-
-    let source = StepCodec::default()
-        .decode(
-            &mut Cursor::new(include_bytes!("../../../tests/fixtures/ap242_geometry.p21")),
-            &DecodeOptions::default(),
-        )
-        .expect("decode procedural geometry");
-    let mut ir = source.ir().clone();
-    let sweep = ir
-        .geometry
-        .procedural_surfaces
-        .iter_mut()
-        .find(|surface| {
-            matches!(
-                surface.definition(),
-                ProceduralSurfaceDefinition::LinearSweep(_)
-            )
-        })
-        .expect("the fixture states a linear sweep");
-    sweep.edit_definition(|definition| {
-        let ProceduralSurfaceDefinition::LinearSweep(construction) = definition else {
-            panic!("the selected surface is a linear sweep");
-        };
-        *construction = LinearSweepSurfaceConstruction::try_new(
-            construction.directrix().clone(),
-            Vector3::new(1.3e308, 1.3e308, 0.0),
-        )
-        .expect("finite components admit the sweep");
-    });
-
-    let mut bytes = Vec::new();
-    let written = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    );
-    let text = String::from_utf8_lossy(&bytes);
-    let error = written.expect_err(&format!(
-        "an overflowing sweep magnitude has no STEP real: {}",
-        text.lines()
-            .filter(|line| line.contains("VECTOR") || line.contains("SURFACE_OF_LINEAR"))
-            .collect::<Vec<_>>()
-            .join(" ")
-    ));
-    assert!(
-        error
-            .to_string()
-            .contains("not implemented yet: STEP writer computed the non-finite real inf"),
-        "{error}"
-    );
-}
-
-/// The formatter states a finite number and refuses the section for any
-/// other, where it wrote `0.` in its place.
-#[test]
-fn the_part21_real_formatter_refuses_a_non_finite_value() {
-    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        let emitter = crate::writer::Emitter::new();
-        assert_eq!(emitter.real(1.5), "1.5");
-        assert_eq!(emitter.real(value), "", "{value}");
-        let Err(error) = emitter.into_lines() else {
-            panic!("a non-finite real refuses the section: {value}");
-        };
-        assert!(
-            matches!(error, cadmpeg_core::CodecError::NotImplemented(_)),
-            "{error}"
-        );
-    }
-}
-
-/// Decodes `records`, gives each procedural replica `transform`, and writes
-/// the model.
-fn replica_written_with(
-    records: &str,
-    transform: Transform,
-) -> Result<String, cadmpeg_core::CodecError> {
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
-    use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
-
-    let source = crate::test_support::exchange::decode_inline(records);
-    let mut ir = source.ir().clone();
-    let mut replicas = 0;
-    for surface in &mut ir.geometry.procedural_surfaces {
-        surface.edit_definition(|definition| {
-            if let ProceduralSurfaceDefinition::Replica {
-                transform: held, ..
-            } = definition
-            {
-                *held = transform;
-                replicas += 1;
-            }
-        });
-    }
-    for curve in &mut ir.geometry.procedural_curves {
-        curve.edit_definition(|definition| {
-            if let ProceduralCurveDefinition::Replica {
-                transform: held, ..
-            } = definition
-            {
-                *held = transform;
-                replicas += 1;
-            }
-        });
-    }
-    assert_eq!(replicas, 1, "the exchange states one replica");
-    let mut bytes = Vec::new();
-    crate::export::write_step_outcome(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-        std::collections::HashSet::new(),
-    )?;
-    Ok(String::from_utf8(bytes).expect("STEP output is UTF-8"))
-}
-
-const SURFACE_REPLICA_EXCHANGE: &str = "#1=CARTESIAN_POINT('',(0.,0.,0.));
-#2=DIRECTION('',(1.,0.,0.));
-#3=DIRECTION('',(0.,1.,0.));
-#4=DIRECTION('',(0.,0.,1.));
-#5=AXIS2_PLACEMENT_3D('',#1,#4,#2);
-#6=PLANE('',#5);
-#7=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#1,2.,#4);
-#8=SURFACE_REPLICA('',#6,#7);
-#9=RECTANGULAR_TRIMMED_SURFACE('',#8,0.,1.,0.,1.,.T.,.T.);
-#10=GEOMETRIC_SET('',(#9));
-#11=SHAPE_REPRESENTATION('',(#10),#12);
-#12=(GEOMETRIC_REPRESENTATION_CONTEXT(3)REPRESENTATION_CONTEXT('',''));";
-
-const CURVE_REPLICA_EXCHANGE: &str = "#1=CARTESIAN_POINT('',(0.,0.,0.));
-#2=DIRECTION('',(1.,0.,0.));
-#3=DIRECTION('',(0.,1.,0.));
-#4=DIRECTION('',(0.,0.,1.));
-#5=VECTOR('',#2,2.);
-#6=LINE('',#1,#5);
-#7=CARTESIAN_TRANSFORMATION_OPERATOR_3D('',#2,#3,#1,3.,#4);
-#8=CURVE_REPLICA('',#6,#7);
-#9=TRIMMED_CURVE('',#8,(PARAMETER_VALUE(1.)),(PARAMETER_VALUE(2.)),.T.,.PARAMETER.);
-#10=GEOMETRIC_CURVE_SET('',(#9));
-#11=SHAPE_REPRESENTATION('',(#10),$);";
-
-/// A procedural replica refuses the file for `rows`.
-fn assert_replica_is_refused(exchange: &str, rows: [[f64; 4]; 3]) {
-    let written = replica_written_with(exchange, Transform::affine(rows).expect("affine"));
-    let Err(error) = written else {
-        panic!("{written:?}");
-    };
-    assert!(
-        matches!(error, cadmpeg_core::CodecError::NotImplemented(_)),
-        "{error}"
-    );
-}
-
-const SHEAR: [[f64; 4]; 3] = [
-    [1.0, 0.5, 0.0, 0.0],
-    [0.0, 1.0, 0.0, 0.0],
-    [0.0, 0.0, 1.0, 0.0],
-];
-
-/// A procedural replica whose transform is a similarity is written as a
-/// replica.
-#[test]
-fn a_procedural_replica_with_a_similarity_is_written() {
-    let similarity = Transform::affine([
-        [0.0, -2.0, 0.0, 10.0],
-        [2.0, 0.0, 0.0, 20.0],
-        [0.0, 0.0, 2.0, 30.0],
-    ])
-    .expect("affine transform");
-    for (exchange, replica) in [
-        (SURFACE_REPLICA_EXCHANGE, "SURFACE_REPLICA"),
-        (CURVE_REPLICA_EXCHANGE, "CURVE_REPLICA"),
-    ] {
-        let text = replica_written_with(exchange, similarity).expect("a similarity is written");
-        assert!(text.contains(replica), "{text}");
-    }
-}
-
-/// A sheared surface replica refuses the file, where it was written as a
-/// different transform.
-#[test]
-fn a_surface_replica_refuses_a_shear() {
-    assert_replica_is_refused(SURFACE_REPLICA_EXCHANGE, SHEAR);
-}
-
-/// A sheared curve replica refuses the file, where it was written as a
-/// different transform.
-#[test]
-fn a_curve_replica_refuses_a_shear() {
-    assert_replica_is_refused(CURVE_REPLICA_EXCHANGE, SHEAR);
-}
-
-/// A replica transform with a zero column refuses the file, where the column
-/// was written as the direction `(0,0,1)`.
-#[test]
-fn a_replica_refuses_a_zero_column() {
-    assert_replica_is_refused(
-        CURVE_REPLICA_EXCHANGE,
-        [
-            [1.0, 0.0, 0.0, 0.0],
-            [0.0, 1.0, 0.0, 0.0],
-            [0.0, 0.0, 0.0, 0.0],
-        ],
-    );
-}
-
 #[test]
 fn disconnected_wire_edges_export_in_separate_connected_sets() {
     let full = unit_cube().expect("cube");
@@ -1967,7 +1742,8 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     }
     ir.geometry.shells[0].add_wire_edge(second.id.clone());
     ir.geometry.edges.push(second);
-    assert!(cadmpeg_ir::validate_neutral(&ir, Vec::new())
+    cadmpeg_ir::examples::add_document_root(&mut ir);
+    assert!(cadmpeg_ir::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
     let mut output = Vec::new();
@@ -1986,7 +1762,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("round trip");
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validation")
         .is_ok());
 }

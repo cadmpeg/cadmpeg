@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP target resolution and export reporting.
 
+use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::{
     target::ResolvedWrite, ArenaCoverage, ArenaDisposition, ArenaDispositions, Consumption,
-    EncodeInput, ExportBody, WritePath,
+    EncodeInput, ExportBody, NativeDispositions, WritePath,
 };
 
 use crate::export::write_step_outcome;
@@ -12,36 +13,35 @@ use crate::loss::StepLossCode;
 use crate::options::StepSchema;
 use crate::StepCodec;
 
-/// Why this writer cannot reproduce a source schema outside
-/// [`StepSchema::TARGETS`].
+/// Resolve the request against the source and synthesize the selected
+/// schema in the encode's session `context`.
 ///
-/// STEP has no retained-image path, and every schema this writer emits stamps
-/// object-identifier arcs, so an edition-unspecified or unrecognized
-/// declaration cannot be written back.
-const OFF_CATALOG_SOURCE_REASON: &str =
-    "the semantic writer cannot synthesize it, and writing another schema would change what the \
-     file declares; name a target to choose one";
-
-/// Resolve the request against the source and synthesize the selected schema.
+/// STEP has no retained-image path, so a source schema outside the catalog
+/// is written as the catalog default (§3.4, Refusals, `Inherit`).
 pub(crate) fn plan(
     codec: &StepCodec,
+    context: &DecodeContext<'_>,
     input: EncodeInput<'_>,
     resolved: &ResolvedWrite<'_>,
 ) -> Result<ExportBody, CodecError> {
-    let Some(index) = resolved.index() else {
-        return Err(resolved.unavailable(OFF_CATALOG_SOURCE_REASON));
-    };
-    let schema = StepSchema::from_target_index(index).ok_or_else(|| {
-        resolved.unavailable("the resolved target index is outside the STEP schema catalog")
-    })?;
+    let schema = resolved
+        .synthesized_row()
+        .and_then(|(index, _)| StepSchema::from_target_index(index));
+    debug_assert!(
+        schema.is_some(),
+        "the STEP catalog declares a default and is projected from StepSchema::ALL"
+    );
+    let schema = schema.unwrap_or(StepSchema::DEFAULT);
     let mut bytes = Vec::new();
-    let recovered = cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(input.ir)?;
+    let recovered =
+        cadmpeg_ir::codec::write::edge_recovery::recover_edge_curves(input.ir, context)?;
     let outcome = write_step_outcome(
         &recovered.document,
         &mut bytes,
         schema,
         &codec.options,
         recovered.recovered_edges,
+        context,
     )?;
     let mut losses = outcome.losses;
     if !recovered.sampled_agreements.is_empty() {
@@ -56,19 +56,21 @@ pub(crate) fn plan(
             recovered.sampled_fits.len(), recovered.residual_limit
         )));
     }
-    if let Some(message) = resolved.displacement_message() {
-        losses.push(StepLossCode::SourceDialectDisplaced.note(message));
-    }
-    Ok(ExportBody {
-        bytes,
-        census: outcome.census,
-        write_path: WritePath::Synthesized {
-            // STEP has no retained image: a provided fidelity is never replayed.
-            consumption: Consumption::NotConsumed,
-        },
-        coverage: ArenaCoverage::Declared(coverage(schema)),
-        losses,
-        notes: outcome.notes,
+    Ok({
+        // STEP holds no native record of any format.
+        let mut body = ExportBody::new(
+            bytes,
+            outcome.census,
+            WritePath::Synthesized {
+                // STEP has no retained image: a provided fidelity is never replayed.
+                consumption: Consumption::NotConsumed,
+            },
+            ArenaCoverage::Declared(coverage(schema)),
+            NativeDispositions::dropped("which the STEP writer does not write"),
+        );
+        body.losses = losses;
+        body.notes = outcome.notes;
+        body
     })
 }
 
@@ -76,9 +78,10 @@ pub(crate) fn plan(
 ///
 /// `Builder::note_unrepresented` in `export.rs` charges a specific loss for
 /// every arena or record the graph does not carry. Arenas charged as a whole
-/// are `Dropped`.
+/// are `Dropped`. Design records are counted there from `design`, so the
+/// wrapper does not charge them again.
 fn coverage(schema: StepSchema) -> ArenaDispositions {
-    use ArenaDisposition::{Dropped, Ignored, Omitted, Reported, Written};
+    use ArenaDisposition::{Dropped, Omitted, Reported, Written};
     let ap242 = |supported: bool| if supported { Written } else { Reported };
     ArenaDispositions {
         bodies: Written,
@@ -97,28 +100,11 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         procedural_surfaces: Written,
         procedural_curves: Written,
         assets: Dropped,
-        features: Dropped,
-        feature_input_topologies: Dropped,
-        feature_result_topologies: Dropped,
-        configurations: Dropped,
-        parameters: Dropped,
-        sketches: Dropped,
-        sketch_entities: Dropped,
-        sketch_constraints: Dropped,
-        spatial_sketches: Dropped,
-        spatial_sketch_entities: Dropped,
-        spatial_sketch_constraints: Dropped,
-        spreadsheets: Dropped,
         product_definitions: Written,
         occurrences: Written,
-        assembly_joints: Dropped,
-        drawings: Dropped,
-        semantic_annotations: Dropped,
-        presentation_documents: Dropped,
-        view_presentations: Dropped,
+        drawings: Reported,
         tessellations: ap242(schema.supports_tessellation()),
         point_clouds: Omitted,
-        history_bodies: Ignored,
         appearances: Written,
         appearance_bindings: Written,
         attributes: Dropped,
@@ -132,7 +118,7 @@ fn coverage(schema: StepSchema) -> ArenaDispositions {
         physics_scenes: Omitted,
         solver_settings: Omitted,
         declared_measures: Omitted,
-        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Omitted),
+        design: cadmpeg_ir::codec::write::DesignArenaDispositions::uniform(Dropped),
         process: cadmpeg_ir::codec::write::ProcessArenaDispositions::uniform(Omitted),
     }
 }

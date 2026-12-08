@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 const LEADING_REFERENCE_COUNT: u32 = 5;
+// resource-cap: MAX_TRAILING_REFERENCE_COUNT = 1
 const MAX_TRAILING_REFERENCE_COUNT: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -76,6 +77,7 @@ impl EntityReferences {
 #[cfg(test)]
 mod tests {
     use super::{EntityReferences, FieldPosition};
+    use cadmpeg_core::serde_erase::json;
 
     #[test]
     fn field_positions_cover_only_the_bounded_trailing_lane() {
@@ -83,7 +85,7 @@ mod tests {
             let position = FieldPosition::try_from(reference).unwrap();
             let wire = reference.to_string();
             assert_eq!(position.field_ordinal(), reference - 5);
-            assert_eq!(serde_json::to_string(&position).unwrap(), wire);
+            assert_eq!(json::to_string(&position).unwrap(), wire);
             assert_eq!(
                 serde_json::from_str::<FieldPosition>(&wire).unwrap(),
                 position

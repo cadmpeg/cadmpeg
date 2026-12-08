@@ -3,9 +3,9 @@
 
 use cadmpeg_core::decode::{DecodeContext, WorkBudget};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::CurveGeometry;
+use cadmpeg_ir::units::FinitePoint3;
 
 pub(super) fn curve_point(
     ctx: &DecodeContext<'_>,
@@ -75,12 +75,7 @@ pub(crate) fn nurbs_surface_partials(
     u: f64,
     v: f64,
 ) -> Result<
-    Option<
-        cadmpeg_ir::eval::SurfacePartials<
-            FinitePoint3,
-            cadmpeg_ir::features::geometry::FiniteVector3,
-        >,
-    >,
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
     CodecError,
 > {
     Ok(cadmpeg_ir::eval::finite_or_refusal(
@@ -100,12 +95,7 @@ pub(super) fn surface_partials(
     u: f64,
     v: f64,
 ) -> Result<
-    Option<
-        cadmpeg_ir::eval::SurfacePartials<
-            FinitePoint3,
-            cadmpeg_ir::features::geometry::FiniteVector3,
-        >,
-    >,
+    Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>>,
     cadmpeg_core::decode::ResourceLimit,
 > {
     cadmpeg_ir::eval::finite_or_refusal(cadmpeg_ir::eval::surface_partials(
@@ -122,9 +112,7 @@ fn analytic_first_partials(
     surface: &cadmpeg_ir::geometry::SolvedSurfaceGeometry,
     u: f64,
     v: f64,
-) -> Option<
-    cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::features::geometry::FiniteVector3>,
-> {
+) -> Option<cadmpeg_ir::eval::SurfacePartials<FinitePoint3, cadmpeg_ir::units::FiniteVector3>> {
     use cadmpeg_ir::geometry::SolvedSurfaceGeometry as S;
     use cadmpeg_ir::math::{Point3, Vector3};
     let combine = |terms: &[(f64, Vector3)]| {
@@ -246,12 +234,13 @@ fn analytic_first_partials(
     let point = Point3::new(base.x + point.x, base.y + point.y, base.z + point.z);
     Some(cadmpeg_ir::eval::SurfacePartials {
         point: FinitePoint3::new(point)?,
-        du: cadmpeg_ir::features::geometry::FiniteVector3::new(du)?,
-        dv: cadmpeg_ir::features::geometry::FiniteVector3::new(dv)?,
+        du: cadmpeg_ir::units::FiniteVector3::new(du)?,
+        dv: cadmpeg_ir::units::FiniteVector3::new(dv)?,
     })
 }
 
 /// Steps of the nearest-point solve on an analytic surface.
+// resource-cap: MAX_FOOT_STEPS = 4
 const MAX_FOOT_STEPS: usize = 16;
 /// Model-space step at which the nearest-point solve has converged.
 const FOOT_STEP_TOLERANCE_MM: f64 = 1.0e-12;
@@ -380,6 +369,11 @@ mod tests {
     use cadmpeg_ir::geometry::nurbs::{NurbsSurface, NurbsSurfaceAxis, NurbsSurfaceLanes};
     use cadmpeg_ir::math::Point3;
 
+    const EPS_SAME_POINT_E12: f64 = 1.0e-12;
+    const EPS_SAME_POINT_E9: f64 = 1.0e-9;
+    const EPS_COORD: f64 = 1.0e-12;
+    const EPS_DERIVATIVE: f64 = 1.0e-12;
+
     /// A dense wavy cubic patch grid whose global inversion of an off-surface
     /// point needs more than the local solver slice.
     fn dense_wavy_surface() -> NurbsSurface {
@@ -428,8 +422,8 @@ mod tests {
         let point = Point3::new(5003.0, 5000.0, 5001.0);
         let (foot, normal) =
             super::analytic_surface_foot(&cylinder, point).expect("the foot converges");
-        assert!(foot.distance(Point3::new(5002.0, 5000.0, 5001.0)) < 1e-9);
-        assert!((normal.x - 1.0).abs() < 1e-12);
+        assert!(foot.distance(Point3::new(5002.0, 5000.0, 5001.0)) < EPS_SAME_POINT_E9);
+        assert!((normal.x - 1.0).abs() < EPS_COORD);
     }
 
     #[test]
@@ -466,9 +460,9 @@ mod tests {
                 .unwrap()
                 .into_raw();
                 let gap = |left: Vector3, right: Vector3| (left - right).norm();
-                assert!(fast.point.distance(exact.point) < 1e-12);
-                assert!(gap(fast.du, exact.du) < 1e-12);
-                assert!(gap(fast.dv, exact.dv) < 1e-12);
+                assert!(fast.point.distance(exact.point) < EPS_SAME_POINT_E12);
+                assert!(gap(fast.du, exact.du) < EPS_DERIVATIVE);
+                assert!(gap(fast.dv, exact.dv) < EPS_DERIVATIVE);
             }
         }
     }

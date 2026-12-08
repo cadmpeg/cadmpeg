@@ -1,24 +1,56 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared synthetic byte-fixture builders for crate tests.
 
-#![allow(clippy::unwrap_used)]
-
 use std::io::Write;
 
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::codec::write::EncodeError;
 use cadmpeg_ir::codec::write::{target::TargetRequest, EncodeInput, Encoder};
-use cadmpeg_ir::{report::export::WritePath, CadIr, SourceFidelity};
+use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
+use cadmpeg_ir::report::export::WritePath;
+use cadmpeg_ir::{CadIr, SourceFidelity};
 
 use crate::SldprtCodec;
 
-/// Plans an inherited write through the sealed encoder and writes its bytes.
+/// Plans a write that names no target, which inherits the dialect of a
+/// same-format source, through the sealed encoder and writes its bytes.
 pub(crate) fn plan_inherited_write(
     ir: &CadIr,
     fidelity: &SourceFidelity,
     writer: &mut dyn Write,
-) -> Result<WritePath, CodecError> {
-    let plan = SldprtCodec.plan(EncodeInput::new(ir, Some(fidelity)), TargetRequest::Inherit)?;
+) -> Result<WritePath, cadmpeg_ir::codec::write::EncodeError> {
+    let plan = SldprtCodec.plan(EncodeInput::new(ir, Some(fidelity)))?;
     Ok(plan.write_to(writer)?.write_path().clone())
+}
+
+/// Plans a write that names no target and whose patch path declines the
+/// edited document:
+/// the writer synthesizes it without its `SolidWorks` history (§3.4, Paths).
+/// Checks that the output decodes, and returns the synthesis cause the
+/// report states, which says why the patch declined.
+pub(crate) fn plan_inherited_write_declined(ir: &CadIr, fidelity: &SourceFidelity) -> String {
+    let mut output = Vec::new();
+    let report = SldprtCodec
+        .plan(EncodeInput::new(ir, Some(fidelity)))
+        .unwrap()
+        .write_to(&mut output)
+        .unwrap();
+    declined(&report, output)
+}
+
+fn declined(report: &cadmpeg_ir::report::export::ExportReport, output: Vec<u8>) -> String {
+    assert!(
+        matches!(report.write_path(), WritePath::Synthesized { .. }),
+        "{:?}",
+        report.write_path()
+    );
+    decode_bytes(output);
+    let Some(cadmpeg_ir::report::export::SynthesisCause::PatchDeclined { reason }) =
+        report.synthesis_cause()
+    else {
+        panic!("the write states no synthesis cause: {:?}", report.losses)
+    };
+    reason.clone()
 }
 
 /// The messages of a write's unwritten-attribute losses, by code.
@@ -75,8 +107,8 @@ impl UnwrittenLosses {
 pub(crate) fn write_with_unwritten_attributes(
     ir: &CadIr,
     fidelity: &SourceFidelity,
-) -> Result<(Vec<u8>, UnwrittenLosses), CodecError> {
-    let plan = SldprtCodec.plan(EncodeInput::new(ir, Some(fidelity)), TargetRequest::Inherit)?;
+) -> Result<(Vec<u8>, UnwrittenLosses), cadmpeg_ir::codec::write::EncodeError> {
+    let plan = SldprtCodec.plan(EncodeInput::new(ir, Some(fidelity)))?;
     let losses = UnwrittenLosses::of(&plan.report().losses);
     let mut bytes = Vec::new();
     plan.write_to(&mut bytes)?;
@@ -87,9 +119,9 @@ pub(crate) fn write_with_unwritten_attributes(
 pub(crate) fn plan_fixture_with_native_envelope(
     input: EncodeInput<'_>,
     request: TargetRequest<'_>,
-) -> Result<cadmpeg_ir::codec::write::ExportPlan, CodecError> {
-    let (ir, fidelity) = fixture_native_envelope_context(input)?;
-    SldprtCodec.plan(EncodeInput::new(&ir, Some(&fidelity)), request)
+) -> Result<cadmpeg_ir::codec::write::ExportPlan, EncodeError> {
+    let (ir, fidelity) = fixture_native_envelope_context(input).unwrap();
+    SldprtCodec.plan(EncodeInput::new(&ir, Some(&fidelity)).with_target(request))
 }
 
 fn fixture_native_envelope_context(
@@ -181,10 +213,10 @@ pub(crate) fn plan_fixture_write_with_native_envelope(
     ir: &CadIr,
     fidelity: &SourceFidelity,
     writer: &mut dyn Write,
-) -> Result<WritePath, CodecError> {
+) -> Result<WritePath, EncodeError> {
     let plan = plan_fixture_with_native_envelope(
         EncodeInput::new(ir, Some(fidelity)),
-        TargetRequest::Inherit,
+        TargetRequest::Unnamed,
     )?;
     Ok(plan.write_to(writer)?.write_path().clone())
 }
@@ -197,160 +229,116 @@ fn decode_bytes(bytes: Vec<u8>) -> cadmpeg_ir::codec::DecodeResult {
         .unwrap()
 }
 
-/// Writes through the public encoder with an authored native envelope, and
-/// checks that no stale-solid loss calls an edit written. Returns the report
-/// and the written part read back.
-fn write_without_stale_solid(
-    ir: &CadIr,
-    fidelity: &SourceFidelity,
-) -> (
-    cadmpeg_ir::report::export::ExportReport,
-    cadmpeg_ir::codec::DecodeResult,
-) {
-    let mut output = Vec::new();
-    let report = plan_fixture_with_native_envelope(
-        EncodeInput::new(ir, Some(fidelity)),
-        TargetRequest::Inherit,
-    )
-    .unwrap()
-    .write_to(&mut output)
-    .unwrap();
-    assert_eq!(
-        loss_messages(
-            &report,
-            crate::loss::SldprtLossCode::WriterSolidStaleAfterEdit
-        ),
-        Vec::<String>::new()
-    );
-    (report, decode_bytes(output))
+/// Whether `kind` is `export:edit.dropped`, of any entity kind.
+pub(crate) fn is_edit_dropped(kind: &cadmpeg_ir::report::loss::LossKind) -> bool {
+    kind.local_code() == "edit.dropped"
 }
 
-fn loss_messages(
-    report: &cadmpeg_ir::report::export::ExportReport,
-    code: crate::loss::SldprtLossCode,
-) -> Vec<String> {
-    report
-        .losses
+/// Sets the parameter `name` of `ir` to `value` in `unit` through the design
+/// editor.
+pub(crate) fn set_dimension(ir: &mut CadIr, name: &str, value: f64, unit: UnitSymbol) {
+    let parameter = ir
+        .design
+        .parameters
         .iter()
-        .filter(|loss| loss.code == code.kind())
-        .map(|loss| loss.message.clone())
-        .collect()
-}
-
-/// Writes through the public encoder with an authored native envelope a
-/// document whose feature edits the output keeps as stored, and checks that
-/// no stale-solid loss calls an edit written. Returns the messages of the
-/// unwritten feature edits and the written part read back.
-pub(crate) fn write_unwritten_feature_edits(
-    ir: &CadIr,
-    fidelity: &SourceFidelity,
-) -> (Vec<String>, cadmpeg_ir::codec::DecodeResult) {
-    let (report, written) = write_without_stale_solid(ir, fidelity);
-    (
-        loss_messages(
-            &report,
-            crate::loss::SldprtLossCode::WriterFeatureEditUnwritten,
-        ),
-        written,
-    )
-}
-
-/// Writes through the public encoder with an authored native envelope and
-/// returns the messages of the feature edits the output keeps as stored. The
-/// write carries no other edit than a rename, so the output reads back as the
-/// source document under the edited names, and no stale-solid loss calls the
-/// edit written.
-pub(crate) fn unwritten_feature_edits(ir: &CadIr, fidelity: &SourceFidelity) -> Vec<String> {
-    let (report, written) = write_without_stale_solid(ir, fidelity);
-    let unwritten = loss_messages(
-        &report,
-        crate::loss::SldprtLossCode::WriterFeatureEditUnwritten,
-    );
-    let messages = report
-        .losses
-        .iter()
-        .map(|loss| loss.message.as_str())
-        .collect::<Vec<_>>();
-    // The write reads the source image the authored envelope wraps.
-    let (_, written_from) = fixture_native_envelope_context(EncodeInput::new(ir, Some(fidelity)))
-        .expect("the authored envelope context");
-    let source = written_from
-        .retained_record(crate::SOURCE_IMAGE_ID)
-        .and_then(|record| record.data())
-        .unwrap()
-        .to_vec();
-    let source = decode_bytes(source);
-    let renames = source
-        .ir()
-        .model
-        .features
-        .iter()
-        .filter_map(|feature| {
-            let name = ir
-                .model
-                .features
-                .iter()
-                .find(|edited| edited.id == feature.id)?
+        .find(|parameter| {
+            parameter
                 .name
-                .clone()?;
-            let old = feature.name.clone().filter(|old| *old != name)?;
-            Some((feature.id.as_str().to_owned(), old, name))
+                .as_ref()
+                .is_some_and(|stated| stated.as_str() == name)
         })
-        .collect::<Vec<_>>();
-    let expected = readback::renamed(source.ir(), &renames);
-    assert_eq!(
-        readback::unnamed(
-            readback::beyond(
-                readback::diff(&expected, written.ir()),
-                &readback::baseline(&source)
-            ),
-            &messages
-        ),
-        Vec::new()
-    );
-    unwritten
+        .expect("a parameter of the name")
+        .id
+        .clone();
+    ir.edit(&cadmpeg_ir::report::strictness::Strictness::default())
+        .unwrap()
+        .set_dimension(
+            &parameter,
+            cadmpeg_ir::design::edit::Literal::Number {
+                value: cadmpeg_ir::scalar::FiniteReal::new(value).expect("a finite value"),
+                unit: Unit(vec![UnitFactor {
+                    symbol: unit,
+                    power: std::num::NonZeroI8::new(1).expect("one"),
+                }]),
+            },
+        )
+        .unwrap();
 }
 
-/// Write an edit that shapes the solid through the public encoder, and check
-/// that the export report names the stored solid as stale.
-pub(crate) fn write_history_over_stale_solid(
+/// Writes with an authored native envelope a document whose edits the stored
+/// records carry. Checks that the document read from its CADIR makes the same
+/// part, and returns that part decoded.
+pub(crate) fn write_patched(
     ir: &CadIr,
     fidelity: &SourceFidelity,
-    writer: &mut dyn Write,
-) -> Result<cadmpeg_ir::report::export::ExportReport, CodecError> {
-    let (ir, fidelity) = fixture_native_envelope_context(EncodeInput::new(ir, Some(fidelity)))?;
-    let report = SldprtCodec
-        .plan(
-            EncodeInput::new(&ir, Some(&fidelity)),
-            TargetRequest::Inherit,
-        )?
-        .write_to(writer)?;
-    assert!(
-        report
-            .losses
-            .iter()
-            .any(|loss| loss.code == crate::loss::SldprtLossCode::WriterSolidStaleAfterEdit.kind()),
-        "{:?}",
-        report.losses
-    );
-    Ok(report)
+) -> cadmpeg_ir::codec::DecodeResult {
+    let write = |ir: &CadIr| {
+        let mut output = Vec::new();
+        let report = plan_fixture_with_native_envelope(
+            EncodeInput::new(ir, Some(fidelity)),
+            TargetRequest::Unnamed,
+        )
+        .unwrap()
+        .write_to(&mut output)
+        .unwrap();
+        assert!(
+            matches!(report.write_path(), WritePath::Patched { .. })
+                && !report.losses.iter().any(|loss| is_edit_dropped(&loss.code)),
+            "{report:?}"
+        );
+        output
+    };
+    let output = write(ir);
+    assert_eq!(write(&cadir::round_trip(ir)), output);
+    decode_bytes(output)
 }
 
-/// Runs the semantic writer over an authored native envelope and returns what
-/// it reports.
+/// Runs the semantic writer over an authored native envelope under `limits`
+/// and returns what it reports.
 pub(crate) fn write_in_native_envelope(
     ir: &CadIr,
     fidelity: &SourceFidelity,
+    limits: cadmpeg_core::decode::ResourceLimits,
     writer: &mut dyn Write,
 ) -> Result<crate::writer::SemanticOutput, CodecError> {
     let (ir, fidelity) = fixture_native_envelope_context(EncodeInput::new(ir, Some(fidelity)))?;
     let records = crate::source_records(&ir, &fidelity)?;
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy { limits };
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    write_records(&ir, &fidelity, &records, &ctx, writer)
+}
+
+/// Runs the semantic writer over `records`, and over the source image they
+/// hold.
+pub(crate) fn write_records(
+    ir: &CadIr,
+    fidelity: &SourceFidelity,
+    records: &[crate::SourceRecord<'_>],
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    writer: &mut dyn Write,
+) -> Result<crate::writer::SemanticOutput, CodecError> {
+    let input = records
+        .iter()
+        .find(|record| record.id.as_str() == crate::SOURCE_IMAGE_ID)
+        .and_then(|record| record.data)
+        .map(crate::writer::SourceInput::new);
+    let image = input.as_ref().map(|input| input.image(ctx)).transpose()?;
+    let patch = match image {
+        Some(image) => crate::writer::patch::patch(ctx, ir, image)?,
+        None => crate::writer::patch::unpatched(ctx, ir, records.is_empty())?,
+    };
     crate::writer::write_semantic_with_records(
-        &ir,
+        patch,
         &fidelity.annotations,
         &fidelity.codec_digests,
-        &records,
-        &[],
+        records,
+        ctx,
+        image,
         writer,
     )
 }
@@ -391,15 +379,17 @@ pub(crate) fn make_retained_record_unavailable(fidelity: &mut SourceFidelity, id
 
 pub(crate) mod allocation;
 pub(crate) mod appearance;
+pub(crate) mod cadir;
 pub(crate) mod carchive;
 pub(crate) mod container;
+pub(crate) mod datums;
 pub(crate) mod history;
+pub(crate) mod hops;
 pub(crate) mod ir;
 pub(crate) mod native;
 pub(crate) mod nist;
 pub(crate) mod parasolid;
 pub(crate) mod pmi;
-pub(crate) mod readback;
 pub(crate) mod sketch_records;
 pub(crate) mod surfaces;
 pub(crate) mod swift;

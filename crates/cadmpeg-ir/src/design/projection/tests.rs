@@ -10,7 +10,7 @@ use crate::ids::ProductDefinitionId;
 use crate::products::{ExternalDocument, ProductDefinition};
 use crate::report::loss::LossNote;
 use crate::report::Severity;
-use crate::unknown::part::record_unreadable_kind;
+use crate::unknown::part::{record_undecoded_kind, record_unreadable_kind};
 use crate::CadIr;
 
 fn definition(key: &str) -> ProductDefinitionId {
@@ -26,6 +26,7 @@ fn scope(definition: ProductDefinitionId) -> DesignScope {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     }
 }
 
@@ -56,8 +57,8 @@ fn a_failed_projection_leaves_the_document_as_it_was_with_one_loss() {
     assert_eq!(ir.design.entity_count(), 0);
     assert_eq!(losses.len(), 2);
     assert_eq!(losses[0], kept_loss());
-    assert_eq!(losses[1].code, record_unreadable_kind());
-    assert_eq!(losses[1].severity, Severity::Error);
+    assert_eq!(losses[1].code, record_undecoded_kind());
+    assert_eq!(losses[1].severity, Severity::Warning);
     assert_eq!(
         losses[1].message,
         "test v11 design layer is not stated: malformed container: the third record has no frame"
@@ -78,6 +79,74 @@ fn a_projection_that_succeeds_keeps_its_records() {
     .expect("projection");
     assert_eq!(ir.design.scopes.len(), 1);
     assert!(losses.is_empty());
+}
+
+/// The name belongs to the feature, the one tree node (§6.1). A sketch name
+/// that differs from it stays beside it, and a sketch inside a feature of
+/// another operation keeps its own.
+#[test]
+fn a_sketch_feature_takes_the_name_of_its_sketch() {
+    use crate::design::feature::{FeatureOperation, OperationFamily};
+    use crate::design::ops::sketch::{SketchSolve, SpatialSketch};
+    use crate::design::options::NativeOption;
+    use crate::validate::design::fixture;
+
+    let mut design = crate::document::Design::default();
+    for (key, owner_name, sketch_feature) in [
+        ("unnamed", None, true),
+        ("same", Some("Sketch1"), true),
+        ("other", Some("Sketch2"), true),
+        ("hole", None, false),
+    ] {
+        let sketch: crate::design::ids::SpatialSketchId = fixture::id("spatial-sketch", key);
+        let mut feature = fixture::unresolved(key, OperationFamily::Hole);
+        feature.name = owner_name.map(str::to_owned);
+        if sketch_feature {
+            feature.definition.operation = FeatureOperation::SpatialSketch(sketch.clone());
+        }
+        design.spatial_sketches.push(SpatialSketch {
+            id: sketch,
+            owner: feature.id.clone(),
+            name: Some("Sketch1".to_owned()),
+            solve: SketchSolve {
+                state: None,
+                status: crate::design::evaluation::EvaluationStatus::Current,
+            },
+            native_options: std::collections::BTreeMap::new(),
+            source_settings: std::collections::BTreeMap::new(),
+            native_ref: None,
+        });
+        design.features.push(feature);
+    }
+    super::name_sketch_owners(&mut design, "test");
+    let names = design
+        .features
+        .iter()
+        .zip(&design.spatial_sketches)
+        .map(|(feature, sketch)| (feature.name.as_deref(), sketch.name.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        names,
+        [
+            (Some("Sketch1"), None),
+            (Some("Sketch1"), None),
+            (Some("Sketch2"), None),
+            (None, Some("Sketch1")),
+        ]
+    );
+    let settings = design
+        .spatial_sketches
+        .iter()
+        .map(|sketch| {
+            sketch
+                .source_settings
+                .get(&crate::codec_name!("test:sketch_name"))
+        })
+        .collect::<Vec<_>>();
+    let other = NativeOption::Text(crate::design::dimension::Dimension::Literal(
+        cadmpeg_core::nonblank_literal!("Sketch1"),
+    ));
+    assert_eq!(settings, [None, None, Some(&other), None]);
 }
 
 #[test]

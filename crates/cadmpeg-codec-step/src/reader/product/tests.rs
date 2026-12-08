@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP product, occurrence, and assembly tests.
 
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 
 mod assembly_bodies;
@@ -14,7 +13,6 @@ use std::io::Cursor;
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::products::{self, Occurrence, ProductDefinition};
-use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 use crate::export::write_step;
@@ -80,31 +78,30 @@ fn product_descriptions_transfer_from_product_and_definition() {
     );
 
     let mut ir = unit_cube().expect("unit cube fixture is admitted");
-    ir.model
-        .product_definitions
-        .push(cadmpeg_ir::products::ProductDefinition {
-            sketches: Vec::default(),
-
-            id: "test:model:product#described"
-                .try_into()
-                .expect("valid identity"),
-            kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Part),
-            source_name: Some("Described part".into()),
-            label: Some("Described part".into()),
-            description: Some("Round-tripped description".into()),
-            part_number: Some("DESCRIBED".into()),
-            bom_properties: std::collections::BTreeMap::new(),
-            bodies: vec![ir.geometry.bodies[0].id.clone()],
-            native_ref: None,
-            generated_from: None,
-            storage: cadmpeg_ir::products::Storage::Embedded,
-            occurrences: Vec::new(),
-            instance_bodies: Vec::new(),
-            representations: Vec::new(),
-            units: None,
-            general_tolerance: None,
-            active: None,
-        });
+    ir.model.product_definitions = vec![cadmpeg_ir::products::ProductDefinition {
+        id: "test:model:product#described"
+            .try_into()
+            .expect("valid identity"),
+        kind: Some(cadmpeg_ir::products::ProductDefinitionKind::Part),
+        source_name: Some("Described part".into()),
+        label: Some("Described part".into()),
+        description: Some("Round-tripped description".into()),
+        part_number: Some("DESCRIBED".into()),
+        title: None,
+        bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
+        bodies: vec![ir.geometry.bodies[0].id.clone()],
+        native_ref: None,
+        storage: cadmpeg_ir::products::Storage::Embedded,
+        occurrences: Vec::new(),
+        instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
+        units: None,
+        general_tolerance: None,
+        unstated: None,
+        active: None,
+    }];
     let mut output = Vec::new();
     write_step(
         &ir,
@@ -173,8 +170,7 @@ fn product_definition_views_keep_distinct_prototypes_and_metadata() {
     assert!(prototypes
         .iter()
         .all(|id| id.as_str().contains("-definition-")));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -198,8 +194,7 @@ pub(crate) fn decode_builds_product_occurrences_with_relative_placement() {
     assert_eq!(child.transform.unwrap().rows()[0][3], 25.0);
     assert_eq!(child.transform.unwrap().rows()[1][3], 0.0);
     assert_eq!(child.transform.unwrap().rows()[2][3], 0.0);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let mut output = Vec::new();
@@ -324,7 +319,7 @@ fn occurrence_transform_requires_direct_definition_representation_endpoints() {
         .iter()
         .find(|occurrence| occurrence.name.as_deref() == Some("Placed child"))
         .expect("unresolved child occurrence remains represented");
-    assert_eq!(child.transform, Some(Transform::identity()));
+    assert_eq!(child.transform, None);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::NauoPlacementUnresolved.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -411,8 +406,8 @@ fn ps07_duplicate_context_placements_remain_opaque_in_any_order() {
             "ambiguous occurrence must not be admitted"
         );
         assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::NauoPlacementAmbiguous.kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Error
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.severity == cadmpeg_ir::report::Severity::Warning
                 && loss.message.contains("NAUO #12")
                 && loss.message.contains("#38")
                 && loss.message.contains("#43")
@@ -425,10 +420,13 @@ fn ps07_duplicate_context_placements_remain_opaque_in_any_order() {
             .iter()
             .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
         let unknowns = result.ir().native_unknowns("step").unwrap();
-        let unknown_ids = unknowns
-            .iter()
-            .map(|record| record.id.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
+        let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
+            unknowns
+                .iter()
+                .map(|record| record.id.as_str())
+                .partition(|id| id.starts_with("step:source:part#"));
+        // The usage given up for its ambiguous placements is one part.
+        assert_eq!(stubs.len(), 1);
         assert_eq!(
             unknown_ids,
             std::collections::BTreeSet::from([
@@ -451,8 +449,8 @@ fn ps07_duplicate_context_placements_remain_opaque_in_any_order() {
                 )
             );
         }
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -475,8 +473,8 @@ fn ps08_mixed_placement_mechanisms_remain_opaque_in_any_order() {
             .iter()
             .all(|occurrence| !occurrence.id.as_str().contains("#12")));
         assert!(result.report().losses.iter().any(|loss| {
-            loss.code == StepLossCode::NauoPlacementAmbiguous.kind()
-                && loss.severity == cadmpeg_ir::report::Severity::Error
+            loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+                && loss.severity == cadmpeg_ir::report::Severity::Warning
                 && loss.message.contains("NAUO #12")
                 && loss
                     .message
@@ -492,10 +490,13 @@ fn ps08_mixed_placement_mechanisms_remain_opaque_in_any_order() {
             .iter()
             .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
         let unknowns = result.ir().native_unknowns("step").unwrap();
-        let unknown_ids = unknowns
-            .iter()
-            .map(|record| record.id.as_str())
-            .collect::<std::collections::BTreeSet<_>>();
+        let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
+            unknowns
+                .iter()
+                .map(|record| record.id.as_str())
+                .partition(|id| id.starts_with("step:source:part#"));
+        // The usage given up for its ambiguous placements is one part.
+        assert_eq!(stubs.len(), 1);
         assert_eq!(
             unknown_ids,
             std::collections::BTreeSet::from([
@@ -518,8 +519,8 @@ fn ps08_mixed_placement_mechanisms_remain_opaque_in_any_order() {
                 )
             );
         }
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -540,8 +541,7 @@ pub(crate) fn decode_builds_occurrence_placement_from_mapped_item() {
         .unwrap();
     assert_eq!(child.transform.unwrap().rows()[0][3], 40.0);
     assert_eq!(child.transform.unwrap().rows()[1][3], 5.0);
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -792,8 +792,7 @@ fn decode_builds_mapped_item_placement_from_canonical_cartesian_operator() {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -829,8 +828,7 @@ fn decode_builds_repeated_occurrence_placements_from_their_shape_representations
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::OccurrencePlacementInferred.kind()));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -908,8 +906,7 @@ fn decode_infers_unlinked_occurrence_placements_from_parent_shape_items() {
         "{}",
         inferred[0].message
     );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -945,8 +942,8 @@ fn ps09_parent_mapped_items_bind_by_child_definition_not_set_order() {
             .losses
             .iter()
             .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
-        let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -967,8 +964,8 @@ fn ps09_ambiguous_occurrence_owned_placements_remain_opaque() {
         .iter()
         .any(|occurrence| occurrence.id.as_str().contains("#16")));
     assert!(result.report().losses.iter().any(|loss| {
-        loss.code == StepLossCode::NauoPlacementAmbiguous.kind()
-            && loss.severity == cadmpeg_ir::report::Severity::Error
+        loss.code == cadmpeg_ir::unknown::part::record_undecoded_kind()
+            && loss.severity == cadmpeg_ir::report::Severity::Warning
             && loss.message.contains("NAUO #16")
             && loss.message.contains("occurrence-owned mapped")
             && loss.message.contains("#47")
@@ -983,10 +980,13 @@ fn ps09_ambiguous_occurrence_owned_placements_remain_opaque() {
         .any(|loss| loss.code == StepLossCode::NauoPlacementUnresolved.kind()));
 
     let unknowns = result.ir().native_unknowns("step").unwrap();
-    let unknown_ids = unknowns
-        .iter()
-        .map(|record| record.id.as_str())
-        .collect::<std::collections::BTreeSet<_>>();
+    let (stubs, unknown_ids): (std::collections::BTreeSet<_>, std::collections::BTreeSet<_>) =
+        unknowns
+            .iter()
+            .map(|record| record.id.as_str())
+            .partition(|id| id.starts_with("step:source:part#"));
+    // The usage given up for its ambiguous placements is one part.
+    assert_eq!(stubs.len(), 1);
     assert_eq!(
         unknown_ids,
         std::collections::BTreeSet::from([
@@ -1029,10 +1029,7 @@ fn unrelated_representation_mapping_does_not_place_an_occurrence() {
         .iter()
         .find(|occurrence| occurrence.id.as_str().contains("#16"))
         .expect("child occurrence");
-    assert_eq!(
-        occurrence.transform,
-        Some(cadmpeg_ir::transform::Transform::identity())
-    );
+    assert_eq!(occurrence.transform, None);
     assert!(result.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::NauoPlacementUnresolved.kind()
             && loss.severity == cadmpeg_ir::report::Severity::Error
@@ -1088,7 +1085,7 @@ fn repeated_child_uses_without_owned_placements_remain_unresolved() {
     assert_eq!(children.len(), 2);
     assert!(children
         .iter()
-        .all(|occurrence| occurrence.transform == Some(Transform::identity())));
+        .all(|occurrence| occurrence.transform.is_none()));
     for usage_id in [16, 17] {
         assert!(result.report().losses.iter().any(|loss| {
             loss.code == StepLossCode::NauoPlacementUnresolved.kind()
@@ -1141,7 +1138,7 @@ fn ps01_repeated_child_binding_requires_occurrence_identity() {
         assert_eq!(children.len(), 2);
         assert!(children
             .iter()
-            .all(|occurrence| occurrence.transform == Some(Transform::identity())));
+            .all(|occurrence| occurrence.transform.is_none()));
         for usage_id in [12, 13] {
             assert!(repeated.report().losses.iter().any(|loss| {
                 loss.code == StepLossCode::NauoPlacementUnresolved.kind()
@@ -1422,8 +1419,8 @@ fn shape_representation_relationship_reaches_its_product_body() {
         loss.message
             .contains("has a shape representation with no committed topology body")
     }));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1447,8 +1444,8 @@ fn complex_shape_representation_relationship_inherits_references() {
         loss.message
             .contains("has a shape representation with no committed topology body")
     }));
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1600,4 +1597,17 @@ fn an_assembly_shape_with_no_body_of_its_own_is_not_reported() {
     };
     assert!(!reported("PRODUCT_DEFINITION #6"));
     assert!(reported("PRODUCT_DEFINITION #10"));
+}
+
+#[test]
+fn missing_product_identifier_does_not_become_a_part_number() {
+    let decoded = decode_inline("#1=PRODUCT($,'Part','',());");
+    let product = decoded
+        .ir()
+        .model
+        .product_definitions
+        .iter()
+        .find(|product| product.label.as_deref() == Some("Part"))
+        .expect("product");
+    assert_eq!(product.part_number, None);
 }

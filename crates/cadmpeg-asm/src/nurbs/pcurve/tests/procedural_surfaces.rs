@@ -588,7 +588,13 @@ fn loft_surface_walks_bridge_to_direct_cache() {
             else {
                 panic!("expected legacy loft layout")
             };
-            assert_eq!(closures, [1, 2]);
+            assert_eq!(
+                closures,
+                [
+                    cadmpeg_ir::geometry::surface_payloads::LoftClosure::Closed { interval: None },
+                    cadmpeg_ir::geometry::surface_payloads::LoftClosure::Periodic {},
+                ]
+            );
             assert_eq!(singularities, [3, 4]);
             assert_eq!(mode, 7);
             assert_eq!(bridge.len(), 5);
@@ -684,12 +690,9 @@ fn exact_surface_uses_leading_cache_ranges_then_extension() {
             let fit_tolerance = decoded.legacy_cache_fit_tolerance().expect("fit tolerance");
             let (definition, _) = decoded.into_parts();
             let DecodedProceduralSurfaceDefinition::Exact {
-                spline:
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges,
-                        extension,
-                        ..
-                    },
+                parameter_ranges: Some(ranges),
+                asm:
+                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy { extension, .. },
             } = definition
             else {
                 panic!("expected legacy exact surface");
@@ -1725,11 +1728,8 @@ fn projection_layout_walks_both_tail_forms_at_both_widths() {
                             offset: 0,
                             len: malformed.len(),
                         };
-                        let edits = crate::edit::AsmEditSet::from_framed(
-                            vec![record.clone()],
-                            int_width,
-                            1.0,
-                        );
+                        let edits =
+                            crate::edit::AsmEditSet::from_framed(vec![record.clone()], int_width);
                         let definition =
                             cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Projection(cadmpeg_ir::geometry::curve_payloads::ProjectionCurvePayload::try_new(cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
                                     std::array::from_fn(|_| {
@@ -1883,7 +1883,7 @@ fn surface_offset_layout_walks_both_integer_widths() {
 fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
     use crate::sab::{Record, Token};
     use cadmpeg_ir::geometry::intersection_curves::{IntcurveSupportContext, IntcurveSupportSide};
-    use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+    use cadmpeg_ir::geometry::procedural_curves::{IntersectionAsm, ProceduralCurveDefinition};
 
     let int_width = RefWidth::Four;
     for (record_reversed, edge_reversed) in [(true, false), (false, true), (true, true)] {
@@ -1932,7 +1932,7 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
             offset: 0,
             len: 0,
         };
-        let edits = crate::edit::AsmEditSet::from_framed(vec![curve.clone(), edge], int_width, 1.0);
+        let edits = crate::edit::AsmEditSet::from_framed(vec![curve.clone(), edge], int_width);
         let unsupported = || IntcurveSupportSide {
             surface: None,
             pcurve: None,
@@ -1956,7 +1956,9 @@ fn a_reversed_intersection_context_patches_on_the_subtype_parameter() {
         .expect("valid support context");
         let definition = ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: Some(IntersectionAsm {
+                discontinuity_flag: false,
+            }),
             cache: None,
         };
         edits

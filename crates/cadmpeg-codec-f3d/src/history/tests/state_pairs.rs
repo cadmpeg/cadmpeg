@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! History-module unit tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -57,6 +56,7 @@ use crate::history_records::AsmHistoricalTransition;
 use crate::history_records::AsmHistoryRecord;
 use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::historical_context::AsmFaceBoundary;
+use cadmpeg_core::serde_erase::json;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[test]
@@ -242,6 +242,7 @@ fn ambiguous_scope_histories_use_exact_result_body_sources() {
         component_owner: None,
         component_owner_unresolved: false,
         history_only: false,
+        consumers: Vec::new(),
         id: format!("{stream}:design-body-binding#0"),
         stream: "Design/BulkStream.dat".into(),
         pair_count: 1,
@@ -1308,7 +1309,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     brep.regions.push(Region::new(
@@ -1331,7 +1331,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     brep.loops.push(Loop {
         id: LoopId::mint(id(5)).expect("identity grammar"),
@@ -1343,7 +1342,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             )
             .expect("fixture ring admission"),
         ),
-        native_ref: None,
     });
     brep.coedges.push(Coedge {
         id: CoedgeId::mint(id(6)).expect("identity grammar"),
@@ -1353,7 +1351,6 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
         sense: Sense::Forward,
         pcurves: Vec::new(),
         use_curve: None,
-        native_ref: None,
     });
     brep.edges.push(Edge {
         id: EdgeId::mint(id(7)).expect("identity grammar"),
@@ -1365,14 +1362,12 @@ fn historical_topology_retains_ordered_ownership_and_incidence() {
             VertexId::mint(id(9)).expect("identity grammar"),
         )),
         tolerance: None,
-        native_ref: None,
     });
     for slot in [8, 9] {
         brep.vertices.push(Vertex {
             id: VertexId::mint(id(slot)).expect("identity grammar"),
             point: PointId::mint(id(slot + 20)).expect("identity grammar"),
             tolerance: None,
-            native_ref: None,
         });
     }
 
@@ -1847,7 +1842,7 @@ fn edge_recipe_scope_binding_with_peer(
         .iter()
         .enumerate()
         .map(|(index, _)| {
-            serde_json::from_value(serde_json::json!({
+            json::from_value(cadmpeg_core::json!({
                 "id": format!("{stream}:design-edge-operand#{}", index + 20),
                 "scope_record_index": scope.record_index,
                 "scope_reference_ordinal": index,

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::pmi::modifiers::DatumModifier;
+
 use super::{datum_part, text_magnitude};
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
@@ -16,6 +18,7 @@ fn frame_decorations_keep_first_values_and_reject_unknown_logicals() {
         owner_type: Some(3),
         unit: b"",
         offset: 17,
+        end: 18,
     };
     let mut tolerance = Tolerance::default();
     add_attribute(
@@ -58,11 +61,11 @@ fn reads_composite_segment_magnitudes_from_the_text() {
 fn reads_datum_material_modifiers_from_labels() {
     assert_eq!(
         datum_part("EⓂ"),
-        Some(("E", Some("maximum_material_requirement")))
+        Some(("E", Some(DatumModifier::MaximumMaterialRequirement)))
     );
     assert_eq!(
         datum_part("HⓁ"),
-        Some(("H", Some("least_material_requirement")))
+        Some(("H", Some(DatumModifier::LeastMaterialRequirement)))
     );
     assert_eq!(datum_part("A"), Some(("A", None)));
     assert_eq!(datum_part("A?"), None);

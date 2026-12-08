@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_core::serde_erase::json;
 use std::collections::BTreeMap;
 
-use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, LimitScope, ResourceLimit};
+use cadmpeg_core::CodecError;
 
 use crate::design::configuration::{FeatureStateOverride, ParameterOverride};
 use crate::design::container::{Container, OrderedKind, Rollback};
@@ -16,7 +18,6 @@ use crate::design::refs::{Evaluated, Member, Position};
 use crate::design::units::ValueKind;
 use crate::document::CadIr;
 use crate::report::check::{Check, Finding};
-use crate::report::Severity;
 use crate::validate::design::fixture::{
     after, assert_finding, assert_no_design_finding, body, configuration, design_findings,
     document, evaluation, feature, id, parameter, set_base, stored, unresolved,
@@ -69,6 +70,7 @@ fn evaluation_keys_and_positions() {
 fn an_evaluation_after_an_ordered_container_is_refused() {
     let mut ir = document();
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: Vec::new(),
@@ -89,11 +91,34 @@ fn an_evaluation_after_an_ordered_container_is_refused() {
 }
 
 #[test]
+fn an_evaluation_at_an_unstated_rollback_is_allowed() {
+    let mut ir = document();
+    ir.design.evaluations[1].of = Evaluated::State(Position::After(Member::Container(id(
+        "container",
+        "timeline",
+    ))));
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    *rollback = None;
+    assert!(!design_findings(&ir).iter().any(|finding| finding
+        .message
+        .contains("which is the state at that ordered container's rollback position")));
+    let Container::Ordered { rollback, .. } = &mut ir.design.containers[0] else {
+        unreachable!()
+    };
+    *rollback = Some(Rollback::End);
+    assert_finding(
+        &ir,
+        "which is the state at that ordered container's rollback position",
+    );
+}
+
+#[test]
 fn a_stateless_feature_has_no_evaluation() {
     let mut ir = document();
-    ir.design.features[0].definition.operation = FeatureOperation::Unresolved {
-        family: OperationFamily::Sketch,
-    };
+    ir.design.features[0].definition.operation =
+        FeatureOperation::unresolved(OperationFamily::Sketch);
     assert_finding(&ir, "is stateless in the evaluation's configuration");
     let mut ir = document();
     ir.design.configurations[0].overrides.features.insert(
@@ -167,6 +192,7 @@ fn suppressed_by_text(text: &str) -> CadIr {
     undecided.definition = ParameterDefinition::Expression(Expression::Source {
         dialect: ExpressionDialect::Fusion,
         tokens: vec![ExpressionToken::Text("unread".into())],
+        unplaced: Vec::new(),
     });
     ir.design.parameters.push(undecided);
     let other = ParameterRef {
@@ -304,40 +330,44 @@ fn state_chain(count: usize) -> CadIr {
     ir
 }
 
-/// The design findings of `ir` under `policy`.
-fn findings_under(ir: &CadIr, policy: &DecodePolicy) -> Vec<Finding> {
+/// The design findings of `ir` under `policy`, or the validation's refusal.
+fn findings_under(ir: &CadIr, policy: &DecodePolicy) -> Result<Vec<Finding>, CodecError> {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, policy).unwrap();
-    let report = crate::validate::validate_neutral_for_decode(&ctx, ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral_for_decode(&ctx, ir);
     ctx.finish_session().unwrap();
-    report
+    Ok(report?
         .findings
         .into_iter()
         .filter(|finding| finding.check == Check::Design)
-        .collect()
+        .collect())
 }
 
 #[test]
-fn a_state_chain_past_the_reader_ceiling_is_refused() {
+fn a_state_chain_past_the_ceiling_refuses_the_session_and_is_no_finding() {
     let mut policy = DecodePolicy::default();
     policy.limits.max_state_chain_depth = 8;
     let ceiling = policy.limits.max_state_chain_depth;
     let depth = usize::try_from(ceiling).unwrap();
     let ir = state_chain(depth + 1);
-    let findings = findings_under(&ir, &policy);
-    let past = format!("past the ceiling of {ceiling}");
+    let refusal = findings_under(&ir, &policy).unwrap_err();
     assert!(
-        findings
-            .iter()
-            .any(|finding| finding.severity == Severity::Error && finding.message.contains(&past)),
-        "no design error containing {past:?} in {findings:#?}"
+        matches!(
+            refusal,
+            CodecError::ResourceLimit(ResourceLimit {
+                scope: LimitScope::Session,
+                limit,
+                ..
+            }) if limit == ceiling
+        ),
+        "{refusal:?}"
     );
-    let text = serde_json::to_string(&ir).unwrap();
+    let text = json::to_string(&ir).unwrap();
     assert!(read::from_str::<CadIr>(&text, &policy.limits).is_err());
     let ir = state_chain(depth);
-    let findings = findings_under(&ir, &policy);
+    let findings = findings_under(&ir, &policy).unwrap();
     assert!(findings.is_empty(), "{findings:#?}");
-    let text = serde_json::to_string(&ir).unwrap();
+    let text = json::to_string(&ir).unwrap();
     assert!(read::from_str::<CadIr>(&text, &policy.limits).is_ok());
 }
 
@@ -455,9 +485,11 @@ fn a_root_at_an_unstated_rollback_spells_its_current_state_after_the_container()
     );
     let mut ir = unstated_rollback();
     ir.design.evaluations[1].of = Evaluated::State(timeline_end());
+    assert_no_design_finding(&ir);
+    ir.design.evaluations[1].configuration = ir.design.scopes[0].active_configuration.clone();
     assert_finding(
         &ir,
-        "which is the state at that ordered container's rollback position",
+        "evaluation of the active configuration repeats the current state",
     );
 }
 
@@ -471,6 +503,7 @@ fn nested_body(rollback: Option<Rollback>, at: Position) -> CadIr {
     };
     members.push(Member::Container(id("container", "body")));
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "body"),
         kind: OrderedKind::Body,
         members: vec![Member::Feature(feature("pad"))],
@@ -530,6 +563,8 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         bodies: Some(vec![id("body", "missing")]),
         tessellations: vec![id("tessellation", "missing")],
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     assert_finding(&ir, "which is no body of the current state after it");
     assert_finding(&ir, "which is no tessellation of the model");
@@ -538,8 +573,63 @@ fn a_stored_feature_names_bodies_of_the_state_after_it() {
         bodies: Some(vec![id("body", "missing")]),
         tessellations: Vec::new(),
         origin: StoredOrigin::Base {},
+        native_options: BTreeMap::new(),
+        source_settings: BTreeMap::new(),
     };
     assert_finding(&ir, "which is no body of the state after it");
 }
 
+#[test]
+fn a_stored_feature_names_definition_meshes_of_its_scope() {
+    use crate::tessellation::{Meshed, Tessellation, TessellationMesh};
+    let with_mesh = |of: Meshed| {
+        let mut ir = document();
+        let mesh = Tessellation::new(
+            id("tessellation", "mesh"),
+            TessellationMesh::List {
+                vertices: vec![
+                    crate::math::Point3::new(0.0, 0.0, 0.0),
+                    crate::math::Point3::new(1.0, 0.0, 0.0),
+                    crate::math::Point3::new(0.0, 1.0, 0.0),
+                ],
+                triangles: vec![[0, 1, 2]],
+            },
+            Vec::new(),
+        )
+        .unwrap()
+        .with_of(of);
+        ir.model.tessellations.push(mesh);
+        ir.design.features[1].definition.operation = FeatureOperation::Stored {
+            bodies: Some(Vec::new()),
+            tessellations: vec![id("tessellation", "mesh")],
+            origin: StoredOrigin::Base {},
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
+        };
+        ir
+    };
+    let definition = |key| Meshed::Definition {
+        definition: id("definition", key),
+        name: None,
+        color: None,
+        visible: None,
+    };
+    let ir = with_mesh(definition("part"));
+    assert!(!design_findings(&ir)
+        .iter()
+        .any(|finding| finding.message.contains("stored feature names")));
+    assert_finding(
+        &with_mesh(definition("other")),
+        "a mesh of test:design:definition#other, which the feature's scope does not span",
+    );
+    assert_finding(
+        &with_mesh(Meshed::Display {
+            definition: id("definition", "part"),
+        }),
+        "whose `of` is not `Definition`",
+    );
+}
+
+mod own_results;
+mod tool_bodies;
 mod unproduced;

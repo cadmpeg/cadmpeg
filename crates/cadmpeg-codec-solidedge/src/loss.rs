@@ -1,17 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Stable Solid Edge transfer-loss vocabulary.
 
-use cadmpeg_ir::report::loss::{LossKind, LossNamespace, LossNote, LossTaxonomy};
+use cadmpeg_ir::report::loss::{LossNamespace, LossNote, LossTaxonomy, NamespacedLossKind};
+use cadmpeg_ir::report::Severity;
 
-const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("solidedge") {
-    Ok(value) => value,
-    Err(_) => panic!("invalid loss namespace"),
-};
+const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("solidedge");
 
+cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     BodiesPending,
+    PartitionIncomplete,
+    PrimaryStateAssumed,
+    SurfaceUnsupported,
+    CurveUnsupported,
+    EdgeTrimUnresolved,
+    KernelUnverified,
+    FeaturesPending,
+    AttributesPending,
+    WireTopologyUnsupported,
+    BodyKindAssumed,
+    IntersectionChartReduced,
+    EdgeCarrierSampled,
+    IntersectionFrameFromSupportsAssumed,
+    TopologyToleranceInvalid,
+    BodyResolutionInvalid,
+    BodyResolutionUnread,
+    IntersectionPlanarSupportAssumed,
+    IntersectionNurbsBoundaryAssumed,
+    IntersectionNurbsIsolineAssumed,
+    EdgeToleranceWidened,
+    SurfaceUnresolved,
+    CurveUnresolved,
+    TopologyFaceBoundaryUnstated,
+    ChainTruncated,
+    VertexUnresolved,
+    CurveConstructionDropped,
+    RegionFacesUntransferred,
+    BodyPlacementUnread,
+}
 }
 
 impl SolidEdgeLossCode {
@@ -21,8 +49,136 @@ impl SolidEdgeLossCode {
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
             ),
-            Self::BodiesPending => ("body.decode-pending", LossTaxonomy::GeometryNotTransferred),
+            Self::PrimaryStateAssumed => (
+                "partition.primary-state-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
+            Self::PartitionIncomplete => {
+                ("partition.incomplete", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::SurfaceUnsupported => {
+                ("surface.unsupported", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::CurveUnsupported => ("curve.unsupported", LossTaxonomy::GeometryNotTransferred),
+            Self::EdgeTrimUnresolved => {
+                ("edge.trim-unresolved", LossTaxonomy::GeometryNotTransferred)
+            }
+            Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::AttributesPending => (
+                "attributes.decode-pending",
+                LossTaxonomy::AttributesNotTransferred,
+            ),
+            Self::IntersectionPlanarSupportAssumed => (
+                "curve.intersection-planar-support-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::IntersectionNurbsBoundaryAssumed => (
+                "curve.intersection-nurbs-boundary-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::IntersectionNurbsIsolineAssumed => (
+                "curve.intersection-nurbs-isoline-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::BodyResolutionInvalid => (
+                "body.resolution-invalid",
+                LossTaxonomy::SourceTopologyInvalid,
+            ),
+            Self::BodyResolutionUnread => {
+                ("body.resolution-unread", LossTaxonomy::DecodeDiagnostic)
+            }
+            Self::TopologyToleranceInvalid => (
+                "topology.tolerance-invalid",
+                LossTaxonomy::SourceTopologyInvalid,
+            ),
+            Self::IntersectionFrameFromSupportsAssumed => (
+                "curve.intersection-frame-from-supports-assumed",
+                LossTaxonomy::CarrierAxisInferred,
+            ),
+            Self::EdgeToleranceWidened => (
+                "edge.tolerance-widened",
+                LossTaxonomy::GeometryAgreementSampled,
+            ),
+            Self::EdgeCarrierSampled => (
+                "curve.edge-carrier-sampled",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::IntersectionChartReduced => (
+                "curve.intersection-chart-reduced",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::BodyKindAssumed => ("body.kind-assumed", LossTaxonomy::TopologyGaugeSubstituted),
+            Self::WireTopologyUnsupported => (
+                "topology.wire-unsupported",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::FeaturesPending => (
+                "feature.decode-pending",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
+            Self::SurfaceUnresolved => ("surface.unresolved", LossTaxonomy::GeometryNotTransferred),
+            Self::CurveUnresolved => ("curve.unresolved", LossTaxonomy::GeometryNotTransferred),
+            Self::TopologyFaceBoundaryUnstated => (
+                "topology.face-boundary-unstated",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::ChainTruncated => (
+                "topology.chain-truncated",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::VertexUnresolved => ("vertex.unresolved", LossTaxonomy::SourceTopologyInvalid),
+            Self::CurveConstructionDropped => (
+                "curve.construction-dropped",
+                LossTaxonomy::GeometryNotTransferred,
+            ),
+            Self::RegionFacesUntransferred => (
+                "region.faces-untransferred",
+                LossTaxonomy::TopologyNotTransferred,
+            ),
+            Self::BodyPlacementUnread => (
+                "body.placement-unread",
+                LossTaxonomy::AssemblyPlacementsNotTransferred,
+            ),
+            Self::BodiesPending => ("body.decode-pending", LossTaxonomy::MissingGeometryStream),
         };
-        LossNote::new(LossKind::namespaced(NAMESPACE, code, taxonomy), message)
+        LossNote::new(
+            NamespacedLossKind::new(NAMESPACE, code, taxonomy)
+                .with_strict_floor(self.strict_floor()),
+            message,
+        )
+    }
+
+    /// The strict floor `solidedge.md` §1 states: a compound-file deviation
+    /// that the reader recovers from pins Warning.
+    const fn strict_floor(self) -> Option<Severity> {
+        match self {
+            Self::ContainerNoncanonical => Some(Severity::Warning),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SolidEdgeLossCode;
+    use cadmpeg_ir::report::Severity;
+
+    #[test]
+    fn the_compound_deviation_alone_pins_a_strict_floor() {
+        assert_eq!(
+            SolidEdgeLossCode::ContainerNoncanonical
+                .note("")
+                .code
+                .strict_floor(),
+            Some(Severity::Warning)
+        );
+        for code in [
+            SolidEdgeLossCode::BodiesPending,
+            SolidEdgeLossCode::PartitionIncomplete,
+            SolidEdgeLossCode::ChainTruncated,
+            SolidEdgeLossCode::CurveUnsupported,
+        ] {
+            assert_eq!(code.note("").code.strict_floor(), None, "{code:?}");
+        }
     }
 }
