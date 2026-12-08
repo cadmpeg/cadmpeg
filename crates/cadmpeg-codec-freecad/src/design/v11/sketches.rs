@@ -226,6 +226,16 @@ pub(super) struct Targets {
     placing: HashSet<FeatureId>,
 }
 
+impl Targets {
+    /// Whether `target` precedes `holder` in the same ordered container.
+    pub(super) fn precedes_in_container(&self, holder: &FeatureId, target: &FeatureId) -> bool {
+        match (self.order.get(holder), self.order.get(target)) {
+            (Some((home, at)), Some((container, index))) => container == home && index < at,
+            _ => false,
+        }
+    }
+}
+
 /// The sketch of each sketch feature among `features` and its records. Each
 /// feature whose sketch is stated operates on it.
 pub(super) fn project(
