@@ -69,6 +69,17 @@ pub(crate) enum StepLossCode {
     SourceSchemaEditionAssumed,
     /// An attribute string field failed to decode.
     AttributeStringInvalid,
+    /// A user-defined attribute of a part is not read: its name is not valid
+    /// text, a general property associated with it has another name, it has
+    /// no single representation or item, or its item is of a kind or form
+    /// that the decoder does not read.
+    UserAttributeUnread,
+    /// The user-defined attributes found for a product definition differ in
+    /// number from the part count its attribute validation property states.
+    UserAttributeCountDiffers,
+    /// An attribute validation property states a part count that does not
+    /// read, or its properties state different part counts.
+    UserAttributeCountUnread,
     /// `AXIS2_PLACEMENT_3D` reference direction was parallel to its axis.
     PlacementReferenceInferred,
     /// Geometry records belong to representations with conflicting units.
@@ -140,18 +151,8 @@ pub(crate) enum StepLossCode {
     SurfaceTransparencyConflict,
     /// A surface side style lists a transparency outside a rendering.
     SurfaceTransparencyMisplaced,
-    /// A drawing relationship references a source-typed record without identity.
-    DrawingRelationshipUntypedTarget,
-    /// A drawing relationship references a source record with multiple identities.
-    DrawingRelationshipTargetAmbiguous,
-    /// A drawing sheet usage has no resolvable drawing revision.
-    DrawingSheetRevisionUnresolved,
-    /// A drawing revision usage has no resolvable sheet revision.
-    DrawingRevisionSheetUnresolved,
-    /// A draughting model association references a typed semantic definition without identity.
-    DraughtingSemanticDefinitionUntyped,
-    /// A draughting model association references a source-typed item without identity.
-    DraughtingAssociatedItemUntyped,
+    /// A drawing record does not state everything its source record lists.
+    DrawingFactUnstated,
     /// A body-representation tessellation item does not bind to exactly one decoded body.
     TessellationItemBodyUnresolved,
     /// A tessellation item lacks an exact body-container or tessellated-representation declaration.
@@ -162,6 +163,12 @@ pub(crate) enum StepLossCode {
     TessellationPlacementAmbiguous,
     /// A geometric validation item states no quantity that a declared measure carries.
     ValidationItemUnsupported,
+    /// A material property is not read: its description, definition,
+    /// representation, item or density unit is not of the read form, or
+    /// another property states a different value of the same quantity of the
+    /// same product definition. Also names a property read beside unread ones
+    /// of its quantity.
+    MaterialPropertyUnread,
     /// The IR document has bodies but no exportable solids.
     NoExportableSolids,
     /// A layer item has no writable STEP carrier.
@@ -206,10 +213,6 @@ pub(crate) enum StepLossCode {
     TessellationBodyLinkUnwritable,
     /// A PMI mesh could not be written as an annotation.
     TessellationPmiUnwritable,
-    /// Presentation text is not written with the tessellated occurrence.
-    TessellationPmiTextOmitted,
-    /// Presentation placement is not written with the tessellated occurrence.
-    TessellationPmiPlacementOmitted,
     /// Tessellation metadata was reduced because STEP cannot represent it.
     TessellationMetadataReduced,
     /// Topology is not reachable from any emitted region shape item.
@@ -261,10 +264,12 @@ pub(crate) enum StepLossCode {
     SubdOmitted,
     /// Parametric or design records were not represented.
     ParametricDesignRecordsOmitted,
-    /// Drawing or presentation records were not represented.
+    /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,
-    /// Semantic annotations were not represented.
-    SemanticAnnotationOmitted,
+    /// A drawing was written without a part of it.
+    DrawingReduced,
+    /// A view was written with a camera that the document does not state in full.
+    DrawingCameraAssumed,
     /// Document assets were not represented.
     DocumentAssetOmitted,
     /// Assembly joints were not represented.
@@ -279,6 +284,8 @@ pub(crate) enum StepLossCode {
     OccurrenceNoWritableProduct,
     /// Occurrence metadata values were not represented.
     OccurrenceMetadataOmitted,
+    /// A suppressed occurrence cannot be represented in STEP.
+    OccurrenceSuppressedOmitted,
     /// An instance that shows its own bodies or nested placements was
     /// written as an occurrence of a product definition of its own.
     InstanceDefinitionSplit,
@@ -289,6 +296,10 @@ pub(crate) enum StepLossCode {
     InstancePrototypeBodiesOmitted,
     /// PMI annotations were not written.
     PmiAnnotationNotWritten,
+    /// A PMI annotation was written without a part of it.
+    PmiAnnotationReduced,
+    /// A PMI dimension was written under an assumed or restated characteristic.
+    PmiDimensionKindAssumed,
     /// An all-around scope has fewer than two writable geometric components.
     PmiAllAroundComponentsUnresolved,
     /// Source-object associations were not represented.
@@ -303,6 +314,13 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMetadataReduced,
     /// Source attribute records were not written.
     SourceAttributeNotWritten,
+    /// A declared measure has no geometric validation property form: the
+    /// target schema, its basis, its target, or a target body's placement,
+    /// ownership or representation.
+    DeclaredMeasureNotWritten,
+    /// A written declared measure's precision has no geometric validation
+    /// property form.
+    DeclaredMeasurePrecisionOmitted,
     /// Procedural definitions were reduced to solved STEP carriers.
     ProceduralReducedToCarrier,
     /// Helix definitions without a solved carrier were written as fitted
@@ -428,6 +446,45 @@ pub(crate) enum StepLossCode {
     /// The faces on a spindle `TOROIDAL_SURFACE` do not select one sheet, so
     /// the surface carries no sheet selection.
     TorusSheetUnresolved,
+    /// Several text occurrences of one callout each stay their own presentation.
+    CalloutTextApart,
+    /// A shape aspect that PMI names has no geometric item, so it stays unresolved.
+    PmiAspectUnresolved,
+    /// A shape aspect has no part in the direction that its relationships state,
+    /// so it takes those of the other direction.
+    PmiAspectDirectionAssumed,
+    /// A geometric tolerance relationship does not join two segments of one kind.
+    PmiToleranceRelationshipUnmapped,
+    /// A leader curve's points cannot be stated in the presentation's plane.
+    PmiLeaderPathUnplaced,
+    /// The value-format qualifiers of one dimension differ.
+    PmiValueFormatDisagreed,
+    /// A dimension names more than one orientation.
+    PmiOrientationAmbiguous,
+    /// A location's two sides are not a split the dimension can state.
+    PmiLocationSidesUnstated,
+    /// A two-dimensional carrier is not in exactly one sheet or view.
+    PmiDrawingFrameUnstated,
+    /// An association names a product shape that is not a known product.
+    PmiProductTargetUnresolved,
+    /// A dimension's type qualifier has no member of the dimension to fill.
+    PmiTypeQualifierUnread,
+    /// The magnitude of a geometric tolerance is not a measure of at least 0.
+    PmiToleranceMagnitudeUnread,
+    /// A geometric tolerance tolerances a dimension, which is no target.
+    PmiToleranceOnDimension,
+    /// A parameter or the datum of a datum target is not read.
+    PmiDatumTargetParameterUnread,
+    /// A modifier of a datum reference has a value that it cannot have or a name AP242 does not have.
+    PmiDatumModifierUnread,
+    /// A dimension of a kind without a path follows a path.
+    PmiDimensionPathOmitted,
+    /// A curve or a mesh that an annotation occurrence draws has no carrier of its presentation.
+    PmiPresentationElementOmitted,
+    /// Some occurrences of a callout are hidden and others are not.
+    CalloutVisibilityMixed,
+    /// An angular dimension states an angle selection other than small, large, or equal.
+    PmiAngleSelectionUnparsed,
 }
 }
 
@@ -458,6 +515,9 @@ impl StepLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceSchemaEditionAssumed => "source.schema-edition-assumed",
             Self::AttributeStringInvalid => "attribute.string-invalid",
+            Self::UserAttributeUnread => "user-attribute.unread",
+            Self::UserAttributeCountDiffers => "user-attribute.count-differs",
+            Self::UserAttributeCountUnread => "user-attribute.count-unread",
             Self::PlacementReferenceInferred => "geometry.placement-reference-inferred",
             Self::ConflictingRepresentationUnits => "geometry.conflicting-representation-units",
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
@@ -498,19 +558,13 @@ impl StepLossCode {
             Self::SurfaceSideInvalid => "presentation.surface-side-invalid",
             Self::SurfaceTransparencyConflict => "presentation.surface-transparency-conflict",
             Self::SurfaceTransparencyMisplaced => "presentation.surface-transparency-misplaced",
-            Self::DrawingRelationshipUntypedTarget => "drawing.relationship-untyped-target",
-            Self::DrawingRelationshipTargetAmbiguous => "drawing.relationship-target-ambiguous",
-            Self::DrawingSheetRevisionUnresolved => "drawing.sheet-revision-unresolved",
-            Self::DrawingRevisionSheetUnresolved => "drawing.revision-sheet-unresolved",
-            Self::DraughtingSemanticDefinitionUntyped => {
-                "drawing.draughting-semantic-definition-untyped"
-            }
-            Self::DraughtingAssociatedItemUntyped => "drawing.draughting-associated-item-untyped",
+            Self::DrawingFactUnstated => "drawing.fact-unstated",
             Self::TessellationItemBodyUnresolved => "tessellation.item-body-unresolved",
             Self::TessellationItemUndeclared => "tessellation.item-undeclared",
             Self::TessellationPlacementUnresolved => "tessellation.placement-unresolved",
             Self::TessellationPlacementAmbiguous => "tessellation.placement-ambiguous",
             Self::ValidationItemUnsupported => "validation.item-unsupported",
+            Self::MaterialPropertyUnread => "material.property-unread",
             Self::NoExportableSolids => "export.no-exportable-solids",
             Self::LayerItemWithoutCarrier => "layer.item-without-carrier",
             Self::LayerHierarchyFlattened => "layer.hierarchy-flattened",
@@ -537,8 +591,6 @@ impl StepLossCode {
             Self::TessellationInvalidCardinality => "tessellation.invalid-cardinality",
             Self::TessellationBodyLinkUnwritable => "tessellation.body-link-unwritable",
             Self::TessellationPmiUnwritable => "tessellation.pmi-unwritable",
-            Self::TessellationPmiTextOmitted => "tessellation.pmi-text-omitted",
-            Self::TessellationPmiPlacementOmitted => "tessellation.pmi-placement-omitted",
             Self::TessellationMetadataReduced => "tessellation.metadata-reduced",
             Self::TopologyUnreachableFromRegion => "topology.unreachable-from-region",
             Self::AnalyticSurfaceNormalized => "geometry.analytic-surface-normalized",
@@ -567,7 +619,8 @@ impl StepLossCode {
             Self::SubdOmitted => "geometry.subd-omitted",
             Self::ParametricDesignRecordsOmitted => "design.parametric-records-omitted",
             Self::DrawingPresentationRecordsOmitted => "presentation.drawing-records-omitted",
-            Self::SemanticAnnotationOmitted => "pmi.semantic-annotation-omitted",
+            Self::DrawingReduced => "presentation.drawing-reduced",
+            Self::DrawingCameraAssumed => "presentation.drawing-camera-assumed",
             Self::DocumentAssetOmitted => "asset.document-omitted",
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
@@ -575,10 +628,13 @@ impl StepLossCode {
             Self::OccurrenceExternalProduct => "occurrence.external-product",
             Self::OccurrenceNoWritableProduct => "occurrence.no-writable-product",
             Self::OccurrenceMetadataOmitted => "occurrence.metadata-omitted",
+            Self::OccurrenceSuppressedOmitted => "occurrence.suppressed-omitted",
             Self::InstanceDefinitionSplit => "product.instance-definition-split",
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
             Self::PmiAnnotationNotWritten => "pmi.annotation-not-written",
+            Self::PmiAnnotationReduced => "pmi.annotation-reduced",
+            Self::PmiDimensionKindAssumed => "pmi.dimension-kind-assumed",
             Self::PmiAllAroundComponentsUnresolved => "pmi.all-around-components-unresolved",
             Self::SourceAssociationOmitted => "source.association-omitted",
             Self::DisplayColorUnstyled => "appearance.display-color-unstyled",
@@ -586,6 +642,10 @@ impl StepLossCode {
             Self::AppearanceReducedToBaseColor => "appearance.reduced-to-base-color",
             Self::AppearanceBindingMetadataReduced => "appearance.binding-metadata-reduced",
             Self::SourceAttributeNotWritten => "attribute.source-record-not-written",
+            Self::DeclaredMeasureNotWritten => "validation.declared-measure-not-written",
+            Self::DeclaredMeasurePrecisionOmitted => {
+                "validation.declared-measure-precision-omitted"
+            }
             Self::ProceduralReducedToCarrier => "geometry.procedural-reduced-to-carrier",
             Self::HelixFittedToBspline => "geometry.helix-fitted-to-bspline",
             Self::ProceduralSampledToBspline => "geometry.procedural-sampled-to-bspline",
@@ -639,6 +699,25 @@ impl StepLossCode {
             Self::CsgProfileGapClosed => "csg.profile-gap-closed",
             Self::CsgDesignUnscoped => "csg.design-unscoped",
             Self::TorusSheetUnresolved => "geometry.torus-sheet-unresolved",
+            Self::CalloutTextApart => "pmi.callout-text-apart",
+            Self::PmiAspectUnresolved => "pmi.aspect-unresolved",
+            Self::PmiAspectDirectionAssumed => "pmi.aspect-direction-assumed",
+            Self::PmiToleranceRelationshipUnmapped => "pmi.tolerance-relationship-unmapped",
+            Self::PmiLeaderPathUnplaced => "pmi.leader-path-unplaced",
+            Self::PmiValueFormatDisagreed => "pmi.value-format-disagreed",
+            Self::PmiOrientationAmbiguous => "pmi.orientation-ambiguous",
+            Self::PmiLocationSidesUnstated => "pmi.location-sides-unstated",
+            Self::PmiDrawingFrameUnstated => "pmi.drawing-frame-unstated",
+            Self::PmiProductTargetUnresolved => "pmi.product-target-unresolved",
+            Self::PmiTypeQualifierUnread => "pmi.type-qualifier-unread",
+            Self::PmiToleranceMagnitudeUnread => "pmi.tolerance-magnitude-unread",
+            Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
+            Self::PmiDatumTargetParameterUnread => "pmi.datum-target-parameter-unread",
+            Self::PmiDatumModifierUnread => "pmi.datum-modifier-unread",
+            Self::PmiDimensionPathOmitted => "pmi.dimension-path-omitted",
+            Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
+            Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
+            Self::PmiAngleSelectionUnparsed => "pmi.angle-selection-unparsed",
         }
     }
 
@@ -695,6 +774,8 @@ impl StepLossCode {
             | Self::AppearanceReducedToBaseColor
             | Self::AppearanceBindingMetadataReduced
             | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted
             | Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
@@ -723,6 +804,9 @@ impl StepLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::MetadataStringInvalid
+            | Self::UserAttributeUnread
+            | Self::UserAttributeCountDiffers
+            | Self::UserAttributeCountUnread
             | Self::TopologyAliasRootNameDropped
             | Self::SchemaObjectIdentifierOutOfRange
             | Self::PresentationAnnotationTextUnordered
@@ -733,15 +817,14 @@ impl StepLossCode {
             | Self::SurfaceSideInvalid
             | Self::SurfaceTransparencyConflict
             | Self::SurfaceTransparencyMisplaced
-            | Self::DrawingRelationshipUntypedTarget
-            | Self::DraughtingSemanticDefinitionUntyped
-            | Self::DraughtingAssociatedItemUntyped
+            | Self::DrawingFactUnstated
             | Self::ProductNonPartKind
             | Self::ProductBomPropertyOmitted
             | Self::OccurrenceNoWritableProduct
             | Self::OccurrenceMetadataOmitted
             | Self::InstanceDefinitionSplit
-            | Self::ValidationItemUnsupported => LossTaxonomy::MetadataNotTransferred,
+            | Self::ValidationItemUnsupported
+            | Self::MaterialPropertyUnread => LossTaxonomy::MetadataNotTransferred,
             Self::AttributeStringInvalid
             | Self::LayerItemWithoutCarrier
             | Self::LayerHierarchyFlattened
@@ -758,8 +841,12 @@ impl StepLossCode {
             | Self::CoedgeUseCurveNotRepresented
             | Self::TopologyMetadataNotRepresented
             | Self::DrawingPresentationRecordsOmitted
+            | Self::DrawingReduced
+            | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
-            | Self::SourceAttributeNotWritten => LossTaxonomy::AttributesNotTransferred,
+            | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
@@ -819,9 +906,6 @@ impl StepLossCode {
             | Self::EdgeNoSurfaceOrCurveForPcurve
             | Self::PcurveAssociationAmbiguous
             | Self::PcurveCandidatesCarrierUnresolved
-            | Self::DrawingRelationshipTargetAmbiguous
-            | Self::DrawingSheetRevisionUnresolved
-            | Self::DrawingRevisionSheetUnresolved
             | Self::TessellationItemBodyUnresolved
             | Self::TessellationItemUndeclared
             | Self::TessellationPlacementUnresolved
@@ -851,6 +935,7 @@ impl StepLossCode {
             Self::NauoPlacementUnresolved
             | Self::BodyConflictingMappedPlacements
             | Self::AssemblyOccurrenceOmittedNoParentProduct
+            | Self::OccurrenceSuppressedOmitted
             | Self::InstancePathUnresolved
             | Self::AssemblyJointOmitted => LossTaxonomy::AssemblyPlacementsNotTransferred,
             Self::NoExportableSolids => LossTaxonomy::NoExportableSolids,
@@ -875,15 +960,33 @@ impl StepLossCode {
             | Self::WireBodyTransparencyOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::SubdOmitted => LossTaxonomy::SubdOmitted,
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::SemanticAnnotationOmitted
-            | Self::PmiAnnotationNotWritten
+            Self::PmiAnnotationNotWritten
+            | Self::PmiAnnotationReduced
+            | Self::PmiDimensionKindAssumed
             | Self::PmiAllAroundComponentsUnresolved
             | Self::PmiZoneUnresolved
             | Self::PmiDimensionModifierUnresolved
             | Self::PmiDimensionKindQuantityMismatch
             | Self::DimensionalLimitsOmitted
-            | Self::TessellationPmiTextOmitted
-            | Self::TessellationPmiPlacementOmitted => LossTaxonomy::PmiOmitted,
+            | Self::CalloutTextApart
+            | Self::PmiAspectUnresolved
+            | Self::PmiAspectDirectionAssumed
+            | Self::PmiToleranceRelationshipUnmapped
+            | Self::PmiLeaderPathUnplaced
+            | Self::PmiValueFormatDisagreed
+            | Self::PmiOrientationAmbiguous
+            | Self::PmiLocationSidesUnstated
+            | Self::PmiDrawingFrameUnstated
+            | Self::PmiProductTargetUnresolved
+            | Self::PmiTypeQualifierUnread
+            | Self::PmiToleranceMagnitudeUnread
+            | Self::PmiToleranceOnDimension
+            | Self::PmiDatumTargetParameterUnread
+            | Self::PmiDatumModifierUnread
+            | Self::PmiDimensionPathOmitted
+            | Self::PmiPresentationElementOmitted
+            | Self::CalloutVisibilityMixed
+            | Self::PmiAngleSelectionUnparsed => LossTaxonomy::PmiOmitted,
             Self::DocumentAssetOmitted => LossTaxonomy::AssetNotTransferred,
             Self::OccurrenceExternalProduct => LossTaxonomy::AssemblyComponentsExternal,
             Self::SourceAssociationOmitted => LossTaxonomy::SourceAssociationOmitted,
@@ -965,6 +1068,9 @@ mod tests {
                 "source.dialect-unverified",
                 "source.schema-edition-assumed",
                 "attribute.string-invalid",
+                "user-attribute.unread",
+                "user-attribute.count-differs",
+                "user-attribute.count-unread",
                 "geometry.placement-reference-inferred",
                 "geometry.conflicting-representation-units",
                 "geometry.uncertainty-length-ambiguous",
@@ -999,17 +1105,13 @@ mod tests {
                 "presentation.surface-side-invalid",
                 "presentation.surface-transparency-conflict",
                 "presentation.surface-transparency-misplaced",
-                "drawing.relationship-untyped-target",
-                "drawing.relationship-target-ambiguous",
-                "drawing.sheet-revision-unresolved",
-                "drawing.revision-sheet-unresolved",
-                "drawing.draughting-semantic-definition-untyped",
-                "drawing.draughting-associated-item-untyped",
+                "drawing.fact-unstated",
                 "tessellation.item-body-unresolved",
                 "tessellation.item-undeclared",
                 "tessellation.placement-unresolved",
                 "tessellation.placement-ambiguous",
                 "validation.item-unsupported",
+                "material.property-unread",
                 "export.no-exportable-solids",
                 "layer.item-without-carrier",
                 "layer.hierarchy-flattened",
@@ -1032,8 +1134,6 @@ mod tests {
                 "tessellation.invalid-cardinality",
                 "tessellation.body-link-unwritable",
                 "tessellation.pmi-unwritable",
-                "tessellation.pmi-text-omitted",
-                "tessellation.pmi-placement-omitted",
                 "tessellation.metadata-reduced",
                 "topology.unreachable-from-region",
                 "geometry.analytic-surface-normalized",
@@ -1060,7 +1160,8 @@ mod tests {
                 "geometry.subd-omitted",
                 "design.parametric-records-omitted",
                 "presentation.drawing-records-omitted",
-                "pmi.semantic-annotation-omitted",
+                "presentation.drawing-reduced",
+                "presentation.drawing-camera-assumed",
                 "asset.document-omitted",
                 "assembly.joint-omitted",
                 "product.non-part-kind",
@@ -1068,10 +1169,13 @@ mod tests {
                 "occurrence.external-product",
                 "occurrence.no-writable-product",
                 "occurrence.metadata-omitted",
+                "occurrence.suppressed-omitted",
                 "product.instance-definition-split",
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",
                 "pmi.annotation-not-written",
+                "pmi.annotation-reduced",
+                "pmi.dimension-kind-assumed",
                 "pmi.all-around-components-unresolved",
                 "source.association-omitted",
                 "appearance.display-color-unstyled",
@@ -1079,6 +1183,8 @@ mod tests {
                 "appearance.reduced-to-base-color",
                 "appearance.binding-metadata-reduced",
                 "attribute.source-record-not-written",
+                "validation.declared-measure-not-written",
+                "validation.declared-measure-precision-omitted",
                 "geometry.procedural-reduced-to-carrier",
                 "geometry.helix-fitted-to-bspline",
                 "geometry.procedural-sampled-to-bspline",
@@ -1130,6 +1236,25 @@ mod tests {
                 "csg.profile-gap-closed",
                 "csg.design-unscoped",
                 "geometry.torus-sheet-unresolved",
+                "pmi.callout-text-apart",
+                "pmi.aspect-unresolved",
+                "pmi.aspect-direction-assumed",
+                "pmi.tolerance-relationship-unmapped",
+                "pmi.leader-path-unplaced",
+                "pmi.value-format-disagreed",
+                "pmi.orientation-ambiguous",
+                "pmi.location-sides-unstated",
+                "pmi.drawing-frame-unstated",
+                "pmi.product-target-unresolved",
+                "pmi.type-qualifier-unread",
+                "pmi.tolerance-magnitude-unread",
+                "pmi.tolerance-on-dimension",
+                "pmi.datum-target-parameter-unread",
+                "pmi.datum-modifier-unread",
+                "pmi.dimension-path-omitted",
+                "pmi.presentation-element-omitted",
+                "pmi.callout-visibility-mixed",
+                "pmi.angle-selection-unparsed",
             ]
         );
     }

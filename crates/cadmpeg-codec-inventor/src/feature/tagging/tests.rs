@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{definition, native_losses, refusal, CLASS_ID};
+use super::{native_losses, refusal, CLASS_ID};
 use crate::feature::{FeatureInventory, PmDcFeature, PmDcFeatureProperty};
 use crate::pmdc::{PmDcListMetadata, PmDcReference, PmDcReferenceList};
 use cadmpeg_core::serde_erase::json;
@@ -110,11 +110,6 @@ fn tagging_body_selection_keeps_native_definition_and_pinned_loss() {
         assert_eq!(notes[0].code.local_code(), code);
         assert_eq!(notes[0].message, "1 Tagging feature(s) remain native: slot 0 body selection requires its input/result revision and topology-naming effect.");
     }
-    assert!(
-        matches!(definition(true), cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native {kind: cadmpeg_ir::features::NativeFeatureKind::Other(ref kind), ref parameters}
-    ) if kind == "Tagging" && parameters.is_empty())
-    );
 }
 
 fn changed_feature(version: u8, marker: u16, references: &[u32]) -> PmDcFeature {
@@ -313,4 +308,30 @@ fn tagging_ambiguous_labels_report_the_first_refusal() {
         notes[0].message,
         "1 Tagging feature(s) remain native: label owner requires one feature label."
     );
+}
+
+#[test]
+fn segment_major_16_tagging_selection_keeps_revision_and_naming_loss() {
+    for derived in [false, true] {
+        let mut inv = inventory(derived);
+        inv.features[0].edit(|feature| feature.save_version_major = 16);
+        for property in &mut inv.properties {
+            property.edit(|payload| payload.save_version_major = 16);
+        }
+        for label in &mut inv.labels {
+            label.edit(|payload| payload.save_version_major = 16);
+        }
+        assert_eq!(
+            reason(&inv.features[0], &inv.properties),
+            "slot 0 body selection requires its input/result revision and topology-naming effect"
+        );
+        let notes = native_losses(&inv);
+        assert_eq!(notes.len(), 1);
+        let code = if derived {
+            crate::loss::InventorLossCode::FeatureDerivedTaggingNative
+        } else {
+            crate::loss::InventorLossCode::FeatureTaggingNative
+        };
+        assert_eq!(notes[0].code, code.note("native selection").code);
+    }
 }

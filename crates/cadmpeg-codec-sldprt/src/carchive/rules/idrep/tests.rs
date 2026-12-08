@@ -60,3 +60,214 @@ fn a_side_face_identity_holds_three_u32_after_its_frame() {
     assert_eq!(value.get("own"), &V::Bytes(own));
     assert_eq!(reader.p, end);
 }
+
+/// A framed UTF-16 `CString` of `text`.
+fn cstring(text: &str) -> Vec<u8> {
+    let mut bytes = vec![
+        0xff,
+        0xfe,
+        0xff,
+        u8::try_from(text.len()).expect("short text"),
+    ];
+    for unit in text.encode_utf16() {
+        bytes.extend_from_slice(&unit.to_le_bytes());
+    }
+    bytes
+}
+
+/// The gap of a `moExtObject_c` object between its document strings and its
+/// configuration name: a zero byte and sixteen bytes that hold no marker.
+fn extobject_gap() -> Vec<u8> {
+    let mut gap = vec![0];
+    gap.extend((1..=16).map(|byte| 0x10 + byte));
+    gap
+}
+
+/// A `moExtObject_c` object with null path and name pointers, `strings`
+/// document strings, the gap, the configuration name `cfg` and `after` bytes.
+fn extobject_bytes(strings: &[&str], cfg: &str, after: usize) -> Vec<u8> {
+    let mut bytes = vec![0; 4];
+    bytes.extend_from_slice(&[2, 0, 0]);
+    bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+    for text in strings {
+        bytes.extend(cstring(text));
+    }
+    bytes.extend(extobject_gap());
+    bytes.extend(cstring(cfg));
+    bytes.resize(bytes.len() + after, 0);
+    bytes
+}
+
+/// Reads the `moExtObject_c` object at the start of `bytes` as a file of
+/// `version`; returns its configuration name and where the read ended.
+fn read_extobject(bytes: &[u8], version: Option<u32>) -> Result<(String, usize), Stop> {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
+    let object = super::extobject(&mut reader)?;
+    let cfg = object.get("cfg").as_str().expect("a name").to_owned();
+    Ok((cfg, reader.p))
+}
+
+#[test]
+fn an_ext_object_with_three_strings_ends_twelve_bytes_after_its_configuration_name() {
+    let bytes = extobject_bytes(&["p", "q", "r"], "cfg", 12);
+    assert_eq!(
+        read_extobject(&bytes, Some(11000)),
+        Ok(("cfg".to_owned(), bytes.len()))
+    );
+}
+
+#[test]
+fn an_ext_object_with_two_strings_has_the_gap_where_the_third_string_stood() {
+    let bytes = extobject_bytes(&["p", "q"], "cfg", 12);
+    for version in [Some(10000), Some(11000)] {
+        assert_eq!(
+            read_extobject(&bytes, version),
+            Ok(("cfg".to_owned(), bytes.len())),
+            "{version:?}"
+        );
+    }
+}
+
+#[test]
+fn an_ext_object_with_one_string_has_the_gap_after_it() {
+    let bytes = extobject_bytes(&["p"], "cfg", 12);
+    assert_eq!(
+        read_extobject(&bytes, Some(11000)),
+        Ok(("cfg".to_owned(), bytes.len()))
+    );
+}
+
+#[test]
+fn an_ext_object_with_no_string_stops() {
+    let bytes = extobject_bytes(&[], "cfg", 12);
+    assert!(matches!(
+        read_extobject(&bytes, Some(11000)),
+        Err(Stop::Bad(_))
+    ));
+}
+
+#[test]
+fn an_ext_object_from_17000_ends_sixteen_bytes_after_its_configuration_name() {
+    let bytes = extobject_bytes(&["p", "q"], "cfg", 16);
+    assert_eq!(
+        read_extobject(&bytes, Some(17000)),
+        Ok(("cfg".to_owned(), bytes.len()))
+    );
+}
+
+#[test]
+fn a_radiate_identity_holds_two_u32_after_its_frame() {
+    for (kind, flag) in [(2_u32, 1_u32), (3, 0), (4, 0)] {
+        let mut bytes = declaration("moRadiateSurfIdRep_c");
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend(declaration("moFR_c"));
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&108_u32.to_le_bytes());
+        bytes.extend_from_slice(&0x6b09_3ec4_u32.to_le_bytes());
+        let mut own = Vec::new();
+        for value in [kind, flag] {
+            own.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&own);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0xaa, 0xaa]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+            panic!("an object");
+        };
+        assert_eq!(value.get("own"), &V::Bytes(own), "{kind}");
+        assert_eq!(reader.p, end, "{kind}");
+    }
+}
+
+#[test]
+fn a_radiate_identity_cut_short_at_the_stream_end_stops_the_walk() {
+    let mut bytes = declaration("moRadiateSurfIdRep_c");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[3, 0, 0, 0]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+}
+
+#[test]
+fn a_corner_relief_identity_holds_three_u32_after_its_frame() {
+    for own_words in [[0_u32, 0x41, 7], [0, 0x84, 6], [0, 3, 19]] {
+        let mut bytes = declaration("moCornerRelief3IntSurfIdRep_c");
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend(declaration("moFR_c"));
+        bytes.extend_from_slice(&[0, 0]);
+        bytes.extend_from_slice(&5_u32.to_le_bytes());
+        bytes.extend_from_slice(&0x1234_5678_u32.to_le_bytes());
+        let mut own = Vec::new();
+        for value in own_words {
+            own.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&own);
+        let end = bytes.len();
+        bytes.extend_from_slice(&[0xaa, 0xaa]);
+        let arena = DecodeArena::new();
+        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+        let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+            panic!("an object");
+        };
+        assert_eq!(value.get("own"), &V::Bytes(own), "{own_words:?}");
+        assert_eq!(reader.p, end, "{own_words:?}");
+    }
+}
+
+#[test]
+fn a_corner_relief_identity_cut_short_at_the_stream_end_stops_the_walk() {
+    let mut bytes = declaration("moCornerRelief3IntSurfIdRep_c");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&[0; 8]);
+    bytes.extend_from_slice(&[0; 8]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    assert!(matches!(reader.ptr(None), Err(Stop::End(_))));
+}
+
+#[test]
+fn a_shell_identity_wraps_the_hop_of_the_face_it_offsets() {
+    let mut bytes = declaration("moShellSurfIdRep_c");
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&7_u32.to_le_bytes());
+    bytes.extend_from_slice(&11_u32.to_le_bytes());
+    bytes.extend(declaration("moSimpleSurfIdRep_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend(declaration("moFR_c"));
+    bytes.extend_from_slice(&[0, 0]);
+    bytes.extend_from_slice(&8_u32.to_le_bytes());
+    bytes.extend_from_slice(&12_u32.to_le_bytes());
+    bytes.extend_from_slice(&5_u32.to_le_bytes());
+    let end = bytes.len();
+    bytes.extend_from_slice(&[0xaa, 0xaa]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
+    let Ptr::Obj { value, .. } = reader.ptr(None).expect("the identity reads") else {
+        panic!("an object");
+    };
+    assert!(matches!(value.get("kid"), V::Ptr(_)));
+    assert_eq!(reader.p, end);
+}

@@ -5,7 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface, SurfaceGeometry,
@@ -22,6 +21,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary,
     LoopRing, Point, Region, RegionUnstated, Sense, Shell, Unstated, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceProvenance, StreamName};
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::primary::Node;
@@ -118,6 +118,66 @@ fn malformed(message: &str) -> CodecError {
 }
 fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
     node.pointer(field).filter(|index| *index > 1)
+}
+/// The key of the attribute definition that holds the role string of a body.
+const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
+/// The role number of a construction body.
+const ROLE_CONSTRUCTION: u32 = 96;
+
+/// The number of a role string, `SE <build> Type<number>`.
+fn role_number(text: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(text).ok()?;
+    let (head, number) = text.rsplit_once("Type")?;
+    (head.len() > 3 && head.starts_with("SE ") && head.ends_with(' ')).then_some(())?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    number.parse().ok()
+}
+
+/// The value nodes in the `fields` lists of the attributes of the role
+/// definition that `body` owns, in stored order.
+fn role_values<'a>(nodes: &Nodes<'a>, body: u32) -> Vec<Node<'a>> {
+    nodes
+        .values()
+        .copied()
+        .filter(|node| node.kind() == kind::ATTRIBUTE && ptr(*node, "owner") == Some(body))
+        .filter(|attribute| {
+            let definition = ptr(*attribute, "definition").and_then(|index| nodes.get(&index));
+            let key = definition
+                .and_then(|definition| ptr(*definition, "identifier"))
+                .and_then(|index| nodes.get(&index));
+            matches!((definition, key), (Some(definition), Some(key))
+                if definition.kind() == kind::ATTRIB_DEF
+                    && key.kind() == kind::KEY
+                    && key.chars("string").as_deref() == Some(ROLE_DEFINITION))
+        })
+        .flat_map(|attribute| attribute.pointer_list("fields").unwrap_or_default())
+        .filter(|index| *index > 1)
+        .filter_map(|index| nodes.get(&index).copied())
+        .collect()
+}
+
+/// The role number that an attribute of the role definition on `body` states.
+fn body_role(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+    role_values(nodes, body)
+        .into_iter()
+        .filter(|values| values.kind() == kind::CHAR_VALUES)
+        .find_map(|values| role_number(&values.chars("values")?))
+}
+
+/// The body identifier: the first value of the `REAL_VALUES` node of the role
+/// attribute on `body` (`docs/formats/solidedge.md` §7.1).
+fn body_identifier(nodes: &Nodes<'_>, body: u32) -> Option<u32> {
+    role_values(nodes, body)
+        .into_iter()
+        .filter(|values| values.kind() == kind::REAL_VALUES)
+        .find_map(|values| {
+            let first = *values.reals("values")?.first()?;
+            (first.trunc().to_bits() == first.to_bits())
+                .then(|| cadmpeg_core::convert::truncate_f64_to_u32(first))
+                .flatten()
+        })
 }
 fn sense(node: Node<'_>) -> Option<Sense> {
     match node.char("sense") {
@@ -478,12 +538,15 @@ struct FaceRead {
 }
 
 /// The document of one partition, and the `res_linear` (metres) that each of
-/// its bodies stores.
+/// its bodies stores. `displays` maps a body identifier to its display state
+/// (§7.2); a body whose identifier it does not name has no stated display
+/// state.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
+    displays: &BTreeMap<u32, bool>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -524,15 +587,23 @@ pub(crate) fn project(
                 "a body names an instance whose transform is not read; the body keeps the coordinates of its partition",
             ));
         }
+        // CADIR states no construction role for a body. The role stays in the
+        // loss so that a consumer does not read the body as design geometry.
+        if body_role(&nodes, body.index()) == Some(ROLE_CONSTRUCTION) {
+            losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
+                "the body of node {} is a construction body, not design geometry",
+                body.index()
+            )));
+        }
         ir.geometry.bodies.push(Body {
             id: body_id(stream, body.index()),
             kind: body_kind,
             transform: None,
             name: None,
             color: None,
-            visible: None,
+            visible: body_identifier(&nodes, body.index())
+                .and_then(|identifier| displays.get(&identifier).copied()),
             unstated: None,
-            native_ref: None,
         });
         let mut candidates = Vec::new();
         for region in nodes
@@ -806,7 +877,6 @@ pub(crate) fn project(
                 id: surface_id(stream, surface),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             });
             continue;
         };
@@ -826,7 +896,6 @@ pub(crate) fn project(
             id: surface_id(stream, surface),
             geometry,
             source_object: None,
-            native_ref: None,
         });
     }
     for face in &surfaceless {
@@ -838,7 +907,6 @@ pub(crate) fn project(
             id: surface_id(stream, *face),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
     }
     for vertex in vertices {
@@ -860,7 +928,6 @@ pub(crate) fn project(
             id: vertex_id(stream, vertex),
             point: point_id(stream, point),
             tolerance: tolerance(node, losses),
-            native_ref: None,
         });
     }
     let mut dropped_edges = BTreeSet::new();
@@ -934,22 +1001,18 @@ pub(crate) fn project(
                                     ));
                                 }
                             }
-                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::try_new(
-                                chart.supports.map(|support| {
+                            match cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext::without_discontinuities(chart.supports.map(|support| {
                                     cadmpeg_ir::geometry::intersection_curves::IntcurveSupportSide {
                                         surface: Some(surface_id(stream, support)),
                                         pcurve: None,
                                     }
-                                }),
-                                chart.range,
-                                [Vec::new(), Vec::new(), Vec::new()],
-                            ) {
+                                }), chart.range) {
                                 Ok(context) => {
                                     definition = Some(cadmpeg_ir::geometry::ProceduralCurve::new(
                                         construction_id(stream, curve_index),
                                         cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
                                             context,
-                                            discontinuity_flag: false,
+                                            asm: None,
                                             cache: chart.fit,
                                         },
                                     ));
@@ -1003,7 +1066,6 @@ pub(crate) fn project(
                         geometry,
                         parameter_range: None,
                         source_object: None,
-                        native_ref: None,
                     },
                 );
                 if let Some(definition) = definition {
@@ -1041,7 +1103,6 @@ pub(crate) fn project(
                             )),
                             parameter_range: None,
                             source_object: None,
-                            native_ref: None,
                         },
                     );
                     losses.push(SolidEdgeLossCode::EdgeCarrierSampled.note(
@@ -1089,7 +1150,6 @@ pub(crate) fn project(
             carrier,
             ends,
             tolerance: widened(stated, departure, document_linear),
-            native_ref: None,
         });
     }
     let mut fins = BTreeMap::new();
@@ -1133,7 +1193,6 @@ pub(crate) fn project(
                 id: loop_id(stream, loop_index),
                 face: face_id(stream, face.index),
                 boundary,
-                native_ref: None,
             });
         }
         if let Some((bad_loop, edge)) = unusable {
@@ -1219,7 +1278,6 @@ pub(crate) fn project(
             name: None,
             color: None,
             tolerance: tolerance(face_node, losses),
-            native_ref: None,
         });
     }
     drop_unused_surfaces(&nodes, &mut ir, stream, &supports, dropped_faces, losses);
@@ -1284,7 +1342,6 @@ pub(crate) fn project(
             sense: use_sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     trim_edges(ctx, &mut ir, &fit_tolerances, document_linear, losses)?;
@@ -1387,7 +1444,6 @@ fn swept_surface(
                 geometry,
                 parameter_range: None,
                 source_object: None,
-                native_ref: None,
             },
         );
     }
@@ -1411,7 +1467,6 @@ fn swept_surface(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     };
     ir.geometry.surfaces.push(carrier);
     let admitted = cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry)
@@ -1480,7 +1535,6 @@ fn ring_vertex(
         id: vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     Ok(Some(EdgeEnds::new(vertex.clone(), vertex)))
 }
@@ -1614,13 +1668,13 @@ fn periodic_range([start, end]: [f64; 2], lower: f64, period: f64) -> [f64; 2] {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_id, edge_id, periodic_range, point_id, trim_edges, vertex_id};
+    use super::{curve_id, edge_id, periodic_range, point_id, role_number, trim_edges, vertex_id};
     use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::geometry::analytic::LineCurve;
     use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
     use cadmpeg_ir::math::{Point3, Vector3};
     use cadmpeg_ir::topology::{Edge, EdgeCarrier, EdgeEnds, Point, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::CadIr;
     use std::collections::BTreeMap;
 
@@ -1640,7 +1694,6 @@ mod tests {
             id: vertex_id(0, 1),
             point,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             id: curve_id(0, 1),
@@ -1650,20 +1703,31 @@ mod tests {
             )),
             parameter_range: None,
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_id(0, 1),
             carrier: EdgeCarrier::Curve(curve_id(0, 1)),
             ends: Some(EdgeEnds::new(vertex_id(0, 1), vertex_id(0, 1))),
             tolerance: None,
-            native_ref: None,
         });
         let mut losses = Vec::new();
         trim_edges(&ctx, &mut ir, &BTreeMap::new(), 1.0e-6, &mut losses).expect("trim");
         assert_eq!(ir.geometry.edges[0].carrier.curve(), Some(&curve_id(0, 1)));
         assert!(losses.is_empty());
         ctx.finish_session().expect("session");
+    }
+    #[test]
+    fn role_string_states_its_trailing_number() {
+        assert_eq!(role_number(b"SE 7.0.0.1 Type96"), Some(96));
+        assert_eq!(role_number(b"SE 7.0.0.1 Type86"), Some(86));
+        assert_eq!(role_number(b"SE 1 Type0"), Some(0));
+        assert_eq!(role_number(b"SE 7.0.0.1 Type"), None);
+        assert_eq!(role_number(b"SE 7.0.0.1 Type9x"), None);
+        assert_eq!(role_number(b"SE 7.0.0.1 Type+9"), None);
+        assert_eq!(role_number(b"7.0.0.1 Type96"), None);
+        assert_eq!(role_number(b"SE Type96"), None);
+        assert_eq!(role_number(b"SE 1 Type99999999999"), None);
+        assert_eq!(role_number(&[0xff, 0xfe]), None);
     }
     #[test]
     fn periodic_trim_starts_in_the_canonical_turn() {

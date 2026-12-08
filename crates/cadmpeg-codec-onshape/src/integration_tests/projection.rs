@@ -1,33 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 #![allow(clippy::indexing_slicing, clippy::panic)]
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve, SketchRelation};
 use std::io::{Cursor, Read, Write};
 
 use cadmpeg_core::json;
 use serde_json::Value;
 
 use crate::reader::{self, id, query, topology};
+use crate::test_support::fixture;
 use crate::test_support::projection::{
     base_fixture, changed, changed_fixture, selected, variable, with_variables,
 };
 use crate::test_support::review::parameter;
-use crate::test_support::{fixture, Report};
-
-pub(super) fn read(bytes: &[u8]) -> (Value, Report) {
-    let mut report = Report::default();
-    let model = crate::test_support::read_bytes(
-        std::path::Path::new("synthetic.onshape-bundle"),
-        bytes,
-        &mut report,
-    )
-    .unwrap();
-    let mut wire = cadmpeg_test_support::wire::in_memory_json(&model.ir)["model"].take();
-    wire["features"]
-        .as_array_mut()
-        .unwrap()
-        .sort_by_key(|f| f["ordinal"].as_u64());
-    (wire, report)
-}
 
 // A deliberately simple literal encoder, independent of the fixture generator's
 // dictionary/reference encoder. Only synthetic records pass through this helper.
@@ -66,19 +51,15 @@ pub(super) fn replace_query(query: &mut Value, value: &Value) {
     ));
 }
 
-pub(super) fn kinds(wire: &Value) -> Vec<&str> {
-    wire["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["definition"]["value"]["kind"].as_str().unwrap())
-        .collect()
-}
-
 #[test]
 fn real_shaped_synthetic_bundle_resolves_plane_and_selected_region() {
-    let (wire, report) = read(&base_fixture());
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
+    let (model, report) = super::bundle::read(&base_fixture()).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
     let onshape: Vec<_> = report
         .losses()
         .iter()
@@ -107,25 +88,14 @@ fn real_shaped_synthetic_bundle_resolves_plane_and_selected_region() {
             .len(),
         4
     );
+    assert_eq!(plate["value"]["span"]["end"]["value"]["value"], 5.0);
+    let sketch = &model.ir.design.sketches[0];
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("expected a placed sketch");
+    };
+    let frame = json::to_value(plane.resolved.as_ref().unwrap()).unwrap();
+    assert_eq!(frame["z_axis"], json!({"x":0.0,"y":0.0,"z":1.0}));
     crate::test_support::review::validate(result);
-    assert_eq!(
-        wire["sketches"][0]["placement"]["frame"]["normal"],
-        json!({"x":0.0,"y":0.0,"z":1.0})
-    );
-    let profile = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"];
-    assert_eq!(profile["kind"], "sketch_regions");
-    assert_eq!(
-        profile["value"]["regions"][0]["outer_boundary"]
-            .as_array()
-            .unwrap()
-            .len(),
-        4
-    );
-    assert_eq!(
-        wire["features"][1]["definition"]["value"]["value"]["extent"]["side"]["termination"]
-            ["length"],
-        5.0
-    );
 }
 
 #[test]
@@ -141,17 +111,21 @@ fn compressed_default_planes_resolve_their_own_full_frames() {
             value["operationId"] = json!([format!("{plane}.planeOp")]);
             replace_query(query, &value);
         });
-        let (wire, report) = read(&bytes);
+        let (model, report) = super::bundle::read(&bytes).unwrap();
         assert_eq!(
-            kinds(&wire),
+            super::bundle::design_kinds(&model),
             ["sketch", "extrude"],
             "{plane}: {:?}",
             report.losses()
         );
-        let frame = &wire["sketches"][0]["placement"]["frame"];
+        let sketch = &model.ir.design.sketches[0];
+        let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+            panic!("expected a placed sketch");
+        };
+        let frame = json::to_value(plane.resolved.as_ref().unwrap()).unwrap();
         assert_eq!(frame["origin"], topology::point([0.0; 3]));
-        assert_eq!(frame["normal"], topology::point(normal));
-        assert_eq!(frame["u_axis"], topology::point(u));
+        assert_eq!(frame["z_axis"], topology::point(normal));
+        assert_eq!(frame["x_axis"], topology::point(u));
     }
 }
 
@@ -186,11 +160,21 @@ fn several_regions_keep_their_boundaries_and_never_expand_to_the_whole_sketch() 
             .unwrap()
             .push(query);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let profile = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"];
-    assert_eq!(profile["kind"], "sketch_regions");
-    assert_eq!(profile["value"]["regions"].as_array().unwrap().len(), 2);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let operation = crate::test_support::review::design_operation(&model.ir, "raised-plate");
+    let picks = operation["value"]["profile"]["picks"]["value"]
+        .as_array()
+        .unwrap();
+    assert_eq!(picks.len(), 2);
+    assert!(picks
+        .iter()
+        .all(|pick| pick["target"]["kind"] == "sketch_region"));
 }
 
 #[test]
@@ -225,8 +209,11 @@ fn ambiguous_region_queries_get_specific_losses_and_keep_the_sketch() {
             }
             replace_query(query, &value);
         });
-        let (wire, report) = read(&bytes);
-        assert_eq!(kinds(&wire), ["sketch", "native"]);
+        let (model, report) = super::bundle::read(&bytes).unwrap();
+        assert_eq!(
+            super::bundle::design_kinds(&model),
+            ["sketch", "unresolved:extrude"]
+        );
         assert!(
             report
                 .losses()
@@ -253,12 +240,16 @@ fn a_selected_region_excludes_other_closed_geometry_of_its_sketch() {
             .unwrap()
             .extend(other);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let profile = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"];
-    let boundary = profile["value"]["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let operation = crate::test_support::review::design_operation(&model.ir, "raised-plate");
+    let region = &operation["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+    let boundary = region["outer"].as_array().unwrap();
     assert_eq!(boundary.len(), 4);
     assert!(boundary
         .iter()
@@ -282,15 +273,20 @@ fn a_region_can_keep_an_outer_circle_and_an_inner_hole() {
         value["disambiguationData"][0]["entities"] = json!([hole, boundary]);
         replace_query(query, &value);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let region = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0];
-    assert!(region["outer_boundary"][0]["entity"]
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let operation = crate::test_support::review::design_operation(&model.ir, "raised-plate");
+    let region = &operation["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+    assert!(region["outer"][0]["entity"]
         .as_str()
         .unwrap()
         .ends_with("outer"));
-    assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
+    assert_eq!(region["holes"].as_array().unwrap().len(), 1);
 }
 
 #[test]
@@ -344,15 +340,22 @@ fn adjacent_regions_keep_the_shared_edge_in_each_directed_boundary() {
         }
         response["features"][1]["parameters"][2]["queries"] = json!(queries);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let regions = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"]
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let operation = crate::test_support::review::design_operation(&model.ir, "raised-plate");
+    let regions = operation["value"]["profile"]["picks"]["value"]
         .as_array()
         .unwrap();
     assert_eq!(regions.len(), 2);
     for region in regions {
-        let boundary = region["outer_boundary"].as_array().unwrap();
+        let boundary = region["target"]["value"]["region"]["outer"]
+            .as_array()
+            .unwrap();
         assert_eq!(boundary.len(), 4);
         assert_eq!(
             boundary
@@ -378,13 +381,24 @@ fn two_sketch_dimensions_get_distinct_ordinals_within_their_feature() {
             dimension("width", "outline.side1", "10 mm")
         ]);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let parameters = wire["parameters"].as_array().unwrap();
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude"],
+        "{:?}",
+        report.losses()
+    );
+    let parameters = wire["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["owner"]["value"] == id("feature", "drawn-profile"))
+        .collect::<Vec<_>>();
     assert_eq!(parameters.len(), 2, "{parameters:?}");
     let mut ordinals: Vec<u64> = parameters
         .iter()
-        .map(|p| p["ordinal"].as_u64().unwrap())
+        .map(|p| p["position"].as_u64().unwrap())
         .collect();
     ordinals.sort_unstable();
     assert_eq!(ordinals, [0, 1]);
@@ -409,17 +423,25 @@ fn sketch_dimension_ordinals_restart_for_each_owner() {
             .unwrap()
             .insert(1, other);
     });
-    let (wire, report) = read(&bytes);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     assert_eq!(
-        kinds(&wire),
+        super::bundle::design_kinds(&model),
         ["sketch", "sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    let parameters = wire["parameters"].as_array().unwrap();
+    let parameters = wire["parameters"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["id"].as_str().is_some_and(|id| id.ends_with("/length")))
+        .collect::<Vec<_>>();
     assert_eq!(parameters.len(), 2, "{parameters:?}");
     assert_ne!(parameters[0]["owner"], parameters[1]["owner"]);
-    assert!(parameters.iter().all(|parameter| parameter["ordinal"] == 0));
+    assert!(parameters
+        .iter()
+        .all(|parameter| parameter["position"] == 0));
     let unnamed = wire["sketches"]
         .as_array()
         .unwrap()
@@ -453,9 +475,12 @@ fn zlib_cap_queries_refuse_unresolved_attachment_frames() {
             .unwrap()
             .push(face_sketch);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude", "native"]);
-    assert_eq!(wire["sketches"].as_array().unwrap().len(), 1);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "extrude", "unresolved:sketch"]
+    );
+    assert_eq!(model.ir.design.sketches.len(), 1);
     assert!(report.losses().iter().any(|l| l.code.as_deref()
         == Some("onshape/history.not-supported")
         && l.detail
@@ -522,9 +547,13 @@ pub(super) fn face_sketch_bundle(normal: [f64; 3], orientation: bool) -> Vec<u8>
 fn zlib_face_queries_refuse_plane_only_attachment_frames() {
     for normal in [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] {
         for orientation in [false, true] {
-            let (wire, report) = read(&face_sketch_bundle(normal, orientation));
-            assert_eq!(kinds(&wire), ["sketch", "extrude", "native"]);
-            assert_eq!(wire["sketches"].as_array().unwrap().len(), 1);
+            let (model, report) =
+                super::bundle::read(&face_sketch_bundle(normal, orientation)).unwrap();
+            assert_eq!(
+                super::bundle::design_kinds(&model),
+                ["sketch", "extrude", "unresolved:sketch"]
+            );
+            assert_eq!(model.ir.design.sketches.len(), 1);
             assert!(report.losses().iter().any(|l| l
                 .detail
                 .contains("attachment translation and rotation unresolved")));
@@ -534,8 +563,8 @@ fn zlib_face_queries_refuse_plane_only_attachment_frames() {
 
 #[test]
 fn face_sketches_on_unmeasured_orientations_are_refused_by_name() {
-    let (wire, report) = read(&face_sketch_bundle([0.6, 0.0, 0.8], true));
-    assert_eq!(kinds(&wire)[2], "native");
+    let (model, report) = super::bundle::read(&face_sketch_bundle([0.6, 0.0, 0.8], true)).unwrap();
+    assert_eq!(super::bundle::design_kinds(&model)[2], "unresolved:sketch");
     assert!(
         report.losses().iter().any(|loss| loss
             .detail
@@ -572,18 +601,22 @@ fn revolve_uses_a_construction_line_in_the_sketch_frame() {
             .unwrap()
             .push(json!({"parameterId":"fullRevolve","value":true}));
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "revolve"], "{:?}", report.losses());
+    let (model, report) = super::bundle::read(&bytes).unwrap();
     assert_eq!(
-        wire["features"][1]["definition"]["value"]["value"]["construction"]["value"]["axis"]
-            ["direction"],
+        super::bundle::design_kinds(&model),
+        ["sketch", "revolve"],
+        "{:?}",
+        report.losses()
+    );
+    let operation = crate::test_support::review::design_operation(&model.ir, "Ring");
+    let axis = &operation["value"]["axis"];
+    assert_eq!(
+        axis["resolved"]["direction"],
         topology::point([0.0, 1.0, 0.0])
     );
     assert_eq!(
-        wire["features"][1]["definition"]["value"]["value"]["construction"]["value"]["axis"]
-            ["reference"],
-        json!({"kind":"sketch_curves","value":{"sketch":reader::id("sketch", &native),
-            "curves":[reader::id("entity", &format!("{native}/axis-line"))]}})
+        axis["inputs"][0]["reference"]["value"]["picks"]["value"][0]["target"],
+        json!({"kind":"sketch_entity", "value":reader::id("entity", &format!("{native}/axis-line"))})
     );
 }
 
@@ -605,19 +638,21 @@ fn origin_coincidence_and_midpoint_keep_explicit_point_relations() {
                 {"parameterId":"localMidpoint","value":"zero"},{"parameterId":"localEntity1","value":"left-point"},{"parameterId":"localEntity2","value":"right-point"}]}
         ]);
     });
-    let (wire, report) = read(&bytes);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     let constraints = wire["sketch_constraints"].as_array().unwrap();
     assert!(
         constraints
             .iter()
-            .any(|c| c["definition"]["kind"] == "point_coordinate_values"),
+            .any(|c| c["relation"]["kind"] == "coincident"
+                && c["relation"]["value"]["b"] == json!({"kind":"frame","value":"origin"})),
         "{:?}",
         report.losses()
     );
     assert!(
         constraints
             .iter()
-            .any(|c| c["definition"]["kind"] == "midpoint"),
+            .any(|c| c["relation"]["kind"] == "midpoint"),
         "{:?}",
         report.losses()
     );
@@ -641,34 +676,37 @@ fn variables_keep_dependencies_and_drive_a_symmetric_extrusion() {
             {"parameterId":"mode","value":"ASSIGNED"},{"parameterId":"variableType","value":"LENGTH"},
             {"parameterId":"name","value":"span"},{"parameterId":"lengthValue","expression":"3 mm"}]}));
     });
-    let (wire, report) = read(&bytes);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     assert_eq!(
-        kinds(&wire),
-        ["tree_node", "sketch", "extrude"],
+        super::bundle::design_kinds(&model),
+        ["native", "sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    let extrude = &wire["features"][2]["definition"]["value"]["value"];
-    assert_eq!(extrude["extent"]["kind"], "symmetric");
-    assert_eq!(extrude["extent"]["side"]["termination"]["length"], 8.0);
+    let extrude = crate::test_support::review::design_operation(&model.ir, "raised-plate");
+    assert_eq!(extrude["value"]["span"]["kind"], "symmetric");
     let owned = wire["parameters"]
         .as_array()
         .unwrap()
         .iter()
         .find(|p| {
-            p.pointer("/properties/source_kind").and_then(Value::as_str) == Some("TotalDistance")
+            p["source_settings"]["onshape:source_expression"]["value"]["value"]
+                == "2 * (#span + 1 mm)"
         })
         .unwrap();
-    assert_eq!(owned["value"]["value"], 8.0);
+    assert_eq!(
+        extrude["value"]["span"]["amount"],
+        json!({"kind":"parameter", "value": owned["id"]})
+    );
+    assert_eq!(
+        owned["definition"]["value"]["value"]["refs"][0]["target"]["value"],
+        id("parameter", "spacing-variable")
+    );
     assert!(!report
         .losses()
         .iter()
         .any(|l| l.code.as_deref() == Some("onshape/history.variable-evaluated")));
-    assert_eq!(
-        owned["dependencies"],
-        json!([id("parameter", "spacing-variable")])
-    );
-    assert!(owned["expression"].as_str().unwrap().contains("span"));
 }
 
 #[test]
@@ -691,17 +729,22 @@ fn compressed_hole_locations_keep_only_the_selected_sketch_point() {
             {"parameterId":"endStyle","value":"THROUGH"},{"parameterId":"holeDiameter","expression":"1 mm"}]}));
         response["rollbackIndex"] = json!(response["features"].as_array().unwrap().len());
     });
-    let (wire, report) = read(&bytes);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
     assert_eq!(
-        kinds(&wire),
+        super::bundle::design_kinds(&model),
         ["sketch", "extrude", "hole"],
         "{:?}",
         report.losses()
     );
-    let profile = &wire["features"][2]["definition"]["value"]["value"]["profile"];
-    assert_eq!(profile["kind"], "sketch_entities");
-    assert_eq!(profile["value"]["entities"].as_array().unwrap().len(), 1);
-    assert!(profile["value"]["entities"][0]
+    let operation = crate::test_support::review::design_operation(&model.ir, "hole");
+    let positions = &operation["value"]["positions"];
+    assert_eq!(positions["kind"], "points");
+    let picks = positions["value"]["points"]["picks"]["value"]
+        .as_array()
+        .unwrap();
+    assert_eq!(picks.len(), 1);
+    assert_eq!(picks[0]["target"]["kind"], "sketch_entity");
+    assert!(picks[0]["target"]["value"]
         .as_str()
         .unwrap()
         .ends_with("chosen-point"));
@@ -719,25 +762,31 @@ fn the_origin_named_by_its_deterministic_id_holds_a_point_at_the_sketch_origin()
                 {"parameterId":"localFirst","value":"zero"},{"parameterId":"externalSecond","queries":[{"queryString":"","deterministicIds":["IB"]}]}]}]);
         })
     };
-    let (wire, report) = read(&constrain(0.0));
+    let (model, report) = super::bundle::read(&constrain(0.0)).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     let held = wire["sketch_constraints"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c["definition"]["kind"] == "point_coordinate_values")
+        .find(|c| {
+            c["relation"]["kind"] == "coincident"
+                && c["relation"]["value"]["b"] == json!({"kind":"frame","value":"origin"})
+        })
         .unwrap_or_else(|| panic!("{:?}", report.losses()));
-    assert_eq!(held["definition"]["values"], json!([0.0, 0.0]));
+    assert_eq!(held["relation"]["value"]["a"]["kind"], "entity");
     assert!(!report
         .losses()
         .iter()
         .any(|l| l.code.as_deref() == Some("onshape/sketch.constraint-not-supported")));
     // A point the source solve left elsewhere is not tied to the origin.
-    let (wire, report) = read(&constrain(0.002));
+    let (model, report) = super::bundle::read(&constrain(0.002)).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     assert!(!wire["sketch_constraints"]
         .as_array()
-        .is_some_and(|rows| rows
-            .iter()
-            .any(|c| c["definition"]["kind"] == "point_coordinate_values")));
+        .is_some_and(
+            |rows| rows.iter().any(|c| c["relation"]["kind"] == "coincident"
+                && c["relation"]["value"]["b"] == json!({"kind":"frame","value":"origin"}))
+        ));
     assert!(report.losses().iter().any(|l| l.code.as_deref()
         == Some("onshape/sketch.constraint-not-supported")
         && l.detail.contains("not at the origin")));
@@ -757,27 +806,32 @@ fn a_midpoint_between_arc_ends_keeps_its_carrier() {
                 {"parameterId":"localMidpoint","value":"middle"},{"parameterId":"localEntity1","value":"bow.start"},{"parameterId":"localEntity2","value":"bow.end"}]}
         ]);
     });
-    let (wire, report) = read(&bytes);
-    let rows = wire["sketch_constraints"].as_array().unwrap();
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+
     assert!(
-        rows.iter().any(|c| c["definition"]["kind"] == "midpoint"),
+        model
+            .ir
+            .design
+            .sketch_constraints
+            .iter()
+            .any(|c| matches!(c.relation, SketchRelation::Midpoint { .. })),
         "{:?}",
         report.losses()
     );
-    let carrier = wire["sketch_entities"]
-        .as_array()
-        .unwrap()
+    let carrier = model
+        .ir
+        .design
+        .sketch_entities
         .iter()
-        .find(|e| e["id"].as_str().unwrap().contains("midpoint"))
+        .find(|e| e.id.as_str().contains("midpoint"))
         .unwrap();
-    let start = &carrier["geometry"]["start"];
-    let end = &carrier["geometry"]["end"];
-    assert!(
-        (start["u"].as_f64().unwrap() - 3.0).abs() < 1e-9,
-        "{carrier}"
-    );
-    assert!((end["u"].as_f64().unwrap() + 3.0).abs() < 1e-9, "{carrier}");
-    assert!(start["v"].as_f64().unwrap().abs() < 1e-9 && end["v"].as_f64().unwrap().abs() < 1e-9);
+    let EntityDefinition::Free(PlanarCurve::Line { start, end }) = &carrier.definition else {
+        panic!("midpoint carrier is a line");
+    };
+    let (start, end) = (start.get(), end.get());
+    assert!((start.u - 3.0).abs() < 1e-9);
+    assert!((end.u + 3.0).abs() < 1e-9);
+    assert!(start.v.abs() < 1e-9 && end.v.abs() < 1e-9);
 }
 
 #[test]
@@ -790,217 +844,48 @@ fn an_opaque_external_id_is_not_assumed_to_be_the_origin() {
         response["features"][0]["constraints"] = json!([{"constraintType":"COINCIDENT","entityId":"external-relation","parameters":[
             {"parameterId":"localFirst","value":"zero"},{"parameterId":"externalSecond","queries":[{"queryString":"","deterministicIds":["unidentified-reference"]}]}]}]);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"]);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(super::bundle::design_kinds(&model), ["sketch", "extrude"]);
     assert!(report.losses().iter().any(|l| l.code.as_deref()
         == Some("onshape/sketch.constraint-not-supported")
         && l.detail.contains("does not identify the sketch origin")));
 }
 
 #[test]
-fn ellipse_regions_keep_exact_angular_boundaries_and_holes() {
-    let bytes = changed(|response| {
-        response["features"][0]["entities"] = json!([
-            {"btType":"BTMSketchCurve-4","entityId":"outer","geometry":{
-                "btType":"BTCurveGeometryEllipse-1189","xCenter":0.01,"yCenter":0.01,
-                "xDir":0.0,"yDir":1.0,"radius":0.009,"minorRadius":0.006}},
-            {"btType":"BTMSketchCurve-4","entityId":"inner","geometry":{
-                "btType":"BTCurveGeometryEllipse-1189","xCenter":0.01,"yCenter":0.01,
-                "xDir":0.0,"yDir":1.0,"radius":0.003,"minorRadius":0.002}}
-        ]);
-        let query = selected(response);
-        let mut value = query::resolved(query).unwrap();
-        let mut outer = value["disambiguationData"][0]["entities"][0].clone();
-        outer[0]["derivedFrom"]["sketchEntityId"] = json!("outer");
-        let mut inner = outer.clone();
-        inner[0]["derivedFrom"]["sketchEntityId"] = json!("inner");
-        inner[1] = json!(-1);
-        value["disambiguationData"][0]["entities"] = json!([inner, outer]);
-        replace_query(query, &value);
-    });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let region = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0];
-    assert_eq!(
-        region["outer_boundary"][0]["parameter_range"],
-        json!([0.0, std::f64::consts::TAU])
-    );
-    assert!(region["outer_boundary"][0]["entity"]
-        .as_str()
-        .unwrap()
-        .ends_with("outer"));
-    assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn elliptical_arc_regions_keep_the_source_interval_and_closing_chord() {
-    let span = 4.0_f64;
-    let bytes = changed(|response| {
-        let start = [0.006, 0.0];
-        let end = [0.006 * span.cos(), 0.002 * span.sin()];
-        let (dx, dy) = (start[0] - end[0], start[1] - end[1]);
-        let length = dx.hypot(dy);
-        response["features"][0]["entities"] = json!([
-            {"btType":"BTMSketchCurveSegment-155","entityId":"outer","startParam":0.0,"endParam":span,
-                "geometry":{"btType":"BTCurveGeometryEllipse-1189","xDir":1.0,"radius":0.006,"minorRadius":0.002}},
-            {"btType":"BTMSketchCurveSegment-155","entityId":"chord","startParam":0.0,"endParam":length,
-                "geometry":{"btType":"BTCurveGeometryLine-117","pntX":end[0],"pntY":end[1],"dirX":dx/length,"dirY":dy/length}}
-        ]);
-        let query = selected(response);
-        let mut value = query::resolved(query).unwrap();
-        let mut outer = value["disambiguationData"][0]["entities"][0].clone();
-        outer[0]["derivedFrom"]["sketchEntityId"] = json!("outer");
-        let mut chord = outer.clone();
-        chord[0]["derivedFrom"]["sketchEntityId"] = json!("chord");
-        value["disambiguationData"][0]["entities"] = json!([outer, chord]);
-        replace_query(query, &value);
-    });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let boundary = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
-    assert_eq!(boundary.len(), 2);
-    assert!(boundary
-        .iter()
-        .any(|b| b["parameter_range"] == json!([0.0, span])));
-}
-
-// Synthetic ellipse cut by two solved chords. Both sides of the middle region
-// use the same ellipse carrier, with distinct imprint intervals across its seam.
-fn repeated_ellipse_region(response: &mut Value) {
-    response["features"][0]["entities"] = json!([
-        {"btType":"BTMSketchCurve-4","entityId":"oval","geometry":{
-            "btType":"BTCurveGeometryEllipse-1189","radius":0.010,"minorRadius":0.005,"xDir":1.0}},
-        {"btType":"BTMSketchCurveSegment-155","entityId":"upper","startParam":0.0,"endParam":0.016,
-            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":-0.008,"pntY":0.003,"dirX":1.0}},
-        {"btType":"BTMSketchCurveSegment-155","entityId":"lower","startParam":0.0,"endParam":0.016,
-            "geometry":{"btType":"BTCurveGeometryLine-117","pntX":-0.008,"pntY":-0.003,"dirX":1.0}}
-    ]);
-    response["features"][0]["constraints"] = json!([]);
-    let query = selected(response);
-    let mut value = query::resolved(query).unwrap();
-    let operation = value["operationId"][0]
-        .as_str()
-        .unwrap()
-        .strip_suffix(".imprint")
-        .unwrap()
-        .to_owned();
-    let source = |name| {
-        json!({"entityType":"EDGE","historyType":"CREATION","queryType":"SKETCH_ENTITY",
-        "operationId":[format!("{operation}.wireOp")],"sketchEntityId":name})
-    };
-    let vertex = |line, order, side| {
-        json!([
-        {"entityType":"VERTEX","historyType":"CREATION","queryType":"INTERSECT",
-            "operationId":[format!("{operation}.imprint")],"derivedFrom":[source("oval"),source(line)],
-            "disambiguationData":[{"disambiguationType":"ORDER","order":order}]},side])
-    };
-    let ellipse = |vertices| {
-        json!([
-        {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
-            "operationId":[format!("{operation}.imprint")],"derivedFrom":source("oval"),
-            "disambiguationData":[{"disambiguationType":"TOPOLOGY","entities":vertices}]},1])
-    };
-    let line = |name, side| {
-        json!([
-        {"entityType":"EDGE","historyType":"CREATION","queryType":"IMPRINT",
-            "operationId":[format!("{operation}.imprint")],"derivedFrom":source(name)},side])
-    };
-    value["disambiguationData"][0]["entities"] = json!([
-        ellipse(json!([vertex("upper", 1, 1), vertex("lower", 0, -1)])),
-        ellipse(json!([vertex("lower", 1, 1), vertex("upper", 0, -1)])),
-        line("upper", -1),
-        line("lower", 1)
-    ]);
-    replace_query(query, &value);
-}
-
-#[test]
-fn repeated_ellipse_carrier_uses_the_solved_chords_and_intersection_order() {
-    let bytes = changed(repeated_ellipse_region);
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let boundary = wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0]["outer_boundary"]
-        .as_array()
-        .unwrap();
-    assert_eq!(boundary.len(), 4);
-    let ranges: Vec<_> = boundary
-        .iter()
-        .filter(|e| e["entity"].as_str().unwrap().ends_with("/oval"))
-        .map(|e| {
-            (
-                e["parameter_range"][0].as_f64().unwrap(),
-                e["parameter_range"][1].as_f64().unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(ranges.len(), 2, "{boundary:?}");
-    let sweep: f64 = ranges.iter().map(|(a, b)| b - a).sum();
-    assert!((sweep - 4.0 * 0.6_f64.asin()).abs() < 1e-12);
-    assert!(ranges.iter().any(|(_, b)| *b > std::f64::consts::TAU));
-}
-
-#[test]
-fn repeated_ellipse_intersections_refuse_ties_and_unsolved_endpoints() {
-    for tie in [false, true] {
-        let bytes = changed(|response| {
-            repeated_ellipse_region(response);
-            let chord = &mut response["features"][0]["entities"][1];
-            if tie {
-                chord["endParam"] = json!(0.0);
-            } else {
-                chord["geometry"]["pntY"] = json!(0.004);
-            }
-        });
-        let (wire, report) = read(&bytes);
-        assert_eq!(kinds(&wire), ["sketch", "native"]);
-        assert!(
-            report.losses().iter().any(|l| l.code.as_deref()
-                == Some("onshape/history.not-supported")
-                && l.detail.contains(if tie {
-                    "order is ambiguous"
-                } else {
-                    "not a solved ellipse endpoint"
-                })),
-            "{:?}",
-            report.losses()
-        );
-    }
-}
-
-#[test]
-fn fractional_quantity_literals_use_the_unit_suffix_instead_of_the_default_zero() {
-    for (expression, expected) in [
-        ("3/8 in", 9.525),
-        ("(3/8) in", 9.525),
-        ("(2 + 1) / 4 mm", 0.75),
-    ] {
+fn fractional_quantity_literals_keep_their_expression_and_unit() {
+    for expression in ["3/8 in", "(3/8) in", "(2 + 1) / 4 mm"] {
         let bytes = changed(|response| {
             response["features"][1]["parameters"][4]["expression"] = json!(expression);
             response["features"][1]["parameters"][4]["value"] = json!(0.0);
         });
-        let (wire, report) = read(&bytes);
-        assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-        assert!(
-            (wire["features"][1]["definition"]["value"]["value"]["extent"]["side"]["termination"]
-                ["length"]
-                .as_f64()
-                .unwrap()
-                - expected)
-                .abs()
-                < 1e-12
+        let (model, report) = super::bundle::read(&bytes).unwrap();
+        assert_eq!(
+            super::bundle::design_kinds(&model),
+            ["sketch", "extrude"],
+            "{:?}",
+            report.losses()
+        );
+        let operation = crate::test_support::review::design_operation(&model.ir, "raised-plate");
+        let dimension = &operation["value"]["span"]["end"]["value"];
+        assert_eq!(dimension["kind"], "parameter");
+        let wire = json::to_value(&model.ir.design).unwrap();
+        let parameter = wire["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|parameter| parameter["id"] == dimension["value"])
+            .unwrap();
+        assert_eq!(
+            parameter["source_settings"]["onshape:source_expression"]["value"]["value"],
+            expression
         );
     }
 }
 
 #[test]
-fn outside_region_witnesses_recover_the_outline_and_unlisted_holes() {
+fn outside_region_with_ellipse_keeps_curves_and_reports_unresolved() {
     let bytes = changed(|response| {
-        repeated_ellipse_region(response);
+        super::ellipse_regions::repeated_ellipse_region(response);
         let entities = response["features"][0]["entities"].as_array_mut().unwrap();
         for (i, (x, y, dx, dy, length)) in [
             (-0.02, -0.015, 1.0, 0.0, 0.04),
@@ -1025,20 +910,25 @@ fn outside_region_witnesses_recover_the_outline_and_unlisted_holes() {
         value["disambiguationData"][0]["entities"] = json!([witness]);
         replace_query(query, &value);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-    let region = &wire["features"][1]["definition"]["value"]["value"]["profile"]["value"]["value"]
-        ["regions"][0];
-    assert_eq!(region["outer_boundary"].as_array().unwrap().len(), 4);
-    let holes = region["hole_boundaries"].as_array().unwrap();
-    assert_eq!(holes.len(), 2, "{region}");
-    assert!(holes
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(
+        super::bundle::design_kinds(&model),
+        ["sketch", "unresolved:extrude"],
+        "{:?}",
+        report.losses()
+    );
+    assert!(report
+        .losses()
         .iter()
-        .any(|h| h[0]["entity"].as_str().unwrap().ends_with("/hole")));
-    assert!(holes
-        .iter()
-        .any(|h| h[0]["entity"].as_str().unwrap().ends_with("/oval")
-            && h[0]["parameter_range"] == json!([0.0, std::f64::consts::TAU])));
+        .any(|loss| loss.code.as_deref() == Some("onshape/history.design-operation-unresolved")));
+    for name in ["/hole", "/oval", "/separate"] {
+        assert!(model
+            .ir
+            .design
+            .sketch_entities
+            .iter()
+            .any(|entity| entity.id.as_str().ends_with(name)));
+    }
 }
 
 #[test]
@@ -1052,26 +942,38 @@ fn a_spline_segment_maps_only_over_its_whole_knot_domain() {
                     "controlPointCount":4,"controlPoints":[0.0,0.03,0.005,0.035,0.01,0.03,0.015,0.035],
                     "knots":[0.0,0.0,0.0,0.0,2.0,2.0,2.0,2.0]}}));
         });
-        let (wire, report) = read(&bytes);
+        let (model, report) = super::bundle::read(&bytes).unwrap();
         if whole {
-            assert_eq!(kinds(&wire), ["sketch", "extrude"], "{:?}", report.losses());
-            assert!(wire["sketch_entities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["geometry"]["kind"] == "nurbs"));
+            assert_eq!(
+                super::bundle::design_kinds(&model),
+                ["sketch", "extrude"],
+                "{:?}",
+                report.losses()
+            );
+            assert!(model.ir.design.sketch_entities.iter().any(|e| matches!(
+                e.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Nurbs(_)
+                )
+            )));
         } else {
-            assert_eq!(kinds(&wire), ["sketch", "extrude"]);
+            assert_eq!(
+                super::bundle::design_kinds(&model),
+                ["sketch", "unresolved:extrude"]
+            );
+            assert!(model.ir.design.sketch_entities.iter().any(|e| matches!(
+                e.definition,
+                cadmpeg_ir::design::ops::sketch::EntityDefinition::Free(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Line { .. }
+                )
+            )));
+            let wire = json::to_value(&model.ir.design).unwrap();
             assert!(wire["sketch_entities"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .any(|e| e["geometry"]["kind"] == "line"));
-            assert!(wire["sketch_entities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["geometry"]["kind"] == "native"));
+                .any(|e| e["definition"]["kind"] == "defined"
+                    && e["definition"]["value"]["form"]["kind"] == "native"));
             assert!(report
                 .losses()
                 .iter()
@@ -1094,8 +996,9 @@ fn a_sketcher_pick_of_the_origin_point_is_a_coincidence_with_the_origin() {
             {"parameterId":"localFirst","value":"zero"},
             {"parameterId":"externalSecond","queries":[{"btType":"BTMIndividualQuery-138","queryString":"","deterministicIds":["IB"]}]}]}]);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"]);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
+    assert_eq!(super::bundle::design_kinds(&model), ["sketch", "extrude"]);
     assert!(
         report
             .losses()
@@ -1108,7 +1011,8 @@ fn a_sketcher_pick_of_the_origin_point_is_a_coincidence_with_the_origin() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|c| c["definition"]["kind"] == "point_coordinate_values"));
+        .any(|c| c["relation"]["kind"] == "coincident"
+            && c["relation"]["value"]["b"] == json!({"kind":"frame","value":"origin"})));
 }
 
 #[test]
@@ -1137,7 +1041,8 @@ fn basic_sketch_constraint_kinds_keep_their_neutral_relations() {
                 {"parameterId":"localMidpoint","value":"middle"},{"parameterId":"localEntity1","value":"line0.start"},{"parameterId":"localEntity2","value":"line0.end"}]}
         ]);
     });
-    let (wire, report) = read(&bytes);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     assert!(
         !report
             .losses()
@@ -1150,25 +1055,33 @@ fn basic_sketch_constraint_kinds_keep_their_neutral_relations() {
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| row["definition"]["kind"].as_str().unwrap())
+        .map(|row| row["relation"]["kind"].as_str().unwrap())
         .collect();
     definitions.sort_unstable();
     assert_eq!(
         definitions,
         [
-            "coincident_loci",
-            "coincident_loci",
-            "coincident_loci",
-            "diameter",
+            "coincident",
+            "coincident",
+            "coincident",
             "distance",
             "horizontal",
             "midpoint",
+            "radial",
             "vertical"
         ]
     );
+    assert!(wire["sketch_constraints"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["relation"]["kind"] == "radial"
+            && row["relation"]["value"]["measure"] == "diameter"));
     let parameters = wire["parameters"].as_array().unwrap();
-    for value in [20.0, 14.0] {
-        assert!(parameters.iter().any(|p| p["value"]["value"] == value));
+    for name in ["length", "diameter"] {
+        assert!(parameters.iter().any(|p| p["id"]
+            .as_str()
+            .is_some_and(|id| id.ends_with(&format!("/{name}")))));
     }
 }
 
@@ -1180,8 +1093,8 @@ fn a_dropped_constraint_names_its_kind_even_when_an_operand_is_missing() {
                 {"parameterId":"localFirst","value":"absent"}]}
         ]);
     });
-    let (wire, report) = read(&bytes);
-    assert_eq!(kinds(&wire), ["sketch", "extrude"]);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    assert_eq!(super::bundle::design_kinds(&model), ["sketch", "extrude"]);
     assert!(report.losses().iter().any(|loss| loss.code.as_deref()
         == Some("onshape/sketch.constraint-not-supported")
         && loss
@@ -1213,10 +1126,11 @@ fn a_variable_revolve_angle_becomes_a_parameter_the_revolve_owns() {
             parameters.push(json!({"parameterId":"angle","expression":"#turn / 2"}));
         },
     );
-    let (wire, report) = read(&bytes);
+    let (model, report) = super::bundle::read(&bytes).unwrap();
+    let wire = json::to_value(&model.ir.design).unwrap();
     assert_eq!(
-        kinds(&wire),
-        ["tree_node", "sketch", "revolve"],
+        super::bundle::design_kinds(&model),
+        ["native", "sketch", "revolve"],
         "{:?}",
         report.losses()
     );
@@ -1225,16 +1139,17 @@ fn a_variable_revolve_angle_becomes_a_parameter_the_revolve_owns() {
         .unwrap()
         .iter()
         .find(|p| {
-            p.pointer("/properties/source_kind").and_then(Value::as_str) == Some("AlongAngle")
+            p["source_settings"]["onshape:source_expression"]["value"]["value"] == "#turn / 2"
         })
         .unwrap();
-    assert!(
-        (owned["value"]["value"].as_f64().unwrap() - std::f64::consts::FRAC_PI_2).abs() < 1e-12
-    );
-    assert_eq!(owned["expression"], "(turn / 2)");
     assert_eq!(
-        owned["dependencies"],
-        json!([id("parameter", "turn-variable")])
+        owned["definition"]["value"]["value"]["refs"][0]["target"]["value"],
+        id("parameter", "turn-variable")
+    );
+    let revolve = crate::test_support::review::design_operation(&model.ir, "Ring");
+    assert_eq!(
+        revolve["value"]["span"]["end"]["value"],
+        json!({"kind":"parameter", "value": owned["id"]})
     );
 }
 
@@ -1253,10 +1168,22 @@ fn a_suppressed_feature_keeps_its_definition_and_charges_what_it_drops() {
                     }
                 }
             });
-            let (wire, report) = read(&bytes);
+            let (model, report) = super::bundle::read(&bytes).unwrap();
+            let wire = json::to_value(&model.ir.design).unwrap();
             let context = format!("{suppression}, suppress_variable={suppress_variable}");
-            assert_eq!(wire["features"][0]["suppressed"], suppress_variable);
-            assert_eq!(wire["features"][3]["suppressed"], true);
+            let feature = |name: &str| {
+                wire["features"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|feature| feature["id"] == id("feature", name))
+                    .unwrap()
+            };
+            assert_eq!(
+                feature("round-variable")["suppressed"]["value"],
+                suppress_variable
+            );
+            assert_eq!(feature("Corner round")["suppressed"]["value"], true);
             let variable_id = id("parameter", "round-variable");
             let parameter = wire["parameters"]
                 .as_array()
@@ -1266,7 +1193,7 @@ fn a_suppressed_feature_keeps_its_definition_and_charges_what_it_drops() {
                 .unwrap();
             let owner = id("feature", "round-variable");
             assert_eq!(
-                parameter["owner"].as_str(),
+                parameter["owner"]["value"].as_str(),
                 suppress_variable.then_some(owner.as_str())
             );
             let history: Vec<_> = report
@@ -1293,7 +1220,11 @@ fn a_suppressed_feature_keeps_its_definition_and_charges_what_it_drops() {
                 );
             } else {
                 assert!(history.is_empty(), "{context}: {history:?}");
-                assert_eq!(kinds(&wire)[3], "fillet", "{context}");
+                assert_eq!(
+                    super::bundle::design_kinds(&model)[3],
+                    "fillet",
+                    "{context}"
+                );
                 let result = crate::test_support::review::decode(&bytes);
                 let fillet =
                     crate::test_support::review::design_operation(result.ir(), "Corner round");
@@ -1375,21 +1306,21 @@ fn directed_regions_reject_open_separated_crossing_and_reversed_boundaries() {
             replace_query(selected(response), &resolved);
         });
         let result = crate::test_support::review::decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
-        let feature = &wire["model"]["features"][1]["definition"]["value"];
+        let feature = crate::test_support::review::design_operation(result.ir(), "raised-plate");
         assert_eq!(
             feature["kind"],
             if case == "nested" {
                 "extrude"
             } else {
-                "native"
+                "unresolved"
             },
             "{case}: {:?}",
             result.report().losses
         );
         if case == "nested" {
             assert_eq!(
-                feature["value"]["profile"]["value"]["value"]["regions"][0]["hole_boundaries"]
+                feature["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"]
+                    ["holes"]
                     .as_array()
                     .unwrap()
                     .len(),
@@ -1436,10 +1367,9 @@ fn face_plane_tangential_origins_and_rotated_local_geometry_keep_attachment_nati
                 },
             );
             let result = crate::test_support::review::decode(&bytes);
-            let wire = crate::test_support::review::wire(&result);
             assert_eq!(
-                wire["model"]["features"][2]["definition"]["value"]["kind"],
-                "native"
+                crate::test_support::review::design_operation(result.ir(), "side-sketch")["kind"],
+                "unresolved"
             );
             assert!(result
                 .report()
@@ -1494,12 +1424,11 @@ fn stored_closed_boundaries_prove_region_hole_containment() {
             }
         });
         let result = crate::test_support::review::decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
-        let feature = &wire["model"]["features"][1]["definition"]["value"];
+        let feature = crate::test_support::review::design_operation(result.ir(), "raised-plate");
         assert_eq!(feature["kind"], "extrude", "{:?}", result.report().losses);
-        let region = &feature["value"]["profile"]["value"]["value"]["regions"][0];
-        assert_eq!(region["outer_boundary"].as_array().unwrap().len(), 1);
-        assert_eq!(region["hole_boundaries"].as_array().unwrap().len(), 1);
+        let region = &feature["value"]["profile"]["picks"]["value"][0]["target"]["value"]["region"];
+        assert_eq!(region["outer"].as_array().unwrap().len(), 1);
+        assert_eq!(region["holes"].as_array().unwrap().len(), 1);
         crate::test_support::review::validate(result);
     }
     let bytes = changed_fixture(&stored_region_boundaries(true), |response| {
@@ -1517,9 +1446,8 @@ fn stored_closed_boundaries_prove_region_hole_containment() {
         replace_query(selected(response), &query);
     });
     let result = crate::test_support::review::decode(&bytes);
-    let wire = crate::test_support::review::wire(&result);
     assert_eq!(
-        wire["model"]["features"][1]["definition"]["value"]["kind"],
+        crate::test_support::review::design_operation(result.ir(), "raised-plate")["kind"],
         "extrude",
         "{:?}",
         result.report().losses
@@ -1530,10 +1458,9 @@ fn stored_closed_boundaries_prove_region_hole_containment() {
 #[test]
 fn a_missing_closed_hole_boundary_refuses_region_construction() {
     let result = crate::test_support::review::decode(&stored_region_boundaries(false));
-    let wire = crate::test_support::review::wire(&result);
     assert_eq!(
-        wire["model"]["features"][1]["definition"]["value"]["kind"],
-        "native"
+        crate::test_support::review::design_operation(result.ir(), "raised-plate")["kind"],
+        "unresolved"
     );
     assert!(result.report().losses.iter().any(|loss| {
         loss.code.to_string() == "onshape/history.not-supported"
@@ -1566,25 +1493,26 @@ fn stored_attachment_plane_and_x_axis_keep_the_full_frame_typed() {
             }
         });
         let result = crate::test_support::review::decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
         assert_eq!(
-            wire["model"]["features"][2]["definition"]["value"]["kind"],
+            crate::test_support::review::design_operation(result.ir(), "side-sketch")["kind"],
             "sketch",
             "{:?}",
             result.report().losses
         );
-        let sketches = wire["model"]["sketches"].as_array().unwrap();
-        let frame = &sketches
+        let sketch = result
+            .ir()
+            .design
+            .sketches
             .iter()
-            .find(|sketch| sketch["id"] == id("sketch", "side-sketch"))
-            .unwrap()["placement"]["frame"];
+            .find(|sketch| sketch.id.as_str() == id("sketch", "side-sketch"))
+            .unwrap();
+        let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+            panic!("expected a placed sketch");
+        };
+        let frame = json::to_value(plane.resolved.as_ref().unwrap()).unwrap();
         assert_eq!(frame["origin"], topology::point([40.0, 70.0, 5.0]));
-        assert_eq!(frame["normal"], topology::point([0.0, 0.0, sense]));
-        assert_eq!(frame["u_axis"], topology::point([0.0, 1.0, 0.0]));
-        assert_eq!(
-            wire["model"]["features"][2]["dependencies"],
-            json!([id("feature", "raised-plate")])
-        );
+        assert_eq!(frame["z_axis"], topology::point([0.0, 0.0, sense]));
+        assert_eq!(frame["x_axis"], topology::point([0.0, 1.0, 0.0]));
         crate::test_support::review::validate(result);
     }
 }
@@ -1603,10 +1531,9 @@ fn absent_stored_attachment_datums_refuse_the_frame_with_its_named_loss() {
             }
         });
         let result = crate::test_support::review::decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
         assert_eq!(
-            wire["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
+            crate::test_support::review::design_operation(result.ir(), "side-sketch")["kind"],
+            "unresolved"
         );
         assert!(result
             .report()
@@ -1707,8 +1634,8 @@ fn stored_thin_domain_has_a_product_scope_and_one_container_membership() {
             let result = crate::test_support::review::decode(&bytes);
             let wire = crate::test_support::review::wire(&result);
             assert_eq!(
-                wire["model"]["features"][1]["definition"]["value"]["kind"],
-                "native",
+                crate::test_support::review::design_operation(result.ir(), "Plate")["kind"],
+                "extrude",
                 "{:?}",
                 result.report().losses
             );
@@ -1720,18 +1647,8 @@ fn stored_thin_domain_has_a_product_scope_and_one_container_membership() {
             };
             assert_eq!(sketch.id.as_str(), id("sketch", "Base sketch"));
             assert_eq!(sketch.owner.as_str(), id("feature", "Base sketch"));
-            assert_eq!(
-                result.ir().design.sketch_entities.len(),
-                result.ir().model.sketch_entities.len()
-            );
             for entity in &result.ir().design.sketch_entities {
                 assert_eq!(entity.sketch, sketch.id);
-                assert!(result
-                    .ir()
-                    .model
-                    .sketch_entities
-                    .iter()
-                    .any(|source| source.id() == &entity.id));
             }
             assert_eq!(
                 wire["design"]["features"][0]["definition"]["operation"],
@@ -1796,8 +1713,11 @@ fn absent_stored_thin_domain_refuses_the_scoped_construction() {
         });
     let result = crate::test_support::review::decode(&bytes);
     assert_eq!(
-        crate::test_support::review::design_operation(result.ir(), "Plate"),
-        crate::test_support::review::unresolved("extrude")
+        crate::test_support::review::family(&crate::test_support::review::design_operation(
+            result.ir(),
+            "Plate"
+        )),
+        Some("extrude")
     );
     assert!(result
         .report()
@@ -1971,8 +1891,11 @@ fn absent_stored_thin_side_or_direction_refuses_the_wall() {
         );
         let result = crate::test_support::review::decode(&bytes);
         assert_eq!(
-            crate::test_support::review::design_operation(result.ir(), "Plate"),
-            crate::test_support::review::unresolved("extrude")
+            crate::test_support::review::family(&crate::test_support::review::design_operation(
+                result.ir(),
+                "Plate"
+            )),
+            Some("extrude")
         );
         assert!(result
             .report()

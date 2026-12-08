@@ -8,6 +8,8 @@ use cadmpeg_ir::math::Point2;
 use super::{scan_carriers, CarrierIndex};
 use crate::test_support::parasolid::{planar_b_curve as planar_curve, sp_curve_records};
 
+const EPS_PARAMETER: f64 = 1.0e-12;
+
 fn scan(bytes: &[u8]) -> CarrierIndex {
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     scan_carriers(&ctx, bytes).expect("carrier scan")
@@ -42,7 +44,7 @@ fn a_plane_sp_curve_reads_its_parameters_in_millimetres() {
     };
     let end = nurbs.control_points()[1].get();
     assert!(
-        (end.u - 1.0).abs() < 1e-12 && (end.v - 2.0).abs() < 1e-12,
+        (end.u - 1.0).abs() < EPS_PARAMETER && (end.v - 2.0).abs() < EPS_PARAMETER,
         "{end:?}"
     );
     // The bounded wrapper is no model-space curve.

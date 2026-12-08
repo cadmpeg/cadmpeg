@@ -53,7 +53,6 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
                 id: vertices[index].clone(),
                 point,
                 tolerance: None,
-                native_ref: None,
             });
         }
         let edge = EdgeId::mint("test:model:edge#child").unwrap();
@@ -66,7 +65,6 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
                 vertices[1].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let second_start = decoded
@@ -118,7 +116,7 @@ fn reversed_composite_with_shared_vertex() -> EditableDecodeResult {
 fn encode_drops_a_reversed_composite_with_shared_wire_vertex() {
     let decoded = reversed_composite_with_shared_vertex();
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let plan = plan_at(IgesVersion::V5_0, decoded.ir(), None).unwrap();
     let losses = &plan.report().losses;
@@ -208,8 +206,7 @@ fn encode_reverses_a_composite_constituent_as_a_directed_type_102_child() {
         })
     }));
     let validation =
-        cadmpeg_ir::validate_neutral(round_trip.ir(), round_trip.report().losses.clone())
-            .expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -226,8 +223,7 @@ fn synthesized_wire_refuses_shared_vertex_identity() {
     ir.geometry
         .edges
         .sort_by(|left, right| left.id.cmp(&right.id));
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     assert_eq!(
         ir.geometry.edges[0].ends.as_ref().unwrap().start,
@@ -254,8 +250,7 @@ fn synthesized_owned_wire_refuses_unrepresented_body() {
         .expect("source line");
     let mut ir = decoded.ir().clone();
     ir.geometry.bodies[0].name = Some("Owned wire".into());
-    let validation =
-        cadmpeg_ir::validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let error = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3)

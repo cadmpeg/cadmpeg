@@ -69,7 +69,8 @@ impl<'ir> Arenas<'ir> {
                         feature.definition.operation,
                         FeatureOperation::Joint(_)
                             | FeatureOperation::Unresolved {
-                                family: OperationFamily::Joint
+                                family: OperationFamily::Joint,
+                                ..
                             }
                     ) {
                         add(feature.id.as_str(), ());

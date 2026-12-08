@@ -12,6 +12,7 @@ use cadmpeg_ir::math::Point3;
 
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
+mod analytic_pcurves;
 mod cages;
 mod computed_values;
 mod coverage;
@@ -118,7 +119,7 @@ fn assert_planar_sheet_round_trip(ir: &CadIr, loop_count: usize, edge_count: usi
         cadmpeg_measure::test_support::round_trip::measures_agree("planar sheet", ir, decoded.ir())
             .expect("the round trip keeps its measured geometry");
         assert!(
-            cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+            cadmpeg_ir::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "{version:?}"
@@ -190,7 +191,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry
@@ -206,7 +206,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: loop_id.clone(),
@@ -215,7 +214,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
             cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: surface,
@@ -228,7 +226,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     for index in 0..points.len() {
         let next = points[(index + 1) % points.len()];
@@ -241,7 +238,7 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
         let direction = Vector3::new(delta.x / length, delta.y / length, delta.z / length);
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(points[index])
+            cadmpeg_ir::units::FinitePoint3::new(points[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -249,7 +246,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -259,7 +255,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
                     .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_ids[index].clone(),
@@ -273,7 +268,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
                 vertex_ids[(index + 1) % points.len()].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
@@ -283,7 +277,6 @@ fn polygon_sheet(points: &[Point3]) -> CadIr {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.finalize();
@@ -347,7 +340,6 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
             cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     for index in 0..points.len() {
         let next_index = (index + 1) % points.len();
@@ -360,7 +352,7 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
         let length = delta.norm();
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(points[index])
+            cadmpeg_ir::units::FinitePoint3::new(points[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -368,7 +360,6 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.curves.push(Curve {
             parameter_range: None,
@@ -381,7 +372,6 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_ids[index].clone(),
@@ -395,7 +385,6 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
                 vertex_ids[next_index].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.coedges.push(Coedge {
             id: coedge_ids[index].clone(),
@@ -405,7 +394,6 @@ fn add_polygon_hole(ir: &mut CadIr, points: &[Point3]) {
             sense: Sense::Forward,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.finalize();
@@ -488,7 +476,6 @@ fn adjacent_quad_sheet() -> CadIr {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.geometry
@@ -505,7 +492,6 @@ fn adjacent_quad_sheet() -> CadIr {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface_ids[index].clone(),
@@ -518,7 +504,6 @@ fn adjacent_quad_sheet() -> CadIr {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -528,7 +513,6 @@ fn adjacent_quad_sheet() -> CadIr {
             cadmpeg_ir::topology::LoopRing::new(coedge_ids[0..4].to_vec(), Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.loops.push(Loop {
         id: loop_ids[1].clone(),
@@ -537,12 +521,11 @@ fn adjacent_quad_sheet() -> CadIr {
             cadmpeg_ir::topology::LoopRing::new(coedge_ids[4..8].to_vec(), Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     for index in 0..positions.len() {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(positions[index])
+            cadmpeg_ir::units::FinitePoint3::new(positions[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -550,7 +533,6 @@ fn adjacent_quad_sheet() -> CadIr {
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
     }
     let endpoints = [(0, 1), (1, 2), (2, 3), (3, 0), (1, 4), (4, 5), (5, 2)];
@@ -575,7 +557,6 @@ fn adjacent_quad_sheet() -> CadIr {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_ids[index].clone(),
@@ -589,7 +570,6 @@ fn adjacent_quad_sheet() -> CadIr {
                 vertex_ids[end].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let uses = [
@@ -618,7 +598,6 @@ fn adjacent_quad_sheet() -> CadIr {
             sense,
             pcurves: Vec::new(),
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.finalize();
@@ -706,7 +685,6 @@ fn planar_tetrahedron() -> CadIr {
         name: Some("tetrahedron".into()),
         color: None,
         visible: Some(true),
-        native_ref: None,
         unstated: None,
     });
     ir.geometry
@@ -716,7 +694,7 @@ fn planar_tetrahedron() -> CadIr {
     for index in 0..4 {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(positions[index])
+            cadmpeg_ir::units::FinitePoint3::new(positions[index])
                 .expect("a finite position is a point"),
             None,
         ));
@@ -724,7 +702,6 @@ fn planar_tetrahedron() -> CadIr {
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
     }
     let endpoints = [(0, 1), (1, 2), (2, 0), (0, 3), (1, 3), (2, 3)];
@@ -751,7 +728,6 @@ fn planar_tetrahedron() -> CadIr {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_ids[index].clone(),
@@ -765,7 +741,6 @@ fn planar_tetrahedron() -> CadIr {
                 vertex_ids[end].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
     }
     let inverse_sqrt_2 = 1.0 / 2.0_f64.sqrt();
@@ -812,7 +787,6 @@ fn planar_tetrahedron() -> CadIr {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         ir.geometry.loops.push(Loop {
             id: loop_ids[face].clone(),
@@ -824,7 +798,6 @@ fn planar_tetrahedron() -> CadIr {
                 )
                 .expect("valid loop ring"),
             ),
-            native_ref: None,
         });
         ir.geometry.surfaces.push(Surface {
             id: surface_ids[face].clone(),
@@ -837,7 +810,6 @@ fn planar_tetrahedron() -> CadIr {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         for offset in 0..3 {
             let index = start + offset;
@@ -849,7 +821,6 @@ fn planar_tetrahedron() -> CadIr {
                 sense: face_uses[face][offset].1,
                 pcurves: Vec::new(),
                 use_curve: None,
-                native_ref: None,
             });
         }
     }
@@ -964,7 +935,6 @@ fn rectangular_nurbs_patch() -> CadIr {
                         .expect("finite non-negative fixture tolerance"),
                 ),
             ),
-            native_ref: None,
         });
         ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
             pcurve: id,
@@ -1071,7 +1041,6 @@ fn mixed_plane_nurbs_sheet() -> CadIr {
                         .expect("finite non-negative fixture tolerance"),
                 ),
             ),
-            native_ref: None,
         });
         ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
             pcurve: id,
@@ -1162,7 +1131,6 @@ fn make_planar_nurbs_trimmed_face(ir: &mut CadIr) {
                         .expect("finite non-negative fixture tolerance"),
                 ),
             ),
-            native_ref: None,
         });
         ir.geometry.coedges[index].pcurves = vec![cadmpeg_ir::topology::PcurveUse {
             pcurve: id,

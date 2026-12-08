@@ -98,7 +98,6 @@ impl super::Builder<'_, '_, '_, '_> {
             name: Some(prim.name.clone()),
             gravity_direction,
             gravity_magnitude,
-            native_ref: Some(prim.path.clone()),
         });
         self.admit("usd_physics_scene")?;
         self.physx(
@@ -217,7 +216,6 @@ impl super::Builder<'_, '_, '_, '_> {
                 schema: pending.schema,
                 target: target.into(),
                 values,
-                native_ref: Some(pending.path),
             });
             self.admit("usd_solver_settings")?;
         }

@@ -2370,14 +2370,6 @@ mod tests {
     }
 
     #[test]
-    fn numeric_value_packet_parses_a_binary64_item() {
-        let mut payload = vec![0xaa, 0x81, 0x87, 0xe8, 0xf4, 0x1a, 0x37, 0x83, 0x84, 0xe6];
-        payload.extend_from_slice(&42.0_f64.to_bits().to_le_bytes());
-        payload.extend_from_slice(&[0xfe, 0xbb]);
-        assert!(super::parse_numeric_value_packet(&payload, 1).is_some());
-    }
-
-    #[test]
     fn definition_schema_prefix_yields_one_selector_at_offset_zero() {
         let prefix = [0x32, 4, 0, 0, 0];
         let admitted = super::parse_definition_schema_selectors(&prefix);

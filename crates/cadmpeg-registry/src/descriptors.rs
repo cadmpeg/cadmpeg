@@ -34,7 +34,8 @@ type CompoundScanProbe = fn(
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! scan_backend {
     (F3D) => {
@@ -68,7 +69,8 @@ macro_rules! scan_backend {
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! compound_scan_probe {
     (SLDPRT) => {
@@ -99,7 +101,8 @@ macro_rules! compound_scan_probe {
     feature = "solidedge",
     feature = "ironcad",
     feature = "edrawings",
-    feature = "onshape"
+    feature = "onshape",
+    feature = "solidcraft"
 ))]
 macro_rules! zip_scan_probe {
     (FCSTD) => {
@@ -187,7 +190,8 @@ pub(crate) enum FormatKind {
         feature = "edrawings",
         feature = "alibre",
         feature = "usd",
-        feature = "onshape"
+        feature = "onshape",
+        feature = "solidcraft"
     ))]
     Native(NativeDescriptor),
 }
@@ -202,7 +206,8 @@ pub(crate) enum OutputPhysics {
         feature = "fcstd",
         feature = "f3d",
         feature = "sldprt",
-        feature = "rhino"
+        feature = "rhino",
+        feature = "solidcraft"
     ))]
     Binary,
 }
@@ -215,7 +220,8 @@ impl OutputPhysics {
                 feature = "fcstd",
                 feature = "f3d",
                 feature = "sldprt",
-                feature = "rhino"
+                feature = "rhino",
+                feature = "solidcraft"
             ))]
             Self::Binary => true,
         }
@@ -228,20 +234,21 @@ pub(crate) struct OutputDescriptor {
     pub(crate) extensions: &'static [&'static str],
     /// The dialect that an output extension names, for the extensions that
     /// name one.
-    pub(crate) extension_dialects: &'static [(&'static str, &'static str)],
+    pub(crate) extension_dialects:
+        &'static [(&'static str, cadmpeg_core::dialect::StaticDialectId)],
     pub(crate) physics: OutputPhysics,
     pub(crate) encoder: EncoderConstructor,
 }
 
 /// One compiled format and all registration facts owned by the registry.
 #[derive(Debug)]
-pub struct FormatDescriptor {
+pub(crate) struct FormatDescriptor {
     pub(crate) kind: FormatKind,
 }
 
 impl FormatDescriptor {
     /// Stable format identifier.
-    pub const fn id(&self) -> FormatId {
+    pub(crate) const fn id(&self) -> FormatId {
         match &self.kind {
             FormatKind::Neutral { id, .. } => *id,
             #[cfg(any(
@@ -262,14 +269,15 @@ impl FormatDescriptor {
                 feature = "edrawings",
                 feature = "alibre",
                 feature = "usd",
-                feature = "onshape"
+                feature = "onshape",
+                feature = "solidcraft"
             ))]
             FormatKind::Native(native) => native.id,
         }
     }
 
     /// Recognized lowercase filename extensions.
-    pub const fn input_extensions(&self) -> &'static [&'static str] {
+    pub(crate) const fn input_extensions(&self) -> &'static [&'static str] {
         match &self.kind {
             FormatKind::Neutral {
                 input_extensions, ..
@@ -292,7 +300,8 @@ impl FormatDescriptor {
                 feature = "edrawings",
                 feature = "alibre",
                 feature = "usd",
-                feature = "onshape"
+                feature = "onshape",
+                feature = "solidcraft"
             ))]
             FormatKind::Native(native) => native.input_extensions,
         }
@@ -319,7 +328,8 @@ impl FormatDescriptor {
                 feature = "edrawings",
                 feature = "alibre",
                 feature = "usd",
-                feature = "onshape"
+                feature = "onshape",
+                feature = "solidcraft"
             ))]
             FormatKind::Native(native) => ForcedInput::Codec(native),
         }
@@ -361,7 +371,8 @@ macro_rules! reader {
     feature = "rhino",
     feature = "step",
     feature = "iges",
-    feature = "usd"
+    feature = "usd",
+    feature = "solidcraft"
 ))]
 macro_rules! writable {
     ($name:ident, $output:ident, $id:expr, $input_exts:expr, $decoder:expr, $output_exts:expr, $physics:expr, $encoder:expr) => {
@@ -502,9 +513,12 @@ reader!(PVZ, FormatId::new("pvz"), &["pvz"], || Box::new(
     cadmpeg_codec_pvz::PvzCodec
 ));
 #[cfg(feature = "alibre")]
-reader!(ALIBRE, FormatId::new("alibre"), &["ad_prt"], || Box::new(
-    cadmpeg_codec_alibre::AlibreCodec
-));
+reader!(
+    ALIBRE,
+    FormatId::new("alibre"),
+    &["ad_prt", "ad_asm"],
+    || Box::new(cadmpeg_codec_alibre::AlibreCodec)
+);
 #[cfg(feature = "edrawings")]
 reader!(
     EDRAWINGS,
@@ -535,7 +549,27 @@ writable!(
     &["usda", "usd", "usdz", "usdc"],
     OutputPhysics::Text,
     || Box::new(cadmpeg_codec_usd::UsdCodec),
-    &[("usdz", "usdz"), ("usdc", "usdc")]
+    &[
+        (
+            "usdz",
+            cadmpeg_core::dialect::StaticDialectId::new("usd:usdz").unwrap()
+        ),
+        (
+            "usdc",
+            cadmpeg_core::dialect::StaticDialectId::new("usd:usdc-0.8.0").unwrap()
+        )
+    ]
+);
+#[cfg(feature = "solidcraft")]
+writable!(
+    SOLIDCRAFT,
+    SOLIDCRAFT_OUTPUT,
+    FormatId::new("solidcraft"),
+    &["sc", "solidcraft"],
+    || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec),
+    &["solidcraft", "sc"],
+    OutputPhysics::Binary,
+    || Box::new(cadmpeg_codec_solidcraft::SolidcraftCodec)
 );
 static CADIR_OUTPUT: OutputDescriptor = OutputDescriptor {
     extensions: &["cadir", "json"],
@@ -586,6 +620,8 @@ pub(crate) static FORMAT_DESCRIPTORS: &[&FormatDescriptor] = &[
     &USD,
     #[cfg(feature = "onshape")]
     &ONSHAPE,
+    #[cfg(feature = "solidcraft")]
+    &SOLIDCRAFT,
     &CADIR,
 ];
 
@@ -609,6 +645,8 @@ impl Format {
             Self::Iges => (&IGES, &IGES_OUTPUT),
             #[cfg(feature = "usd")]
             Self::Usd => (&USD, &USD_OUTPUT),
+            #[cfg(feature = "solidcraft")]
+            Self::Solidcraft => (&SOLIDCRAFT, &SOLIDCRAFT_OUTPUT),
         }
     }
 }

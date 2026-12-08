@@ -69,7 +69,7 @@ fn decode_tessellation_stage(
         .value;
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(source.as_bytes(), &arena, &policy)?;
-    let mut outcome = super::decode(
+    let outcome = super::decode(
         &exchange,
         &geometry,
         &topology,
@@ -77,7 +77,6 @@ fn decode_tessellation_stage(
         &mut ir,
         &ctx,
     )?;
-    outcome.value.link(&mut ir, &mut outcome.losses);
     Ok((ir, outcome.losses))
 }
 
@@ -177,8 +176,7 @@ pub(crate) fn decode_transfers_ap242_one_based_tessellation_indices() {
             &binding.target.entity,
             cadmpeg_ir::appearance::AppearanceTarget::Tessellation(_)
         )));
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -214,8 +212,8 @@ fn complex_tessellated_face_retains_its_surface_carrier() {
             .map(|source| source.object_id.as_str()),
         Some("#7")
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -252,8 +250,8 @@ fn complex_tessellation_partials_transfer_coordinates_and_indices() {
         mesh.of.body().map(cadmpeg_ir::ids::BodyId::as_str),
         Some("step:data:body#38")
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -480,7 +478,8 @@ fn repositioned_annotation_mesh_transfers_one_placement() {
         loss.code == StepLossCode::TessellationItemBodyUnresolved.kind()
             && loss.message.contains("tessellation item #7")
     }));
-    assert!(decoded
+    // The mesh and its placement are all that the set states.
+    assert!(!decoded
         .ir()
         .native_unknowns("step")
         .expect("STEP native namespace")
@@ -569,8 +568,7 @@ fn repositioned_annotation_mesh_with_invalid_or_missing_placement_keeps_source_c
                 .any(|record| record.id.as_str() == "step:data:axis2_placement_3d#99"));
         }
         let validation =
-            cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-                .expect("validate the neutral model");
+            cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{:#?}", validation.findings);
     }
 }
@@ -634,7 +632,7 @@ fn repositioned_annotation_mesh_rejects_conflicting_placements() {
         loss.code == StepLossCode::TessellationPlacementAmbiguous.kind()
             && loss.message.contains("tessellation item #7")
     }));
-    assert!(decoded.report().losses.iter().any(|loss| {
+    assert!(!decoded.report().losses.iter().any(|loss| {
         loss.code == StepLossCode::TessellationItemUndeclared.kind()
             && loss.message.contains("tessellation item #7")
     }));
@@ -1026,90 +1024,4 @@ fn non_finite_tessellation_coordinates_omit_dependents_and_retain_source() {
                 .is_some_and(|source| source.data() == Some(bytes))
         }));
     }
-}
-#[test]
-fn complex_tessellated_face_keeps_exact_support_surface_reachable() {
-    let source = String::from_utf8(
-        include_bytes!("../../../tests/fixtures/ap242_tessellation.p21").to_vec(),
-    )
-    .expect("fixture is UTF-8")
-    .replace(
-        "#7=COMPLEX_TRIANGULATED_FACE('strip and fan',#6,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),$,(4,3,2,1),((1,2,3,4)),((1,2,4)));",
-        "#7=COMPLEX_TRIANGULATED_FACE('strip and fan',#6,4,((1.,0.,0.),(0.,1.,0.),(0.,0.,1.),(0.,0.,-1.)),#79,(4,3,2,1),((1,2,3,4)),((1,2,4)));",
-    )
-    .replace(
-        "ENDSEC;\nEND-ISO-10303-21;",
-        "#79=PLANE('exact support',#34);\nENDSEC;\nEND-ISO-10303-21;",
-    );
-    let result = StepCodec::default()
-        .decode(
-            &mut Cursor::new(source.as_bytes()),
-            &DecodeOptions::default(),
-        )
-        .expect("decode complex tessellated support");
-    let support = result
-        .ir()
-        .geometry
-        .surfaces
-        .iter()
-        .find(|surface| surface.id.as_str() == "step:data:surface#79")
-        .expect("exact support surface");
-    assert_eq!(
-        support
-            .source_object
-            .as_ref()
-            .map(|source| source.object_id.as_str()),
-        Some("#7")
-    );
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
-    assert!(!validation.findings.iter().any(|finding| {
-        finding.check == cadmpeg_ir::report::check::Check::CarrierReachability
-            && finding.entity.as_deref() == Some("step:data:surface#79")
-    }));
-}
-
-#[test]
-fn annotation_mesh_links_only_one_occurrence() {
-    let records = "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));
-#2=TRIANGULATED_SURFACE_SET('',#1,3,$,(),((1,2,3)));
-#3=TESSELLATED_GEOMETRIC_SET('',(#2));
-#4=TESSELLATED_ANNOTATION_OCCURRENCE('note',(),#3);";
-    let decoded = decode_inline(records);
-    let mesh = &decoded.ir().model.tessellations[0];
-    let cadmpeg_ir::tessellation::Meshed::Pmi { pmi } = &mesh.of else {
-        panic!("annotation mesh must name its presentation")
-    };
-    let annotation = decoded
-        .ir()
-        .model
-        .pmi
-        .iter()
-        .find(|row| &row.id == pmi)
-        .expect("presentation");
-    assert!(matches!(
-        annotation.definition,
-        cadmpeg_ir::pmi::PmiDefinition::Presentation {
-            placement: None,
-            ..
-        }
-    ));
-    assert_point3_close(mesh.vertices()[1].get(), Point3::new(1.0, 0.0, 0.0));
-    assert!(!decoded
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
-    let shared = decode_inline(&format!(
-        "{records}#5=TESSELLATED_ANNOTATION_OCCURRENCE('other',(),#3);"
-    ));
-    assert!(matches!(
-        shared.ir().model.tessellations[0].of,
-        cadmpeg_ir::tessellation::Meshed::Unresolved
-    ));
-    assert!(shared
-        .report()
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
 }

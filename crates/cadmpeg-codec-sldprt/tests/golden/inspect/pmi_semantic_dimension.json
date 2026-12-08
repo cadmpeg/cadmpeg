@@ -25,14 +25,14 @@
       },
       "expanded": 67,
       "kind": "deflate",
-      "name": "Contents/Keywords",
+      "name": "swXmlContents/KeyWords",
       "role": "block",
       "stored": 57
     },
     {
       "attributes": {
         "family": "unqlite",
-        "offset": "347",
+        "offset": "352",
         "sha256": "23fe8ad82b26a6239a6c55db9a8a19151226214bc13d2c9cc11cba30363d5066",
         "type_id": "0x00000049"
       },

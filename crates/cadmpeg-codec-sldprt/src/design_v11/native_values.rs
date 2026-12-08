@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Values of operations that remain native in the design layer.
+
+use std::collections::{BTreeMap, HashSet};
+
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::names::CodecName;
+use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
+use cadmpeg_ir::design::options::{BlankText, NativeOption};
+use cadmpeg_ir::design::parameter::DesignParameter;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
+use cadmpeg_ir::report::loss::LossNote;
+
+use super::parameters::Entries;
+use super::typed::{listed, named};
+use crate::classification::{classify, FeatureClass};
+use crate::loss::SldprtLossCode;
+use crate::records::FeatureHistory;
+
+/// Property that marks a net blend whose reference cells were read.
+const NET_BLEND_FIRST_CELL: &str = "NetBlendReferenceCell1";
+
+/// Sketch block instances by native record id: those the design states, and
+/// those whose insertion, angle and scale are all stated.
+pub(super) struct BlockInstances<'a> {
+    pub(super) stated: HashSet<&'a str>,
+    pub(super) complete: HashSet<&'a str>,
+}
+
+pub(super) fn project(
+    features: &mut [Feature],
+    parameters: &[DesignParameter],
+    histories: &[FeatureHistory],
+    parameter_histories: &[FeatureHistory],
+    entries: &Entries<'_>,
+    instances: &BlockInstances<'_>,
+    losses: &mut Vec<LossNote>,
+) {
+    let mut records = BTreeMap::new();
+    for record in histories.iter().flat_map(|history| &history.features) {
+        records
+            .entry(record.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(record));
+    }
+    let parameters = parameters
+        .iter()
+        .map(|parameter| (&parameter.id, parameter))
+        .collect::<BTreeMap<_, _>>();
+    let mut parameter_records = BTreeMap::new();
+    for record in parameter_histories
+        .iter()
+        .flat_map(|history| &history.features)
+        .filter(|record| crate::history::classify::is_thin_revolve(record))
+    {
+        parameter_records
+            .entry(record.id.as_str())
+            .and_modify(|entry| *entry = None)
+            .or_insert(Some(record));
+    }
+    let mut retained = Vec::new();
+    for feature in features {
+        let native_options = match &mut feature.definition.operation {
+            FeatureOperation::Native { native_options, .. } => native_options,
+            FeatureOperation::SheetMetal(sheet)
+                if matches!(sheet.kind, SheetMetalKind::FlatPattern { .. }) =>
+            {
+                &mut sheet.native_options
+            }
+            _ => continue,
+        };
+        let record = feature
+            .native_ref
+            .as_ref()
+            .and_then(|id| records.get(id.as_str()));
+        let Some(Some(record)) = record else {
+            continue;
+        };
+        if record.input_class.as_deref() == Some("moNetBlend_c") {
+            let kept = record
+                .properties
+                .keys()
+                .any(|name| name.as_str() == NET_BLEND_FIRST_CELL);
+            let cells = if kept {
+                "net blend reference cells and controls remain native"
+            } else {
+                "net blend reference cells and controls were not found and are dropped"
+            };
+            losses.push(SldprtLossCode::FeatureNetBlendInputsUnresolved.note(format!(
+                "feature {}: {cells}; contact, direction and synchronization inputs are unresolved.", feature.id
+            )));
+        } else if record.input_class.is_none()
+            && record.xml_tag.eq_ignore_ascii_case("Feature")
+            && record.parameters.is_empty()
+            && record.properties.is_empty()
+            && record.content.is_empty()
+            && record.text.is_none()
+            && classify(record).is_none()
+        {
+            losses.push(SldprtLossCode::FeatureClasslessRoleUnresolved.note(format!(
+                "feature {}: the classless native record has no resolved tree role.",
+                feature.id
+            )));
+        }
+        if record.input_class.as_deref() == Some("moSplitBody_c") {
+            losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
+                "feature {}: moSplitBody_c source bodies, tools and retained pieces are unread.",
+                feature.id
+            )));
+        }
+        if crate::history::classify::is_thin_revolve(record) {
+            losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
+                "feature {}: unitless D3 and D4 displays use millimetres and their length \
+                 scalars use metres; the thin revolve keeps its native operation because wall \
+                 placement and end controls are unread \
+                 (sldprt-open-items.md EV-70).",
+                feature.id
+            )));
+        }
+        let values = parameter_records
+            .get(record.id.as_str())
+            .and_then(|record| *record)
+            .unwrap_or(record);
+        for name in values.parameters.keys() {
+            let option = entries
+                .owned(&feature.id, name.as_str())
+                .and_then(|id| parameters.get(id).copied())
+                .and_then(binding);
+            let key = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str());
+            match (key, option) {
+                (Some(key), Some(option)) => {
+                    native_options.insert(key, option);
+                }
+                _ => losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                    "feature {}: native parameter {} is not stated in the design operation.",
+                    feature.id, name
+                ))),
+            }
+        }
+        let missing = match classify(record) {
+            Some(FeatureClass::SketchBlockDefinition) => Some("the block definition operands"),
+            Some(FeatureClass::SketchBlockInstance)
+                if instances.complete.contains(record.id.as_str()) =>
+            {
+                None
+            }
+            Some(FeatureClass::SketchBlockInstance)
+                if instances.stated.contains(record.id.as_str()) =>
+            {
+                Some("the full instance placement")
+            }
+            Some(FeatureClass::SketchBlockInstance) => {
+                Some("the block definition reference or instance placement")
+            }
+            _ => None,
+        };
+        if let Some(missing) = missing {
+            losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                "feature {}: the native design operation does not state {missing}.",
+                feature.id,
+            )));
+        }
+        for (name, value) in &record.properties {
+            let option = match NonBlankString::new(value.clone()) {
+                Some(value) => Some(NativeOption::Text(Dimension::Literal(value))),
+                None => BlankText::new(value.clone()).map(NativeOption::Blank),
+            };
+            let Some((key, option)) =
+                CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), name.as_str()).zip(option)
+            else {
+                losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                    "feature {}: source property {} cannot be stated.",
+                    feature.id, name
+                )));
+                continue;
+            };
+            if let std::collections::btree_map::Entry::Vacant(entry) = native_options.entry(key) {
+                entry.insert(option);
+            } else {
+                losses.push(SldprtLossCode::DesignNativeValueOmitted.note(format!(
+                    "feature {}: source property {} conflicts with a native parameter.",
+                    feature.id, name
+                )));
+            }
+        }
+        let native_loss = match record.kind.as_str() {
+            "Attribute" => Some(SldprtLossCode::FeatureAttributeNativeRetained),
+            "Sketch Picture" => Some(SldprtLossCode::FeatureSketchPictureNativeRetained),
+            "Annotations" => Some(SldprtLossCode::FeatureAnnotationsNativeRetained),
+            "Weldment" => Some(SldprtLossCode::FeatureWeldmentNativeRetained),
+            "Coincident" => Some(SldprtLossCode::FeatureCoincidentNativeRetained),
+            "Surface-Imported" => Some(SldprtLossCode::FeatureImportedSurfaceNativeRetained),
+            _ => None,
+        };
+        if let Some(code) = native_loss {
+            losses.push(code.note(format!(
+                "feature {}: {} retains its native values; the design operation is incomplete.",
+                feature.id, record.kind
+            )));
+        }
+        let base_body = record.input_class.as_deref() == Some(super::operation::BASE_BODY_CLASS)
+            || record.kind.eq_ignore_ascii_case("Imported");
+        let holds_values = !native_options.is_empty() || !record.content.is_empty();
+        if base_body || (classify(record).is_none() && holds_values) {
+            retained.push(named(&feature.id, feature.name.as_deref()));
+        }
+    }
+    if !retained.is_empty() {
+        losses.push(SldprtLossCode::FeatureNativeKindRetained.note(format!(
+            "{} features keep their native kind, and the design states no operation, stored body \
+             or text of them: {}",
+            retained.len(),
+            listed(retained.into_iter())
+        )));
+    }
+}
+
+fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
+    let id = parameter.id.clone();
+    Some(match parameter.kind.as_ref()? {
+        ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
+        ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
+        ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),
+        ValueKind::Integer => NativeOption::Integer(Dimension::Parameter(id)),
+        ValueKind::Boolean => NativeOption::Bool(Dimension::Parameter(id)),
+        ValueKind::Text => NativeOption::Text(Dimension::Parameter(id)),
+        ValueKind::Quantity(_) | ValueKind::Native(_) => return None,
+    })
+}

@@ -384,6 +384,117 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
+/// The record parameter of `position` on analytic record `curve`, from its
+/// coordinates in the record frame: the axial distance on a line, the angle
+/// on a circle or ellipse, `y / 2f` on a parabola, and `asinh(y / b)` on a
+/// hyperbola.
+fn analytic_parameter(curve: &AnalyticCurve, position: [f64; 3]) -> f64 {
+    let frame = &curve.frame;
+    let offset = [0, 1, 2].map(|k| position[k] - frame.position[k]);
+    let x = dot(offset, frame.ref_direction);
+    let y = dot(offset, cross(frame.axis, frame.ref_direction));
+    let z = dot(offset, frame.axis);
+    let param = |at: usize| curve.params.get(at).copied().unwrap_or(1.0);
+    match curve.kind {
+        CurveKind::Line => z,
+        CurveKind::Circle => y.portable_atan2(x),
+        CurveKind::Ellipse => (y / param(1)).portable_atan2(x / param(0)),
+        CurveKind::Parabola => y / (2.0 * param(0)),
+        CurveKind::Hyperbola => (y / param(1)).portable_asinh(),
+    }
+}
+
+/// How a wire curve is bounded when it states no parameter range: by its
+/// end vertex positions, as one whole closed curve, or not at all.
+#[derive(Clone, Copy)]
+pub(super) enum WireEnds {
+    /// The positions of its start and end vertex, and whether the two are
+    /// one vertex.
+    Vertices([f64; 3], [f64; 3], bool),
+    /// The whole curve: a closed edge with no vertex, or a free curve.
+    Whole,
+    /// No bound: a vertex that does not resolve.
+    Unbounded,
+}
+
+/// The NURBS form of a curve carrier that [`solved_curve`] reads, on its IR
+/// parameter range `range`, with its range on that form.
+///
+/// A NURBS record keeps its form, on `range` or its whole domain. An
+/// analytic record has the exact form of [`analytic_curve`]. With no
+/// `range`, its range comes from `ends`: the parameters of the two vertex
+/// positions, each of which the written curve must reach within `tolerance`,
+/// increasing by one turn on a circle or ellipse, and one full turn from the
+/// vertex when the ends are one vertex; or one full turn from angle 0 for a
+/// whole circle or ellipse. A circle or ellipse spans at most one turn, and
+/// every control point and weight is finite.
+pub(super) fn wire_nurbs(
+    geometry: &SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+    ends: WireEnds,
+    tolerance: f64,
+) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
+    let (record, map) = solved_curve(geometry)?;
+    let ordered =
+        |[start, end]: [f64; 2]| start.partial_cmp(&end) == Some(std::cmp::Ordering::Less);
+    let (curve, range) = match record {
+        CurveRecord::Nurbs(curve) => {
+            let domain = [
+                *curve.knots.get(curve.order.checked_sub(1)?)?,
+                *curve.knots.get(curve.points.len())?,
+            ];
+            let range = range.map_or(domain, |range| range.map(|value| map.apply(value)));
+            (curve, range)
+        }
+        CurveRecord::Analytic(curve) => {
+            let turn = std::f64::consts::TAU;
+            let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
+            let (range, reached) = match (range, ends) {
+                (Some(range), _) => (range.map(|value| map.apply(value)), None),
+                (None, WireEnds::Vertices(from, to, same)) => {
+                    let start = analytic_parameter(&curve, from);
+                    let mut end = analytic_parameter(&curve, to);
+                    match (periodic, same) {
+                        (true, true) => end = start + turn,
+                        (true, false) => {
+                            while end <= start {
+                                end += turn;
+                            }
+                        }
+                        (false, true) => return None,
+                        (false, false) => {}
+                    }
+                    ([start, end], Some([from, to]))
+                }
+                (None, WireEnds::Whole) if periodic => ([0.0, turn], None),
+                (None, _) => return None,
+            };
+            if !ordered(range) || (periodic && range[1] - range[0] > turn) {
+                return None;
+            }
+            let (curve, form) =
+                crate::brep::convert::analytic_curve(&curve, range[0], range[1]).ok()?;
+            let range = range.map(|value| form.apply(value));
+            if let Some(ends) = reached {
+                for (at, position) in range.into_iter().zip(ends) {
+                    let point = crate::brep::convert::evaluate(&curve, at)?;
+                    let gap = [0, 1, 2].map(|k| point[k] - position[k]);
+                    if dot(gap, gap).sqrt() > tolerance {
+                        return None;
+                    }
+                }
+            }
+            (curve, range)
+        }
+    };
+    let finite = curve.points.iter().flatten().all(|value| value.is_finite())
+        && curve
+            .weights
+            .iter()
+            .all(|weight| weight.is_finite() && *weight > 0.0);
+    (finite && ordered(range)).then_some((curve, range))
+}
+
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve(solved),
@@ -596,10 +707,9 @@ fn solved_surface(geometry: &SolvedSurfaceGeometry) -> Option<(SurfaceRecord, Ch
 struct Exporter<'t, 'ir> {
     ir: &'ir CadIr,
     index: &'t ModelIndex<'ir>,
-    tessellator: &'t mut Tessellator<'ir>,
-    /// Every face needs a mesh: the body has no tessellation of its own.
-    meshes_wanted: bool,
-    /// The tessellation of each face that has one.
+    /// The tessellation of each non-planar face not yet written.
+    pending: FaceMeshes,
+    /// The tessellation of each written face that has one.
     meshes: FaceMeshes,
     brep: Brep,
     vertices: BTreeMap<VertexId, usize>,
@@ -640,17 +750,11 @@ pub(super) struct Exported {
 }
 
 impl<'t, 'ir> Exporter<'t, 'ir> {
-    fn new(
-        ir: &'ir CadIr,
-        index: &'t ModelIndex<'ir>,
-        tessellator: &'t mut Tessellator<'ir>,
-        meshes_wanted: bool,
-    ) -> Self {
+    fn new(ir: &'ir CadIr, index: &'t ModelIndex<'ir>) -> Self {
         Self {
             ir,
             index,
-            tessellator,
-            meshes_wanted,
+            pending: FaceMeshes::new(),
             meshes: FaceMeshes::new(),
             brep: Brep {
                 tolerance: ir.tolerances.linear.get(),
@@ -878,30 +982,9 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         let (start, period) = match reference {
             (Catalog::Analytic, index) => {
                 let curve = &self.brep.analytic_curves[index];
-                let frame = &curve.frame;
-                let y = cross(frame.axis, frame.ref_direction);
-                let local = |position: [f64; 3]| {
-                    let offset = [0, 1, 2].map(|k| position[k] - frame.position[k]);
-                    (
-                        dot(offset, frame.ref_direction),
-                        dot(offset, y),
-                        dot(offset, frame.axis),
-                    )
-                };
-                let parameter = |position: [f64; 3]| {
-                    let (x, y, z) = local(position);
-                    let param = |at: usize| curve.params.get(at).copied().unwrap_or(1.0);
-                    match curve.kind {
-                        CurveKind::Line => z,
-                        CurveKind::Circle => y.portable_atan2(x),
-                        CurveKind::Ellipse => (y / param(1)).portable_atan2(x / param(0)),
-                        CurveKind::Parabola => y / (2.0 * param(0)),
-                        CurveKind::Hyperbola => (y / param(1)).portable_asinh(),
-                    }
-                };
                 let period = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse)
                     .then_some(std::f64::consts::TAU);
-                let ends = positions.map(parameter);
+                let ends = positions.map(|position| analytic_parameter(curve, position));
                 (ends, period)
             }
             (Catalog::Nurbs, index) => {
@@ -1033,6 +1116,20 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
         Some((Catalog::Nurbs, self.brep.nurbs_pcurves.len() - 1))
     }
 
+    fn planar(&self, surface: Reference) -> bool {
+        matches!(surface, (Catalog::Analytic, index)
+            if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane)
+    }
+
+    /// The face has a surface record that is not a plane, so its derived
+    /// pcurves come from its mesh.
+    fn wants_mesh(&mut self, face_id: &FaceId) -> bool {
+        self.index
+            .faces(face_id.as_str(), StandardIndex)
+            .and_then(|face| self.surface(&face.surface))
+            .is_some_and(|(surface, _)| !self.planar(surface))
+    }
+
     fn face(&mut self, face_id: &FaceId) {
         let Some(face) = self.index.faces(face_id.as_str(), StandardIndex) else {
             return;
@@ -1042,9 +1139,15 @@ impl<'t, 'ir> Exporter<'t, 'ir> {
             self.brep.valid = false;
             return;
         };
-        let planar = matches!(surface, (Catalog::Analytic, index)
-            if self.brep.analytic_surfaces[index].kind == SurfaceKind::Plane);
-        let tessellated = (self.meshes_wanted || !planar).then(|| self.tessellator.face(face_id));
+        let planar = self.planar(surface);
+        let tessellated = if planar {
+            None
+        } else {
+            // A face that two shells list keeps the mesh of its first use.
+            self.pending
+                .remove(face_id)
+                .or_else(|| self.meshes.get(face_id).cloned())
+        };
         if let Some(Err(refusal)) = &tessellated {
             self.unwritten
                 .unmeshed
@@ -1342,34 +1445,50 @@ fn analytic_pcurve(
     })
 }
 
-/// The B-rep of `body`, or `None` when it has no faces. Each face gets a
-/// mesh when `meshes_wanted`, and each non-planar face gets one for its
-/// derived pcurves.
+/// The B-rep of `body`, or `None` when it has no faces. Each non-planar
+/// face gets a mesh for its derived pcurves.
 pub(super) fn export<'ir>(
     ir: &'ir CadIr,
     index: &ModelIndex<'ir>,
     body: &Body,
     tessellator: &mut Tessellator<'ir>,
-    meshes_wanted: bool,
 ) -> Option<Exported> {
-    let geometry = &index.ir().geometry;
-    let lists = geometry.child_lists();
+    let lists = index.child_lists();
     let regions = lists.complete_body_regions(&body.id)?;
     let complete = regions
         .iter()
-        .map(|region| lists.complete_shells(region))
+        .map(|region| {
+            lists.complete_shells(region).map(|shells| {
+                shells
+                    .iter()
+                    .filter_map(|shell| index.shells(shell.as_str(), StandardIndex))
+                    .map(|shell| lists.stated_shell_faces(&shell.id))
+                    .filter(|faces| !faces.is_empty())
+                    .collect::<Vec<_>>()
+            })
+        })
         .collect::<Option<Vec<_>>>()?;
-    let mut exporter = Exporter::new(ir, index, tessellator, meshes_wanted);
+    // A surface record can add curve records, so the faces that need a mesh
+    // are found by an exporter whose records are discarded.
+    let meshed: Vec<&FaceId> = {
+        let mut scratch = Exporter::new(ir, index);
+        complete
+            .iter()
+            .flatten()
+            .flat_map(|faces| faces.iter())
+            .map(|face| &face.id)
+            .filter(|face| scratch.wants_mesh(face))
+            .collect()
+    };
+    let mut exporter = Exporter::new(ir, index);
+    exporter.pending = meshed
+        .iter()
+        .map(|face| (*face).clone())
+        .zip(tessellator.faces(&meshed))
+        .collect();
     for shells in complete {
         let mut region_shells = Vec::new();
-        for shell_id in shells {
-            let Some(shell) = index.shells(shell_id.as_str(), StandardIndex) else {
-                continue;
-            };
-            let shell_faces = lists.stated_shell_faces(&shell.id);
-            if shell_faces.is_empty() {
-                continue;
-            }
+        for shell_faces in shells {
             let start = exporter.brep.faces.len();
             for face in shell_faces {
                 exporter.face(&face.id);
@@ -1495,3 +1614,6 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

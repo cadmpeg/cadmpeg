@@ -19,9 +19,9 @@ use super::names::NameEntry;
 use super::read;
 use super::refs::{EntityRef, Evaluated, Position, RecordRef};
 use super::selection::OccurrencePath;
+use crate::design::ids::ConfigurationId;
 use crate::document::Topology;
-use crate::features::ConfigurationId;
-use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
 use crate::transform::Transform;
 
 /// A state of a scope under one configuration: the model at a position, or a
@@ -29,6 +29,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Evaluation {
     /// The evaluation's identity.
     pub id: EvaluationId,
@@ -54,20 +55,20 @@ pub struct Evaluation {
         deserialize_with = "deserialize_content"
     )]
     pub content: Option<StateContent>,
-    /// The source's record of the state, so a writer to the same codec
-    /// re-emits the chain from it.
+    /// The source's record of the state.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A stored state: its base with a delta applied.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct StateContent {
     /// The state the delta applies to.
     pub base: StateBase,
@@ -79,6 +80,7 @@ pub struct StateContent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum EvaluationStatus {
     /// The source does not flag the values.
     Current,
@@ -98,6 +100,7 @@ pub enum EvaluationStatus {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum StateBase {
     /// Nothing.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -115,6 +118,7 @@ pub enum StateBase {
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct StateDelta {
     /// The records the state inserts or replaces.
     pub records: Topology,
@@ -231,9 +235,9 @@ impl ChainBack {
         }
     }
 
-    /// The names held at the last stated position.
-    pub fn names(&self) -> &BTreeMap<EntityRef, NameEntry> {
-        &self.later.names
+    /// The state held at the last stated position.
+    pub fn state(&self) -> &HeldState {
+        &self.later
     }
 
     /// Advance through an unchanged kernel partition. Clear structured names
@@ -263,6 +267,7 @@ impl ChainBack {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct CurrentState {
     /// The state's position, spelled through its member.
     pub at: Position,
@@ -285,7 +290,7 @@ pub struct CurrentState {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// Walks every chain of state bases of `evaluations` and refuses one deeper

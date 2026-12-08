@@ -5,6 +5,17 @@
 use super::legacy_perforated_plane_entities;
 use crate::test_support::test_owned::owned_test_file_with_global_and_line_fonts;
 
+pub(crate) fn positive_plane_single_parent_file_with_children(
+    global: &[u8],
+    children: &str,
+) -> Vec<u8> {
+    let mut entities = legacy_perforated_plane_entities();
+    entities[4].parameters = children.into();
+    entities[1].form = 1;
+    entities[1].status = "00000000";
+    owned_test_file_with_global_and_line_fonts(&entities, global, &[(1, 1), (3, 1), (5, 1), (7, 1)])
+}
+
 /// [`super::legacy_perforated_plane_file`] with a second Form 9 child
 /// pointer, to DE 99, which names no entry.
 pub(crate) fn legacy_dangling_child_single_parent_file(global: &[u8]) -> Vec<u8> {

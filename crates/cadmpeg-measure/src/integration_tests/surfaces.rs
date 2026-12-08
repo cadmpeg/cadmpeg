@@ -150,7 +150,6 @@ fn shared_by_two_placements() -> (CadIr, SurfaceId) {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
     ir.finalize();
@@ -229,7 +228,6 @@ fn offset_side() -> (CadIr, SurfaceId, SurfaceId) {
         id: offset.clone(),
         geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     });
     let definition = ParallelOffsetSurfaceConstruction::try_new(cylinder.clone(), 1.0, Some(false))
         .expect("finite distance");

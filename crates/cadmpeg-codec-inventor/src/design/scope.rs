@@ -11,13 +11,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, NativeFeatureKind,
-};
+use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
 
+use crate::feature::node::{Node, NodeKind};
 use crate::pmdc::{
     flags_extension, inventor_id, reference_list, Cursor, PmDcReference, PmDcReferenceList,
 };
@@ -34,10 +31,19 @@ const MODEL_ROOT_VALUE_COUNT: usize = 15;
 const MODEL_ROOT_TABLE_VALUE: usize = 3;
 /// Index of the null or repeated parameter-table reference among the model root values.
 const MODEL_ROOT_TABLE_REPEAT_VALUE: usize = 9;
+/// The segment major version whose model roots store identifiers among their
+/// values.
+const MODEL_ROOT_IDENTIFIER_MAJOR: u8 = 10;
+/// Segment major version 10: u32 values before the identifiers, the number of
+/// 16-byte identifiers, and u32 values after them.
+const MODEL_ROOT_V10_LEADING_VALUES: usize = 11;
+const MODEL_ROOT_V10_IDENTIFIERS: usize = 4;
+const MODEL_ROOT_V10_TRAILING_VALUES: usize = 5;
+/// Segment major version 10: index of the parameter-table reference among the
+/// model root values.
+const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
-/// Source tag of the flat-pattern model feature.
-const FLAT_PATTERN_TAG: &str = "flat_pattern";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PmDcModelRootPayload {
@@ -56,7 +62,13 @@ pub(crate) struct PmDcModelRootPayload {
     pub(crate) identifier: String,
     pub(crate) name: String,
     pub(crate) members: PmDcReferenceList,
-    pub(crate) values: [u32; MODEL_ROOT_VALUE_COUNT],
+    /// The u32 values between the member list and the segment name, in
+    /// stored order.
+    pub(crate) values: Vec<u32>,
+    /// The 16-byte identifiers that segment major version 10 stores among the
+    /// values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) identifiers: Vec<String>,
     pub(crate) parameter_table: PmDcReference,
     pub(crate) brep_segment: String,
     pub(crate) scale: cadmpeg_ir::scalar::FiniteReal,
@@ -210,8 +222,24 @@ pub(crate) fn parse_model_root(
     let identifier = cursor.take_array::<16>("model root identifier")?;
     let name = cursor.utf16(ctx, "model root name")?;
     let members = reference_list(&mut cursor, 2, "model root member list")?;
-    let values = cursor.u32_array::<MODEL_ROOT_VALUE_COUNT>("model root values")?;
-    let table = values[MODEL_ROOT_TABLE_VALUE];
+    let (values, identifiers, table_value) = if version == MODEL_ROOT_IDENTIFIER_MAJOR {
+        let mut values = cursor
+            .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
+            .to_vec();
+        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
+            let identifier = cursor.take_array::<16>("model root value identifier")?;
+            identifiers.push(crate::pmdc::type_id_string(identifier));
+        }
+        values.extend(cursor.u32_array::<MODEL_ROOT_V10_TRAILING_VALUES>("model root values")?);
+        (values, identifiers, MODEL_ROOT_V10_TABLE_VALUE)
+    } else {
+        let values = cursor
+            .u32_array::<MODEL_ROOT_VALUE_COUNT>("model root values")?
+            .to_vec();
+        (values, Vec::new(), MODEL_ROOT_TABLE_VALUE)
+    };
+    let table = values[table_value];
     let repeat = values[MODEL_ROOT_TABLE_REPEAT_VALUE];
     if repeat != 0 && repeat != table {
         return Err(CodecError::malformed(format_args!(
@@ -233,6 +261,7 @@ pub(crate) fn parse_model_root(
         name,
         members,
         values,
+        identifiers,
         parameter_table: PmDcReference::from_packed(table),
         brep_segment,
         scale,
@@ -371,18 +400,18 @@ pub(crate) fn resolve_scopes(
     Ok(scopes)
 }
 
-/// Projects one native-family feature for each flat-pattern model root of a
+/// One flat-pattern node for each flat-pattern model root of a
 /// segment that has exactly one document model root.
 ///
 /// The flat-pattern model is derived from the folded document model, so its
 /// features follow every projected document feature. `first_ordinal` is the
 /// first ordinal after them; roots take consecutive ordinals in record order.
-pub(crate) fn project_model_features(
+pub(crate) fn project_model_nodes(
     ctx: &DecodeContext<'_>,
     roots: &[PmDcModelRoot],
     segments: &[BrepSegmentName],
     first_ordinal: u64,
-) -> Result<Vec<Feature>, CodecError> {
+) -> Result<Vec<Node>, CodecError> {
     let mut document_roots = HashMap::<&str, usize>::new();
     for root in roots {
         if root_role(root, segments) == Some(BrepSegmentRole::Document) {
@@ -391,7 +420,7 @@ pub(crate) fn project_model_features(
                 .or_default() += 1;
         }
     }
-    let mut features = Vec::new();
+    let mut nodes = Vec::new();
     let mut ordinal = first_ordinal;
     for root in roots {
         if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
@@ -400,31 +429,22 @@ pub(crate) fn project_model_features(
             continue;
         }
         ctx.charge_entities(1, "project Inventor flat-pattern feature")?;
-        let native_ref = root.id();
-        features.push(Feature {
-            product_definition: None,
+        nodes.push(Node {
             id: model_feature_id(root)?,
+            record: root.id(),
             ordinal,
             name: None,
             suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::new(),
-            source_tag: Some(FLAT_PATTERN_TAG.into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Native {
-                    kind: NativeFeatureKind::Other(FLAT_PATTERN_KIND.into()),
-                    parameters: std::collections::BTreeMap::new(),
-                },
-            )),
-            native_ref: Some(native_ref),
+            placed: false,
+            below_end: false,
+            flat_pattern: true,
+            kind: NodeKind::FlatPattern,
         });
         ordinal = ordinal
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
     }
-    Ok(features)
+    Ok(nodes)
 }
 
 #[cfg(test)]

@@ -27,6 +27,30 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SldprtLossCode {
     /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
+    /// CAM member fields have no supported semantic reader.
+    CamMemberUnsupported,
+    /// Class declarations select records without a complete object walk.
+    CamClassAnchorAssumed,
+    /// A stock length exceeds the model range.
+    CamStockValueUnsupported,
+    /// A declared setup's workpiece-offset record is absent or unreadable.
+    CamStockRecordUnread,
+    /// Setup frame references and evaluated placement are unread.
+    CamSetupFrameNative,
+    /// Post selection references and selector fields are unread.
+    CamPostNative,
+    /// Toolpath classes have unread record counts and extents.
+    CamToolpathsNative,
+    /// Operation classes have unread order and tool references.
+    CamOperationsNative,
+    /// Tool classes have unread membership and cutter bodies.
+    CamToolsNative,
+    /// Crib identity has no typed tool-library record.
+    CamCribNative,
+    /// The side-face offset order uses the axis-pair reading.
+    CamStockSideOrderAssumed,
+    /// Machine selection uses the first machine declaration or configuration label.
+    CamMachineSelectionAssumed,
     /// Configuration-manager class has no proven scalar roles or serializer.
     MetadataConfigurationManagerOpaque,
     /// Default-property carrier stores its properties in a form the decoder
@@ -65,8 +89,6 @@ pub(crate) enum SldprtLossCode {
     ConfigAmbiguousNaming,
     /// Configuration record references missing or repeated bodies.
     ConfigIncoherentBodyRefs,
-    /// Configuration lacks a complete evaluated feature/parameter snapshot.
-    ConfigIncompleteSnapshot,
     /// The configuration pass reached its work cap; later configurations
     /// keep empty projected states.
     ConfigProjectionWorkCapped,
@@ -80,10 +102,6 @@ pub(crate) enum SldprtLossCode {
     /// The imported-feature body streams of a configuration that is not
     /// active are not taken into its state.
     ConfigStateImportedBodiesNotTransferred,
-    /// A feature output on a body of a state that is not current, whose
-    /// feature no face name of that body in the state's evaluation names, is
-    /// not stated.
-    ConfigStateOutputsUnstated,
     /// Parameter lacks an evaluated scalar or a regenerable finite value.
     ParameterUnevaluated,
     /// Parameter records have empty, duplicate, or colliding names/ordinals.
@@ -100,6 +118,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftFeatureWalkCapped,
     /// A SWIFT diameter has an omitted nominal and no resolved implicit value.
     PmiSwiftImplicitNominalUnresolved,
+    /// A SWIFT geometric tolerance has no magnitude of at least 0.
+    PmiSwiftToleranceMagnitudeUnread,
     /// A SWIFT position retains a source `ShapeAspect` when its target is unresolved.
     PmiSwiftPositionTargetUnresolved,
     /// Counted spherical-diameter text selects a second sphere by equal radius.
@@ -118,6 +138,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftFaceDocumentTailAssumed,
     /// Feature history record has duplicate identity or unresolved references.
     HistoryIncompleteReferences,
+    /// Construction order uses Keywords where resolved objects are absent.
+    HistoryConstructionOrderAssumed,
     /// The stored marks do not fix the rollback position of the feature tree.
     HistoryRollbackUnread,
     /// A configuration stores states between features that its states
@@ -136,18 +158,9 @@ pub(crate) enum SldprtLossCode {
     /// edge whitespace or namespace prefixes, which the native history does
     /// not keep.
     HistoryXmlNormalised,
-    /// Feature record has missing, repeated, or non-preceding tree edges.
-    FeatureIncoherentEdges,
-    /// Feature record has inconsistent source-content references.
-    FeatureIncoherentContent,
-    /// Feature retains a native output scope that does not resolve to a body.
-    FeatureUnresolvedOutputScope,
-    /// Feature record has missing or repeated output body references.
-    FeatureIncoherentOutputs,
-    /// Sketch constraint retains a native relation kind without neutral semantics.
-    SketchNativeConstraint,
-    /// Sketch geometry record retains a native kind without solved geometry.
-    SketchNativeGeometry,
+    /// A member holds the feature history that an earlier cadmpeg release
+    /// wrote into the part, which is not read.
+    HistorySummaryIgnored,
     /// A sketch line, circle, or arc handle keeps its marker role because no
     /// geometry was admitted for it.
     SketchHandleUnresolved,
@@ -166,8 +179,12 @@ pub(crate) enum SldprtLossCode {
     /// loops of the marker sketch that a sketch feature binds.
     SketchSecondReading,
     /// The marker sketch of a sketch feature stays unbound beside the
-    /// profile-stream circle bound to the feature.
+    /// profile-stream sketch bound to the feature.
     SketchMarkerReadingUnbound,
+    /// The marker sketch of a sketch feature stays unbound beside the
+    /// profile-stream sketch bound to the feature and is not read, because
+    /// one of its entities has no planar geometry.
+    SketchMarkerReadingDropped,
     /// A relation point marker whose record form reads a coordinate pair
     /// that holds a nonzero subnormal value gives no relation point.
     SketchPointCoordinatesSubnormal,
@@ -193,8 +210,13 @@ pub(crate) enum SldprtLossCode {
     SketchArcRecordOffChord,
     /// A compact sketch profile failed neutral profile admission.
     SketchProfileRejected,
+    /// A closed compact line profile whose stored coordinates cross is kept as
+    /// the record states it (DI-112).
+    SketchProfileCrossingKept,
     /// A list line with profile role 1 is marked construction from selector bit 3 (DI-77).
     SketchListedLineConstructionAssumed,
+    /// Sketch geometry uses the feature interval across a picture object (EV-165).
+    SketchBitmapOwnershipAssumed,
     /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
     SketchListedCurveRelationDropped,
     /// Native sketch relation has no projected neutral constraint.
@@ -211,6 +233,42 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// Split operands after the surface-reference prefix remain native.
+    FeatureSplitOperandsUnread,
+    /// Split prefix is read as a counted surface-reference list.
+    FeatureSplitSurfacePrefixAssumed,
+    /// Configuration lanes read different Split prefixes; the fields they disagree on are dropped.
+    FeatureSplitSurfacePrefixConflict,
+    FeatureImportedHeadLayoutAssumed,
+    FeatureImportedTailUnread,
+    /// Imported base-body readings disagree between lanes or histories, or the feature already holds a value.
+    FeatureImportedHeadLaneDisagreement,
+    /// The attribute feature has no complete design operation.
+    FeatureAttributeNativeRetained,
+    /// The sketch-picture feature has no complete design operation.
+    FeatureSketchPictureNativeRetained,
+    /// The annotations feature has no complete design operation.
+    FeatureAnnotationsNativeRetained,
+    /// The weldment feature has no complete design operation.
+    FeatureWeldmentNativeRetained,
+    /// The coincident feature has no complete design operation.
+    FeatureCoincidentNativeRetained,
+    /// The imported-surface feature has no complete design operation.
+    FeatureImportedSurfaceNativeRetained,
+    FeatureWrapScalarRetained,
+    FeatureWrapInputsUnread,
+    /// Net blend references and controls retain their native roles.
+    FeatureNetBlendInputsUnresolved,
+    /// A classless native feature has no resolved tree role.
+    FeatureClasslessRoleUnresolved,
+    SplitBodyOperandsUnread,
+    SplitBodyHeadUnread,
+    SplitBodyHeadInferred,
+    SplitBodyDocumentsInferred,
+    /// A source property is kept over a different decoded split-body value.
+    SplitBodySourceValueKept,
+    /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
+    FeatureThinRevolveRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
     FeatureInputObjectUnbound,
     /// A solid-body transmit remains in its native feature-input or stock-body section.
@@ -218,18 +276,23 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
+    FeatureBoundingBoxBodyListNative,
+    FeatureDetailCabinetTailUnresolved,
+    FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
     /// edges are not established, so the selection keeps the paths.
     FeatureBlendEdgeGeneratorUnstated,
+    /// A surface class cell is assigned by elimination after inline identity joins.
+    FeatureSurfaceClassCellAssumed,
     /// Every edge vector of a fillet or chamfer lies inside a
     /// `moPMarkRecord_c`; the selection takes the record's edge references as
     /// the feature's edge list.
     FeatureBlendMarkReferencesAssumed,
-    /// Typed feature retains native or unresolved required operation operands.
-    FeatureTypedOperandIncomplete,
     /// Sweep path geometry keeps its native reference after an unreadable record.
     FeatureSweepPathRetained,
+    /// Sweep controls remain in the native feature record.
+    FeatureSweepOptionsRetained,
     /// Unframed spatial sweep path lines with an identifier trailer use their
     /// primary-point roster.
     FeatureSweepPathRosterAssumed,
@@ -237,10 +300,20 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
-    /// Extrusion profile curve data remains unresolved.
-    FeatureProfileCurvesUnavailable,
-    /// Extrusion travel sense remains in its native feature-input lane.
-    FeatureExtrudeDirectionUnresolved,
+    /// An addressed Draft takes its operand roles from the wrapper order
+    /// alone.
+    FeatureDraftAddressedRolesAssumed,
+    /// A loft keeps sections unread: the loft record has no object identifier,
+    /// its section records are unreadable or its configurations disagree on
+    /// them, or a section names no unique preceding sketch of the design.
+    FeatureLoftSectionsUnresolved,
+    /// A loft with three or more sections takes their stored order as the
+    /// section order.
+    FeatureLoftSectionOrderAssumed,
+    /// A loft keeps no guide curves: the loft record has no object identifier,
+    /// its section or guide-curve records are unreadable, or its
+    /// configurations disagree on them.
+    FeatureLoftGuidesUnresolved,
     /// Extrusion keeps the travel its solid shows against the reversal flag its
     /// record states.
     FeatureExtrudeReversalContradicted,
@@ -248,8 +321,6 @@ pub(crate) enum SldprtLossCode {
     /// record states alone: no solid that the decoder tests holds or contradicts that
     /// travel.
     FeatureExtrudeReversalAssumed,
-    /// Extrusion start condition is not the sketch plane and has no supported reading.
-    FeatureExtrudeStartUnresolved,
     /// An offset reference plane keeps the side its `D1` sign gives: `D1` is a
     /// magnitude, and neither a stored frame of the object nor the point and
     /// normal of its plane-data object states the side.
@@ -268,14 +339,10 @@ pub(crate) enum SldprtLossCode {
     /// whose words before the scalar record are not read, or keeps no axis
     /// from such records (DI-86).
     FeatureRevolveAxisRecordPrefixUnread,
-    /// Thin extrusion retains an ambiguous inline Boolean operation.
-    FeatureThinOperationAmbiguous,
     /// Native edge selection has a refused terminal feature owner.
     FeatureEdgeTerminalUnresolved,
     /// A compact body-path boundary has competing local-ID and tagged-entry spellings.
     FeatureBodyPathAmbiguous,
-    /// Body delete/keep feature retains native selection without a decoded mode.
-    FeatureBodyRetentionUnresolved,
     /// Face or procedural construction references an untyped support surface.
     GeometryFaceSupportSurfaceUntyped,
     /// Different surface carrier categories claim one node index.
@@ -338,6 +405,10 @@ pub(crate) enum SldprtLossCode {
     TopologyLoopChainCut,
     /// Current typed ownership nodes are absent from the decoded topology.
     TopologyOwnershipWithheld,
+    /// Stored FACE senses disagree; the bridge sense wins.
+    TopologyFaceSenseConflict,
+    /// Invalid FACE sense uses the forward reading.
+    TopologyFaceSenseInvalid,
     /// The region has both proven and unresolved shell roles.
     TopologyShellRoleUnstated,
     /// Referenced FIN records have conflicting complete frames.
@@ -378,16 +449,16 @@ pub(crate) enum SldprtLossCode {
     ContainerNoncanonical,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
-    /// The document carries no usable `swVersion`, so no declared identity was
-    /// verified.
+    /// The source dialect identity is not verified.
     ///
-    /// Charged exactly when the primary-layer [`crate::dialect`] match is
-    /// `Admission::Residual`, from the same predicate that decides the
-    /// admission. A residual `unknown` row is the absence of a declared
-    /// identity, and admission verifies a declared identity, so the pair
-    /// (`sldprt:unknown`, `Admitted`) is unreachable: a part that declares
-    /// nothing must be distinguishable from one whose declaration was
-    /// verified.
+    /// Charged when the primary-layer [`crate::dialect`] match is
+    /// `Admission::Residual` (no usable declared identity); when a row
+    /// selected from `_MO_VERSION_<n>` storage names is retained while a
+    /// given-up section can hold a different `swVersion` declaration; and once
+    /// for each storage-name version that disagrees with another storage name
+    /// or with `swVersion`. A residual `unknown` row is the absence of a
+    /// declared identity, so the pair (`sldprt:unknown`, `Admitted`) is
+    /// unreachable.
     SourceDialectUnverified,
     /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
@@ -404,8 +475,6 @@ pub(crate) enum SldprtLossCode {
     WriterAppearanceBindingsOmitted,
     /// Export omits records named by the counted loss message.
     WriterAttributesOmitted,
-    /// Export omits the driven (reference) dimensions of a generated sketch.
-    WriterDrivenDimensionsOmitted,
     /// Export omits records named by the counted loss message.
     WriterUnboundAppearancesOmitted,
     /// Export writes no `SWObjects` material for the appearances or bodies
@@ -420,9 +489,6 @@ pub(crate) enum SldprtLossCode {
     /// Export writes the unit code in a generated `Units` member that no
     /// `SolidWorks` file is known to hold.
     WriterUnitsMemberGenerated,
-    /// Export writes the generated feature history as a cadmpeg summary stream; the native
-    /// feature tree holds none of the source's features.
-    WriterNativeHistorySummary,
     /// Export writes as zero bytes the native skeleton's byte runs whose fields `sldprt.md`
     /// does not lay out.
     WriterNativeSkeletonUnlaidRuns,
@@ -430,16 +496,11 @@ pub(crate) enum SldprtLossCode {
     WriterNativeSkeletonOmitted,
     /// Export leaves out the named native streams of the generated part.
     WriterNativeStreamsOmitted,
-    /// Export writes generated sketch marker records with no owning native object.
-    WriterNativeSketchLaneOrphan,
     /// Export writes a native extrusion with no face references and a zero bounding box.
     WriterNativeBodyIdentityOmitted,
     /// Export generates partitions with no producer or persistent-id
     /// attribute, so feature outputs and face and body names are not written.
     WriterProducerAttributesOmitted,
-    /// Export writes each native sketch with its profile body, which native top-level sketches
-    /// do not hold.
-    WriterNativeSketchProfileBodyKept,
     /// Export writes the named native sketches of one circle about the origin with a
     /// coincidence of the circle's centre and the origin point that the document does not state.
     WriterNativeSketchOriginRelationAdded,
@@ -459,33 +520,23 @@ pub(crate) enum SldprtLossCode {
     WriterActiveConfigurationAssumed,
     /// Export writes no history record for the named design records.
     WriterFeaturesOmitted,
-    /// Export writes no history record for the named features, whose result
-    /// body the output does not hold, nor for the records that need them.
-    WriterFeatureResultAbsent,
+    /// Export does not write the named records of the design.
+    WriterDesignRecordsOmitted,
     /// Export writes the sketches without the named constraints.
     WriterSketchConstraintsOmitted,
     /// Export bounds the named edges by their vertices, without their range.
     WriterEdgeRangesOmitted,
     /// Export omits the named PMI annotations.
     WriterPmiOmitted,
-    /// Export writes the named parameters with their displayed value, without
-    /// the expression that drives it.
-    WriterParameterExpressionsOmitted,
     /// Export writes the named approximation caches as exact carriers, without
     /// the fit tolerance they state.
     WriterCacheTolerancesOmitted,
     /// Export writes the named faces with a loop whose coedges do not meet end
     /// to end, which the ring order cannot state.
     WriterFaceLoopsUnchained,
-    /// Export writes the named feature selections by their native selection
-    /// token, without the input-topology identities they state.
-    WriterSelectionIdentitiesOmitted,
     /// Export writes the named features without a construction field their
     /// SLDPRT record has no field for.
     WriterFeatureFieldsOmitted,
-    /// Export writes the named parameters under the positional dimension name
-    /// from which the SLDPRT record's construction value is read.
-    WriterParametersRenamed,
     /// Export writes the named Keywords records with U+FFFD in place of each
     /// character XML 1.0 does not allow.
     WriterKeywordsCharactersReplaced,
@@ -493,9 +544,6 @@ pub(crate) enum SldprtLossCode {
     /// Keywords records without their edge whitespace, and leaves out text
     /// items that hold only whitespace, which the reader does not keep.
     WriterKeywordsTextTrimmed,
-    /// Export writes the named features as Keywords history records without
-    /// the feature objects from which `SolidWorks` rebuilds a part.
-    WriterHistoryKeywordsOnly,
     /// Export writes the named Keywords features under the `Feature` tag, or
     /// leaves out the named Keywords elements with their subtrees, because XML
     /// cannot hold the tag or the reader reads it as another record.
@@ -504,28 +552,6 @@ pub(crate) enum SldprtLossCode {
     /// reader, so the source member, or the retained source blocks of the
     /// member, are written in its place, or no member is written.
     WriterHistoryRegenerationRefused,
-    /// A construction edit that shapes the solid is written as edited, and the
-    /// output keeps the stored solid, which shows the state before the edit.
-    /// Without the retained source image, it names the kinds of record that
-    /// differ from the decoded source, whose edit may not shape the solid.
-    WriterSolidStaleAfterEdit,
-    /// An edit of the active configuration snapshot that the decoder
-    /// synthesized from the model is not written; the written configuration
-    /// states the model's state.
-    WriterConfigurationSnapshotEditUnwritten,
-    /// A variant edit of a feature is written in the record shape of the
-    /// edited variant, which adds or drops a parameter or drops a source
-    /// property of the feature.
-    WriterFeatureRecordReshaped,
-    /// The written part, decoded again, differs from the document as the
-    /// write of the unedited source does: a writer defect no edit causes.
-    WriterReadBackDiffers,
-    /// The written part does not decode again or does not serialize, so it
-    /// is not compared with the document.
-    WriterReadBackUnread,
-    /// An edit cleared a decoded extrusion reversal whose end-spec flag the
-    /// writer found no place to clear.
-    WriterExtrudeReversalUnwritten,
     /// An edit cleared a decoded extrusion reversal, and the writer cleared
     /// the flag in a lane outside the active configuration.
     WriterExtrudeReversalConfigurationCleared,
@@ -537,6 +563,15 @@ pub(crate) enum SldprtLossCode {
     AssemblyStructureNotTransferred,
     /// Assembly mate records are not transferred.
     AssemblyMatesNotTransferred,
+    /// A fact of a mate list is not read: a record, its class, a field, a
+    /// value or the occurrence of a component name.
+    AssemblyMateUnread,
+    /// The dimension flip of a distance or angle mate is read on an assumed
+    /// meaning of its word.
+    AssemblyMateFlipAssumed,
+    /// A joint picks a face by the surface string its mate stores, and no face
+    /// of a decoded body is resolved.
+    AssemblyJointFacesUnresolved,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -544,26 +579,45 @@ pub(crate) enum SldprtLossCode {
     /// not transferred: the document is absent, its section gives no decoded
     /// body, or its section shares a name with another.
     AssemblyVirtualComponentsNotTransferred,
-    /// Suppressed component instances, and the instances below them, are
-    /// omitted from the occurrence tree.
-    AssemblySuppressedComponentsOmitted,
     /// A component instance has no valid identity, placement, or component
     /// model; the instance is omitted.
     AssemblyPlacementUnresolved,
     /// Assembly configurations other than the active one are not transferred.
     AssemblyConfigurationsNotTransferred,
+    /// The display data does not give each placement that the assembly solves
+    /// inside a flexible occurrence.
+    AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
-    /// An occurrence's exclusion from the bill of materials is not transferred.
-    AssemblyBomExclusionNotTransferred,
+    /// A component mirror feature is stated without its operands.
+    AssemblyMirrorNotTyped,
+    /// A linked assembly keeps its document identity only in native records.
+    AssemblyDocumentLinkNative,
+    /// A linked assembly's document identity is not read.
+    AssemblyDocumentLinkUnread,
     /// Design features whose operation the decoder typed in its own records
     /// state their family without operands.
     DesignFeatureUnresolved,
-    /// User datums whose decoded definition the design types no
-    /// construction for state their family without geometry.
+    /// A native operation value cannot be stated in the design layer.
+    DesignNativeValueOmitted,
+    /// The flat-pattern fixed face is not resolved.
+    DesignFlatPatternFixedUnread,
+    /// The allowance form or its parameter is unresolved.
+    DesignSheetAllowanceUnread,
+    /// A sheet-metal base flange stays native.
+    DesignSheetWallUnread,
+    /// A sheet-metal base flange is typed from its side word alone: its first
+    /// tail flag word is unread (EV-23).
+    DesignSheetWallFirstFlagUnread,
+    /// A sheet-metal edge flange stays native.
+    DesignSheetFlangeUnread,
+    /// A display folder spans the folded and flat histories.
+    DesignFlatPatternFolderSplit,
+    /// User datums state neither what they follow nor their geometry: the
+    /// decoder reads neither from their records.
     DesignDatumUnresolved,
-    /// A feature folder whose members regeneration order does not keep in
-    /// one run is not stated.
+    /// A feature folder has no readable member run or its members do not
+    /// remain in one run in regeneration order.
     DesignFolderDropped,
     /// A stored producer falls outside the shared CADIR timeline position.
     DesignStateNameNative,
@@ -587,14 +641,20 @@ pub(crate) enum SldprtLossCode {
     /// bodies of its scope: a scope with no root container has no position
     /// for the stored state of a configuration that is not active.
     DesignConfigurationStateUnplaced,
+    /// A body outside the current state has no resolved configuration
+    /// evaluation and is retained as an unproduced scope body.
+    DesignConfigurationBodyUnplaced,
     /// Configurations that are not active state no suppression of their
     /// own: the decoder reads one suppression per feature, from the feature
     /// tree, which every configuration shares (DI-110).
     DesignConfigurationSuppressionUnread,
-    /// Features whose definition in a configuration that is not active
-    /// differs from the active configuration's state no definition override:
-    /// a dimension alone also makes the decoded definitions differ.
+    /// Features whose definition or sketch is not stated as the lane of a
+    /// configuration states it. A part
+    /// whose only lane is of such a configuration states its definitions.
     DesignConfigurationDefinitionUnstated,
+    /// A body's last modifying feature (`LAST_BODY_MODIFYING_FEATURE_ID`),
+    /// which no name of the body's faces states, is not stated.
+    DesignBodyModifierUnstated,
     /// A configuration parameter sample lacks a stated expression or identity.
     DesignConfigurationParameterUnread,
     /// Features under a feature-tree node outside the timeline (the
@@ -632,6 +692,24 @@ pub(crate) enum SldprtLossCode {
     /// Typed extrudes whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignExtrudeProfileDiffers,
+    /// Extrude draft angles whose taper sense is not established.
+    DesignExtrudeDraftSenseUnread,
+    /// Extrude face offsets whose sense is not established.
+    DesignExtrudeOffsetSenseUnread,
+    /// Extrude through-next limits without an equivalent neutral limit.
+    DesignExtrudeThroughNextUnmapped,
+    /// Extrude end limits that no end condition, depth or compact end spec
+    /// states.
+    DesignExtrudeTerminationUnread,
+    /// Operands that a feature's record states and the operation leaves
+    /// unstated.
+    DesignOperandUnread,
+    /// An extrusion has no resolved profile sketch or region selection.
+    DesignExtrudeProfileUnresolved,
+    /// Operands that a feature picks by a native name alone.
+    DesignOperandNative,
+    /// Hole starts read from the sole surface selection of the placement sketch.
+    DesignHoleStartAssumed,
     /// Typed extrudes whose sketch holds no profile curve, so their `Sketch`
     /// pick takes no region.
     DesignExtrudeSketchEmpty,
@@ -660,6 +738,8 @@ pub(crate) enum SldprtLossCode {
     /// Sketch entities with no planar curve, stated by their native kind
     /// with no solved curve.
     DesignSketchEntityNative,
+    /// A block instance has no complete sketch entity projection.
+    DesignSketchBlockInstanceNative,
     /// Sketch dimensions that bind no parameter of the design: they state
     /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
@@ -671,10 +751,6 @@ pub(crate) enum SldprtLossCode {
     /// from the sketch's records or the solid's surfaces, and the axis states
     /// the line of the profile sketch that lies on it.
     DesignRevolveAxisDerived,
-    /// Typed revolves whose boolean the design leaves unstated: the decoder
-    /// reads no operation, or a revolve adds material after an earlier member
-    /// and no read field tells a new body from a join.
-    DesignRevolveBooleanUnstated,
     /// Typed revolves whose `Sketch` pick's closed regions differ from the
     /// profile loops read from the stored records.
     DesignRevolveProfileDiffers,
@@ -694,9 +770,6 @@ pub(crate) enum SldprtLossCode {
     /// u-axis of their angular frame; offset planes on them can store
     /// another u-axis for it (open item DI-82).
     DesignDatumPlaneAxisAngled,
-    /// Typed datums whose geometry decodes differently in a configuration:
-    /// the datum states the active configuration's geometry.
-    DesignDatumConfigurationDropped,
 }
 }
 
@@ -705,6 +778,18 @@ impl SldprtLossCode {
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
+            Self::CamMemberUnsupported => "cam.member-unsupported",
+            Self::CamClassAnchorAssumed => "cam.class-anchor-assumed",
+            Self::CamStockValueUnsupported => "cam.stock-value-unsupported",
+            Self::CamStockRecordUnread => "cam.stock-record-unread",
+            Self::CamSetupFrameNative => "cam.setup-frame-native",
+            Self::CamPostNative => "cam.post-native",
+            Self::CamToolpathsNative => "cam.toolpaths-native",
+            Self::CamOperationsNative => "cam.operations-native",
+            Self::CamToolsNative => "cam.tools-native",
+            Self::CamCribNative => "cam.crib-native",
+            Self::CamStockSideOrderAssumed => "cam.stock-side-order-assumed",
+            Self::CamMachineSelectionAssumed => "cam.machine-selection-assumed",
             Self::ConfigActiveIdentityUnresolved => "config.active-identity-unresolved",
             Self::ConfigActivePartitionMismatch => "config.active-partition-mismatch",
             Self::ConfigActivePartitionUnread => "config.active-partition-unread",
@@ -713,7 +798,6 @@ impl SldprtLossCode {
             Self::ConfigAmbiguousPartition => "config.ambiguous-partition",
             Self::ConfigAmbiguousNaming => "config.ambiguous-naming",
             Self::ConfigIncoherentBodyRefs => "config.incoherent-body-refs",
-            Self::ConfigIncompleteSnapshot => "config.incomplete-snapshot",
             Self::ConfigProjectionWorkCapped => "config.projection-work-capped",
             Self::ConfigStateUnstated => "config.state-unstated",
             Self::ConfigStateNotStored => "config.state-not-stored",
@@ -721,7 +805,6 @@ impl SldprtLossCode {
             Self::ConfigStateImportedBodiesNotTransferred => {
                 "config.state-imported-bodies-not-transferred"
             }
-            Self::ConfigStateOutputsUnstated => "config.state-outputs-unstated",
             Self::ParameterUnevaluated => "parameter.unevaluated",
             Self::ParameterAmbiguousIdentity => "parameter.ambiguous-identity",
             Self::PmiDimensionUnbound => "pmi.dimension-unbound",
@@ -729,6 +812,7 @@ impl SldprtLossCode {
             Self::PmiSwiftAnnotationUnsupported => "pmi.swift-annotation-unsupported",
             Self::PmiSwiftFeatureWalkCapped => "pmi.swift-feature-walk-capped",
             Self::PmiSwiftImplicitNominalUnresolved => "pmi.swift-implicit-nominal-unresolved",
+            Self::PmiSwiftToleranceMagnitudeUnread => "pmi.swift-tolerance-magnitude-unread",
             Self::PmiSwiftPositionTargetUnresolved => "pmi.swift-position-target-unresolved",
             Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed => {
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed"
@@ -743,6 +827,7 @@ impl SldprtLossCode {
             Self::PmiSwiftPresentationUnframed => "pmi.swift-presentation-unframed",
             Self::PmiSwiftFaceDocumentLayoutAssumed => "pmi.swift-face-document-layout-assumed",
             Self::PmiSwiftFaceDocumentTailAssumed => "pmi.swift-face-document-tail-assumed",
+            Self::HistoryConstructionOrderAssumed => "history.construction-order-assumed",
             Self::HistoryIncompleteReferences => "history.incomplete-references",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryStatesUnread => "history.states-unread",
@@ -750,14 +835,11 @@ impl SldprtLossCode {
             Self::HistoryApplicationNotTransferred => "history.application-not-transferred",
             Self::HistoryApplicationNestingCut => "history.application-nesting-cut",
             Self::HistoryXmlNormalised => "history.xml-normalised",
-            Self::FeatureIncoherentEdges => "feature.incoherent-edges",
-            Self::FeatureIncoherentContent => "feature.incoherent-content",
-            Self::FeatureUnresolvedOutputScope => "feature.unresolved-output-scope",
-            Self::FeatureIncoherentOutputs => "feature.incoherent-outputs",
-            Self::SketchNativeConstraint => "sketch.native-constraint",
-            Self::SketchNativeGeometry => "sketch.native-geometry",
+            Self::HistorySummaryIgnored => "history.summary-ignored",
             Self::SketchProfileRejected => "sketch.profile-rejected",
+            Self::SketchProfileCrossingKept => "sketch.profile-crossing-kept",
             Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
+            Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -765,6 +847,7 @@ impl SldprtLossCode {
             Self::SketchMarkerRecordUnread => "sketch.marker-record-unread",
             Self::SketchSecondReading => "sketch.second-reading",
             Self::SketchMarkerReadingUnbound => "sketch.marker-reading-unbound",
+            Self::SketchMarkerReadingDropped => "sketch.marker-reading-dropped",
             Self::SketchPointCoordinatesSubnormal => "sketch.point-coordinates-subnormal",
             Self::SketchRelationPointPlaceUnsettled => "sketch.relation-point-place-unsettled",
             Self::SketchPlaneBindingAssumed => "sketch.plane-binding-assumed",
@@ -774,22 +857,51 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::FeatureSplitSurfacePrefixAssumed => "feature.split-surface-prefix-assumed",
+            Self::FeatureSplitSurfacePrefixConflict => "feature.split-surface-prefix-conflict",
+            Self::FeatureSplitOperandsUnread => "feature.split-operands-unread",
+            Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
+            Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureImportedHeadLayoutAssumed => "feature.imported-head-layout-assumed",
+            Self::FeatureImportedTailUnread => "feature.imported-tail-unread",
+            Self::FeatureImportedHeadLaneDisagreement => "feature.imported-head-lane-disagreement",
+            Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
+            Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
+            Self::FeatureAnnotationsNativeRetained => "feature.annotations-native-retained",
+            Self::FeatureWeldmentNativeRetained => "feature.weldment-native-retained",
+            Self::FeatureCoincidentNativeRetained => "feature.coincident-native-retained",
+            Self::FeatureImportedSurfaceNativeRetained => {
+                "feature.imported-surface-native-retained"
+            }
+            Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
+            Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
+            Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
+            Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
+            Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
+            Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
+            Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
+            Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
-            Self::FeatureTypedOperandIncomplete => "feature.typed-operand-incomplete",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
+            Self::FeatureSweepOptionsRetained => "feature.sweep-options-retained",
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
-            Self::FeatureProfileCurvesUnavailable => "feature.profile-curves-unavailable",
-            Self::FeatureExtrudeDirectionUnresolved => "feature.extrude-direction-unresolved",
+            Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
+            Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
+            Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
-            Self::FeatureExtrudeStartUnresolved => "feature.extrude-start-unresolved",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
             Self::FeatureOffsetPlaneFrameConflict => "feature.offset-plane-frame-conflict",
             Self::FeatureOffsetPlaneDistanceDisplayed => "feature.offset-plane-distance-displayed",
@@ -797,10 +909,8 @@ impl SldprtLossCode {
             Self::FeatureRevolveAxisRecordPrefixUnread => {
                 "feature.revolve-axis-record-prefix-unread"
             }
-            Self::FeatureThinOperationAmbiguous => "feature.thin-operation-ambiguous",
             Self::FeatureEdgeTerminalUnresolved => "feature.edge-terminal-unresolved",
             Self::FeatureBodyPathAmbiguous => "feature.body-path-ambiguous",
-            Self::FeatureBodyRetentionUnresolved => "feature.body-retention-unresolved",
             Self::GeometryFaceSupportSurfaceUntyped => "geometry.face-support-surface-untyped",
             Self::GeometrySurfaceCarrierAmbiguous => "geometry.surface-carrier-ambiguous",
             Self::GeometryOffsetValidityUnresolved => "geometry.offset-validity-unresolved",
@@ -830,6 +940,8 @@ impl SldprtLossCode {
             Self::TessellationDisplayWithoutGeometry => "tessellation.display-without-geometry",
             Self::TopologyBodyHierarchyDerived => "topology.body-hierarchy-derived",
             Self::TopologyOwnershipWithheld => "topology.ownership-withheld",
+            Self::TopologyFaceSenseConflict => "topology.face-sense-conflict",
+            Self::TopologyFaceSenseInvalid => "topology.face-sense-invalid",
             Self::TopologyShellRoleUnstated => "topology.shell-role-unstated",
             Self::TopologyLoopChainCut => "topology.loop-chain-cut",
             Self::TopologyFinRecordAmbiguous => "topology.fin-record-ambiguous",
@@ -858,7 +970,6 @@ impl SldprtLossCode {
             Self::WriterSphereSeamCurvesOmitted => "writer.sphere-seam-curves-omitted",
             Self::WriterAppearanceBindingsOmitted => "writer.appearance-bindings-omitted",
             Self::WriterAttributesOmitted => "writer.attributes-omitted",
-            Self::WriterDrivenDimensionsOmitted => "writer.driven-dimensions-omitted",
             Self::WriterUnboundAppearancesOmitted => "writer.unbound-appearances-omitted",
             Self::WriterMaterialsOmitted => "writer.materials-omitted",
             Self::WriterTessellationMetadataOmitted => "writer.tessellation-metadata-omitted",
@@ -867,14 +978,11 @@ impl SldprtLossCode {
                 "writer.native-envelope-auxiliary-omitted"
             }
             Self::WriterUnitsMemberGenerated => "writer.units-member-generated",
-            Self::WriterNativeHistorySummary => "writer.native-history-summary",
             Self::WriterNativeSkeletonUnlaidRuns => "writer.native-skeleton-unlaid-runs",
             Self::WriterNativeSkeletonOmitted => "writer.native-skeleton-omitted",
             Self::WriterNativeStreamsOmitted => "writer.native-streams-omitted",
-            Self::WriterNativeSketchLaneOrphan => "writer.native-sketch-lane-orphan",
             Self::WriterNativeBodyIdentityOmitted => "writer.native-body-identity-omitted",
             Self::WriterProducerAttributesOmitted => "writer.producer-attributes-omitted",
-            Self::WriterNativeSketchProfileBodyKept => "writer.native-sketch-profile-body-kept",
             Self::WriterNativeSketchOriginRelationAdded => {
                 "writer.native-sketch-origin-relation-added"
             }
@@ -886,29 +994,17 @@ impl SldprtLossCode {
             Self::WriterSubdOmitted => "writer.subd-omitted",
             Self::WriterActiveConfigurationAssumed => "writer.active-configuration-assumed",
             Self::WriterFeaturesOmitted => "writer.features-omitted",
-            Self::WriterFeatureResultAbsent => "writer.feature-result-absent",
+            Self::WriterDesignRecordsOmitted => "writer.design-records-omitted",
             Self::WriterSketchConstraintsOmitted => "writer.sketch-constraints-omitted",
             Self::WriterEdgeRangesOmitted => "writer.edge-ranges-omitted",
             Self::WriterPmiOmitted => "writer.pmi-omitted",
-            Self::WriterParameterExpressionsOmitted => "writer.parameter-expressions-omitted",
             Self::WriterCacheTolerancesOmitted => "writer.cache-tolerances-omitted",
             Self::WriterFaceLoopsUnchained => "writer.face-loops-unchained",
-            Self::WriterSelectionIdentitiesOmitted => "writer.selection-identities-omitted",
             Self::WriterFeatureFieldsOmitted => "writer.feature-fields-omitted",
-            Self::WriterParametersRenamed => "writer.parameters-renamed",
             Self::WriterKeywordsCharactersReplaced => "writer.keywords-characters-replaced",
             Self::WriterKeywordsTextTrimmed => "writer.keywords-text-trimmed",
-            Self::WriterHistoryKeywordsOnly => "writer.history-keywords-only",
             Self::WriterHistoryNameNotWritten => "writer.history-name-not-written",
             Self::WriterHistoryRegenerationRefused => "writer.history-regeneration-refused",
-            Self::WriterSolidStaleAfterEdit => "writer.solid-stale-after-edit",
-            Self::WriterConfigurationSnapshotEditUnwritten => {
-                "writer.configuration-snapshot-edit-unwritten"
-            }
-            Self::WriterFeatureRecordReshaped => "writer.feature-record-reshaped",
-            Self::WriterReadBackDiffers => "writer.read-back-differs",
-            Self::WriterReadBackUnread => "writer.read-back-unread",
-            Self::WriterExtrudeReversalUnwritten => "writer.extrude-reversal-unwritten",
             Self::WriterExtrudeReversalConfigurationCleared => {
                 "writer.extrude-reversal-configuration-cleared"
             }
@@ -931,18 +1027,32 @@ impl SldprtLossCode {
             }
             Self::AssemblyStructureNotTransferred => "assembly.structure-not-transferred",
             Self::AssemblyMatesNotTransferred => "assembly.mates-not-transferred",
+            Self::AssemblyMateUnread => "assembly.mate-unread",
+            Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
+            Self::AssemblyJointFacesUnresolved => "assembly.joint-faces-unresolved",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
             }
-            Self::AssemblySuppressedComponentsOmitted => "assembly.suppressed-components-omitted",
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
+            Self::AssemblyFlexiblePlacementsNotTransferred => {
+                "assembly.flexible-placements-not-transferred"
+            }
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
-            Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
+            Self::AssemblyMirrorNotTyped => "assembly.mirror-not-typed",
+            Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
+            Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
+            Self::DesignFlatPatternFolderSplit => "design.flat-pattern-folder-split",
+            Self::DesignFlatPatternFixedUnread => "design.flat-pattern-fixed-unread",
+            Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
+            Self::DesignSheetWallUnread => "design.sheet-wall-unread",
+            Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
+            Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
+            Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
             Self::DesignStateNameNative => "design.state-name-native",
@@ -951,8 +1061,10 @@ impl SldprtLossCode {
             Self::DesignParameterOwnerOutsideTimeline => "design.parameter-owner-outside-timeline",
             Self::DesignConfigurationActiveUnread => "design.configuration-active-unread",
             Self::DesignConfigurationStateUnplaced => "design.configuration-state-unplaced",
+            Self::DesignConfigurationBodyUnplaced => "design.configuration-body-unplaced",
             Self::DesignConfigurationSuppressionUnread => "design.configuration-suppression-unread",
             Self::DesignConfigurationParameterUnread => "design.configuration-parameter-unread",
+            Self::DesignBodyModifierUnstated => "design.body-modifier-unstated",
             Self::DesignConfigurationDefinitionUnstated => {
                 "design.configuration-definition-unstated"
             }
@@ -966,23 +1078,30 @@ impl SldprtLossCode {
             Self::DesignEquationSource => "design.equation-source",
             Self::DesignSketchConstructionAssumed => "design.sketch-construction-assumed",
             Self::DesignExtrudeProfileDiffers => "design.extrude-profile-differs",
+            Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
+            Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
+            Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
+            Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
+            Self::DesignOperandNative => "design.operand-native",
+            Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
             Self::DesignExtrudeProfileUnchecked => "design.extrude-profile-unchecked",
             Self::DesignRevolveAxisLineInferred => "design.revolve-axis-line-inferred",
             Self::DesignRevolveAxisDerived => "design.revolve-axis-derived",
-            Self::DesignRevolveBooleanUnstated => "design.revolve-boolean-unstated",
             Self::DesignRevolveProfileDiffers => "design.revolve-profile-differs",
             Self::DesignRevolveProfileUnchecked => "design.revolve-profile-unchecked",
             Self::DesignRevolveSenseAssumed => "design.revolve-sense-assumed",
             Self::DesignDatumPlaneAxisConstructed => "design.datum-plane-axis-constructed",
             Self::DesignDatumPlaneAxisAngled => "design.datum-plane-axis-angled",
-            Self::DesignDatumConfigurationDropped => "design.datum-configuration-dropped",
             Self::DesignSketchDimensionCircle => "design.sketch-dimension-circle",
             Self::DesignSketchLocusUnplaced => "design.sketch-locus-unplaced",
             Self::DesignSketchLocusAmbiguous => "design.sketch-locus-ambiguous",
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
     }
@@ -991,20 +1110,29 @@ impl SldprtLossCode {
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
+            Self::CamMemberUnsupported => Severity::Warning,
+            Self::CamClassAnchorAssumed => Severity::Warning,
+            Self::CamStockValueUnsupported => Severity::Warning,
+            Self::CamStockRecordUnread => Severity::Warning,
+            Self::CamSetupFrameNative => Severity::Warning,
+            Self::CamPostNative => Severity::Warning,
+            Self::CamToolpathsNative => Severity::Warning,
+            Self::CamOperationsNative => Severity::Warning,
+            Self::CamToolsNative => Severity::Warning,
+            Self::CamCribNative => Severity::Warning,
+            Self::CamStockSideOrderAssumed => Severity::Warning,
+            Self::CamMachineSelectionAssumed => Severity::Warning,
             Self::WriterTessellationMetadataOmitted | Self::WriterPmiMeshOmitted => {
                 Severity::Warning
             }
             Self::BodyResolutionInvalid | Self::BodyResolutionUnread => Severity::Warning,
             Self::WriterNativeEnvelopeAuxiliaryOmitted => Severity::Warning,
             Self::WriterUnitsMemberGenerated => Severity::Warning,
-            Self::WriterNativeHistorySummary => Severity::Warning,
             Self::WriterNativeSkeletonUnlaidRuns => Severity::Warning,
             Self::WriterNativeSkeletonOmitted => Severity::Warning,
             Self::WriterNativeStreamsOmitted => Severity::Warning,
-            Self::WriterNativeSketchLaneOrphan => Severity::Warning,
             Self::WriterNativeBodyIdentityOmitted => Severity::Warning,
             Self::WriterProducerAttributesOmitted => Severity::Warning,
-            Self::WriterNativeSketchProfileBodyKept => Severity::Warning,
             Self::WriterNativeSketchOriginRelationAdded => Severity::Warning,
             Self::WriterConfigurationIdentityAssigned => Severity::Warning,
             Self::WriterBodiesOmitted => Severity::Warning,
@@ -1014,32 +1142,21 @@ impl SldprtLossCode {
             Self::WriterSubdOmitted => Severity::Warning,
             Self::WriterActiveConfigurationAssumed => Severity::Warning,
             Self::WriterFeaturesOmitted => Severity::Warning,
-            Self::WriterFeatureResultAbsent => Severity::Warning,
+            Self::WriterDesignRecordsOmitted => Severity::Warning,
             Self::WriterSketchConstraintsOmitted => Severity::Warning,
             Self::WriterEdgeRangesOmitted => Severity::Warning,
             Self::WriterPmiOmitted => Severity::Warning,
-            Self::WriterParameterExpressionsOmitted => Severity::Warning,
             Self::WriterCacheTolerancesOmitted => Severity::Warning,
             Self::WriterFaceLoopsUnchained => Severity::Warning,
-            Self::WriterSelectionIdentitiesOmitted => Severity::Warning,
             Self::WriterFeatureFieldsOmitted => Severity::Warning,
-            Self::WriterParametersRenamed => Severity::Warning,
             Self::WriterKeywordsCharactersReplaced => Severity::Warning,
             Self::WriterKeywordsTextTrimmed => Severity::Warning,
-            Self::WriterHistoryKeywordsOnly => Severity::Warning,
             Self::WriterHistoryNameNotWritten => Severity::Warning,
             Self::WriterHistoryRegenerationRefused => Severity::Error,
-            Self::WriterSolidStaleAfterEdit => Severity::Warning,
-            Self::WriterConfigurationSnapshotEditUnwritten => Severity::Warning,
-            Self::WriterFeatureRecordReshaped => Severity::Warning,
-            Self::WriterReadBackDiffers => Severity::Warning,
-            Self::WriterReadBackUnread => Severity::Error,
-            Self::WriterExtrudeReversalUnwritten => Severity::Warning,
             Self::WriterExtrudeReversalConfigurationCleared => Severity::Warning,
             Self::WriterUnboundAppearancesOmitted => Severity::Warning,
             Self::WriterMaterialsOmitted => Severity::Warning,
             Self::WriterAttributesOmitted => Severity::Warning,
-            Self::WriterDrivenDimensionsOmitted => Severity::Warning,
             Self::WriterAppearanceBindingsOmitted => Severity::Warning,
             Self::WriterSphereSeamCurvesOmitted => Severity::Warning,
             Self::WriterCoedgePcurveUsesOmitted => Severity::Warning,
@@ -1050,9 +1167,9 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
-            Self::HistoryApplicationNotTransferred | Self::HistoryApplicationNestingCut => {
-                Severity::Warning
-            }
+            Self::HistoryConstructionOrderAssumed
+            | Self::HistoryApplicationNotTransferred
+            | Self::HistoryApplicationNestingCut => Severity::Warning,
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1061,13 +1178,11 @@ impl SldprtLossCode {
             | Self::ConfigAmbiguousPartition
             | Self::ConfigAmbiguousNaming
             | Self::ConfigIncoherentBodyRefs
-            | Self::ConfigIncompleteSnapshot
             | Self::ConfigProjectionWorkCapped
             | Self::ConfigStateUnstated
             | Self::ConfigStateNotStored
             | Self::ConfigStatePresentationUnstated
             | Self::ConfigStateImportedBodiesNotTransferred
-            | Self::ConfigStateOutputsUnstated
             | Self::ParameterUnevaluated
             | Self::ParameterAmbiguousIdentity
             | Self::PmiDimensionUnbound
@@ -1075,6 +1190,7 @@ impl SldprtLossCode {
             | Self::PmiSwiftAnnotationUnsupported
             | Self::PmiSwiftFeatureWalkCapped
             | Self::PmiSwiftImplicitNominalUnresolved
+            | Self::PmiSwiftToleranceMagnitudeUnread
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1086,53 +1202,75 @@ impl SldprtLossCode {
             | Self::HistoryIncompleteReferences
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
-            | Self::FeatureIncoherentEdges
-            | Self::FeatureIncoherentContent
-            | Self::FeatureUnresolvedOutputScope
-            | Self::FeatureIncoherentOutputs
-            | Self::SketchNativeConstraint
-            | Self::SketchNativeGeometry
             | Self::SketchHandleUnresolved
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
             | Self::SketchMarkerReadingUnbound
+            | Self::SketchMarkerReadingDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
+            | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureSplitSurfacePrefixAssumed
+            | Self::FeatureSplitSurfacePrefixConflict
+            | Self::FeatureSplitOperandsUnread
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureImportedHeadLayoutAssumed
+            | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
+            | Self::FeatureAttributeNativeRetained
+            | Self::FeatureSketchPictureNativeRetained
+            | Self::FeatureAnnotationsNativeRetained
+            | Self::FeatureWeldmentNativeRetained
+            | Self::FeatureCoincidentNativeRetained
+            | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
+            | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
-            | Self::FeatureTypedOperandIncomplete
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
-            | Self::FeatureProfileCurvesUnavailable
-            | Self::FeatureExtrudeDirectionUnresolved
+            | Self::FeatureDraftAddressedRolesAssumed
+            | Self::FeatureLoftSectionsUnresolved
+            | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
-            | Self::FeatureExtrudeStartUnresolved
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
             | Self::FeatureRevolveAxisOffProfilePlane
             | Self::FeatureRevolveAxisRecordPrefixUnread
-            | Self::FeatureThinOperationAmbiguous
             | Self::FeatureEdgeTerminalUnresolved
             | Self::FeatureBodyPathAmbiguous
-            | Self::FeatureBodyRetentionUnresolved
             | Self::GeometryFaceSupportSurfaceUntyped
             | Self::GeometrySurfaceCarrierAmbiguous
             | Self::GeometrySpunProfileIntervalIgnored
@@ -1159,6 +1297,8 @@ impl SldprtLossCode {
             | Self::TessellationReusedTagAmbiguous
             | Self::TessellationDisplayWithoutGeometry
             | Self::TopologyBodyHierarchyDerived
+            | Self::TopologyFaceSenseConflict
+            | Self::TopologyFaceSenseInvalid
             | Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
             | Self::TopologyLoopChainCut
@@ -1185,8 +1325,13 @@ impl SldprtLossCode {
             | Self::MetadataDefaultValueUnsupported => Severity::Warning,
             Self::MetadataMassPropertiesNotCompared => Severity::Warning,
             Self::AssemblyMatesNotTransferred
+            | Self::AssemblyMateUnread
+            | Self::AssemblyMateFlipAssumed
+            | Self::AssemblyJointFacesUnresolved
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyMirrorNotTyped
+            | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
             | Self::DesignParameterDisplayRounded
@@ -1194,8 +1339,10 @@ impl SldprtLossCode {
             | Self::DesignParameterOwnerOutsideTimeline
             | Self::DesignConfigurationActiveUnread
             | Self::DesignConfigurationStateUnplaced
+            | Self::DesignConfigurationBodyUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
             | Self::DesignParameterReferenceUnbound
@@ -1207,12 +1354,24 @@ impl SldprtLossCode {
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
+            | Self::DesignExtrudeDraftSenseUnread
+            | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
+            | Self::DesignOperandUnread
+            | Self::DesignExtrudeProfileUnresolved
+            | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
+            | Self::DesignFeatureUnresolved
+            | Self::DesignNativeValueOmitted
+            | Self::DesignDatumUnresolved
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignSketchDimensionCircle
             | Self::DesignSketchLocusUnplaced
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
@@ -1220,28 +1379,43 @@ impl SldprtLossCode {
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped => Severity::Warning,
+            | Self::AssemblyFlexiblePlacementsNotTransferred => Severity::Warning,
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
-            | Self::AssemblyBomExclusionNotTransferred
-            | Self::DesignFeatureUnresolved
-            | Self::DesignDatumUnresolved
+            | Self::AssemblyDocumentLinkNative
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetFlangeUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignRevolveAxisLineInferred
-            | Self::DesignRevolveBooleanUnstated
             | Self::DesignRevolveProfileUnchecked
             | Self::HistoryRollbackMarkClassInferred
-            | Self::HistoryXmlNormalised => Severity::Info,
+            | Self::HistoryXmlNormalised
+            | Self::HistorySummaryIgnored => Severity::Info,
         }
     }
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
+            Self::CamMemberUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamClassAnchorAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamStockValueUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockRecordUnread => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamSetupFrameNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamPostNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamToolpathsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamOperationsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamToolsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamCribNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::WriterPmiMeshOmitted => LossTaxonomy::TessellationOmitted,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
@@ -1250,14 +1424,11 @@ impl SldprtLossCode {
             | Self::WriterHistoryNameNotWritten
             | Self::WriterHistoryRegenerationRefused => LossTaxonomy::MetadataNotTransferred,
             Self::WriterUnitsMemberGenerated => LossTaxonomy::MetadataNotTransferred,
-            Self::WriterNativeHistorySummary => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterNativeSkeletonUnlaidRuns => LossTaxonomy::MetadataNotTransferred,
             Self::WriterNativeSkeletonOmitted => LossTaxonomy::MetadataNotTransferred,
             Self::WriterNativeStreamsOmitted => LossTaxonomy::MetadataNotTransferred,
-            Self::WriterNativeSketchLaneOrphan => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterNativeBodyIdentityOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterProducerAttributesOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterNativeSketchProfileBodyKept => LossTaxonomy::MetadataNotTransferred,
             Self::WriterNativeSketchOriginRelationAdded => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterConfigurationIdentityAssigned => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodiesOmitted => LossTaxonomy::GeometryNotTransferred,
@@ -1267,32 +1438,19 @@ impl SldprtLossCode {
             Self::WriterSubdOmitted => LossTaxonomy::SubdOmitted,
             Self::WriterActiveConfigurationAssumed => LossTaxonomy::MetadataNotTransferred,
             Self::WriterFeaturesOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterFeatureResultAbsent => LossTaxonomy::ParametricRecordOmitted,
+            Self::WriterDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterSketchConstraintsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterEdgeRangesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterPmiOmitted => LossTaxonomy::PmiOmitted,
-            Self::WriterParameterExpressionsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterCacheTolerancesOmitted => LossTaxonomy::ProceduralReduced,
             Self::WriterFaceLoopsUnchained => LossTaxonomy::TopologyNotTransferred,
-            Self::WriterSelectionIdentitiesOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterFeatureFieldsOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterParametersRenamed => LossTaxonomy::AttributesNotTransferred,
             Self::WriterKeywordsCharactersReplaced => LossTaxonomy::AttributesNotTransferred,
             Self::WriterKeywordsTextTrimmed => LossTaxonomy::AttributesNotTransferred,
-            Self::WriterHistoryKeywordsOnly => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterSolidStaleAfterEdit
-            | Self::WriterExtrudeReversalUnwritten
-            | Self::WriterExtrudeReversalConfigurationCleared => {
-                LossTaxonomy::FeatureHistoryRetained
-            }
-            Self::WriterConfigurationSnapshotEditUnwritten => LossTaxonomy::ParametricRecordOmitted,
-            Self::WriterFeatureRecordReshaped => LossTaxonomy::FeatureHistoryRetained,
-            Self::WriterReadBackDiffers => LossTaxonomy::FeatureHistoryRetained,
-            Self::WriterReadBackUnread => LossTaxonomy::FeatureHistoryRetained,
+            Self::WriterExtrudeReversalConfigurationCleared => LossTaxonomy::FeatureHistoryRetained,
             Self::WriterUnboundAppearancesOmitted => LossTaxonomy::AppearanceReduced,
             Self::WriterMaterialsOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::WriterAttributesOmitted => LossTaxonomy::AttributesNotTransferred,
-            Self::WriterDrivenDimensionsOmitted => LossTaxonomy::ParametricRecordOmitted,
             Self::WriterAppearanceBindingsOmitted => LossTaxonomy::AppearanceReduced,
             Self::WriterSphereSeamCurvesOmitted => LossTaxonomy::GeometryNotTransferred,
             Self::WriterCoedgePcurveUsesOmitted => LossTaxonomy::TopologyNotTransferred,
@@ -1316,18 +1474,21 @@ impl SldprtLossCode {
             Self::MetadataMassPropertiesNotCompared => LossTaxonomy::AttributesNotTransferred,
             Self::AssemblyComponentsExternal
             | Self::AssemblyVirtualComponentsNotTransferred
-            | Self::AssemblyEmbeddedDocumentsNotTransferred => {
-                LossTaxonomy::AssemblyComponentsExternal
-            }
+            | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyDocumentLinkNative
+            | Self::AssemblyDocumentLinkUnread => LossTaxonomy::AssemblyComponentsExternal,
             Self::AssemblyStructureNotTransferred
             | Self::AssemblyMatesNotTransferred
-            | Self::AssemblySuppressedComponentsOmitted
+            | Self::AssemblyMateUnread
+            | Self::AssemblyMateFlipAssumed
+            | Self::AssemblyJointFacesUnresolved
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
-            | Self::AssemblyBomExclusionNotTransferred => {
+            | Self::AssemblyFlexiblePlacementsNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            Self::DesignFeatureUnresolved
+            Self::AssemblyMirrorNotTyped
+            | Self::DesignFeatureUnresolved
             | Self::DesignDatumUnresolved
             | Self::DesignEquationUnread => LossTaxonomy::RecordNotTyped,
             Self::DesignFolderDropped => LossTaxonomy::MetadataNotTransferred,
@@ -1338,10 +1499,19 @@ impl SldprtLossCode {
             | Self::DesignConfigurationStateUnplaced
             | Self::DesignConfigurationSuppressionUnread
             | Self::DesignConfigurationDefinitionUnstated
+            | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetFlangeUnread
+            | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
-            Self::DesignParameterDisplayRounded
+            Self::DesignConfigurationBodyUnplaced
+            | Self::DesignParameterDisplayRounded
             | Self::DesignParameterValueUnread
             | Self::DesignExtrudeDepthAssumed
             | Self::DesignParameterClassAssumed
@@ -1349,6 +1519,14 @@ impl SldprtLossCode {
             | Self::DesignEquationSource
             | Self::DesignSketchConstructionAssumed
             | Self::DesignExtrudeProfileDiffers
+            | Self::DesignExtrudeDraftSenseUnread
+            | Self::DesignExtrudeOffsetSenseUnread
+            | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
+            | Self::DesignOperandUnread
+            | Self::DesignExtrudeProfileUnresolved
+            | Self::DesignOperandNative
+            | Self::DesignHoleStartAssumed
             | Self::DesignExtrudeSketchEmpty
             | Self::DesignExtrudeProfileUnchecked
             | Self::DesignSketchDimensionCircle
@@ -1356,17 +1534,18 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
             | Self::DesignRevolveAxisDerived
-            | Self::DesignRevolveBooleanUnstated
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled
-            | Self::DesignDatumConfigurationDropped => LossTaxonomy::DecodeDiagnostic,
+            | Self::TopologyFaceSenseConflict
+            | Self::TopologyFaceSenseInvalid => LossTaxonomy::DecodeDiagnostic,
             Self::TopologyBodyHierarchyDerived => LossTaxonomy::TopologyGaugeSubstituted,
             Self::TopologyOwnershipWithheld
             | Self::TopologyShellRoleUnstated
@@ -1409,6 +1588,7 @@ impl SldprtLossCode {
             | Self::TessellationDisplayWithoutGeometry => LossTaxonomy::ReferenceGraphNotClosed,
             Self::MaterialMetadataNotTransferred => LossTaxonomy::MaterialNotTransferred,
             Self::PmiSwiftImplicitNominalUnresolved
+            | Self::PmiSwiftToleranceMagnitudeUnread
             | Self::PmiSwiftPositionTargetUnresolved
             | Self::PmiSwiftSphericalDiameterTargetCountTextEqualRadiusAssumed
             | Self::PmiSwiftSphericalDiameterTargetUnresolved
@@ -1421,7 +1601,8 @@ impl SldprtLossCode {
             | Self::HistoryRollbackMarkClassInferred => LossTaxonomy::DecodeDiagnostic,
             Self::HistoryApplicationNotTransferred
             | Self::HistoryApplicationNestingCut
-            | Self::HistoryXmlNormalised => LossTaxonomy::MetadataNotTransferred,
+            | Self::HistoryXmlNormalised
+            | Self::HistorySummaryIgnored => LossTaxonomy::MetadataNotTransferred,
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1430,71 +1611,92 @@ impl SldprtLossCode {
             | Self::ConfigAmbiguousPartition
             | Self::ConfigAmbiguousNaming
             | Self::ConfigIncoherentBodyRefs
-            | Self::ConfigIncompleteSnapshot
             | Self::ConfigProjectionWorkCapped
             | Self::ConfigStateUnstated
             | Self::ConfigStateNotStored
             | Self::ConfigStatePresentationUnstated
             | Self::ConfigStateImportedBodiesNotTransferred
-            | Self::ConfigStateOutputsUnstated
             | Self::ParameterUnevaluated
             | Self::ParameterAmbiguousIdentity
             | Self::PmiDimensionUnbound
             | Self::PmiSemanticParseCapped
             | Self::PmiSwiftAnnotationUnsupported
             | Self::PmiSwiftFeatureWalkCapped
+            | Self::HistoryConstructionOrderAssumed
             | Self::HistoryIncompleteReferences
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
-            | Self::FeatureIncoherentEdges
-            | Self::FeatureIncoherentContent
-            | Self::FeatureUnresolvedOutputScope
-            | Self::FeatureIncoherentOutputs
-            | Self::SketchNativeConstraint
-            | Self::SketchNativeGeometry
             | Self::SketchHandleUnresolved
             | Self::SketchLineDegenerate
             | Self::SketchArcRecordConflict
             | Self::SketchMarkerRecordUnread
             | Self::SketchSecondReading
             | Self::SketchMarkerReadingUnbound
+            | Self::SketchMarkerReadingDropped
             | Self::SketchPointCoordinatesSubnormal
             | Self::SketchRelationPointPlaceUnsettled
             | Self::SketchPointRecordIndexBasisAssumed
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
+            | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureSplitSurfacePrefixAssumed
+            | Self::FeatureSplitSurfacePrefixConflict
+            | Self::FeatureSplitOperandsUnread
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureImportedHeadLayoutAssumed
+            | Self::FeatureImportedTailUnread
+            | Self::FeatureImportedHeadLaneDisagreement
+            | Self::FeatureAttributeNativeRetained
+            | Self::FeatureSketchPictureNativeRetained
+            | Self::FeatureAnnotationsNativeRetained
+            | Self::FeatureWeldmentNativeRetained
+            | Self::FeatureCoincidentNativeRetained
+            | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
+            | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
-            | Self::FeatureTypedOperandIncomplete
+            | Self::FeatureSweepOptionsRetained
             | Self::FeatureSweepPathRetained
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
-            | Self::FeatureProfileCurvesUnavailable
-            | Self::FeatureExtrudeDirectionUnresolved
+            | Self::FeatureDraftAddressedRolesAssumed
+            | Self::FeatureLoftSectionsUnresolved
+            | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
-            | Self::FeatureExtrudeStartUnresolved
             | Self::FeatureOffsetPlaneSideAssumed
             | Self::FeatureOffsetPlaneFrameConflict
             | Self::FeatureOffsetPlaneDistanceDisplayed
             | Self::FeatureRevolveAxisOffProfilePlane
             | Self::FeatureRevolveAxisRecordPrefixUnread
-            | Self::FeatureThinOperationAmbiguous
             | Self::FeatureEdgeTerminalUnresolved
-            | Self::FeatureBodyPathAmbiguous
-            | Self::FeatureBodyRetentionUnresolved => LossTaxonomy::FeatureHistoryRetained,
+            | Self::FeatureBodyPathAmbiguous => LossTaxonomy::FeatureHistoryRetained,
         }
     }
 
@@ -1675,6 +1877,18 @@ mod tests {
             codes,
             [
                 "metadata.part-root-unsupported",
+                "cam.member-unsupported",
+                "cam.class-anchor-assumed",
+                "cam.stock-value-unsupported",
+                "cam.stock-record-unread",
+                "cam.setup-frame-native",
+                "cam.post-native",
+                "cam.toolpaths-native",
+                "cam.operations-native",
+                "cam.tools-native",
+                "cam.crib-native",
+                "cam.stock-side-order-assumed",
+                "cam.machine-selection-assumed",
                 "metadata.configuration-manager-opaque",
                 "metadata.default-carrier-unsupported",
                 "metadata.default-owner-ambiguous",
@@ -1692,13 +1906,11 @@ mod tests {
                 "config.ambiguous-partition",
                 "config.ambiguous-naming",
                 "config.incoherent-body-refs",
-                "config.incomplete-snapshot",
                 "config.projection-work-capped",
                 "config.state-unstated",
                 "config.state-not-stored",
                 "config.state-presentation-unstated",
                 "config.state-imported-bodies-not-transferred",
-                "config.state-outputs-unstated",
                 "parameter.unevaluated",
                 "parameter.ambiguous-identity",
                 "pmi.dimension-unbound",
@@ -1706,6 +1918,7 @@ mod tests {
                 "pmi.swift-annotation-unsupported",
                 "pmi.swift-feature-walk-capped",
                 "pmi.swift-implicit-nominal-unresolved",
+                "pmi.swift-tolerance-magnitude-unread",
                 "pmi.swift-position-target-unresolved",
                 "pmi.swift-spherical-diameter-count-text-equal-radius-assumed",
                 "pmi.swift-spherical-diameter-target-unresolved",
@@ -1715,61 +1928,85 @@ mod tests {
                 "pmi.swift-face-document-layout-assumed",
                 "pmi.swift-face-document-tail-assumed",
                 "history.incomplete-references",
+                "history.construction-order-assumed",
                 "history.rollback-unread",
                 "history.states-unread",
                 "history.rollback-mark-class-inferred",
                 "history.application-not-transferred",
                 "history.application-nesting-cut",
                 "history.xml-normalised",
-                "feature.incoherent-edges",
-                "feature.incoherent-content",
-                "feature.unresolved-output-scope",
-                "feature.incoherent-outputs",
-                "sketch.native-constraint",
-                "sketch.native-geometry",
+                "history.summary-ignored",
                 "sketch.handle-unresolved",
                 "sketch.line-degenerate",
                 "sketch.arc-record-conflict",
                 "sketch.marker-record-unread",
                 "sketch.second-reading",
                 "sketch.marker-reading-unbound",
+                "sketch.marker-reading-dropped",
                 "sketch.point-coordinates-subnormal",
                 "sketch.relation-point-place-unsettled",
                 "sketch.plane-binding-assumed",
                 "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
+                "sketch.profile-crossing-kept",
                 "sketch.listed-line-construction-assumed",
+                "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.split-operands-unread",
+                "feature.split-surface-prefix-assumed",
+                "feature.split-surface-prefix-conflict",
+                "feature.imported-head-layout-assumed",
+                "feature.imported-tail-unread",
+                "feature.imported-head-lane-disagreement",
+                "feature.attribute-native-retained",
+                "feature.sketch-picture-native-retained",
+                "feature.annotations-native-retained",
+                "feature.weldment-native-retained",
+                "feature.coincident-native-retained",
+                "feature.imported-surface-native-retained",
+                "feature.wrap-scalar-retained",
+                "feature.wrap-inputs-unread",
+                "feature.net-blend-inputs-unresolved",
+                "feature.classless-role-unresolved",
+                "feature.split-body-operands-unread",
+                "feature.split-body-head-unread",
+                "feature.split-body-head-inferred",
+                "feature.split-body-documents-inferred",
+                "feature.split-body-source-value-kept",
+                "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.bounding-box-body-list-native",
+                "feature.detail-cabinet-tail-unresolved",
+                "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
+                "feature.surface-class-cell-assumed",
                 "feature.blend-mark-references-assumed",
-                "feature.typed-operand-incomplete",
                 "feature.sweep-path-retained",
+                "feature.sweep-options-retained",
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
-                "feature.profile-curves-unavailable",
-                "feature.extrude-direction-unresolved",
+                "feature.draft-addressed-roles-assumed",
+                "feature.loft-sections-unresolved",
+                "feature.loft-section-order-assumed",
+                "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
-                "feature.extrude-start-unresolved",
                 "feature.offset-plane-side-assumed",
                 "feature.offset-plane-frame-conflict",
                 "feature.offset-plane-distance-displayed",
                 "feature.revolve-axis-off-profile-plane",
                 "feature.revolve-axis-record-prefix-unread",
-                "feature.thin-operation-ambiguous",
                 "feature.edge-terminal-unresolved",
                 "feature.body-path-ambiguous",
-                "feature.body-retention-unresolved",
                 "geometry.face-support-surface-untyped",
                 "geometry.surface-carrier-ambiguous",
                 "geometry.offset-validity-unresolved",
@@ -1798,6 +2035,8 @@ mod tests {
                 "topology.body-hierarchy-derived",
                 "topology.loop-chain-cut",
                 "topology.ownership-withheld",
+                "topology.face-sense-conflict",
+                "topology.face-sense-invalid",
                 "topology.shell-role-unstated",
                 "topology.fin-record-ambiguous",
                 "topology.fin-partner-unresolved",
@@ -1823,21 +2062,17 @@ mod tests {
                 "writer.sphere-seam-curves-omitted",
                 "writer.appearance-bindings-omitted",
                 "writer.attributes-omitted",
-                "writer.driven-dimensions-omitted",
                 "writer.unbound-appearances-omitted",
                 "writer.materials-omitted",
                 "writer.tessellation-metadata-omitted",
                 "writer.pmi-mesh-omitted",
                 "writer.native-envelope-auxiliary-omitted",
                 "writer.units-member-generated",
-                "writer.native-history-summary",
                 "writer.native-skeleton-unlaid-runs",
                 "writer.native-skeleton-omitted",
                 "writer.native-streams-omitted",
-                "writer.native-sketch-lane-orphan",
                 "writer.native-body-identity-omitted",
                 "writer.producer-attributes-omitted",
-                "writer.native-sketch-profile-body-kept",
                 "writer.native-sketch-origin-relation-added",
                 "writer.configuration-identity-assigned",
                 "writer.bodies-omitted",
@@ -1847,39 +2082,41 @@ mod tests {
                 "writer.subd-omitted",
                 "writer.active-configuration-assumed",
                 "writer.features-omitted",
-                "writer.feature-result-absent",
+                "writer.design-records-omitted",
                 "writer.sketch-constraints-omitted",
                 "writer.edge-ranges-omitted",
                 "writer.pmi-omitted",
-                "writer.parameter-expressions-omitted",
                 "writer.cache-tolerances-omitted",
                 "writer.face-loops-unchained",
-                "writer.selection-identities-omitted",
                 "writer.feature-fields-omitted",
-                "writer.parameters-renamed",
                 "writer.keywords-characters-replaced",
                 "writer.keywords-text-trimmed",
-                "writer.history-keywords-only",
                 "writer.history-name-not-written",
                 "writer.history-regeneration-refused",
-                "writer.solid-stale-after-edit",
-                "writer.configuration-snapshot-edit-unwritten",
-                "writer.feature-record-reshaped",
-                "writer.read-back-differs",
-                "writer.read-back-unread",
-                "writer.extrude-reversal-unwritten",
                 "writer.extrude-reversal-configuration-cleared",
                 "source.property-key-blank",
                 "assembly.structure-not-transferred",
                 "assembly.mates-not-transferred",
+                "assembly.mate-unread",
+                "assembly.mate-flip-assumed",
+                "assembly.joint-faces-unresolved",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
-                "assembly.suppressed-components-omitted",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
+                "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",
-                "assembly.bom-exclusion-not-transferred",
+                "assembly.mirror-not-typed",
+                "assembly.document-link-native",
+                "assembly.document-link-unread",
                 "design.feature-unresolved",
+                "design.native-value-omitted",
+                "design.flat-pattern-fixed-unread",
+                "design.sheet-allowance-unread",
+                "design.sheet-wall-unread",
+                "design.sheet-wall-first-flag-unread",
+                "design.sheet-flange-unread",
+                "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
                 "design.state-name-native",
@@ -1888,8 +2125,10 @@ mod tests {
                 "design.parameter-owner-outside-timeline",
                 "design.configuration-active-unread",
                 "design.configuration-state-unplaced",
+                "design.configuration-body-unplaced",
                 "design.configuration-suppression-unread",
                 "design.configuration-definition-unstated",
+                "design.body-modifier-unstated",
                 "design.configuration-parameter-unread",
                 "design.feature-outside-timeline",
                 "design.parameter-reference-unbound",
@@ -1901,6 +2140,14 @@ mod tests {
                 "design.equation-source",
                 "design.sketch-construction-assumed",
                 "design.extrude-profile-differs",
+                "design.extrude-draft-sense-unread",
+                "design.extrude-offset-sense-unread",
+                "design.extrude-through-next-unmapped",
+                "design.extrude-termination-unread",
+                "design.operand-unread",
+                "design.extrude-profile-unresolved",
+                "design.operand-native",
+                "design.hole-start-assumed",
                 "design.extrude-sketch-empty",
                 "design.extrude-profile-unchecked",
                 "design.sketch-dimension-circle",
@@ -1909,16 +2156,15 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.sketch-block-instance-native",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-derived",
-                "design.revolve-boolean-unstated",
                 "design.revolve-profile-differs",
                 "design.revolve-profile-unchecked",
                 "design.revolve-sense-assumed",
                 "design.datum-plane-axis-constructed",
                 "design.datum-plane-axis-angled",
-                "design.datum-configuration-dropped",
             ]
         );
     }

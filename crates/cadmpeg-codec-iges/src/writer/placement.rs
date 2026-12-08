@@ -13,7 +13,6 @@ use super::{
 use crate::loss::IgesLossCode;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, HyperbolaCurve,
     LineCurve, ParabolaCurve, PlaneSurface, SphereSurface, TorusSurface,
@@ -33,6 +32,7 @@ use cadmpeg_ir::topology::{
     ParameterInterval, PcurveUse, Sense, ShellMember,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::CadIr;
 use std::borrow::Cow;
@@ -1306,6 +1306,7 @@ fn against_edge_chains(
                     direction: UseDirection::traversed(coedge.sense),
                     tolerance: topology_edge_explicit_tolerance(&index, edge),
                     owner: coedge.id.as_str(),
+                    coedge: Some(coedge),
                 }
                 .orientation(&coedge.pcurves)
             })
@@ -1829,6 +1830,64 @@ fn placed_surface(
     }
 }
 
+/// `ir` with each surface stated as a basis under a placement restated as the
+/// surface the placement maps its basis to, where that surface keeps the
+/// parameters of the basis, so that the parameter curves of its faces stay
+/// as they are. A placement that changes the parameters, or that is
+/// singular, stays for the writer to refuse.
+pub(super) fn resolve_placed_surfaces(ir: &CadIr) -> Cow<'_, CadIr> {
+    let resolved = ir
+        .geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, surface)| match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Transformed(placed)),
+                ..
+            } => restated_placed_surface(placed.basis(), *placed.transform())
+                .ok()
+                .map(|solved| (index, solved)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if resolved.is_empty() {
+        return Cow::Borrowed(ir);
+    }
+    let mut owned = ir.clone();
+    for (index, solved) in resolved {
+        match &mut owned.geometry.surfaces[index].geometry {
+            SurfaceGeometry::Procedural { cache, .. } => *cache = Some(solved),
+            SurfaceGeometry::Solved(geometry) => *geometry = solved,
+        }
+    }
+    Cow::Owned(owned)
+}
+
+/// The solved surface that `basis` placed by `transform` is, with the
+/// parameters of `basis`; or why the writer does not restate it. A basis that
+/// is itself placed is placed by the composed transform.
+pub(super) fn restated_placed_surface(
+    basis: &SolvedSurfaceGeometry,
+    transform: Transform,
+) -> Result<SolvedSurfaceGeometry, &'static str> {
+    let (mut basis, mut composed) = (basis, transform);
+    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
+        composed = composed
+            .compose(*placed.transform())
+            .map_err(|_| "is under a placement that composes to a non-finite transform")?;
+        basis = placed.basis();
+    }
+    if Linear::of(composed).singular() {
+        return Err("is under a singular transform");
+    }
+    match placed_solved_surface(basis, composed) {
+        Ok((solved, map)) if map == UvMap::IDENTITY => Ok(solved),
+        _ => Err("is under a placement that changes the parameters of its basis"),
+    }
+}
+
 fn placed_solved_surface(
     geometry: &SolvedSurfaceGeometry,
     transform: Transform,
@@ -1967,9 +2026,11 @@ fn placed_solved_surface(
             let stretch = linear
                 .similarity
                 .unwrap_or_else(|| linear.largest_stretch());
-            polygonal
-                .set_chordal_deflection(polygonal.chordal_deflection().get() * stretch)
-                .map_err(failure)?;
+            if let Some(deflection) = polygonal.chordal_deflection() {
+                polygonal
+                    .set_chordal_deflection(deflection.get() * stretch)
+                    .map_err(failure)?;
+            }
             Ok((SolvedSurfaceGeometry::Polygonal(polygonal), UvMap::IDENTITY))
         }
         SolvedSurfaceGeometry::Unknown { .. } => {
@@ -2018,7 +2079,6 @@ fn mapped_pcurve(pcurve: &Pcurve, map: UvMap) -> Result<Pcurve, String> {
         id: pcurve.id.clone(),
         geometry: PcurveGeometry::Nurbs { nurbs },
         metadata: PcurveMetadata::general(None, Some(range), None),
-        native_ref: pcurve.native_ref.clone(),
     })
 }
 

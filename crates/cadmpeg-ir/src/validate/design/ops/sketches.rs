@@ -76,6 +76,8 @@ trait Space: SketchSpace + Sized {
     fn entity(id: &Self::Entity) -> &str;
     fn constraint(id: &Self::Constraint) -> &str;
     fn shape(curve: &Self::Curve) -> Shape;
+    /// Whether the curve is an ellipse whose second radius exceeds its first.
+    fn minor_exceeds_major(curve: &Self::Curve) -> bool;
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>];
     fn entity_by_id<'a>(index: &DesignRecords<'a>, id: &str) -> Option<&'a SketchEntity<Self>>;
     fn constraints<'a>(index: &DesignRecords<'a>) -> &'a [SketchConstraint<Self>];
@@ -114,6 +116,13 @@ impl Space for Planar {
             },
             PlanarCurve::Spatial(_) => Shape::Spatial,
         }
+    }
+
+    fn minor_exceeds_major(curve: &PlanarCurve) -> bool {
+        matches!(
+            curve,
+            PlanarCurve::Ellipse { radii: [major, minor], .. } if minor.get() > major.get()
+        )
     }
 
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>] {
@@ -165,6 +174,10 @@ impl Space for Spatial {
             },
             InlineCurve::Polyline(_) | InlineCurve::Transformed { .. } => Shape::Other,
         }
+    }
+
+    fn minor_exceeds_major(_: &SpatialCurve) -> bool {
+        false
     }
 
     fn entities<'a>(index: &DesignRecords<'a>) -> &'a [SketchEntity<Self>] {
@@ -222,6 +235,16 @@ impl<'a, S: Space> Entities<'a, S> {
     /// otherwise counts as one.
     fn point(&self, id: &str) -> bool {
         self.shape(id).is_none_or(|shape| shape == Shape::Point)
+    }
+
+    /// Whether the entity is a curve: it is no point, no text, and no block
+    /// instance. An entity whose curve is not stated otherwise counts as one.
+    fn curve(&self, id: &str) -> bool {
+        self.shape(id) != Some(Shape::Point)
+            && !matches!(
+                self.form(id),
+                Some(EntityForm::Text(_) | EntityForm::BlockInstance(_))
+            )
     }
 
     /// Whether the shape is known and `test` refuses it.
@@ -338,7 +361,7 @@ impl<'a> Sketches<'a> {
 pub(super) fn check_sketches(
     index: &DesignRecords<'_>,
     sketch_regions: &[(
-        &crate::sketches::SketchId,
+        &crate::design::ids::SketchId,
         &crate::design::selection::SketchRegion,
     )],
     findings: &mut Vec<Finding>,
@@ -410,6 +433,7 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             (
                 s.id.as_str(),
                 s.owner.as_str(),
+                s.name.is_some(),
                 matches!(s.plane, SketchPlane::Block),
             )
         })
@@ -417,9 +441,9 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             design
                 .spatial_sketches
                 .iter()
-                .map(|s| (s.id.as_str(), s.owner.as_str(), false)),
+                .map(|s| (s.id.as_str(), s.owner.as_str(), s.name.is_some(), false)),
         );
-    for (sketch, owner, block) in owners {
+    for (sketch, owner, named, block) in owners {
         let Some(feature) = index.features.get(owner) else {
             error(
                 findings,
@@ -436,6 +460,24 @@ fn check_ownership(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
             FeatureOperation::SpatialSketch(own) => Some(own.as_str()),
             _ => None,
         };
+        if own.is_some() && named {
+            error(
+                findings,
+                sketch,
+                crate::rule!(
+                    "design.sketch-named-beside-its-owner",
+                    "the sketch has a name, and its owner {owner} is a sketch feature, which has the name"
+                ),
+            );
+        }
+        if feature.unstated.is_some()
+            || matches!(
+                feature.definition.operation,
+                FeatureOperation::Unresolved { .. } | FeatureOperation::Native { .. }
+            )
+        {
+            continue;
+        }
         let sketch_feature = matches!(feature.definition.operation, FeatureOperation::Sketch(_));
         if block && !sketch_feature {
             error(
@@ -556,6 +598,16 @@ fn check_entity<S: Space>(
             .is_some_and(|other| S::sketch(&other.sketch) == sketch)
     };
     let mut refuse = |message: Ruled<'_>| error(findings, id, message);
+    let curve = match &entity.definition {
+        EntityDefinition::Free(curve) => Some(curve),
+        EntityDefinition::Defined { solved, .. } => solved.as_ref(),
+    };
+    if curve.is_some_and(S::minor_exceeds_major) {
+        refuse(crate::rule!(
+            "design.ellipse-second-radius-exceeds-first",
+            "the second radius of the entity's ellipse exceeds its first"
+        ));
+    }
     match &entity.definition {
         EntityDefinition::Free(curve) => {
             if S::shape(curve) == Shape::Spatial {
@@ -644,6 +696,28 @@ fn check_entity<S: Space>(
                             "design.text-layout-names-entity-another-sketch",
                             "a text layout names an entity of another sketch"
                         ));
+                    }
+                    match &text.layout {
+                        Some(TextLayout::Path { curve, .. })
+                            if !entities.curve(S::entity(curve)) =>
+                        {
+                            refuse(crate::rule!(
+                                "design.text-path-no-curve",
+                                "a text layout runs along entity {}, which is no curve",
+                                S::entity(curve)
+                            ));
+                        }
+                        Some(TextLayout::Frame(frame)) => {
+                            for entity in frame.iter().map(S::entity) {
+                                if matches!(entities.form(entity), Some(EntityForm::Text(_))) {
+                                    refuse(crate::rule!(
+                                        "design.text-frame-names-text",
+                                        "a text layout's frame names entity {entity}, a text"
+                                    ));
+                                }
+                            }
+                        }
+                        Some(TextLayout::Path { .. }) | None => {}
                     }
                     if text.text.vertical_box == Some(TextVerticalBox::CapHeight)
                         && text.text.vertical == Some(TextAlign::Baseline)
@@ -1130,8 +1204,23 @@ fn check_relation<S: Space>(
             }
         }
         SketchRelation::Tangent { a, b, contact } | SketchRelation::Curvature { a, b, contact } => {
-            ops.operand(a, findings);
-            ops.operand(b, findings);
+            for operand in [a, b] {
+                ops.operand(operand, findings);
+                let curve = match operand {
+                    Operand::Entity(entity) => ops.entities.curve(S::entity(entity)),
+                    Operand::Frame(principal) => *principal != PrincipalEntity::Origin,
+                    Operand::Model(_) => true,
+                };
+                if !curve {
+                    ops.refuse(
+                        findings,
+                        crate::rule!(
+                            "design.tangent-curvature-operand-no-curve",
+                            "a Tangent or Curvature operand is no curve"
+                        ),
+                    );
+                }
+            }
             match contact {
                 Some(Contact::Ends([p, q])) => {
                     ops.entity(p, findings);
@@ -1325,6 +1414,17 @@ fn check_relation<S: Space>(
             for [source, result] in &offset.pairs {
                 ops.entity(source, findings);
                 ops.entity(result, findings);
+                for member in [source, result].map(S::entity) {
+                    if !ops.entities.curve(member) {
+                        ops.refuse(
+                            findings,
+                            crate::rule!(
+                                "design.offset-member-no-curve",
+                                "SketchOffset.pairs names entity {member}, which is no curve"
+                            ),
+                        );
+                    }
+                }
                 let result = S::entity(result);
                 if !results.insert(result) || sources.contains(result) {
                     ops.refuse(findings, crate::rule!("design.offset-result-result-two-pairs-source", "an offset result is a result in two pairs or a source of the same offset"));
@@ -1640,12 +1740,12 @@ fn check_block_cycles(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
     }
 }
 
-/// Every `SketchRegion` pick: a nonempty outer boundary of non-construction
-/// curves of its sketch, and fragments below their counts.
+/// Every `SketchRegion` pick: nonempty boundaries of non-construction curves
+/// of its sketch, and fragments below their counts.
 pub(super) fn check_regions(
     index: &DesignRecords<'_>,
     sketch_regions: &[(
-        &crate::sketches::SketchId,
+        &crate::design::ids::SketchId,
         &crate::design::selection::SketchRegion,
     )],
     findings: &mut Vec<Finding>,
@@ -1662,6 +1762,16 @@ pub(super) fn check_regions(
                 crate::rule!(
                     "design.sketchregion-outer-boundary-empty",
                     "a SketchRegion's outer boundary is empty"
+                ),
+            );
+        }
+        if region.holes.iter().any(Vec::is_empty) {
+            error(
+                findings,
+                at,
+                crate::rule!(
+                    "design.sketchregion-hole-boundary-empty",
+                    "a SketchRegion's hole boundary is empty"
                 ),
             );
         }

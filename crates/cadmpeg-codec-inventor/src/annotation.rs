@@ -25,9 +25,9 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumReferences, DimensionModifier, FitZone, GeometricToleranceKind,
-    LimitsAndFits, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind,
-    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, DimensionModifier, FitZone, GeometricToleranceKind, LimitsAndFits,
+    PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind as DimensionKind, PmiMagnitude,
+    PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
 
@@ -44,8 +44,8 @@ use records::{
     relation, relation_intent_offset, tolerance_feature, tolerance_owner, trailing_reference,
     value, Measure, Record, Segment, Selector, ToleranceFeature, Value, DATUM_FEATURE, DATUM_OWNER,
     EDGE_ITEM, EDGE_SELECTOR, FACE_RELATION, FACE_SELECTOR, FEATURE_FACE_SELECTOR, FRAME_OWNER,
-    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, NAMING_TABLE, PAIR_RELATION, SIZE_RELATION,
-    TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
+    FRAME_ROW, GEOMETRY, GEOMETRY_LINK, INTENT, LEADER_OWNER, NAMING_TABLE, PAIR_RELATION,
+    SIZE_RELATION, TOLERANCE_DEVIATION, TOLERANCE_FEATURE, TOLERANCE_SYMMETRIC, WORK_AXIS,
 };
 
 /// Internal centimetres per neutral millimetre.
@@ -304,6 +304,7 @@ struct Outcome {
     dimensions: usize,
     frames: usize,
     frames_native: usize,
+    leaders_native: usize,
     datum_systems_unresolved: usize,
     unresolved_targets: usize,
     malformed: Vec<Malformed>,
@@ -521,6 +522,10 @@ fn project_segment(
         let Some(record) = segment.records.get(&label.owner) else {
             continue;
         };
+        if record.type_id == LEADER_OWNER {
+            outcome.leaders_native += 1;
+            continue;
+        }
         if record.type_id == FRAME_OWNER {
             annotations.extend(frame(
                 &scope,
@@ -617,13 +622,12 @@ fn dimension(
     } = tolerance(&value, scale);
     let mut definition = PmiDimension::new(kind);
     match value.display {
-        1 if stated.is_none() && nominal.is_some() => stated = Some(DimensionTolerance::Basic),
+        1 if !resolved => {}
+        1 if stated.is_none() => stated = Some(DimensionTolerance::Basic),
         1 => {
             definition
                 .modifiers
-                .insert(DimensionModifier::Other(cadmpeg_core::nonblank_literal!(
-                    "theoretical"
-                )));
+                .insert(DimensionModifier::TheoreticallyExact);
         }
         2 => {
             definition.modifiers.insert(DimensionModifier::Reference);
@@ -631,6 +635,7 @@ fn dimension(
         _ => {}
     }
     definition.nominal = nominal.map(Dimension::Literal);
+    let display_without_tolerance = value.display == 1 && !resolved;
     let displayed_form = stated.is_some() && value.tolerance != 0;
     definition.tolerance = stated;
     if !resolved {
@@ -644,6 +649,12 @@ fn dimension(
         PmiDefinition::Dimension(definition),
     );
     annotation.name = name.map(str::to_owned);
+    if display_without_tolerance {
+        annotation.native_options.insert(
+            cadmpeg_ir::codec_name!("inventor:display"),
+            NativeOption::Integer(Dimension::Literal(i64::from(value.display))),
+        );
+    }
     if displayed_form {
         annotation.source_settings.insert(
             cadmpeg_ir::codec_name!("inventor:tol_type"),
@@ -913,13 +924,13 @@ fn designation(class: &str, zone: FitZone) -> Option<LimitsAndFits> {
             .chars()
             .all(|character| character.is_ascii_lowercase()),
     };
-    (!letters.is_empty()
-        && valid_letters
-        && grade.chars().all(|character| character.is_ascii_digit()))
-    .then(|| LimitsAndFits {
-        form_variance: letters.to_ascii_uppercase(),
+    if !valid_letters || !grade.chars().all(|character| character.is_ascii_digit()) {
+        return None;
+    }
+    Some(LimitsAndFits {
+        form_variance: cadmpeg_core::text::NonBlankString::new(letters.to_ascii_uppercase())?,
         zone,
-        grade: grade.to_owned(),
+        grade: cadmpeg_core::text::NonBlankString::new(grade)?,
         source: None,
     })
 }
@@ -933,9 +944,8 @@ fn datums(
     outcome: &mut Outcome,
 ) -> Result<(Vec<PmiAnnotation>, HashMap<u32, PmiId>), CodecError> {
     let segment = scope.segment;
-    let mut annotations = Vec::new();
+    let mut annotations: Vec<PmiAnnotation> = Vec::new();
     let mut ids = HashMap::new();
-    let mut unlabelled = Vec::new();
     let mut features: Vec<_> = segment
         .records
         .iter()
@@ -967,33 +977,40 @@ fn datums(
             );
             continue;
         };
-        if label.is_empty() {
-            unlabelled.push((feature, id));
+        let targets = owner_targets(scope, owner, intent.as_slice(), outcome);
+        let identification = cadmpeg_core::text::NonBlankString::new(label);
+        if let Some(existing) = annotations.iter_mut().find(|item| item.id == id) {
+            if let PmiDefinition::Datum {
+                identification: current,
+            } = &mut existing.definition
+            {
+                if current.is_none() {
+                    *current = identification;
+                } else if identification.is_some() && *current != identification {
+                    outcome.refuse(
+                        segment,
+                        feature,
+                        "datum features state different labels for one owner",
+                        None,
+                    );
+                    continue;
+                }
+            }
+            ids.insert(feature, id);
             continue;
         }
-        let targets = owner_targets(scope, owner, intent.as_slice(), outcome);
         ids.insert(feature, id.clone());
         annotations.push(PmiAnnotation {
+            unstated: None,
             id,
             name: labels.get(&owner).cloned().flatten(),
             visible: None,
             targets: targets.into_iter().map(Into::into).collect(),
-            definition: PmiDefinition::Datum {
-                identification: label,
-            },
+            definition: PmiDefinition::Datum { identification },
             native_ref: None,
             native_options: NativeOptions::new(),
             source_settings: NativeOptions::new(),
         });
-    }
-    for (feature, id) in unlabelled {
-        let kept = annotations.iter().any(|annotation| annotation.id == id);
-        outcome.refuse(
-            segment,
-            feature,
-            "datum feature has an empty label",
-            (!kept).then_some(id),
-        );
     }
     Ok((annotations, ids))
 }
@@ -1107,7 +1124,6 @@ fn frame(
                 Some(DatumReference {
                     datum: datum_ids.get(datum)?.clone(),
                     precedence: std::num::NonZeroU32::new(precedence)?,
-                    common_group: None,
                     modifiers: Vec::new(),
                 })
             })
@@ -1120,10 +1136,8 @@ fn frame(
             Some(references) if references.is_empty() => None,
             Some(references) => {
                 let id = datum_system_id(segment, owner_ordinal)?;
-                let references = DatumReferences::try_from(references).map_err(|error| {
-                    CodecError::malformed(format_args!("Inventor datum system: {error}"))
-                })?;
                 annotations.push(PmiAnnotation {
+                    unstated: None,
                     id: id.clone(),
                     name: None,
                     visible: None,
@@ -1138,6 +1152,7 @@ fn frame(
         }
     };
     annotations.push(PmiAnnotation {
+        unstated: None,
         id: annotation_id(segment, owner_ordinal)?,
         name: name.map(str::to_owned),
         visible: None,
@@ -1147,7 +1162,7 @@ fn frame(
             .collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: kind,
-            magnitude,
+            magnitude: Some(magnitude),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -1155,6 +1170,7 @@ fn frame(
             modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -1177,6 +1193,12 @@ fn losses(outcome: &Outcome) -> Vec<LossNote> {
         losses.push(InventorLossCode::PmiToleranceUnresolved.note(format!(
             "{} dimensions store a tolerance outside the established forms or values; they transfer without a tolerance",
             outcome.tolerance_unresolved
+        )));
+    }
+    if outcome.leaders_native > 0 {
+        losses.push(InventorLossCode::PmiLeaderNative.note(format!(
+            "{} leader annotations have unresolved text and target fields; they stay native",
+            outcome.leaders_native
         )));
     }
     if outcome.frames_native > 0 {

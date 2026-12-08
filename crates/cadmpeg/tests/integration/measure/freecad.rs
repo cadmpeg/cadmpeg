@@ -176,7 +176,7 @@ fn a_geometry_depth_decode_notes_its_sub_full_scope() {
         .assert()
         .success()
         .stderr(predicate::str::contains(format!(
-            "note: {}: the document's scope excludes design",
+            "note: {}: the document's scope excludes design, process",
             path.display()
         )));
 }

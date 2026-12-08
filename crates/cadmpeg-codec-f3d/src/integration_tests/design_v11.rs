@@ -93,6 +93,39 @@ fn position_design_on(base: Vec<u8>) -> Vec<u8> {
 }
 
 #[test]
+fn geometry_depth_keeps_the_model_without_projecting_the_design_timeline() {
+    use cadmpeg_core::decode::DecodeDepth;
+    use cadmpeg_ir::DecodeOptions;
+
+    let mut zip = zip::ZipWriter::new_append(Cursor::new(position_design())).unwrap();
+    zip.start_file(
+        "FusionAssetName[Active]/Breps.BlobParts/Body1.smbh",
+        crate::zip_write::file_options(zip::CompressionMethod::Stored),
+    )
+    .unwrap();
+    zip.write_all(&crate::test_support::smbh_geometry_fixture::synthetic_geometry_smbh())
+        .unwrap();
+    let bytes = zip.finish().unwrap().into_inner();
+    let full = super::decode(bytes.clone());
+    let geometry = crate::test_support::archive_session::decode(
+        &mut Cursor::new(bytes),
+        &DecodeOptions {
+            depth: DecodeDepth::Geometry,
+            ..DecodeOptions::default()
+        },
+    )
+    .expect("geometry decode with a saved design timeline");
+
+    assert_eq!(geometry.report().depth(), DecodeDepth::Geometry);
+    assert_eq!(geometry.ir().scope().depth(), DecodeDepth::Geometry);
+    assert!(geometry.ir().design.containers.is_empty());
+    assert_eq!(full.ir().design.containers.len(), 1);
+    assert!(!geometry.ir().geometry.bodies.is_empty());
+    assert_eq!(geometry.ir().geometry, full.ir().geometry);
+    assert_eq!(geometry.ir().model.occurrences, full.ir().model.occurrences);
+}
+
+#[test]
 fn a_timeline_is_one_ordered_container_of_the_root_scope() {
     let decoded = super::decode(position_design());
     let ir = decoded.ir();
@@ -129,24 +162,28 @@ fn a_timeline_is_one_ordered_container_of_the_root_scope() {
         "{}",
         loss.message
     );
-    let position = ir
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.ordinal == 0)
-        .unwrap();
-    assert_eq!(members, &[Member::Feature(position.id.clone())]);
     let [feature] = ir.design.features.as_slice() else {
         panic!("one feature")
     };
-    assert_eq!(feature.id, position.id);
-    assert_eq!(feature.native_ref, position.native_ref);
+    assert_eq!(members, &[Member::Feature(feature.id.clone())]);
+    let native = crate::test_support::native_fixture::f3d_native(ir);
+    let [position] = native.design_parameter_scopes.as_slice() else {
+        panic!("one scope")
+    };
+    assert_eq!(feature.id, crate::ids::neutral_feature_id(position));
+    assert_eq!(
+        feature
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(position.id.as_str())
+    );
     assert!(matches!(
         &feature.definition.operation,
         FeatureOperation::Native { kind, .. }
-            if kind.as_str() == "f3d:captured_component_positions"
+            if kind.as_str() == "f3d:Position"
     ));
-    let report = cadmpeg_ir::validate_neutral(ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(ir).unwrap();
     let design = report
         .findings
         .iter()
@@ -185,7 +222,12 @@ fn a_geometry_scope_decode_states_no_design_scope() {
     assert!(ir.design.configurations.is_empty());
 }
 
-fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
+fn reciprocal_hole_design(
+    first: u8,
+    second: u8,
+    threaded: bool,
+    history: Option<(u32, u32)>,
+) -> (Vec<u8>, u64) {
     use crate::test_support::manifest_fixture::write_synthetic_manifests;
     use crate::test_support::streams_fixture::design_metastream_with_records;
     use crate::test_support::{indexed_header, lp_utf16, write_marked_reference};
@@ -196,16 +238,36 @@ fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
     bulk.extend_from_slice(&2u32.to_le_bytes());
     push_reference_u64(&mut bulk, 55);
     push_reference_u64(&mut bulk, 56);
-    bulk.extend_from_slice(&u32::MAX.to_le_bytes());
+    bulk.extend_from_slice(
+        &history
+            .map_or(u32::MAX, |(current, _)| current)
+            .to_le_bytes(),
+    );
     lp_utf16(&mut bulk, "Hole");
     let tail_at = cadmpeg_core::decode::u64_from_index(bulk.len());
-    let mut tail = [0u8; 98];
+    // The Thread member adds one marked reference and moves every later field by 11.
+    let shift = if threaded { 11 } else { 0 };
+    let mut tail = vec![0u8; 98 + shift];
     tail[..4].copy_from_slice(&1u32.to_le_bytes());
-    tail[12..16].copy_from_slice(&1u32.to_le_bytes());
-    tail[28] = first;
-    tail[42..46].copy_from_slice(&u32::MAX.to_le_bytes());
-    tail[73] = second;
-    for (offset, record) in [(16, 12), (30, 99), (62, 98), (75, 97), (86, 12)] {
+    tail[12..16].copy_from_slice(&(1 + u32::from(threaded)).to_le_bytes());
+    tail[28 + shift] = first;
+    tail[42 + shift..46 + shift].copy_from_slice(
+        &history
+            .map_or(u32::MAX, |(_, previous)| previous)
+            .to_le_bytes(),
+    );
+    tail[73 + shift] = second;
+    let mut references = vec![
+        (16, 12),
+        (30 + shift, 99),
+        (62 + shift, 98),
+        (75 + shift, 97),
+    ];
+    references.push((86 + shift, 12));
+    if threaded {
+        references.push((27, 100));
+    }
+    for (offset, record) in references {
         write_marked_reference(&mut tail, offset, record);
     }
     bulk.extend_from_slice(&tail);
@@ -248,44 +310,95 @@ fn reciprocal_hole_design(first: u8, second: u8) -> (Vec<u8>, u64) {
     (zip.finish().unwrap().into_inner(), tail_at)
 }
 
+/// The suppression flags of a reciprocal Hole tail decide its suppression and
+/// a conflict loss names two different flags, whether the current and
+/// preceding history-state identities are null, present, or one of each.
 #[test]
 fn reciprocal_hole_suppression_reaches_the_projected_feature() {
     use cadmpeg_ir::design::dimension::Dimension;
 
     use crate::loss::F3dLossCode;
 
-    for (first, second, suppressed) in [(0, 0, false), (1, 1, true), (1, 0, true), (0, 1, true)] {
-        let (archive, tail_at) = reciprocal_hole_design(first, second);
-        let decoded = super::decode(archive);
-        let [hole] = decoded.ir().design.features.as_slice() else {
-            panic!("one Hole feature");
-        };
-        assert_eq!(
-            hole.suppressed,
-            Some(Dimension::Literal(suppressed)),
-            "flags {first}, {second}"
-        );
-
-        let losses = &decoded.report().losses;
-        assert!(losses
-            .iter()
-            .any(|loss| loss.code == F3dLossCode::HistoryRollbackUnread.kind()));
-        let conflicts = losses
-            .iter()
-            .filter(|loss| loss.code == F3dLossCode::FeatureHoleSuppressionConflict.kind())
-            .collect::<Vec<_>>();
-        if first == second {
-            assert!(conflicts.is_empty());
-        } else {
-            let [loss] = conflicts.as_slice() else {
-                panic!("one suppression conflict");
+    for history in [None, Some((9, 8)), Some((9, u32::MAX)), Some((u32::MAX, 8))] {
+        for (first, second, threaded, suppressed, conflict) in [
+            (0, 0, false, false, false),
+            (1, 1, false, true, false),
+            (1, 0, false, true, true),
+            (0, 1, false, true, true),
+            (0, 0, true, false, false),
+            (1, 1, true, true, false),
+            (1, 0, true, true, true),
+            (0, 1, true, false, false),
+        ] {
+            let case = format!("flags {first}, {second}, threaded {threaded}, history {history:?}");
+            let (archive, tail_at) = reciprocal_hole_design(first, second, threaded, history);
+            let decoded = super::decode(archive);
+            let [hole] = decoded.ir().design.features.as_slice() else {
+                panic!("one Hole feature: {case}");
             };
-            assert!(loss.message.contains(hole.native_ref.as_deref().unwrap()));
-            assert!(loss.message.contains(&format!(
-                "{first} at byte {} and {second} at byte {}",
-                tail_at + 28,
-                tail_at + 73,
-            )));
+            assert_eq!(
+                hole.suppressed,
+                Some(Dimension::Literal(suppressed)),
+                "{case}"
+            );
+
+            let losses = &decoded.report().losses;
+            assert!(
+                losses
+                    .iter()
+                    .any(|loss| loss.code == F3dLossCode::HistoryRollbackUnread.kind()),
+                "{case}"
+            );
+            let conflicts = losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::FeatureHoleSuppressionConflict.kind())
+                .collect::<Vec<_>>();
+            if conflict {
+                let shift: u64 = if threaded { 11 } else { 0 };
+                let [loss] = conflicts.as_slice() else {
+                    panic!("one suppression conflict: {case}");
+                };
+                assert!(
+                    loss.message.contains(
+                        hole.native_ref
+                            .as_ref()
+                            .map(cadmpeg_ir::ids::Identity::as_str)
+                            .unwrap()
+                    ),
+                    "{case}"
+                );
+                assert!(
+                    loss.message.contains(&format!(
+                        "{first} at byte {} and {second} at byte {}",
+                        tail_at + 28 + shift,
+                        tail_at + 73 + shift,
+                    )),
+                    "{case}"
+                );
+            } else {
+                assert!(conflicts.is_empty(), "{case}");
+            }
+
+            // The design holds no scope for Thread record 100, so its stored
+            // flag has no Thread feature to reach.
+            let unbound = losses
+                .iter()
+                .filter(|loss| loss.code == F3dLossCode::FeatureThreadSuppressionUnbound.kind())
+                .collect::<Vec<_>>();
+            if threaded {
+                let [loss] = unbound.as_slice() else {
+                    panic!("one unbound Thread flag: {case}");
+                };
+                assert!(
+                    loss.message.contains(&format!(
+                        "Thread suppression flag {second} at byte {} for record 100",
+                        tail_at + 73 + 11,
+                    )),
+                    "{case}"
+                );
+            } else {
+                assert!(unbound.is_empty(), "{case}");
+            }
         }
     }
 }

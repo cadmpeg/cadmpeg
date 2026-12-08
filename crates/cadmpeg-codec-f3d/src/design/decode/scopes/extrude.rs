@@ -3,7 +3,9 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+mod compact_through_all;
 pub(crate) mod through_all;
+pub(crate) mod walls;
 
 use super::legacy_class_397;
 use super::legacy_class_415;
@@ -23,6 +25,7 @@ use crate::layout::compact_shifted_extrude_prologue as compact_extrude;
 use crate::layout::current_extrude_non_target_extent_pair as extrude_extent_pair;
 use crate::layout::current_extrude_operation_fields as extrude_fields;
 use crate::layout::current_extrude_shape_target_extent_prefix as extrude_target;
+use crate::layout::current_extrude_tapered_through_all_tail as tapered_all;
 use crate::layout::early_distance_extrude_absent_prefix as early_absent;
 use crate::layout::early_distance_extrude_present_prefix as early_present;
 use crate::layout::legacy_class_330_blind_cut_extrude_frame as class_330_cut;
@@ -154,6 +157,24 @@ pub(super) fn exact_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
+    if class_tag == "323"
+        && paired_class_tag == "263"
+        && paired_at
+            .checked_sub(start)
+            .zip(reference_count_at.checked_sub(start))
+            .is_some_and(|(length, count)| {
+                compact_through_all::matches_frame(
+                    u64_from_index(length),
+                    u64_from_index(count),
+                    reference_members.len(),
+                )
+            })
+    {
+        let prologue = compact_through_all::exact(bytes, start, reference_members);
+        if prologue.is_some() || compact_through_all::states_two_sided_through_all(bytes, start) {
+            return prologue;
+        }
+    }
     if paired_at
         .checked_sub(start)
         .zip(reference_count_at.checked_sub(start))
@@ -316,6 +337,38 @@ pub(super) fn exact_extrude_prologue(
     })
     .or_else(|| exact_legacy_distance_extrude_prologue(bytes, start, reference_count_at))
     .or_else(|| exact_slotted_extrude_prologue(bytes, start, reference_count_at, reference_members))
+}
+
+pub(super) fn extrude_prologue_loss(
+    bytes: &[u8],
+    start: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> cadmpeg_ir::report::loss::LossNote {
+    let mut condition = "prologue layout";
+    for typed in [false, true] {
+        let mut failure = "prologue layout";
+        let parsed = exact_current_extrude_prologue_with(
+            bytes,
+            start,
+            reference_count_at,
+            reference_members,
+            PrologueForm {
+                legacy_class_415_symmetric_distance: false,
+                typed,
+                any_direction: !typed,
+            },
+            &mut failure,
+        );
+        if parsed.is_none()
+            && (condition == "prologue layout"
+                || failure == "unmapped direction and side-extent combination")
+        {
+            condition = failure;
+        }
+    }
+    crate::loss::F3dLossCode::FeatureExtrudePrologueUnparsed
+        .note(format!("Extrude prologue admission failed: {condition}."))
 }
 
 pub(crate) fn extrude_marked_reference_slots(
@@ -1126,9 +1179,12 @@ fn exact_current_extrude_prologue(
         start,
         reference_count_at,
         reference_members,
-        legacy_class_415_symmetric_distance,
-        false,
-        false,
+        PrologueForm {
+            legacy_class_415_symmetric_distance,
+            typed: false,
+            any_direction: false,
+        },
+        &mut "prologue layout",
     )
 }
 
@@ -1145,9 +1201,12 @@ fn exact_slotted_extrude_prologue(
         start,
         reference_count_at,
         reference_members,
-        false,
-        false,
-        true,
+        PrologueForm {
+            legacy_class_415_symmetric_distance: false,
+            typed: false,
+            any_direction: true,
+        },
+        &mut "prologue layout",
     )
 }
 
@@ -1164,10 +1223,21 @@ pub(super) fn exact_typed_extrude_prologue(
         start,
         reference_count_at,
         reference_members,
-        false,
-        true,
-        false,
+        PrologueForm {
+            legacy_class_415_symmetric_distance: false,
+            typed: true,
+            any_direction: false,
+        },
+        &mut "prologue layout",
     )
+}
+
+/// The prologue spelling and admission scope that one parse attempt accepts.
+#[derive(Clone, Copy)]
+struct PrologueForm {
+    legacy_class_415_symmetric_distance: bool,
+    typed: bool,
+    any_direction: bool,
 }
 
 /// The current Extrude prologue in one reference spelling. The typed form
@@ -1178,11 +1248,16 @@ fn exact_current_extrude_prologue_with(
     start: usize,
     reference_count_at: usize,
     reference_members: &[u32],
-    legacy_class_415_symmetric_distance: bool,
-    typed: bool,
-    any_direction: bool,
+    form: PrologueForm,
+    failure: &mut &'static str,
 ) -> Option<DesignExtrudePrologue> {
     const PROFILE_NORMAL_UNIT_EPS: f64 = 1.0e-12;
+
+    let PrologueForm {
+        legacy_class_415_symmetric_distance,
+        typed,
+        any_direction,
+    } = form;
 
     if legacy_class_415_symmetric_distance
         && (View::u32_le_at(bytes, start.checked_add(class_415::PREFIX_CONSTANT)?)? != 1
@@ -1194,6 +1269,7 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
+    *failure = "prologue prefix or unique referenced operation";
     let direct_offset = if typed {
         let marker = start.checked_add(shifted_typed::MARKER)?;
         if bytes.get(
@@ -1379,6 +1455,7 @@ fn exact_current_extrude_prologue_with(
         .map_or((direct_offset, None), |(offset, reference)| {
             (offset, Some(reference))
         });
+    *failure = "operation, direction, Boolean, or start-support tag";
     let operation = extrude_operation_at(bytes, operation_offset)?;
     let direction_offset = operation_offset.checked_add(extrude_fields::DIRECTION)?;
     let face_extend_offset = operation_offset.checked_add(extrude_fields::FACE_EXTEND)?;
@@ -1396,6 +1473,7 @@ fn exact_current_extrude_prologue_with(
     let solid_operation = flag_byte_at(bytes, solid_operation_offset)?;
     let start_offset = operation_offset.checked_add(extrude_fields::START_SUPPORT)?;
     let start_support = extrude_start_at(bytes, start_offset)?;
+    *failure = "profile-normal padding or unit vector";
     let profile_normal_offset = operation_offset.checked_add(extrude_fields::PROFILE_NORMAL)?;
     if bytes
         .get(operation_offset.checked_add(extrude_fields::ZERO_RUN_3)?..profile_normal_offset)?
@@ -1415,6 +1493,7 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
+    *failure = "nullable extent reference slots";
     let mut extent_cursor = profile_normal_offset.checked_add(24)?;
     let mut final_slot_reference = None;
     let mut slot_presence = [false; 7];
@@ -1467,6 +1546,7 @@ fn exact_current_extrude_prologue_with(
     if first_side_target_ordinal.is_some() {
         extent_cursor = extent_cursor.checked_add(5)?;
     }
+    *failure = "extent layout, target references, or side bounds";
     let first_side_extent_offset = extent_cursor;
     let first_side_extent = View::u32_le_at(bytes, first_side_extent_offset)?;
     let first_target_option = (first_side_extent == 2)
@@ -1495,6 +1575,16 @@ fn exact_current_extrude_prologue_with(
     {
         return None;
     }
+    let tapered_tail = (!typed && direction_face_extend_values[0] == 2)
+        .then(|| {
+            tapered_through_all_tail(
+                bytes,
+                first_side_extent_offset,
+                reference_count_at,
+                reference_members,
+            )
+        })
+        .flatten();
     let second_side_extent_offset = if first_side_extent == 2 {
         let target_option = first_target_option;
         let payload_second = first_side_extent_offset
@@ -1548,6 +1638,7 @@ fn exact_current_extrude_prologue_with(
             first_side_extent_offset.checked_add(extrude_extent_pair::ZERO_RUN_5)?
                 ..first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?,
         )? != [0; 5]
+            && tapered_tail.is_none()
         {
             return None;
         }
@@ -1591,24 +1682,27 @@ fn exact_current_extrude_prologue_with(
     } else {
         None
     };
+    *failure = "distance target option or measurement tail";
     let (distance_tail, opaque_distance_word) = if first_side_extent == 2 {
         (None, None)
     } else {
         let target_option_offset =
             first_side_extent_offset.checked_add(extrude_extent_pair::TARGET_OPTION)?;
         let target_option = View::u32_le_at(bytes, target_option_offset)?;
-        let tail = (!typed && matches!(direction_face_extend_values[0], 2 | 3))
-            .then(|| {
-                extrude_distance_tail(
-                    bytes,
-                    (target_option, target_option_offset),
-                    second_side_extent_offset,
-                    reference_count_at,
-                    reference_members,
-                    direction_face_extend_values[0],
-                )
-            })
-            .flatten();
+        let tail = tapered_tail.or_else(|| {
+            (!typed && matches!(direction_face_extend_values[0], 2 | 3))
+                .then(|| {
+                    extrude_distance_tail(
+                        bytes,
+                        (target_option, target_option_offset),
+                        second_side_extent_offset,
+                        reference_count_at,
+                        reference_members,
+                        direction_face_extend_values[0],
+                    )
+                })
+                .flatten()
+        });
         match (target_option, tail) {
             (0, tail) => (tail, None),
             (1, Some(tail)) => (Some(tail), None),
@@ -1659,6 +1753,7 @@ fn exact_current_extrude_prologue_with(
         (2, [2, 2], Some(2)) => Some(DesignExtrudeExtent::TwoSidedToTargetsOptionTwo),
         _ => None,
     };
+    *failure = "unmapped direction and side-extent combination";
     let extent = unsettled_target
         .or_else(|| {
             exact_extrude_extent(direction_face_extend_values[0], side_extent_discriminators)
@@ -1710,6 +1805,75 @@ fn exact_current_extrude_prologue_with(
         start: start_support,
         start_offset: u64_from_index(start_offset),
     })
+}
+
+fn tapered_through_all_tail(
+    bytes: &[u8],
+    first: usize,
+    reference_count_at: usize,
+    reference_members: &[u32],
+) -> Option<DesignExtrudeDistanceTail> {
+    if first.checked_add(tapered_all::LEN)? > reference_count_at {
+        return None;
+    }
+    for (offset, expected) in [
+        (
+            tapered_all::FIRST_SIDE_EXTENT,
+            tapered_all::FIRST_SIDE_EXTENT_VALUE,
+        ),
+        (tapered_all::FIRST_CONTROL, tapered_all::FIRST_CONTROL_VALUE),
+        (tapered_all::TARGET_OPTION, tapered_all::TARGET_OPTION_VALUE),
+        (
+            tapered_all::SECOND_SIDE_EXTENT,
+            tapered_all::SECOND_SIDE_EXTENT_VALUE,
+        ),
+        (
+            tapered_all::SECOND_CONTROL,
+            tapered_all::SECOND_CONTROL_VALUE,
+        ),
+        (tapered_all::MEASUREMENT, tapered_all::MEASUREMENT_VALUE),
+    ] {
+        if View::u32_le_at(bytes, first.checked_add(offset)?)? != expected {
+            return None;
+        }
+    }
+    for offset in [tapered_all::SEPARATOR, tapered_all::POST_TAPER_SEPARATOR] {
+        if bytes.get(first.checked_add(offset)?) != Some(&0) {
+            return None;
+        }
+    }
+    let padding = first.checked_add(tapered_all::ZERO_RUN_2)?;
+    if bytes.get(padding..padding.checked_add(2)?)? != [0; 2]
+        || !reference_members.contains(&marked_record_reference(
+            bytes,
+            first.checked_add(tapered_all::SECOND_TAPER_REFERENCE)?,
+        )?)
+    {
+        return None;
+    }
+    Some(DesignExtrudeDistanceTail {
+        target_option: tapered_all::TARGET_OPTION_VALUE,
+        target_option_offset: u64_from_index(first.checked_add(tapered_all::TARGET_OPTION)?),
+        measurement: DesignExtrudeMeasurement::Sided,
+        measurement_offset: u64_from_index(first.checked_add(tapered_all::MEASUREMENT)?),
+    })
+}
+
+pub(crate) fn assumes_tapered_through_all(prologue: DesignExtrudePrologue) -> bool {
+    matches!(
+        prologue,
+        DesignExtrudePrologue::ReferenceAware {
+            direction_face_extend_values: [2, _],
+            side_extent_discriminators: [4, 4],
+            extent: DesignExtrudeExtent::TwoSidedThroughAll,
+            distance_tail: Some(DesignExtrudeDistanceTail {
+                target_option: 1,
+                measurement: DesignExtrudeMeasurement::Sided,
+                ..
+            }),
+            ..
+        }
+    )
 }
 
 /// The fields after the second-side value of a two-sided or symmetric
@@ -2142,6 +2306,7 @@ pub(crate) fn exact_extrude_extent(
         (2, [2, 0 | 2]) => Some(DesignExtrudeExtent::TwoSidedToFaces),
         (2, [1, 1]) => Some(DesignExtrudeExtent::TwoSidedDistance),
         (2, [1, 4]) => Some(DesignExtrudeExtent::TwoSidedDistanceThroughAll),
+        (2, [4, 4]) => Some(DesignExtrudeExtent::TwoSidedThroughAll),
         (3, [1, 0]) => Some(DesignExtrudeExtent::SymmetricDistance),
         (3, [4, 4]) => Some(DesignExtrudeExtent::SymmetricThroughAll),
         _ => None,

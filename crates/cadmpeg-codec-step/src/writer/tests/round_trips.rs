@@ -269,7 +269,7 @@ fn align_sheet_edge_to_pcurve(
             .find(|point| point.id == point_id)
             .expect("sheet edge point")
             .set_position(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(position)
+                cadmpeg_ir::units::FinitePoint3::new(position)
                     .expect("a finite position is a point"),
             );
     }
@@ -478,7 +478,6 @@ pub(super) fn cylinder_surface_doc() -> CadIr {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir
 }
@@ -798,8 +797,8 @@ pub(crate) fn writer_round_trips_edge_based_wire_bodies() {
         decoded.ir().geometry.bodies[0].color,
         Some(cadmpeg_ir::topology::Color::new(0.2, 0.4, 0.8, 1.0).expect("valid color"))
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -933,14 +932,12 @@ pub(crate) fn analytic_conics_round_trip_through_step() {
             id: CurveId::mint("test:model:curve#parabola").expect("identity grammar"),
             geometry: parabola.clone(),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
             id: CurveId::mint("test:model:curve#hyperbola").expect("identity grammar"),
             geometry: hyperbola.clone(),
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -983,7 +980,6 @@ pub(crate) fn standalone_geometry_uses_general_shape_representation() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let output = export(&ir);
     assert!(output.contains("SHAPE_REPRESENTATION('',"));
@@ -1185,7 +1181,6 @@ fn writer_round_trips_binding_scoped_appearance_visibility() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#hidden-face"
@@ -1195,7 +1190,6 @@ fn writer_round_trips_binding_scoped_appearance_visibility() {
         appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: Some(false),
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1250,7 +1244,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearances.push(Appearance {
         id: second_appearance.clone(),
@@ -1266,7 +1259,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         ),
         properties: std::collections::BTreeMap::new(),
         textures: Vec::new(),
-        native_ref: None,
     });
     ir.model.appearance_bindings.push(AppearanceBinding {
         id: "test:model:appearance-binding#transparent-face"
@@ -1276,7 +1268,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1289,7 +1280,6 @@ fn writer_round_trips_surface_appearance_transparency() {
         appearance: second_appearance,
         precedence: None,
         source_entity_id: None,
-        object_type: None,
         visible: None,
         channels: std::collections::BTreeMap::new(),
         native_ref: None,
@@ -1336,7 +1326,7 @@ fn writer_round_trips_presentation_layer_visibility() {
         parent: None,
         description: Some("layer visibility".into()),
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 
@@ -1380,7 +1370,7 @@ fn writer_round_trips_empty_presentation_layer_label() {
         parent: None,
         description: Some("unnamed layer".into()),
         visible: Some(false),
-        items: vec![PresentationItem::Body { body }.into()],
+        items: std::collections::BTreeSet::from([PresentationItem::Body { body }.into()]),
         native_ref: None,
     });
 
@@ -1481,7 +1471,6 @@ fn analytic_surfaces_map_to_their_step_entities() {
             id: SurfaceId::mint("test:model:surface#s").expect("identity grammar"),
             geometry: geom,
             source_object: None,
-            native_ref: None,
         });
         // Surfaces alone aren't reachable from a shell, so they won't be emitted
         // by the topology walk; emit directly via the geometry module instead.
@@ -1642,8 +1631,8 @@ fn writer_orders_edge_loop_coedges_by_oriented_endpoints() {
         decoded.ir().geometry.faces.len(),
         source.geometry.faces.len()
     );
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1754,7 +1743,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
     ir.geometry.shells[0].add_wire_edge(second.id.clone());
     ir.geometry.edges.push(second);
     cadmpeg_ir::examples::add_document_root(&mut ir);
-    assert!(cadmpeg_ir::validate_neutral(&ir, Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(&ir)
         .expect("neutral validation")
         .is_ok());
     let mut output = Vec::new();
@@ -1773,7 +1762,7 @@ fn disconnected_wire_edges_export_in_separate_connected_sets() {
         .decode(&mut Cursor::new(output), &DecodeOptions::default())
         .expect("round trip");
     assert_eq!(decoded.ir().geometry.edges.len(), 2);
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("validation")
         .is_ok());
 }
@@ -1807,7 +1796,7 @@ fn ap242_annotation_mesh_round_trips_as_presentation() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     let mesh = &round.ir().model.tessellations[0];
-    let cadmpeg_ir::tessellation::Meshed::Pmi { pmi } = &mesh.of else {
+    let cadmpeg_ir::tessellation::Meshed::Presentation { presentation } = &mesh.of else {
         panic!("mesh must name its annotation")
     };
     assert!(round
@@ -1815,40 +1804,6 @@ fn ap242_annotation_mesh_round_trips_as_presentation() {
         .model
         .pmi
         .iter()
-        .any(|annotation| &annotation.id == pmi));
+        .any(|annotation| &annotation.id == presentation));
     assert_eq!(mesh.triangles(), [[0, 1, 2]]);
-}
-
-#[test]
-fn tessellated_presentation_reports_omitted_text_and_placement() {
-    let decoded = crate::test_support::exchange::decode_inline(
-        "#1=COORDINATES_LIST('',3,((0.,0.,0.),(1.,0.,0.),(0.,1.,0.)));\n#2=TRIANGULATED_SURFACE_SET('',#1,3,$,(),((1,2,3)));\n#3=TESSELLATED_ANNOTATION_OCCURRENCE('note',(),#2);",
-    );
-    let mut ir = unit_cube().unwrap();
-    ir.model.pmi = decoded.ir().model.pmi.clone();
-    ir.model.tessellations = decoded.ir().model.tessellations.clone();
-    let cadmpeg_ir::PmiDefinition::Presentation {
-        text, placement, ..
-    } = &mut ir.model.pmi[0].definition
-    else {
-        panic!("presentation")
-    };
-    *text = Some("note".into());
-    *placement = Some(Transform::default());
-    let mut bytes = Vec::new();
-    let report = write_step(
-        &ir,
-        &mut bytes,
-        StepSchema::Ap242Edition3,
-        &StepWriteOptions::default(),
-    )
-    .unwrap();
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::TessellationPmiPlacementOmitted.kind()));
-    assert!(report
-        .losses
-        .iter()
-        .any(|loss| loss.code == StepLossCode::TessellationPmiTextOmitted.kind()));
 }

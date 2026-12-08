@@ -32,7 +32,15 @@
               }
             },
             "name": "length",
-            "native_options": {},
+            "native_options": {
+              "nx:expression-table-marker": {
+                "kind": "text",
+                "value": {
+                  "kind": "literal",
+                  "value": "hostglobalvariables"
+                }
+              }
+            },
             "native_ref": "nx:om-entry-0:expression#99",
             "position": 0,
             "scope": "nx:document:product-definition#root",
@@ -49,6 +57,8 @@
             }
           }
         ],
+        "programs": [],
+        "publications": [],
         "scopes": [
           {
             "active_arrangements": [],
@@ -102,7 +112,6 @@
         "physics_scenes": [],
         "pmi": [],
         "point_clouds": [],
-        "presentation_documents": [],
         "presentation_layers": [],
         "product_definitions": [
           {
@@ -112,7 +121,6 @@
             "instance_bodies": [],
             "kind": "part",
             "occurrences": [],
-            "representations": [],
             "storage": {
               "document": {},
               "kind": "file"
@@ -120,10 +128,8 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
-        "tessellations": [],
-        "view_presentations": []
+        "tessellations": []
       },
       "native": {
         "nx": {
@@ -279,9 +285,23 @@
           ]
         }
       },
+      "process": {
+        "features": [],
+        "groups": [],
+        "machines": [],
+        "operations": [],
+        "parameters": [],
+        "presets": [],
+        "programs": [],
+        "setups": [],
+        "states": [],
+        "toolpaths": [],
+        "tools": []
+      },
       "scope": {
         "design": true,
-        "model": true
+        "model": true,
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -363,7 +383,7 @@
       ],
       "transfer": {
         "geometry_transferred": false,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -381,6 +401,7 @@
             "fields": {
               "definition": "derived",
               "kind": "derived",
+              "native_options": "derived",
               "native_ref": "derived",
               "position": "derived",
               "unit": "derived",

@@ -7,11 +7,11 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::{u64_from_index, DecodeContext};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::{BodyId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids;
@@ -19,66 +19,10 @@ use crate::loss::StepLossCode;
 use crate::parse::{Exchange, RawRecord, Value};
 
 use super::geometry::GeometryData;
+use super::representation;
 use super::topology::TopologyData;
 use super::StageOutcome;
 use super::{RecordExt, ValueExt};
-
-pub(super) struct AnnotationMeshes {
-    annotation_items: BTreeMap<u64, BTreeSet<u64>>,
-    undeclared: BTreeSet<u64>,
-}
-
-impl AnnotationMeshes {
-    pub(super) fn link(
-        &mut self,
-        ir: &mut CadIr,
-        losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-    ) {
-        let presentations = ir
-            .model
-            .pmi
-            .iter()
-            .filter(|annotation| {
-                matches!(
-                    annotation.definition,
-                    cadmpeg_ir::pmi::PmiDefinition::Presentation { .. }
-                )
-            })
-            .map(|annotation| annotation.id.clone())
-            .collect::<BTreeSet<_>>();
-        let meshes = ir
-            .model
-            .tessellations
-            .iter()
-            .enumerate()
-            .map(|(index, mesh)| (mesh.id.to_string(), index))
-            .collect::<BTreeMap<_, _>>();
-        for (&item, occurrences) in &self.annotation_items {
-            if occurrences.len() != 1 {
-                continue;
-            }
-            let Some(&occurrence) = occurrences.first() else {
-                continue;
-            };
-            let pmi = cadmpeg_ir::ids::PmiId::from(ids::presentation(kind!("pmi"), occurrence));
-            if !presentations.contains(&pmi) {
-                continue;
-            }
-            let mesh_id = ids::tessellation(kind!("mesh"), item);
-            let Some(&index) = meshes.get(mesh_id.as_str()) else {
-                continue;
-            };
-            let mesh = &mut ir.model.tessellations[index];
-            if matches!(mesh.of, Meshed::Unresolved) {
-                mesh.of = Meshed::Pmi { pmi };
-                self.undeclared.remove(&item);
-            }
-        }
-        for id in &self.undeclared {
-            losses.push(StepLossCode::TessellationItemUndeclared.note(format!("tessellation item #{id} is not declared by an exact body container; mesh retained as detached")));
-        }
-    }
-}
 
 pub(super) fn decode(
     exchange: &Exchange,
@@ -87,7 +31,7 @@ pub(super) fn decode(
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
-) -> Result<StageOutcome<AnnotationMeshes>, CodecError> {
+) -> Result<StageOutcome<()>, CodecError> {
     let mut admitted_meshes = u64_from_index(ir.model.tessellations.len());
     let item_owners = definition_items(exchange, definitions_by_shape);
     let mut coordinates = BTreeMap::new();
@@ -196,7 +140,6 @@ pub(super) fn decode(
     drop(product_representation_items);
     drop(product_representations);
     drop(representation_cache);
-    let mut annotation_items = BTreeMap::<u64, BTreeSet<u64>>::new();
     for (&id, record) in exchange.records() {
         if !has_entity(record, "TESSELLATED_ANNOTATION_OCCURRENCE") {
             continue;
@@ -224,18 +167,14 @@ pub(super) fn decode(
             ctx,
         };
         associator.visit(item, None)?;
-        for &item in associator.walk.followed.keys() {
-            annotation_items.entry(item).or_default().insert(id);
-        }
     }
-    let mut undeclared = BTreeSet::new();
     for id in unresolved_placements {
         losses.push(StepLossCode::TessellationPlacementUnresolved.note(format!(
             "repositioned tessellated item #{id} has no valid AXIS2_PLACEMENT_3D; unresolved placement is not applied"
         )));
     }
     for id in unresolved_containers {
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"]) else {
@@ -566,7 +505,9 @@ pub(super) fn decode(
             (None, None) => Meshed::Unresolved,
         };
         if !declared_items.contains(&id) && matches!(of, Meshed::Body { .. } | Meshed::Unresolved) {
-            undeclared.insert(id);
+            losses.push(StepLossCode::TessellationItemUndeclared.note(format!(
+                "tessellation item #{id} is not declared by an exact body container; mesh retained as detached"
+            )));
         }
         let source_object = if !declared_items.contains(&id)
             || item_bodies.get(&id).is_some_and(BTreeSet::is_empty)
@@ -594,10 +535,7 @@ pub(super) fn decode(
         }
     }
     Ok(StageOutcome {
-        value: AnnotationMeshes {
-            annotation_items,
-            undeclared,
-        },
+        value: (),
         claims: typed,
         losses,
         notes: Vec::new(),
@@ -684,7 +622,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return self.crowd(id);
         }
         followed.insert(key);
-        let Some(record) = self.exchange.records().get(&id) else {
+        let Some(record) = self.exchange.records().get(id) else {
             return Ok(());
         };
         self.walk.active.insert(id);
@@ -720,9 +658,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             if self.mode != AssociationMode::DetachedAnnotation {
                 self.body_context_items.insert(id);
             }
-            if self.mode != AssociationMode::DetachedAnnotation {
-                self.declared_items.insert(id);
-            }
+            self.declared_items.insert(id);
             associate_bodies(self.item_bodies, id, self.bodies);
             if let Some(placement) = placement {
                 self.placements.entry(id).or_default().push(placement);
@@ -769,7 +705,7 @@ impl TessellationItemAssociator<'_, '_, '_> {
             return Ok(());
         }
         self.crowded_placements.insert(id);
-        let Some(record) = self.exchange.records().get(&id) else {
+        let Some(record) = self.exchange.records().get(id) else {
             return Ok(());
         };
         let Some(kind) = entity_kind(
@@ -939,30 +875,7 @@ fn definition_items(
     exchange: &Exchange,
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
 ) -> BTreeMap<u64, BTreeSet<ProductDefinitionId>> {
-    let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
-    for record in exchange.records().values() {
-        if record
-            .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
-            .is_some()
-        {
-            continue;
-        }
-        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
-            continue;
-        };
-        let base = record
-            .partial("REPRESENTATION_RELATIONSHIP")
-            .unwrap_or(relationship);
-        let mut ends = relationship
-            .parameters
-            .iter()
-            .chain(&base.parameters)
-            .filter_map(ValueExt::reference);
-        if let (Some(left), Some(right)) = (ends.next(), ends.next()) {
-            related.entry(left).or_default().insert(right);
-            related.entry(right).or_default().insert(left);
-        }
-    }
+    let related = representation::related(exchange);
     let mut owners = BTreeMap::<u64, BTreeSet<ProductDefinitionId>>::new();
     for (_, record) in exchange.entities("SHAPE_DEFINITION_REPRESENTATION") {
         let Some(partial) = record.partial("SHAPE_DEFINITION_REPRESENTATION") else {
@@ -977,19 +890,11 @@ fn definition_items(
         let Some(definition) = definitions_by_shape.get(&shape) else {
             continue;
         };
-        let mut seen = BTreeSet::from([representation]);
-        let mut pending = vec![representation];
-        while let Some(current) = pending.pop() {
-            for &next in related.get(&current).into_iter().flatten() {
-                if seen.insert(next) {
-                    pending.push(next);
-                }
-            }
-        }
-        let mut items = product_representation_items(exchange, &seen);
+        let joined = representation::joined(representation, &related);
+        let mut items = product_representation_items(exchange, &joined);
         let containers = items.clone();
         for container in containers {
-            let Some(record) = exchange.records().get(&container) else {
+            let Some(record) = exchange.records().get(container) else {
                 continue;
             };
             let Some(kind) = entity_kind(record, &["TESSELLATED_SOLID", "TESSELLATED_SHELL"])
@@ -1013,7 +918,7 @@ fn product_representation_items(
 ) -> BTreeSet<u64> {
     representations
         .iter()
-        .filter_map(|id| exchange.records().get(id))
+        .filter_map(|id| exchange.records().get(*id))
         .filter_map(representation_items)
         .flatten()
         .collect()

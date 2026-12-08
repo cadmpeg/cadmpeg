@@ -107,8 +107,23 @@ pub(in crate::native) struct FeatureSymbolicThread {
 }
 
 impl FeatureSymbolicThread {
+    /// The thread profile, such as `M Profile` or `UNC`.
+    pub(in crate::native) fn profile(&self) -> Option<&str> {
+        self.text_frames.first().map(|frame| frame.value.as_str())
+    }
+
     pub(in crate::native) fn designation(&self) -> Option<&str> {
         self.text_frames.get(1).map(|frame| frame.value.as_str())
+    }
+
+    pub(in crate::native) fn mode(&self) -> Option<&str> {
+        let mut modes = self
+            .text_frames
+            .iter()
+            .map(|frame| frame.value.as_str())
+            .filter(|value| super::symbolic_thread::is_mode(value));
+        let mode = modes.next()?;
+        modes.next().is_none().then_some(mode)
     }
 }
 

@@ -7,6 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
@@ -128,7 +129,9 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
@@ -230,7 +233,6 @@ pub(super) fn transfer(
 
     let mut projected = Vec::new();
     let mut length_dimensions = 0usize;
-    let mut inferred_linear_kinds = 0usize;
     let mut assumed_length_kinds = 0usize;
     let mut surface_targets = 0usize;
     let mut edge_targets = 0usize;
@@ -265,14 +267,12 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        let is_linear_kind_inference = kind_text == "Linear";
-        let dimension_kind = dimension_kind(kind_text);
-        let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
-        let quantity = if dimension_kind == DimensionKind::Angular {
-            PmiQuantity::Angle
-        } else {
-            PmiQuantity::Length
+        let Some(dimension_kind) = dimension_kind(kind_text) else {
+            unformed.push(record);
+            continue;
         };
+        let is_unknown_kind = matches!(dimension_kind, DimensionKind::Native(_));
+        let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         if quantity == PmiQuantity::Angle
             && !matches!(
                 fields.angular_unit,
@@ -350,9 +350,6 @@ pub(super) fn transfer(
             definition,
             targets,
         });
-        if is_linear_kind_inference {
-            inferred_linear_kinds += 1;
-        }
         if is_unknown_kind {
             assumed_length_kinds += 1;
         }
@@ -435,11 +432,6 @@ pub(super) fn transfer(
     if edge_targets != 0 {
         losses.push(CreoLossCode::PmiDimensionTargetInferred.note(format!(
             "{edge_targets} dimension(s) referencing two edges use, for each edge, its face that the other edge does not bound."
-        )));
-    }
-    if inferred_linear_kinds != 0 {
-        losses.push(CreoLossCode::PmiDimensionKindInferred.note(format!(
-            "{inferred_linear_kinds} Creo linear dimension kind(s) use Location as the inferred semantic kind."
         )));
     }
     if assumed_length_kinds != 0 {
@@ -535,14 +527,17 @@ fn retain_first_real(slot: &mut Option<f64>, value: f64) -> bool {
     }
 }
 
-fn dimension_kind(source: &str) -> DimensionKind {
-    match source {
-        "Linear" => DimensionKind::Location,
+fn dimension_kind(source: &str) -> Option<DimensionKind> {
+    Some(match source {
+        "Linear" => DimensionKind::Linear,
         "Diameter" => DimensionKind::Diameter,
         "Radius" => DimensionKind::Radius,
         "Angle" => DimensionKind::Angular,
-        _ => DimensionKind::Other(source.to_owned()),
-    }
+        _ => DimensionKind::Native(NativeName::text(
+            cadmpeg_ir::codec_id!("creo"),
+            NonBlankString::new(source)?,
+        )),
+    })
 }
 
 fn value_for(value: f64, quantity: PmiQuantity, length_scale: f64) -> Option<PmiValue> {
@@ -636,7 +631,7 @@ fn tolerance(
                         upper_deviation,
                         SYMMETRIC_ANGLE_LIMIT_ROUNDING_TOLERANCE_RAD,
                     ),
-                    PmiQuantity::Ratio => return None,
+                    PmiQuantity::Ratio | PmiQuantity::Area => return None,
                 };
                 ((lower_comparison - upper_comparison).abs() <= rounding_tolerance)
                     .then_some(f64::midpoint(lower_deviation, upper_deviation))
@@ -727,12 +722,8 @@ mod tests {
         bool,
         DimensionKind,
     ) {
-        let dimension_kind = dimension_kind(kind);
-        let quantity = if dimension_kind == DimensionKind::Angular {
-            PmiQuantity::Angle
-        } else {
-            PmiQuantity::Length
-        };
+        let dimension_kind = dimension_kind(kind).expect("a stated kind");
+        let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         let raw_nominal = fields.nominal;
         let (tolerance, unresolved) =
             tolerance(fields, raw_nominal, LimitForm::Absolute, quantity, 1.0);
@@ -977,7 +968,7 @@ mod tests {
                     ..DimensionFields::default()
                 },
             );
-            assert_eq!(kind, DimensionKind::Location);
+            assert_eq!(kind, DimensionKind::Linear);
             close(nominal.expect("nominal").value.get(), expected_nominal);
             assert!(tolerance.is_none());
             assert!(unresolved);

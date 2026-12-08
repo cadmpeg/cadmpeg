@@ -372,10 +372,10 @@ fn declaration_order_overrides_elimination() {
 
 mod projection {
     use super::*;
+    use crate::design_read::sketches::SketchGeometry;
     use crate::records::SketchInputKind;
     use cadmpeg_ir::math::Point2;
     use cadmpeg_ir::scalar::{Angle, Length};
-    use cadmpeg_ir::sketches::SketchGeometry;
 
     const LANE: &str = "sldprt:feature-input:resolved-features#7";
     const FEATURE: &str = "feature";

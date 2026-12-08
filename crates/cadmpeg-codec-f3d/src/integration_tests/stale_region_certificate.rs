@@ -1,25 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Counted partial-curve selections bind trimmed neutral Extrude regions.
 
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse, SketchFrame, SketchGeometry};
 use cadmpeg_core::serde_erase::json;
 use std::collections::HashMap;
 
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use cadmpeg_core::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
-use cadmpeg_ir::features::Feature;
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchGeometry, SketchPlacement};
 
+use crate::design::extrude_travel::TravelSides;
 use crate::design::geometry::ProfileGeometryWork;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, ExtrudeProfileResolution, SketchCurveSelectionResolution,
 };
 use crate::loss::F3dLossCode;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::feature::scope::{
     DesignExtrudeScope, DesignParameterScope, DesignScopePayload,
 };
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
+use crate::test_support::extrusion::{distance, extrusion, travel};
 use cadmpeg_ir::report::loss::LossNote;
 
 const REGION_TOLERANCE: f64 = 1.0e-7;
@@ -30,17 +32,26 @@ use crate::history_records::{
     AsmHistoricalOptionalCarrierBinding, AsmHistoricalPoint, AsmHistoricalRelation,
     AsmHistoricalTopology,
 };
+fn line(start: (f64, f64), end: (f64, f64)) -> SketchGeometry {
+    SketchGeometry::line(
+        cadmpeg_ir::math::Point2::new(start.0, start.1),
+        cadmpeg_ir::math::Point2::new(end.0, end.1),
+    )
+    .unwrap()
+}
+
 fn fixture_with_flags(
-    geometry: Vec<serde_json::Value>,
+    geometry: Vec<SketchGeometry>,
     profile_entities: &[&[usize]],
     members: &[(u32, bool)],
+    piece_words: [u32; 2],
 ) -> (
     Sketch,
     Vec<SketchEntity>,
     Vec<SketchCurveIdentity>,
     DesignParameterScope,
 ) {
-    let sketch_id = cadmpeg_ir::sketches::SketchId::mint("synthetic:test:sketch#42").unwrap();
+    let sketch_id = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#42").unwrap();
     let mut entities = Vec::new();
     let mut curves = Vec::new();
     for (index, geometry) in geometry.into_iter().enumerate() {
@@ -48,7 +59,7 @@ fn fixture_with_flags(
         entities.push(SketchEntity::new(
             crate::ids::neutral_sketch_curve_id(&sketch_id, u64::from(primary), 0),
             sketch_id.clone(),
-            json::from_value::<SketchGeometry>(geometry).unwrap(),
+            geometry,
         ));
         curves.push(SketchCurveIdentity {
             id: format!("f3d:Design/BulkStream.dat:curve#{primary}"),
@@ -64,6 +75,7 @@ fn fixture_with_flags(
             geometry: None,
             planar_z_noise: None,
             tail_marker: None,
+            construction: None,
         });
     }
     let profiles = profile_entities
@@ -71,22 +83,24 @@ fn fixture_with_flags(
         .map(|indices| {
             indices
                 .iter()
-                .map(|index| json!({"entity": entities[*index].id(), "reversed": false}))
-                .collect::<Vec<_>>()
+                .map(|index| SketchEntityUse {
+                    entity: entities[*index].id().clone(),
+                    reversed: false,
+                })
+                .collect()
         })
-        .collect::<Vec<_>>();
+        .collect();
     let sketch = Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
+        frame: SketchFrame::new(
             Point3::new(0.0, 0.0, 10.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: json::from_value(json!(profiles)).unwrap(),
+        profiles,
         native_ref: None,
     };
     let members = members
@@ -95,7 +109,7 @@ fn fixture_with_flags(
             json!({
                 "kind": 3, "kind_offset": 0, "curve_primary_id": primary,
                 "curve_primary_id_offset": 4,
-                "incidence_words": [0, 0, 0, u32::from(*reversed), 3, 8, 0, 0],
+                "incidence_words": [0, 0, 0, u32::from(*reversed), piece_words[0], piece_words[1], 0, 0],
                 "incidence_words_offset": 8,
             })
         })
@@ -335,22 +349,35 @@ fn rotate_sides(after: &mut AsmHistoricalTopology, sides: &[(i64, bool, f64)]) {
     }
 }
 fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
+    bind_cut_selection(both, &[(99, false), (surviving, false)], false, true)
+}
+
+fn bind_cut_selection(
+    both: bool,
+    members: &[(u32, bool)],
+    named_ring: bool,
+    certificate: bool,
+) -> (ProfileRef, Vec<LossNote>, Vec<SketchEntity>) {
     let outline = [(0.0, 0.0), (4.0, 0.0), (4.0, 2.0), (0.0, 2.0)];
     let mut geometry = Vec::new();
     for k in 0..4 {
-        geometry.push(
-            json!({"kind": "line", "start": {"u": outline[k].0, "v": outline[k].1},
-            "end": {"u": outline[(k+1)%4].0, "v": outline[(k+1)%4].1}}),
-        );
+        geometry.push(line(outline[k], outline[(k + 1) % 4]));
     }
-    geometry
-        .push(json!({"kind": "line", "start": {"u": 2.0, "v": 0.0}, "end": {"u": 2.0, "v": 2.0}}));
-    let (mut sketch, entities, curves, scope) = fixture_with_flags(
+    geometry.push(line((2.0, 0.0), (2.0, 2.0)));
+    let (mut sketch, mut entities, mut curves, scope) = fixture_with_flags(
         geometry,
         &[&[0, 1, 2, 3]],
-        &[(99, false), (surviving, false)],
+        members,
+        if named_ring { [1, 1] } else { [3, 8] },
     );
-    sketch.placement = SketchPlacement::try_resolved(
+    if named_ring {
+        sketch.profiles.clear();
+        for (index, (entity, curve)) in entities.iter_mut().zip(&mut curves).enumerate() {
+            curve.tail_marker = Some(u8::from(index == 4));
+            *entity = entity.clone().with_native_ref(Some(curve.id.clone()));
+        }
+    }
+    sketch.frame = SketchFrame::new(
         Point3::new(0.0, 0.0, 0.0),
         Vector3::new(0.0, 0.0, 1.0),
         Vector3::new(1.0, 0.0, 0.0),
@@ -359,22 +386,21 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
     let mut draft = scope.into_draft();
     draft.frame_length = 124;
     draft.paired_byte_offset = 124;
-    draft.history_state_id = Some(2);
-    draft.previous_history_state_id = Some(1);
+    draft.history_state_id = certificate.then_some(2);
+    draft.previous_history_state_id = certificate.then_some(1);
     let previous_offset =
         crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
             "Extrude",
             usize::try_from(draft.paired_byte_offset - draft.feature_ordinal_offset).unwrap(),
             false,
-            false,
         )
         .unwrap();
-    draft.previous_history_state_id_offset =
-        Some(draft.feature_ordinal_offset + u64::try_from(previous_offset).unwrap());
+    draft.previous_history_state_id_offset = certificate
+        .then_some(draft.feature_ordinal_offset + u64::try_from(previous_offset).unwrap());
     let scope = DesignParameterScope::try_new(draft).unwrap();
     let plate = vec![(-1.0, -1.0), (4.0, -1.0), (4.0, 3.0), (-1.0, 3.0)];
     let left = if both { 0.0 } else { 2.0 };
-    let before = plane_faces_from(
+    let mut before = plane_faces_from(
         &[
             (1, 0.0, vec![plate.clone()]),
             (2, -2.0, vec![plate.clone()]),
@@ -404,53 +430,66 @@ fn bind_cut(both: bool, surviving: u32) -> (ProfileRef, Vec<LossNote>, Vec<Sketc
         &mut after,
         &[(13, true, left), (15, false, 0.0), (16, false, 2.0)],
     );
+    if named_ring && certificate {
+        for topology in [&mut before, &mut after] {
+            for point in &mut topology.point_positions {
+                point.position.x = 4.0 - point.position.x;
+            }
+            for axis in &mut topology.curve_axes {
+                axis.origin.x = 4.0 - axis.origin.x;
+                axis.direction.x = -axis.direction.x;
+            }
+            for plane in &mut topology.surface_planes {
+                plane.origin.x = 4.0 - plane.origin.x;
+                plane.normal.x = -plane.normal.x;
+            }
+        }
+    }
     let history = cut_history(before, after);
-    let mut feature: Feature = json::from_value(json!({
-        "id": "synthetic:test:feature#cut", "ordinal": 0, "suppressed": false, "native_ref": scope.id,
-        "definition": {"kind": "operation", "value": {"kind": "extrude", "value": {"profile": {"kind": "planar", "value": {"kind": "sketch", "value": sketch.id}},
-        "direction": {"kind": "reversed_profile_normal"}, "start": {"kind": "profile_plane"},
-        "extent": {"kind": "one_sided", "side": {"termination": {"kind": "blind", "length": 3.0}}},
-        "op": "cut", "solid": true}}}, "dependencies": [], "source_properties": {}, "source_content": [], "outputs": []})).unwrap();
+    let profile = ProfileRef::Planar(PlanarProfileRef::Sketch(sketch.id.clone()));
+    let mut travel = travel(DesignExtrudeOperation::Cut, TravelSides::One(distance(3.0)));
+    travel.reversed = Some(true);
+    let mut extrusion = extrusion(&scope, profile, travel);
     let work = ProfileGeometryWork::new();
     let losses = crate::test_support::with_decode_context(|ctx| {
         bind_extrude_profile_selections(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &[],
-            &[],
-            std::slice::from_ref(&sketch),
-            &SketchCurveSelectionResolution {
-                scopes: std::slice::from_ref(&scope),
+            std::slice::from_mut(&mut extrusion),
+            &crate::design::profile_select::ExtrudeBindInputs {
                 groups: &[],
-                operands: &[],
-                profile_curves: &[],
-                placements: &[],
-                curve_identities: &curves,
+                members: &[],
                 sketches: std::slice::from_ref(&sketch),
-                sketch_entities: &entities,
-                spatial_sketches: &[],
-                spatial_sketch_entities: &[],
-            },
-            ExtrudeProfileResolution {
-                entities: &entities,
-                spatial_sketches: &[],
-                spatial_entities: &[],
-                histories: std::slice::from_ref(&history),
-                scope_histories: &HashMap::new(),
-                linear_tolerance: REGION_TOLERANCE,
-                angular_tolerance: ANGULAR_TOLERANCE,
-                profile_work: &work,
-                ctx,
+                curve_resolution: &SketchCurveSelectionResolution {
+                    groups: &[],
+                    operands: &[],
+                    profile_curves: &[],
+                    placements: &[],
+                    curve_identities: &curves,
+                    sketches: std::slice::from_ref(&sketch),
+                    sketch_entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_sketch_entities: &[],
+                },
+                resolution: ExtrudeProfileResolution {
+                    entities: &entities,
+                    spatial_sketches: &[],
+                    spatial_entities: &[],
+                    histories: if certificate {
+                        std::slice::from_ref(&history)
+                    } else {
+                        &[]
+                    },
+                    scope_histories: &HashMap::new(),
+                    linear_tolerance: REGION_TOLERANCE,
+                    angular_tolerance: ANGULAR_TOLERANCE,
+                    profile_work: &work,
+                    ctx,
+                },
             },
         )
     })
     .unwrap();
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude { profile, .. },
-    ) = feature.evaluation.into_parts().0
-    else {
-        panic!("extrude");
-    };
+    assert_eq!(extrusion.inferred, !losses.is_empty());
+    let profile = extrusion.profile;
     (profile, losses, entities)
 }
 
@@ -483,7 +522,9 @@ fn stale_region_identity_uses_the_certified_side_of_an_open_chain() {
         losses[0].code,
         F3dLossCode::FeatureProfileRegionIdentitiesStale.kind()
     );
-    assert!(losses[0].message.contains("synthetic:test:feature#cut"));
+    let stream = crate::ids::native_stream("f3d:Design/BulkStream.dat:scope#10").unwrap();
+    let feature = crate::ids::neutral_feature_id_parts(stream, "Extrude", 1, 10);
+    assert!(losses[0].message.contains(feature.as_str()));
 }
 
 fn assert_native(profile: ProfileRef, losses: &[LossNote]) {
@@ -507,4 +548,77 @@ fn stale_region_count_keeps_the_native_selection_when_both_regions_are_cut() {
 fn stale_region_keeps_the_native_selection_when_an_owned_member_bounds_the_other_side() {
     let (profile, losses, _) = bind_cut(false, 4);
     assert_native(profile, &losses);
+}
+
+#[test]
+fn counted_named_ring_uses_the_certified_atomic_region() {
+    let (profile, losses, entities) = bind_cut_selection(
+        false,
+        &[(1, false), (5, false), (3, false), (4, false)],
+        true,
+        true,
+    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+        panic!("certified region");
+    };
+    assert_eq!(regions.len(), 1);
+    let SketchProfileRegion::Trimmed {
+        outer_boundary,
+        hole_boundaries,
+    } = &regions[0]
+    else {
+        panic!("trimmed region");
+    };
+    assert!(hole_boundaries.is_empty());
+    assert_eq!(outer_boundary.len(), 4);
+    for index in [0, 2, 3, 4] {
+        assert!(outer_boundary
+            .iter()
+            .any(|use_| &use_.entity == entities[index].id()));
+    }
+    assert!(outer_boundary
+        .iter()
+        .all(|use_| &use_.entity != entities[1].id()));
+    assert!(losses
+        .iter()
+        .all(|loss| loss.code != F3dLossCode::FeatureProfileUnnamedSplitIgnored.kind()));
+}
+
+#[test]
+fn counted_named_ring_without_certificate_selects_the_atomic_region_union() {
+    let (profile, losses, entities) = bind_cut_selection(
+        false,
+        &[(1, false), (2, false), (3, false), (4, false)],
+        true,
+        false,
+    );
+    let ProfileRef::Planar(PlanarProfileRef::SketchRegions { regions, .. }) = profile else {
+        panic!("named rectangle");
+    };
+    assert_eq!(regions.len(), 2);
+    for expected in [[0, 2, 3, 4], [0, 1, 2, 4]] {
+        assert_eq!(
+            regions
+                .iter()
+                .filter(|region| {
+                    let SketchProfileRegion::Trimmed {
+                        outer_boundary,
+                        hole_boundaries,
+                    } = region
+                    else {
+                        return false;
+                    };
+                    hole_boundaries.is_empty()
+                        && outer_boundary.len() == 4
+                        && expected.iter().all(|&index| {
+                            outer_boundary
+                                .iter()
+                                .any(|use_| &use_.entity == entities[index].id())
+                        })
+                })
+                .count(),
+            1
+        );
+    }
+    assert!(losses.is_empty());
 }

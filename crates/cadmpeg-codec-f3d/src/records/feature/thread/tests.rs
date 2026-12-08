@@ -6,7 +6,7 @@ use crate::records::feature::thread::{
 use cadmpeg_core::serde_erase::json;
 
 fn thread_wire() -> serde_json::Value {
-    cadmpeg_core::json!({"form":"standard", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "face_group_record_indices":[10]})
+    cadmpeg_core::json!({"form":"standard", "designation_offset":38, "designation":"M1", "nominal_size_text":"1.0", "nominal_size":1.0, "profile":"ISO Metric profile", "major_diameter":1.0, "minor_diameter":0.5, "pitch":0.1, "pitch_diameter":0.75, "modeled":false, "angle":60.0, "face_group_record_indices":[10]})
 }
 
 #[test]
@@ -187,5 +187,33 @@ fn thread_class_follows_the_prefix_token() {
         wire["form"] = cadmpeg_core::json!(form);
         let construction: DesignThreadConstruction = json::from_value(wire).unwrap();
         assert_eq!(construction.class(), Some(class));
+    }
+}
+
+#[test]
+fn numbered_inch_size_retains_decimal_and_number() {
+    use super::DesignThreadNominalSize;
+
+    let size = DesignThreadNominalSize::try_from("0.216(#12)".to_owned()).unwrap();
+    assert_eq!(size.value(), Some(0.216));
+    let mut wire = thread_wire();
+    wire["nominal_size_text"] = cadmpeg_core::json!("0.216(#12)");
+    wire["nominal_size"] = cadmpeg_core::json!(0.216);
+    let construction: DesignThreadConstruction =
+        cadmpeg_core::serde_erase::json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        cadmpeg_core::serde_erase::json::to_value(construction).unwrap(),
+        wire
+    );
+    for text in [
+        "0(#12)",
+        "-0.216(#12)",
+        "0.216(#)",
+        "0.216(#x)",
+        "0.216(#12",
+        "1/8(#12)",
+        "NaN(#12)",
+    ] {
+        assert!(DesignThreadNominalSize::try_from(text.to_owned()).is_err());
     }
 }

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Preserve a complete exterior loop across subdivisions by other sketch lines.
+//! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
 use super::{
     bounds_meet, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
     ProfileGeometryWork, SketchArrangementFace,
 };
+use crate::design::sketches::SketchGeometry;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use std::collections::HashSet;
 
 mod incidence;
@@ -14,9 +16,9 @@ mod incidence;
 /// piece count, and the other curves of the region divide each line into
 /// pieces.
 pub(in crate::design) fn first_region_pieces_lie_on_boundary(
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
-    first: &[(cadmpeg_ir::sketches::SketchEntityId, [u32; 2])],
-    boundary: &[cadmpeg_ir::features::profiles::SketchProfileBoundaryUse],
+    entities: &[crate::design::sketches::SketchEntity],
+    first: &[(cadmpeg_ir::design::ids::SketchEntityId, [u32; 2])],
+    boundary: &[crate::design::profiles::SketchProfileBoundaryUse],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
@@ -34,7 +36,7 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
         .iter()
         .map(|(id, fields)| {
             (
-                cadmpeg_ir::sketches::SketchEntityUse {
+                crate::design::sketches::SketchEntityUse {
                     entity: id.clone(),
                     reversed: false,
                 },
@@ -45,23 +47,245 @@ pub(in crate::design) fn first_region_pieces_lie_on_boundary(
     incidence::lie_on_boundary(&selected, &members, boundary, tolerance, work, ctx)
 }
 
-pub(in crate::design) fn resolve(
-    sketch: &cadmpeg_ir::sketches::Sketch,
-    entities: &[cadmpeg_ir::sketches::SketchEntity],
-    program: &[(cadmpeg_ir::sketches::SketchEntityUse, [u32; 2])],
+/// The regions that the member rings select. With `assume_twin_circles`, a
+/// circle with a coincident twin can take the piece of
+/// `incidence::twin_circle_piece`.
+pub(in crate::design) fn resolve_rings(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    rings: &[Vec<(crate::design::sketches::SketchEntityUse, [u32; 2])>],
     tolerance: f64,
     work: &ProfileGeometryWork,
     ctx: &DecodeContext<'_>,
-) -> Result<Option<Vec<cadmpeg_ir::features::profiles::SketchProfileRegion>>, CodecError> {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
-    if entities.iter().any(|entity| {
-        entity.sketch == sketch.id
-            && !entity.construction
-            && !matches!(
-                entity.geometry.definition(),
-                SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Point { .. }
-            )
-    }) {
+    assume_twin_circles: bool,
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    use crate::design::profiles::SketchProfileRegion;
+    if !supports_entities(sketch, entities) {
+        return Ok(None);
+    }
+    let mut assumed = false;
+    if let [program] = rings {
+        let resolved = resolve_program(
+            sketch,
+            entities,
+            program,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )?;
+        return Ok(resolved.map(|(regions, reading)| {
+            if reading == incidence::PieceReading::CoincidentCircleAssumed {
+                work.note_coincident_circle_piece_assumed();
+            }
+            regions
+        }));
+    }
+    let mut ring_faces = Vec::new();
+    for program in rings {
+        let named = program
+            .iter()
+            .map(|(use_, _)| &use_.entity)
+            .collect::<HashSet<_>>();
+        let selected = entities
+            .iter()
+            .filter(|entity| named.contains(entity.id()))
+            .cloned()
+            .collect::<Vec<_>>();
+        let Some((regions, reading)) = resolve_program(
+            sketch,
+            &selected,
+            program,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )?
+        else {
+            return Ok(None);
+        };
+        assumed |= reading == incidence::PieceReading::CoincidentCircleAssumed;
+        if regions.len() != 1 {
+            return Ok(None);
+        }
+        let faces = geometric!(curve_arrangement_faces(
+            sketch, &selected, tolerance, work, ctx, true
+        )?);
+        if faces.len() != 1 {
+            return Ok(None);
+        }
+        ring_faces.extend(faces);
+    }
+    let Some(boxes) = ring_faces
+        .iter()
+        .map(|face| super::polyline_bounds(&face.polyline))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let Some(loops) = ring_faces
+        .iter()
+        .map(|face| super::CertifiedProfileLoop::new(face.pieces.clone()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let mut exteriors = Vec::new();
+    for (index, outer) in ring_faces.iter().enumerate() {
+        let others = || (0..ring_faces.len()).filter(move |other| *other != index);
+        if !others().all(|other| box_holds(boxes[index], boxes[other])) {
+            continue;
+        }
+        for other in others() {
+            if !charge_pair(work, &outer.polyline, &ring_faces[other].polyline, 2) {
+                return Ok(None);
+            }
+        }
+        if others().all(|other| loops[index].strictly_contains(&loops[other])) {
+            exteriors.push(index);
+        }
+    }
+    let [exterior] = exteriors.as_slice() else {
+        return Ok(None);
+    };
+    let holes = ring_faces
+        .iter()
+        .zip(&boxes)
+        .zip(&loops)
+        .enumerate()
+        .filter(|(index, _)| index != exterior)
+        .map(|(_, ((face, bounds), loop_))| (face, *bounds, loop_))
+        .collect::<Vec<_>>();
+    for (index, (left, left_box, left_loop)) in holes.iter().enumerate() {
+        for (right, right_box, right_loop) in &holes[index + 1..] {
+            if !boxes_meet(*left_box, *right_box) {
+                continue;
+            }
+            if !charge_pair(work, &left.polyline, &right.polyline, 5) {
+                return Ok(None);
+            }
+            if !super::certified_pieces_separated(&left_loop.pieces, &right_loop.pieces)
+                || left_loop.strictly_contains(right_loop)
+                || right_loop.strictly_contains(left_loop)
+            {
+                return Ok(None);
+            }
+        }
+    }
+    let hole_ids = rings
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| index != exterior)
+        .flat_map(|(_, ring)| ring.iter().map(|(use_, _)| &use_.entity))
+        .collect::<HashSet<_>>();
+    let exterior_entities = entities
+        .iter()
+        .filter(|entity| !hole_ids.contains(entity.id()))
+        .cloned()
+        .collect::<Vec<_>>();
+    let Some((mut regions, _)) = resolve_program(
+        sketch,
+        &exterior_entities,
+        &rings[*exterior],
+        tolerance,
+        work,
+        ctx,
+        assume_twin_circles,
+    )?
+    else {
+        return Ok(None);
+    };
+    let faces = geometric!(curve_arrangement_faces(
+        sketch,
+        &exterior_entities,
+        tolerance,
+        work,
+        ctx,
+        true
+    )?);
+    for (hole, _, hole_loop) in holes {
+        let mut owners = Vec::new();
+        for (index, region) in regions.iter().enumerate() {
+            let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
+                return Ok(None);
+            };
+            let Some(face) = faces
+                .iter()
+                .find(|face| face.ring.boundary.as_slice() == outer_boundary.as_slice())
+            else {
+                return Ok(None);
+            };
+            if !face
+                .polyline
+                .len()
+                .checked_mul(hole.polyline.len())
+                .is_some_and(|cost| work.arrangement.charge_by(cost))
+            {
+                work.arrangement_skipped.set(true);
+                return Ok(None);
+            }
+            let Some(face_loop) = super::CertifiedProfileLoop::new(face.pieces.clone()) else {
+                return Ok(None);
+            };
+            if face_loop.strictly_contains(hole_loop)
+                && hole
+                    .polyline
+                    .iter()
+                    .all(|point| face.holds(*point, tolerance) == Some(true))
+            {
+                owners.push(index);
+            }
+        }
+        let [owner] = owners.as_slice() else {
+            return Ok(None);
+        };
+        let SketchProfileRegion::Trimmed {
+            hole_boundaries, ..
+        } = &mut regions[*owner]
+        else {
+            return Ok(None);
+        };
+        let Ok(boundary) = hole.ring.boundary.clone().try_into() else {
+            return Ok(None);
+        };
+        hole_boundaries.push(boundary);
+    }
+    if assumed {
+        work.note_coincident_circle_piece_assumed();
+    }
+    Ok(Some(regions))
+}
+
+pub(in crate::design) fn resolve(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    program: &[(crate::design::sketches::SketchEntityUse, [u32; 2])],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+) -> Result<Option<Vec<crate::design::profiles::SketchProfileRegion>>, CodecError> {
+    let resolved = resolve_program(sketch, entities, program, tolerance, work, ctx, false)?;
+    Ok(resolved.map(|(regions, _)| regions))
+}
+
+/// The regions that one member ring selects, with the reading of its member
+/// pieces.
+fn resolve_program(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+    program: &[(crate::design::sketches::SketchEntityUse, [u32; 2])],
+    tolerance: f64,
+    work: &ProfileGeometryWork,
+    ctx: &DecodeContext<'_>,
+    assume_twin_circles: bool,
+) -> Result<
+    Option<(
+        Vec<crate::design::profiles::SketchProfileRegion>,
+        incidence::PieceReading,
+    )>,
+    CodecError,
+> {
+    if !supports_entities(sketch, entities) {
         return Ok(None);
     }
     let members = program
@@ -83,30 +307,34 @@ pub(in crate::design) fn resolve(
     let selected_faces = geometric!(curve_arrangement_faces(
         sketch, &selected, tolerance, work, ctx, true
     )?);
-    let mut matching = selected_faces
+    let mut selection = None;
+    for face in selected_faces
         .iter()
-        .filter(|face| face.ring.has_curves(&members));
-    let selection = geometric!(matching.next());
-    if matching.next().is_some()
-        || !selection.ring.matches_members(&members)
-        || selection
-            .holes
-            .as_ref()
-            .is_none_or(|holes| !holes.is_empty())
-        || selection.excluded_island != ExcludedIsland::Absent
+        .filter(|face| face.ring.has_curves(&members))
     {
-        return Ok(None);
+        if !face.ring.matches_members(&members)
+            || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+            || face.excluded_island != ExcludedIsland::Absent
+        {
+            continue;
+        }
+        let Some(reading) = incidence::validate(
+            &selected,
+            program,
+            &face.ring.boundary,
+            tolerance,
+            work,
+            ctx,
+            assume_twin_circles,
+        )?
+        else {
+            continue;
+        };
+        if selection.replace((face, reading)).is_some() {
+            return Ok(None);
+        }
     }
-    if !incidence::validate(
-        &selected,
-        program,
-        &selection.ring.boundary,
-        tolerance,
-        work,
-        ctx,
-    )? {
-        return Ok(None);
-    }
+    let (selection, reading) = geometric!(selection);
     let faces = geometric!(curve_arrangement_faces(
         sketch, entities, tolerance, work, ctx, true
     )?);
@@ -125,7 +353,7 @@ pub(in crate::design) fn resolve(
         };
         if inside {
             regions.push(geometric!(
-                cadmpeg_ir::features::profiles::SketchProfileRegion::trimmed(
+                crate::design::profiles::SketchProfileRegion::trimmed(
                     face.ring.boundary.clone(),
                     Vec::new(),
                 )
@@ -133,10 +361,64 @@ pub(in crate::design) fn resolve(
             ));
         }
     }
-    Ok((!regions.is_empty()).then_some(regions))
+    Ok((!regions.is_empty()).then_some((regions, reading)))
 }
 
-fn interior_side(
+/// Whether box `outer` holds box `inner`.
+fn box_holds(outer: [Point2; 2], inner: [Point2; 2]) -> bool {
+    outer[0].u <= inner[0].u
+        && outer[0].v <= inner[0].v
+        && inner[1].u <= outer[1].u
+        && inner[1].v <= outer[1].v
+}
+
+/// Whether boxes `left` and `right` share a point.
+fn boxes_meet(left: [Point2; 2], right: [Point2; 2]) -> bool {
+    left[0].u <= right[1].u
+        && right[0].u <= left[1].u
+        && left[0].v <= right[1].v
+        && right[0].v <= left[1].v
+}
+
+/// Charge `passes` vertex-by-vertex passes over `left` and `right`. A refused
+/// charge marks the arrangement search skipped.
+fn charge_pair(
+    work: &ProfileGeometryWork,
+    left: &[Point2],
+    right: &[Point2],
+    passes: usize,
+) -> bool {
+    let charged = left
+        .len()
+        .checked_mul(right.len())
+        .and_then(|cost| cost.checked_mul(passes))
+        .is_some_and(|cost| work.arrangement.charge_by(cost));
+    if !charged {
+        work.arrangement_skipped.set(true);
+    }
+    charged
+}
+
+fn supports_entities(
+    sketch: &crate::design::sketches::Sketch,
+    entities: &[crate::design::sketches::SketchEntity],
+) -> bool {
+    entities.iter().all(|entity| {
+        entity.sketch != sketch.id
+            || entity.construction
+            || matches!(
+                &entity.geometry,
+                SketchGeometry::Curve(
+                    PlanarCurve::Line { .. }
+                        | PlanarCurve::Point(_)
+                        | PlanarCurve::Arc { .. }
+                        | PlanarCurve::Circle { .. }
+                )
+            )
+    })
+}
+
+pub(super) fn interior_side(
     face: &SketchArrangementFace,
     selection: &SketchArrangementFace,
     tolerance: f64,
