@@ -224,6 +224,8 @@ pub(crate) enum SldprtLossCode {
     /// of the feature that made them; the sketch entities that generate those
     /// edges are not established, so the selection keeps the paths.
     FeatureBlendEdgeGeneratorUnstated,
+    /// A surface class cell is assigned by elimination after inline identity joins.
+    FeatureSurfaceClassCellAssumed,
     /// Every edge vector of a fillet or chamfer lies inside a
     /// `moPMarkRecord_c`; the selection takes the record's edge references as
     /// the feature's edge list.
@@ -764,6 +766,7 @@ impl SldprtLossCode {
             Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
             Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
+            Self::FeatureSurfaceClassCellAssumed => "feature.surface-class-cell-assumed",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
             Self::FeatureSweepPathRetained => "feature.sweep-path-retained",
@@ -1080,6 +1083,7 @@ impl SldprtLossCode {
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
@@ -1450,6 +1454,7 @@ impl SldprtLossCode {
             | Self::FeatureArchiveLayoutAssumed
             | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
+            | Self::FeatureSurfaceClassCellAssumed
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
             | Self::FeatureSweepOptionsRetained
@@ -1728,6 +1733,7 @@ mod tests {
                 "feature.detail-cabinet-tail-unresolved",
                 "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
+                "feature.surface-class-cell-assumed",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
                 "feature.sweep-options-retained",
