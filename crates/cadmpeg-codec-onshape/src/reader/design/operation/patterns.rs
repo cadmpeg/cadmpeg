@@ -41,7 +41,22 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
             };
             PatternSeeds::Faces(picks::selected(source, key)?)
         }
-        "FEATURE" => feature_seeds(source, context)?,
+        "FEATURE" => {
+            let seeds = feature_seeds(source, context)?;
+            if source.kind() == Some("circularPattern")
+                && crate::reader::rows(source.record, "parameters")?
+                    .iter()
+                    .any(|row| {
+                        row.get("parameterId").and_then(Value::as_str) == Some("fullFeaturePattern")
+                    })
+                && !source.flag("fullFeaturePattern")?
+            {
+                return Err(super::Refusal::form(
+                    "fullFeaturePattern false selects only new geometry, which PatternSeeds::Features cannot state",
+                ));
+            }
+            seeds
+        }
         _ => return Err("unknown patternType".into()),
     };
     let layout = if source.kind() == Some("linearPattern") {
