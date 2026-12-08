@@ -91,7 +91,7 @@ fn read<'a>(
 }
 
 #[test]
-fn fillet_operands_and_validator_keep_each_constant_radius_edge_set() {
+fn fillet_operands_keep_each_constant_radius_edge_set() {
     let (source, mut properties) = fixture();
     change(&mut properties[1], |kind| {
         if let PmDcFeaturePropertyKind::References { items, .. } = kind {
@@ -125,23 +125,6 @@ fn fillet_operands_and_validator_keep_each_constant_radius_edge_set() {
         vec![2.0, 3.0]
     );
     assert_eq!(expected.len(), 2);
-    let mut groups = expected
-        .iter()
-        .map(|operand| FilletGroup {
-            edges: cadmpeg_ir::features::selections::EdgeSelection::Native(operand.collection.id()),
-            radius: RadiusSpec::Constant {
-                radius: operand.radius,
-            },
-            tangency_weight: None,
-        })
-        .collect::<Vec<_>>();
-    assert!(matches(&expected, &groups));
-    groups[1].radius = RadiusSpec::Constant {
-        radius: PositiveLength::new(4.0).expect("radius"),
-    };
-    assert!(!matches(&expected, &groups));
-    groups.pop();
-    assert!(!matches(&expected, &groups));
 }
 
 #[test]
@@ -372,14 +355,6 @@ fn fillet_operands_omit_an_edge_set_whose_items_are_all_empty() {
     assert_eq!(read.len(), 1);
     assert_eq!(read[0].radius.get(), 2.0);
     assert_eq!(empty_sets(&source, property_at(&properties)), 1);
-    let groups = [FilletGroup {
-        edges: cadmpeg_ir::features::selections::EdgeSelection::Native(read[0].collection.id()),
-        radius: RadiusSpec::Constant {
-            radius: read[0].radius,
-        },
-        tangency_weight: None,
-    }];
-    assert!(matches(&read, &groups));
 }
 
 #[test]
@@ -465,11 +440,8 @@ fn change(property: &mut PmDcFeatureProperty, edit: impl FnOnce(&mut PmDcFeature
 
 pub(crate) fn parameter(
     ordinal: u32,
-    value: cadmpeg_ir::features::parameters::ParameterValue,
-) -> (
-    crate::design::PmDcParameter,
-    cadmpeg_ir::features::parameters::DesignParameter,
-) {
+    value: crate::design::ParameterValue,
+) -> (crate::design::PmDcParameter, crate::design::ReadParameter) {
     let raw = crate::feature::tests::raw_parameter(ordinal);
     let neutral = crate::feature::tests::neutral_parameter(&raw, value);
     (raw, neutral)
@@ -519,7 +491,7 @@ pub(crate) fn project_native_fixture(
 pub(crate) fn project_inventory_fixture(
     mut inventory: crate::feature::FeatureInventory,
     raw_parameters: Vec<crate::design::PmDcParameter>,
-    parameters: &[cadmpeg_ir::features::parameters::DesignParameter],
+    parameters: &[crate::design::ReadParameter],
 ) -> crate::feature::FeatureProjection {
     let source = inventory.features[0].clone();
     let root = crate::record_identity::Located::new(
@@ -533,7 +505,8 @@ pub(crate) fn project_inventory_fixture(
             identifier: "0".repeat(32),
             name: String::new(),
             members: reference_list(&[]),
-            values: [0; 15],
+            values: vec![0; 15],
+            identifiers: Vec::new(),
             parameter_table: reference(0),
             brep_segment: "PmBRepSegment".into(),
             scale: cadmpeg_ir::scalar::FiniteReal::ZERO,
@@ -604,7 +577,7 @@ fn fillet_projection_emits_the_first_refusal_loss() {
         }
     });
     let projected = project_native_fixture(source, properties, false);
-    assert_eq!(projected.features.len(), 1);
+    assert_eq!(projected.nodes.len(), 1);
     let [loss] = projected.edge_treatment_losses.as_slice() else {
         panic!("one fillet refusal loss")
     };
@@ -731,4 +704,50 @@ fn legacy_normal_fillet_accepts_its_false_fifth_control() {
             .iter()
             .find(|p| Some(p.identity.record_ordinal) == r.record_ordinal())
     ));
+}
+
+/// A segment-major-10 fillet: ten slots, the edge sets in slot 0, no fillet
+/// form, and an edge set without a continuity reference.
+fn formless_fixture() -> (PmDcFeature, Vec<PmDcFeatureProperty>) {
+    let (_, mut properties) = fixture();
+    change(&mut properties[2], |kind| {
+        if let PmDcFeaturePropertyKind::FilletEdgeSet { continuity, .. } = kind {
+            *continuity = reference(0);
+        }
+    });
+    (
+        crate::feature::tests::test_feature_at(10, 100, 10, &[(0, 2)]),
+        properties,
+    )
+}
+
+#[test]
+fn a_segment_major_10_fillet_reads_its_constant_radius_without_a_form_slot() {
+    let (source, properties) = formless_fixture();
+    let sets = read(&source, &properties, 2.5, false).expect("segment-major-10 fillet");
+    assert_eq!(sets.len(), 1);
+    assert!(sets[0].direct);
+    assert!((sets[0].radius.get() - 2.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn a_segment_major_10_fillet_requires_ten_slots_and_null_slots_1_and_9() {
+    let (_, properties) = formless_fixture();
+    let long = crate::feature::tests::test_feature_at(10, 100, 15, &[(0, 2)]);
+    assert_eq!(
+        read(&long, &properties, 2.5, false).err(),
+        Some(NativeReason::Slots)
+    );
+    let filled = crate::feature::tests::test_feature_at(10, 100, 10, &[(0, 2), (9, 3)]);
+    assert_eq!(
+        read(&filled, &properties, 2.5, false).err(),
+        Some(NativeReason::Slot(9))
+    );
+    // Other segment major versions keep the continuity check.
+    let (_, properties) = formless_fixture();
+    let (source, _) = fixture();
+    assert_eq!(
+        read(&source, &properties, 2.5, false).err(),
+        Some(NativeReason::Continuity)
+    );
 }

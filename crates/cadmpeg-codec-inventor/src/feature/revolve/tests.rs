@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
 
 #[test]
 fn native_revolve_losses_identify_the_unresolved_form() {
@@ -62,75 +61,6 @@ fn dimension_records_require_the_complete_frame_and_preserve_the_parameter() {
 }
 
 #[test]
-fn neutral_revolve_axes_extents_and_output_modes_must_match_the_native_operands() {
-    let expected = Operands {
-        axis: RevolutionAxis {
-            origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
-                .expect("origin"),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::from(
-                cadmpeg_ir::units::UnitVector3::normalized(Vector3::new(0.0, 1.0, 0.0))
-                    .expect("axis"),
-            ),
-            reference: None,
-        },
-        extent: RevolveExtent::OneSided {
-            termination: AngularTermination::Angle {
-                angle: cadmpeg_ir::scalar::PositiveAngle::new(std::f64::consts::TAU)
-                    .expect("full turn"),
-            },
-        },
-        op: BooleanOp::Cut,
-        unresolved_control: false,
-    };
-    let construction = RevolveConstruction::Resolved {
-        profile: PlanarProfileRef::from(
-            cadmpeg_ir::sketches::SketchId::mint("inventor:design:sketch#synthetic")
-                .expect("sketch identity"),
-        ),
-        axis: expected.axis.clone(),
-        extent: expected.extent.clone(),
-        solid: Some(true),
-        face_maker: None,
-        fuse_order: None,
-        allow_multi_profile_faces: None,
-    };
-    assert!(matches(&expected, &construction, BooleanOp::Cut));
-    assert!(!matches(&expected, &construction, BooleanOp::Join));
-    for field in ["axis", "extent", "solid"] {
-        let mut changed = construction.clone();
-        let RevolveConstruction::Resolved {
-            axis,
-            extent,
-            solid,
-            ..
-        } = &mut changed
-        else {
-            panic!("resolved construction");
-        };
-        match field {
-            "axis" => {
-                axis.origin =
-                    cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
-                        .expect("shifted origin");
-            }
-            "extent" => {
-                *extent = RevolveExtent::OneSided {
-                    termination: AngularTermination::Angle {
-                        angle: cadmpeg_ir::scalar::PositiveAngle::new(1.0).expect("partial turn"),
-                    },
-                }
-            }
-            "solid" => *solid = Some(false),
-            _ => unreachable!(),
-        }
-        assert!(
-            !matches(&expected, &changed, BooleanOp::Cut),
-            "changed {field}"
-        );
-    }
-}
-
-#[test]
 fn dimension_item_counts_are_bounded_before_allocation() {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(&0u32.to_le_bytes());
@@ -178,71 +108,104 @@ fn dimension_annotation_data_precedes_the_parameter_tail() {
 
 mod axis_side {
     use super::*;
+    use crate::sketch::read::{frame_value, CurveUse, ReadCurve, SketchAxes};
     use cadmpeg_core::json;
     use cadmpeg_core::serde_erase::json;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::units::FinitePoint2;
+
+    fn sketch(profiles: Vec<Vec<CurveUse>>) -> ReadSketch {
+        let axes = SketchAxes::new(
+            Point3::new(0.0, 0.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+            Vector3::new(-1.0, 0.0, 0.0),
+        )
+        .expect("plane");
+        ReadSketch {
+            id: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+            owner: cadmpeg_ir::design::ids::FeatureId::mint("inventor:test:feature#sketch")
+                .expect("feature"),
+            name: None,
+            frame: frame_value(axes.origin, axes.normal, axes.u_axis),
+            axes,
+            profiles,
+            native_ref: None,
+        }
+    }
+
+    fn entity(index: usize, geometry: PlanarCurve) -> ReadEntity {
+        ReadEntity {
+            id: SketchEntityId::mint(format!("inventor:test:entity#{index}")).expect("entity"),
+            sketch: SketchId::mint("inventor:test:sketch#1").expect("sketch"),
+            curve: ReadCurve::geometric(geometry),
+            construction: false,
+            native_ref: None,
+            endpoint_refs: Vec::new(),
+        }
+    }
+
+    fn point(u: f64, v: f64) -> FinitePoint2 {
+        FinitePoint2::new(Point2::new(u, v)).expect("point")
+    }
 
     /// A square loop in the plane whose u axis is -X and whose v axis is +Z,
     /// with u in `[left, 4]` and v in `[0, 5]`.
-    fn square(left: f64) -> (Sketch, Vec<SketchEntity>) {
+    fn square(left: f64) -> (ReadSketch, Vec<ReadEntity>) {
         let corners = [[left, 0.0], [4.0, 0.0], [4.0, 5.0], [left, 5.0]];
         let entities = (0..4)
             .map(|index| {
                 let (start, end) = (corners[index], corners[(index + 1) % 4]);
-                json::from_value(json!({
-                    "id": format!("inventor:test:entity#{index}"),
-                    "sketch": "inventor:test:sketch#1",
-                    "construction": false, "endpoint_refs": [],
-                    "geometry": {
-                        "kind": "line",
-                        "start": {"u": start[0], "v": start[1]},
-                        "end": {"u": end[0], "v": end[1]},
+                entity(
+                    index,
+                    PlanarCurve::Line {
+                        start: point(start[0], start[1]),
+                        end: point(end[0], end[1]),
                     },
-                }))
-                .expect("line entity")
+                )
+            })
+            .collect::<Vec<_>>();
+        let chain = entities
+            .iter()
+            .map(|entity| CurveUse {
+                entity: entity.id.clone(),
+                reversed: false,
             })
             .collect();
-        let chain = (0..4)
-            .map(|index| json!({"entity": format!("inventor:test:entity#{index}"), "reversed": false}))
-            .collect::<Vec<_>>();
-        let sketch = json::from_value(json!({
-            "id": "inventor:test:sketch#1",
-            "placement": {"kind": "resolved", "frame": {
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "normal": {"x": 0.0, "y": 1.0, "z": 0.0},
-                "u_axis": {"x": -1.0, "y": 0.0, "z": 0.0},
-            }},
-            "profiles": [chain],
-        }))
-        .expect("sketch");
-        (sketch, entities)
+        (sketch(vec![chain]), entities)
     }
 
-    fn axis(origin: [f64; 3], direction: [f64; 3]) -> RevolutionAxis {
-        json::from_value(json!({
-            "origin": {"x": origin[0], "y": origin[1], "z": origin[2]},
-            "direction": {"x": direction[0], "y": direction[1], "z": direction[2]},
-        }))
-        .expect("axis")
+    fn axis(origin: [f64; 3], direction: [f64; 3]) -> Axis {
+        Axis {
+            origin: json::from_value(json!({"x": origin[0], "y": origin[1], "z": origin[2]}))
+                .expect("origin"),
+            direction: json::from_value(
+                json!({"x": direction[0], "y": direction[1], "z": direction[2]}),
+            )
+            .expect("direction"),
+        }
     }
 
-    fn profile() -> PlanarProfileRef {
-        json::from_value(json!({
-            "kind": "sketch_regions",
-            "value": {
-                "sketch": "inventor:test:sketch#1",
-                "regions": [{"kind": "loops", "outer": 0, "holes": []}],
-            },
-        }))
-        .expect("profile")
+    /// The whole-loop region over the curves of `entities`. The arena index
+    /// names no loop of the sketch, as for a loop that the read appends.
+    fn profile(entities: &[ReadEntity]) -> ProfileRead {
+        ProfileRead::Regions {
+            sketch: cadmpeg_ir::design::ids::SketchId::mint("inventor:test:sketch#1")
+                .expect("sketch id"),
+            regions: vec![RegionRead::Loops {
+                outer: entities.iter().map(|entity| entity.id.clone()).collect(),
+                holes: Vec::new(),
+            }],
+        }
     }
 
-    fn verdict(left: f64, axis: &RevolutionAxis) -> Option<bool> {
+    fn verdict(left: f64, axis: &Axis) -> Option<bool> {
         let (sketch, entities) = square(left);
         profile_crosses_axis(
-            &profile(),
+            &profile(&entities),
             axis,
             |_| Some(&sketch),
-            |id| entities.iter().find(|entity| entity.id() == id),
+            |id| entities.iter().find(|entity| entity.id == *id),
         )
     }
 
@@ -271,11 +234,11 @@ mod axis_side {
 
     #[test]
     fn an_unevaluated_profile_has_no_verdict() {
-        let (sketch, _) = square(-1.0);
+        let (sketch, entities) = square(-1.0);
         let z = axis([0.0; 3], [0.0, 0.0, 1.0]);
-        let missing = profile_crosses_axis(&profile(), &z, |_| Some(&sketch), |_| None);
+        let missing = profile_crosses_axis(&profile(&entities), &z, |_| Some(&sketch), |_| None);
         assert_eq!(missing, None);
-        let native = PlanarProfileRef::Native("native".into());
+        let native = ProfileRead::Native("native".into());
         assert_eq!(
             profile_crosses_axis(&native, &z, |_| Some(&sketch), |_| None),
             None
@@ -283,34 +246,18 @@ mod axis_side {
     }
 
     /// One curve in the same plane as [`square`], as a one-entity profile loop.
-    fn single(geometry: &serde_json::Value) -> (Sketch, Vec<SketchEntity>) {
-        let entity = json::from_value(json!({
-            "id": "inventor:test:entity#0",
-            "sketch": "inventor:test:sketch#1",
-            "construction": false, "endpoint_refs": [],
-            "geometry": geometry,
-        }))
-        .expect("curve entity");
-        let sketch = json::from_value(json!({
-            "id": "inventor:test:sketch#1",
-            "placement": {"kind": "resolved", "frame": {
-                "origin": {"x": 0.0, "y": 0.0, "z": 0.0},
-                "normal": {"x": 0.0, "y": 1.0, "z": 0.0},
-                "u_axis": {"x": -1.0, "y": 0.0, "z": 0.0},
-            }},
-            "profiles": [[{"entity": "inventor:test:entity#0", "reversed": false}]],
-        }))
-        .expect("sketch");
-        (sketch, vec![entity])
-    }
-
-    fn single_verdict(geometry: &serde_json::Value, axis: &RevolutionAxis) -> Option<bool> {
-        let (sketch, entities) = single(geometry);
+    fn single_verdict(geometry: &PlanarCurve, axis: &Axis) -> Option<bool> {
+        let entity = entity(0, geometry.clone());
+        let sketch = sketch(vec![vec![CurveUse {
+            entity: entity.id.clone(),
+            reversed: false,
+        }]]);
+        let entities = [entity];
         profile_crosses_axis(
-            &profile(),
+            &profile(&entities),
             axis,
             |_| Some(&sketch),
-            |id| entities.iter().find(|entity| entity.id() == id),
+            |id| entities.iter().find(|entity| entity.id == *id),
         )
     }
 
@@ -318,7 +265,10 @@ mod axis_side {
     fn a_circle_crosses_a_diagonal_axis_exactly_when_the_axis_is_within_one_radius() {
         // In-plane direction (0.707, 0.707): side = 0.707 * (v - u).
         let diagonal = axis([0.0; 3], [-1.0, 0.0, 1.0]);
-        let circle = |offset: f64| json!({"kind": "circle", "center": {"u": 0.0, "v": offset / std::f64::consts::FRAC_1_SQRT_2}, "radius": 1.0});
+        let circle = |offset: f64| PlanarCurve::Circle {
+            center: point(0.0, offset / std::f64::consts::FRAC_1_SQRT_2),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+        };
         // The center is 0.8 radius from the axis: every cardinal point is on
         // one side, but the circle crosses.
         assert_eq!(single_verdict(&circle(0.8), &diagonal), Some(true));
@@ -331,9 +281,11 @@ mod axis_side {
     fn an_arc_that_dips_across_the_axis_between_its_endpoints_crosses_it() {
         // Axis along u: side = v.
         let along_u = axis([0.0; 3], [-1.0, 0.0, 0.0]);
-        let arc = |start: f64, end: f64| {
-            json!({"kind": "arc", "center": {"u": 0.0, "v": 0.95}, "radius": 1.0,
-                "start_angle": start.to_radians(), "end_angle": end.to_radians()})
+        let arc = |start: f64, end: f64| PlanarCurve::Arc {
+            center: point(0.0, 0.95),
+            radius: cadmpeg_ir::scalar::PositiveLength::new(1.0).expect("radius"),
+            start: cadmpeg_ir::scalar::Angle::new(start.to_radians()).expect("start"),
+            end: cadmpeg_ir::scalar::Angle::new(end.to_radians()).expect("end"),
         };
         // Both endpoints are above the axis; the lowest point, at 270 degrees,
         // lies 0.05 below it.
@@ -354,5 +306,189 @@ mod axis_side {
         let note = NativeReason::ProfileCrossesAxis.note();
         assert_eq!(note.code.local_code(), "feature.revolve-operands-native");
         assert!(note.message.contains("both sides of the revolve axis"));
+    }
+}
+
+mod body_form {
+    use super::*;
+    use crate::feature::tests::{reference, reference_list, test_feature_at, test_property};
+
+    fn typed(
+        ordinal: u32,
+        type_id: [u8; 16],
+        kind: PmDcFeaturePropertyKind,
+    ) -> PmDcFeatureProperty {
+        let record = test_property(ordinal, kind);
+        Located::new(
+            (*record).clone(),
+            crate::record_identity::RecordTypeId::from_bytes(type_id),
+            record.identity.segment_token.clone(),
+            ordinal,
+        )
+    }
+
+    fn flag(ordinal: u32, type_id: [u8; 16], value: bool) -> PmDcFeatureProperty {
+        typed(
+            ordinal,
+            type_id,
+            PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value,
+            },
+        )
+    }
+
+    /// The properties of a segment-major-10 revolve with extent value
+    /// `extent`.
+    fn properties(extent: u16) -> Vec<PmDcFeatureProperty> {
+        let real = |value: f64| cadmpeg_ir::scalar::FiniteReal::new(value).expect("finite");
+        vec![
+            typed(
+                1,
+                PART_OPERATION_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::PartOperation,
+                    type_value: 5,
+                    value: 1,
+                },
+            ),
+            typed(
+                2,
+                BOUNDARY_PATCH_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::BoundaryPatch,
+                    items: reference_list(&[4]),
+                },
+            ),
+            typed(
+                4,
+                WORK_AXIS_TYPE,
+                PmDcFeaturePropertyKind::WorkAxis {
+                    entity_flags: 0,
+                    values: vec![0, 0],
+                    references: reference_list(&[]),
+                    marker: false,
+                    origin: [real(0.5), real(0.0), real(0.0)],
+                    span: [real(0.0), real(2.0), real(0.0)],
+                    state: 1,
+                },
+            ),
+            typed(
+                5,
+                EXTENT_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Extent,
+                    type_value: 10,
+                    value: extent,
+                },
+            ),
+            typed(
+                8,
+                SURFACE_BODY_TYPE,
+                PmDcFeaturePropertyKind::SurfaceBody {
+                    body: reference(30),
+                },
+            ),
+            flag(9, SPLIT_BOOLEAN_TYPE, true),
+            typed(
+                10,
+                FEATURE_DIMENSIONS_TYPE,
+                PmDcFeaturePropertyKind::References {
+                    family: PmDcFeatureReferenceFamily::FeatureDimensions,
+                    items: reference_list(&[81]),
+                },
+            ),
+            typed(
+                11,
+                AUXILIARY_ENUM_TYPE,
+                PmDcFeaturePropertyKind::Enumeration {
+                    family: PmDcFeatureEnumFamily::Auxiliary,
+                    type_value: 4,
+                    value: 0,
+                },
+            ),
+            flag(12, BOOLEAN_TYPE, true),
+            flag(13, BOOLEAN_TYPE, false),
+        ]
+    }
+
+    const SLOTS: [(usize, u32); 12] = [
+        (0, 1),
+        (1, 2),
+        (2, 4),
+        (3, 5),
+        (4, 70),
+        (5, 9),
+        (6, 8),
+        (7, 10),
+        (9, 11),
+        (10, 12),
+        (11, 2),
+        (12, 13),
+    ];
+
+    fn read(
+        source: &PmDcFeature,
+        properties: &[PmDcFeatureProperty],
+    ) -> Result<Operands, NativeReason> {
+        let dimension = Located::new(
+            DimensionPayload {
+                parameter: reference(71),
+                ..Default::default()
+            },
+            crate::record_identity::RecordTypeId::from_bytes(DIMENSION_TYPE),
+            properties[0].identity.segment_token.clone(),
+            80,
+        );
+        operands(
+            source,
+            |slot| {
+                let ordinal = source.properties.references().get(slot)?.record_ordinal()?;
+                properties
+                    .iter()
+                    .find(|p| p.identity.record_ordinal == ordinal)
+            },
+            |_| Angle::new(1.25),
+            |ordinal| (ordinal == 80).then_some(&dimension),
+        )
+    }
+
+    #[test]
+    fn a_segment_major_10_full_revolve_reads_its_surface_body_form() {
+        let source = test_feature_at(10, 101, 13, &SLOTS);
+        assert!(is_body_form(&source));
+        let operands = read(&source, &properties(REVOLVE_EXTENT_FULL)).expect("body form");
+        assert!((operands.angle.get() - std::f64::consts::TAU).abs() < f64::EPSILON);
+        assert!(!operands.unresolved_control);
+        assert!(matches!(operands.op, BodyBoolean::NewBody));
+    }
+
+    #[test]
+    fn a_segment_major_10_fixed_angle_keeps_its_boolean_control_native() {
+        let source = test_feature_at(10, 101, 13, &SLOTS);
+        assert_eq!(
+            read(&source, &properties(1)).err(),
+            Some(NativeReason::Slot(5))
+        );
+    }
+
+    #[test]
+    fn the_body_form_requires_13_slots_and_a_split_boolean_control() {
+        let long = test_feature_at(10, 101, 20, &SLOTS);
+        assert_eq!(
+            read(&long, &properties(REVOLVE_EXTENT_FULL)).err(),
+            Some(NativeReason::Slots)
+        );
+        let source = test_feature_at(10, 101, 13, &SLOTS);
+        let mut records = properties(REVOLVE_EXTENT_FULL);
+        records[5] = flag(9, BOOLEAN_TYPE, true);
+        assert_eq!(read(&source, &records).err(), Some(NativeReason::Slot(5)));
+        // Segment major version 16 keeps the 20-slot form.
+        let current = test_feature_at(16, 101, 13, &SLOTS);
+        assert_eq!(
+            read(&current, &properties(REVOLVE_EXTENT_FULL)).err(),
+            Some(NativeReason::Slots)
+        );
     }
 }

@@ -7,9 +7,6 @@ use crate::records::feature::assembly_features::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::InsertedComponents;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
 use std::collections::{BTreeMap, BTreeSet};
 
 const COMPONENT: &str = "11111111-2222-4333-8444-555555555555";
@@ -59,6 +56,41 @@ fn counted_source_matrices_bind_forward_relations_without_class_numbers() {
     assert_eq!(carrier.component_record_index, 305);
     assert_eq!(carrier.occurrence_guid.as_str(), OCCURRENCE);
     assert!(construction.sources[0].relation.is_some());
+}
+
+#[test]
+fn a_flagged_prefix_reads_its_prologue_four_bytes_later() {
+    let (bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    let flagged = read(&bytes, &scope, &occurrences).unwrap();
+    let (bytes, scope, occurrences) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let plain = read(&bytes, &scope, &occurrences).unwrap();
+    assert_eq!(flagged.reference, plain.reference);
+    assert_eq!(flagged.reference.target, 305);
+    assert_eq!(flagged.placements.len(), 1);
+    assert_eq!(flagged.placements[0].reference.target, 700);
+    assert!(matches!(
+        flagged.placements[0].placement,
+        DesignDerivedInstancePlacement::Matrix { offset: 52, .. }
+    ));
+    assert_eq!(flagged.primary_reference, plain.primary_reference);
+    assert_eq!(flagged.trailer_guid, plain.trailer_guid);
+    assert_eq!(
+        flagged.sources[0].relation.as_ref().unwrap().carrier,
+        plain.sources[0].relation.as_ref().unwrap().carrier
+    );
+}
+
+#[test]
+fn a_prefix_with_a_broken_flag_run_keeps_no_construction() {
+    let (mut bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    bytes[21] = 1;
+    assert!(read(&bytes, &scope, &occurrences).is_none());
+    let (mut bytes, scope, occurrences) =
+        flagged_fixture(&[(700, Some(IDENTITY))], None, false, false, true);
+    bytes[20] = 2;
+    assert!(read(&bytes, &scope, &occurrences).is_none());
 }
 
 #[test]
@@ -178,6 +210,44 @@ fn competing_relation_frames_do_not_choose_one_carrier() {
     assert_eq!(construction.sources[0].relation, None);
 }
 
+#[test]
+fn a_creation_step_must_point_back_to_its_group() {
+    let (bytes, scope, _) = fixture(&[(700, Some(IDENTITY))], None, false);
+    let relation_at = usize::try_from(scope.paired_byte_offset()).unwrap() + 11;
+    let frame = &bytes[relation_at..relation_at + 57];
+    let arena = DecodeArena::new();
+    let policy = DecodePolicy::default();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let group_type = "54F9ACE8-B5B8-4A6E-B582-64F629511DE4";
+    let relation =
+        super::super::derived_instance::group_relation(&ctx, frame, scope.record_index, group_type)
+            .unwrap()
+            .unwrap();
+    assert_eq!(relation.carrier_reference.target, 800);
+    assert!(super::super::derived_instance::group_relation(
+        &ctx,
+        frame,
+        scope.record_index + 1,
+        group_type
+    )
+    .unwrap()
+    .is_none());
+    let mut other_form = frame.to_vec();
+    other_form.insert(
+        crate::layout::derived_instance_prefix::REFERENCE_MARKER
+            + crate::layout::derived_instance_reference::LEN,
+        1,
+    );
+    assert!(super::super::derived_instance::group_relation(
+        &ctx,
+        &other_form,
+        scope.record_index,
+        group_type,
+    )
+    .unwrap()
+    .is_none());
+}
+
 fn fixture(
     placements: &[(u32, Option<[[f64; 4]; 4]>)],
     context: Option<[[f64; 4]; 4]>,
@@ -200,10 +270,30 @@ fn reference_fixture(
     DesignParameterScope,
     Vec<DesignComponentOccurrence>,
 ) {
+    flagged_fixture(placements, context, extended, typed, false)
+}
+
+fn flagged_fixture(
+    placements: &[(u32, Option<[[f64; 4]; 4]>)],
+    context: Option<[[f64; 4]; 4]>,
+    extended: bool,
+    typed: bool,
+    flagged: bool,
+) -> (
+    Vec<u8>,
+    DesignParameterScope,
+    Vec<DesignComponentOccurrence>,
+) {
     let relation_type = typed.then_some("2D6E13A1-BBEF-4FB3-9277-00D99F634136");
     let mut bytes = Vec::new();
     header(&mut bytes, b"731", 900);
-    bytes.extend_from_slice(&[0; 10]);
+    if flagged {
+        bytes.extend_from_slice(&[0; 9]);
+        bytes.push(1);
+        bytes.extend_from_slice(&[0; 4]);
+    } else {
+        bytes.extend_from_slice(&[0; 10]);
+    }
     reference(
         &mut bytes,
         305,
@@ -396,22 +486,17 @@ fn decoded_multiple_sources_share_their_component_record_definition() {
         &projection.occurrences,
         std::slice::from_ref(&scope),
     );
-    let mut feature = derived_feature(&scope);
-    assert!(
-        crate::design::components::project_derived_instance_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &paths,
-            &projection.occurrences
-        )
-        .unwrap()
-        .is_empty()
-    );
-    assert!(
-        matches!(feature.evaluation.definition(),FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-        components:InsertedComponents::Resolved { occurrences: selected,native }
-    }) if selected.len()==2 && selected[0]==projection.occurrences[0].id && native.as_str()==scope.id)
-    );
+    let mut held = [scope.clone()];
+    assert!(crate::design::components::placed::tests::placed(
+        &mut held,
+        &paths,
+        &projection.occurrences
+    )
+    .is_empty());
+    let selected = held[0].placed_occurrences.as_ref().unwrap();
+    assert!(selected.complete());
+    assert_eq!(selected.occurrences.len(), 2);
+    assert_eq!(selected.occurrences[0], projection.occurrences[0].id);
 }
 
 #[test]
@@ -440,18 +525,17 @@ fn one_missing_source_keeps_the_known_occurrence_and_all_source_matrices() {
         &projection.occurrences,
         std::slice::from_ref(&scope),
     );
-    let mut feature = derived_feature(&scope);
-    let losses = crate::design::components::project_derived_instance_features(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
+    let mut held = [scope.clone()];
+    let losses = crate::design::components::placed::tests::placed(
+        &mut held,
         &paths,
         &projection.occurrences,
-    )
-    .unwrap();
-    assert!(
-        matches!(feature.evaluation.definition(),FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-        components:InsertedComponents::Partial { occurrences:selected,native }
-    }) if selected.as_slice()==[projection.occurrences[0].id.clone()] && native.as_str()==scope.id)
+    );
+    let selected = held[0].placed_occurrences.as_ref().unwrap();
+    assert!(!selected.complete());
+    assert_eq!(
+        selected.occurrences.as_slice(),
+        std::slice::from_ref(&projection.occurrences[0].id)
     );
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -501,28 +585,6 @@ fn source_pose_disagreement_and_omission_have_separate_losses() {
             .any(|loss| loss.code == code.kind()));
         assert!(projection.losses.iter().any(|loss| loss.code
             == crate::loss::F3dLossCode::FeatureDerivedInstanceContextTransformAssumed.kind()));
-    }
-}
-
-fn derived_feature(scope: &DesignParameterScope) -> Feature {
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint("f3d:model:feature#derived").unwrap(),
-        ordinal: 1,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: Some("DerivedInstance".into()),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::Native {
-                kind: "DerivedInstance".into(),
-                parameters: BTreeMap::default(),
-            },
-        )),
-        native_ref: Some(scope.id.clone()),
     }
 }
 
@@ -581,20 +643,15 @@ fn ambiguous_occurrence_identity_retains_an_unresolved_component_selection() {
         &projection.occurrences,
         std::slice::from_ref(&scope),
     );
-    let mut feature = derived_feature(&scope);
-    let losses = crate::design::components::project_derived_instance_features(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
+    let mut held = [scope.clone()];
+    let losses = crate::design::components::placed::tests::placed(
+        &mut held,
         &paths,
         &projection.occurrences,
-    )
-    .unwrap();
-    assert!(matches!(
-        feature.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::InsertComponents {
-            components: InsertedComponents::Native { .. }
-        })
-    ));
+    );
+    let selected = held[0].placed_occurrences.as_ref().unwrap();
+    assert!(selected.occurrences.is_empty());
+    assert!(!selected.complete());
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -751,20 +808,16 @@ fn typed_source_sets_project_all_decoded_occurrences() {
         &projection.occurrences,
         std::slice::from_ref(&scope),
     );
-    let mut feature = derived_feature(&scope);
-    assert!(
-        crate::design::components::project_derived_instance_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
-            &paths,
-            &projection.occurrences
-        )
-        .unwrap()
-        .is_empty()
-    );
-    assert!(
-        matches!(feature.evaluation.definition(),FeatureDefinition::Operation(FeatureOperation::InsertComponents {components:InsertedComponents::Resolved {occurrences:selected,..}}) if selected.len()==2)
-    );
+    let mut held = [scope.clone()];
+    assert!(crate::design::components::placed::tests::placed(
+        &mut held,
+        &paths,
+        &projection.occurrences
+    )
+    .is_empty());
+    let selected = held[0].placed_occurrences.as_ref().unwrap();
+    assert!(selected.complete());
+    assert_eq!(selected.occurrences.len(), 2);
 }
 
 #[test]
@@ -940,20 +993,16 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
             &projection.occurrences,
             &[],
         );
-        let mut feature = derived_feature(&scope);
-        let losses = crate::design::components::project_derived_instance_features(
-            std::slice::from_mut(&mut feature),
-            std::slice::from_ref(&scope),
+        let mut held = [scope.clone()];
+        let losses = crate::design::components::placed::tests::placed(
+            &mut held,
             &paths,
             &projection.occurrences,
-        )
-        .unwrap();
+        );
+        let placed = held[0].placed_occurrences.as_ref().unwrap();
         if count == 0 {
-            assert!(
-                matches!(feature.evaluation.definition(), FeatureDefinition::Operation(
-                FeatureOperation::InsertComponents { components: InsertedComponents::Native { native } }
-            ) if native.as_str() == scope.id)
-            );
+            assert!(placed.occurrences.is_empty());
+            assert!(!placed.complete());
             assert_eq!(losses.len(), 1);
             assert_eq!(
                 losses[0].code,
@@ -964,14 +1013,18 @@ fn centimetre_overflow_retains_native_membership_and_can_use_a_finite_carrier() 
                 .occurrences
                 .iter()
                 .find(|occurrence| {
-                    occurrence.native_ref.as_deref() == Some(occurrences[0].id.as_str())
+                    occurrence
+                        .native_ref
+                        .as_ref()
+                        .map(cadmpeg_ir::ids::Identity::as_str)
+                        == Some(occurrences[0].id.as_str())
                 })
                 .unwrap();
-            assert!(
-                matches!(feature.evaluation.definition(), FeatureDefinition::Operation(
-                FeatureOperation::InsertComponent { occurrence }
-            ) if *occurrence == selected.id)
+            assert_eq!(
+                placed.occurrences.as_slice(),
+                std::slice::from_ref(&selected.id)
             );
+            assert!(placed.complete());
             assert!(losses.is_empty());
         }
     }

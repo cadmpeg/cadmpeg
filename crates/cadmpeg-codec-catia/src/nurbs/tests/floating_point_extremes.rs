@@ -61,7 +61,7 @@ fn reversal_preserves_large_parameter_offsets_and_endpoint_values() {
                     &reversed,
                     parameter
                 )
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                .map(cadmpeg_ir::units::FinitePoint3::get),
                 Ok(Point3::new(expected_x, 0.0, 0.0))
             );
             assert_eq!(
@@ -399,21 +399,7 @@ fn reversed_line_starts_at_the_original_end_point() {
             .control_points()
             .first()
             .copied()
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+            .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(Point3::new(1.0, 0.0, 0.0))
     );
-}
-
-#[test]
-fn two_sample_quintic_jet_builds_a_bspline() {
-    let run = || {
-        quintic_jet_bspline(
-            5,
-            &[0.0, 1.0],
-            &[[0.0, 0.0], [1.0, 0.0]],
-            &[[1.0, 0.0]; 2],
-            &[[0.0, 0.0]; 2],
-        )
-    };
-    assert!(run().is_some());
 }

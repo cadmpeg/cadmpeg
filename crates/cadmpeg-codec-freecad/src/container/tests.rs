@@ -561,7 +561,7 @@ fn decode_keeps_document_objects_and_model_entities_additive() {
         (1, 1, 1)
     );
     let entities = ir.entity_count();
-    assert_eq!(entities, 2 + 3);
+    assert_eq!(entities, 2 + 2);
 
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = u64::try_from(entities).unwrap();

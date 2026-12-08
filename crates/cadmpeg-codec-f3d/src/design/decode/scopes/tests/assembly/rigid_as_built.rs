@@ -41,10 +41,11 @@ fn assert_compact_slider(
     };
     use crate::records::feature::joint_motion::{DesignJointLimitLanes, DesignJointMotion};
     use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
     use crate::records::identity::Located;
     use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
     use cadmpeg_ir::ids::ProductDefinitionId;
-    use cadmpeg_ir::products::{JointOperands, Occurrence, OperandContainer, PairedJointKind};
+    use cadmpeg_ir::products::Occurrence;
     use cadmpeg_ir::transform::Transform;
 
     let mut bytes = Vec::new();
@@ -270,12 +271,19 @@ fn assert_compact_slider(
         let placed = model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_ref() == Some(&occurrences[0].id))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(occurrences[0].id.as_str())
+            })
             .unwrap();
         assert!((placed.transform.unwrap().rows()[0][3] - 40.0).abs() < f64::EPSILON);
     }
     let motion = DesignJointMotion {
         id: "f3d:Design/BulkStream.dat:design-joint-motion#4000".into(),
+        activation: None,
         joint_record_index: 9,
         joint_byte_offset: 2900,
         motion_record_index: 200,
@@ -285,6 +293,8 @@ fn assert_compact_slider(
             offset: 4092,
         }],
         entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: Some(DesignJointLimitLanes {
             flags_offset: 2931,
             first_flag: 0,
@@ -302,7 +312,7 @@ fn assert_compact_slider(
             ProductDefinitionId::mint("f3d:model:product-definition#1").unwrap(),
             Some(Transform::identity()),
         );
-        occurrence.native_ref = Some(carrier.id.clone());
+        occurrence.native_ref = cadmpeg_ir::native::native_record_id(carrier.id.clone());
         occurrence
     });
     let project = |motions: &[DesignJointMotion], projected: &[Occurrence]| {
@@ -325,28 +335,19 @@ fn assert_compact_slider(
     let [joint] = projected.joints.as_slice() else {
         panic!("one As-built joint");
     };
-    let JointOperands::Pair {
-        kind:
-            PairedJointKind::Slider {
-                translation_offset: Some(offset),
-                ..
-            },
-        connectors,
-        ..
-    } = joint.operands()
-    else {
+    let JointForm::Slider { offset } = &joint.form else {
         panic!("qualified slider");
     };
     assert!(offset
         .iter()
         .zip([10.0, 20.0, 30.0])
         .all(|(actual, expected)| (actual.get() - expected).abs() < f64::EPSILON));
-    assert!(connectors.iter().zip(&occurrences).all(|(connector, expected)| {
+    assert!(joint.connectors.iter().zip(&occurrences).all(|(connector, expected)| {
         matches!(&connector.operand.container, OperandContainer::Occurrence { occurrence, .. }
             if occurrence == &crate::ids::neutral_component_occurrence_id(&expected.occurrence_guid))
     }));
     let expected_x = if ordinary_locator { 25.0 } else { 0.0 };
-    assert!((connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
+    assert!((joint.connectors[0].frame.rows()[0][3] - expected_x).abs() < f64::EPSILON);
     assert_eq!(
         crate::test_support::loss_codes(&projected.losses),
         [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()],
@@ -607,7 +608,13 @@ fn rigid_group_operand_in_the_root_component_takes_its_current_pose() {
         let x = model
             .occurrences
             .iter()
-            .find(|occurrence| occurrence.native_ref.as_ref() == Some(&occurrences[0].id))
+            .find(|occurrence| {
+                occurrence
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some(occurrences[0].id.as_str())
+            })
             .unwrap()
             .transform
             .unwrap()
@@ -1178,6 +1185,111 @@ fn ordinary_rigid_group_tail_checks_its_references_and_zero_fields() {
 }
 
 #[test]
+fn ordinary_rigid_group_tail_takes_a_null_slot_and_a_flagged_two_byte_field() {
+    use crate::layout::assembly_rigid_as_built_scope as canonical;
+    use crate::layout::ordinary_rigid_group_null_tail_77 as null;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Slot {
+        Absent,
+        Null,
+        Present,
+    }
+    let parse = |bytes: &[u8]| {
+        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(bytes);
+        let class = "405".to_owned().try_into().unwrap();
+        crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+            bytes, &records, 10, &class, 0,
+        )
+        .unwrap()
+    };
+    for (slot, field, tail_length, history_at) in [
+        (
+            Slot::Null,
+            &[0_u8, 0][..],
+            null::LEN,
+            null::PREVIOUS_HISTORY_STATE_ID,
+        ),
+        (
+            Slot::Null,
+            &[1, 1],
+            null::LEN,
+            null::PREVIOUS_HISTORY_STATE_ID,
+        ),
+        (Slot::Null, &[1, 0, 0], 78, null::PREVIOUS_HISTORY_STATE_ID),
+        (Slot::Absent, &[1, 0, 0], 77, 30),
+        (Slot::Present, &[1, 0, 0], 88, 41),
+        (Slot::Absent, &[1, 1], 76, 30),
+        (Slot::Present, &[1, 1], 87, 41),
+    ] {
+        let mut tail = Vec::new();
+        tail.extend_from_slice(&1_u32.to_le_bytes());
+        tail.extend_from_slice(&[0; 15]);
+        push_marked(&mut tail, 80);
+        match slot {
+            Slot::Absent => {}
+            Slot::Null => tail.push(0),
+            Slot::Present => push_marked(&mut tail, 83),
+        }
+        assert_eq!(tail.len(), history_at);
+        tail.extend_from_slice(&5_u32.to_le_bytes());
+        tail.extend_from_slice(&4_u32.to_le_bytes());
+        tail.extend_from_slice(&0.5_f64.to_le_bytes());
+        tail.extend_from_slice(&4_u32.to_le_bytes());
+        push_marked(&mut tail, 81);
+        let field_at = tail.len();
+        tail.extend_from_slice(field);
+        let final_reference = tail.len();
+        push_marked(&mut tail, 82);
+        tail.extend_from_slice(&[0; 2]);
+        assert_eq!(tail.len(), tail_length);
+        if slot == Slot::Null && field.len() == 2 {
+            assert_eq!(
+                (field_at, final_reference, final_reference + 11),
+                (
+                    null::REFERENCE_PREFIX,
+                    null::THIRD_REFERENCE,
+                    null::ZERO_TAIL
+                )
+            );
+        }
+        let mut bytes = rigid_as_built_stream();
+        bytes.splice(canonical::SCOPE_TAIL..canonical::LEN, tail);
+        let tail_at = canonical::SCOPE_TAIL;
+        let scope = parse(&bytes).unwrap();
+        assert_eq!(
+            scope.frame_length(),
+            u64::try_from(tail_at + tail_length).unwrap()
+        );
+        assert_eq!(
+            scope.previous_history_state_id_offset(),
+            Some(u64::try_from(tail_at + history_at).unwrap())
+        );
+        assert_eq!(scope.previous_history_state_id(), Some(5));
+        assert!(crate::design::assembly::RigidGroupLayout::for_scope(&scope).is_some());
+        let mut mutations = vec![field_at, final_reference, final_reference + 11];
+        if slot == Slot::Null {
+            mutations.push(null::NULL_REFERENCE);
+        }
+        for at in mutations {
+            let mut bad = bytes.clone();
+            bad[tail_at + at] ^= 2;
+            assert!(
+                parse(&bad).is_none(),
+                "tail length {tail_length}, mutation {at}"
+            );
+        }
+        if field.len() == 3 {
+            let mut bad = bytes.clone();
+            bad[tail_at + field_at] = 0;
+            assert!(
+                parse(&bad).is_none(),
+                "tail length {tail_length}, tag 0 with three bytes"
+            );
+        }
+    }
+}
+
+#[test]
 fn unadmitted_rigid_group_frames_emit_a_loss() {
     use crate::design::decode::scopes::parameter_scope::{
         decode_parameter_scopes, ParameterScopeSources,
@@ -1186,6 +1298,7 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
     for (frame, tail, prologue_mutation, nonempty_properties) in [
         (257, 76, None, false),
         (258, 77, None, false),
+        (259, 78, None, false),
         (268, 87, None, false),
         (269, 88, None, false),
         (273, 88, Some(prefix::LEADING_BLOCK_PRESENCE), false),
@@ -1222,8 +1335,18 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
             }
         } else {
             let mut replacement = Vec::new();
-            push_ordinary_tail(&mut replacement, tail >= 87, tail == 77 || tail == 88);
-            replacement[if tail < 80 { 61 } else { 72 }] = 2;
+            push_ordinary_tail(&mut replacement, tail >= 87, tail != 76 && tail != 87);
+            if tail == 78 {
+                replacement.insert(
+                    crate::layout::ordinary_rigid_group_null_tail_77::NULL_REFERENCE,
+                    0,
+                );
+            }
+            replacement[match tail {
+                76 | 77 => 61,
+                78 => 62,
+                _ => 72,
+            }] = 2;
             bytes.splice(181..257, replacement);
         }
         assert_eq!(
@@ -1266,5 +1389,388 @@ fn unadmitted_rigid_group_frames_emit_a_loss() {
                 cadmpeg_ir::unknown::part::record_undecoded_kind()
             );
         });
+    }
+}
+
+#[test]
+fn ownerless_as_built_reads_registered_wide_connectors() {
+    for (count, null_construction) in [(0, false), (0, true), (2, false)] {
+        assert_ownerless_connectors(count, null_construction, false, false, 5);
+    }
+    for (count, empty_properties) in [(0, false), (0, true), (2, true)] {
+        assert_ownerless_connectors(count, true, true, empty_properties, 5);
+    }
+    assert_ownerless_connectors(2, true, true, true, 4);
+}
+
+fn assert_ownerless_connectors(
+    count: u32,
+    null_construction: bool,
+    alignment_owners: bool,
+    empty_properties: bool,
+    locator_version: u32,
+) {
+    use crate::design::assembly::AS_BUILT_SCOPE_TYPE_GUID;
+    use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
+    use crate::design::decode::scopes::parameter_scope::parse_parameter_scope;
+    use crate::design::decode::sketch::IndexedRecordOffsets;
+    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+    use crate::records::feature::assembly_features::{
+        DesignComponentOccurrence, DesignComponentOccurrenceDraft,
+        DesignComponentOccurrencePlacement,
+    };
+    use crate::records::feature::joint_motion::DesignJointMotion;
+    use crate::records::feature::scope::DesignScopePayloadMut;
+    use crate::records::feature::scope_joint::{JointForm, OperandContainer};
+    use crate::records::identity::Located;
+    use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire};
+
+    let alignment_count = if alignment_owners { 4 } else { 0 };
+    let shift = usize::from(empty_properties) * 4;
+    let count_len = usize::try_from(count).unwrap();
+    let alignment_len = usize::try_from(alignment_count).unwrap();
+
+    let mut bytes = Vec::new();
+    push_header(&mut bytes, b"405", 10);
+    bytes.extend([0; 10]);
+    if empty_properties {
+        bytes[20] = 1;
+        bytes.extend(0_u32.to_le_bytes());
+    }
+    push_marked(&mut bytes, 70);
+    push_marked(&mut bytes, 71);
+    bytes.extend(count.to_le_bytes());
+    for ordinal in 0..count {
+        push_marked(&mut bytes, 90 + 3 * (alignment_count + ordinal));
+    }
+    bytes.extend(2_u32.to_le_bytes());
+    push_marked(&mut bytes, 64);
+    push_marked(&mut bytes, 67);
+    push_marked(&mut bytes, 9);
+    push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+    bytes.extend([0; 3]);
+    assert_eq!(bytes.len(), 163 + 11 * count_len + shift);
+    bytes.extend((5 + count + alignment_count).to_le_bytes());
+    for member in [70, 72, 73, 75, 76] {
+        push_marked(&mut bytes, member);
+    }
+    for ordinal in 0..count + alignment_count {
+        push_marked(&mut bytes, 90 + 3 * ordinal);
+    }
+    bytes.extend(u32::MAX.to_le_bytes());
+    push_lp_utf16(&mut bytes, "As-built");
+    assert_eq!(
+        bytes.len(),
+        246 + 22 * count_len + 11 * alignment_len + shift
+    );
+    push_ordinary_tail(&mut bytes, true, true);
+    assert_eq!(
+        bytes.len(),
+        334 + 22 * count_len + 11 * alignment_len + shift
+    );
+    push_header(&mut bytes, b"262", 10);
+    bytes.extend([0; 19]);
+    for (index, guid) in [
+        (64, "11111111-1111-1111-1111-111111111111"),
+        (67, "66666666-6666-6666-6666-666666666666"),
+    ] {
+        let start = bytes.len();
+        push_wide_operand_path(&mut bytes, index, 10, guid);
+        if index == 67 {
+            bytes[start + 57..start + 61].copy_from_slice(&901_u32.to_le_bytes());
+        }
+        bytes[start + 67] = 0;
+        let mut rows = cadmpeg_ir::transform::Transform::identity().rows();
+        if index == 67 {
+            rows[0][3] = 7.0;
+        }
+        let matrix: Vec<_> = rows
+            .iter()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        bytes.splice(start + 68..start + 68, matrix);
+        if null_construction {
+            bytes.splice(start + 56..start + 67, [0]);
+        }
+        assert_eq!(
+            bytes.len() - start,
+            (if null_construction { 215 } else { 225 }) + 425 + 37
+        );
+    }
+    push_header(&mut bytes, b"300", 74);
+    let records = IndexedRecordOffsets::build(&bytes);
+    let mut scope = parse_parameter_scope(
+        &bytes,
+        &records,
+        10,
+        &"405".to_owned().try_into().unwrap(),
+        0,
+    )
+    .unwrap()
+    .unwrap();
+    scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
+    let types = std::collections::HashMap::from([
+        (10, (AS_BUILT_SCOPE_TYPE_GUID, 1)),
+        (
+            64,
+            ("2E3AC990-483D-4A55-8662-C064B976A957", locator_version),
+        ),
+        (
+            67,
+            ("2E3AC990-483D-4A55-8662-C064B976A957", locator_version),
+        ),
+        (65, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
+        (68, (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4)),
+    ]);
+    let owners: Vec<_> = (0..count + alignment_count)
+        .map(|ordinal| {
+            let at = 5000 + u64::from(ordinal) * 200;
+            DesignParameterOwner::try_from(DesignParameterOwnerWire {
+                id: format!("f3d:Design/BulkStream.dat:design-parameter-owner#{at}"),
+                byte_offset: at,
+                frame_length: 103,
+                class_tag: "321".to_owned().try_into().unwrap(),
+                record_index: 90 + 3 * ordinal,
+                scope_record_index: 10,
+                local_ordinal: ordinal,
+                evaluated_value: match ordinal.cmp(&alignment_count) {
+                    std::cmp::Ordering::Less => 0.0,
+                    std::cmp::Ordering::Equal => -0.4,
+                    std::cmp::Ordering::Greater => 1.1,
+                },
+                evaluated_value_offset: at + 40,
+                parameter_record_index: 91 + 3 * ordinal,
+                owned_ordinal: ordinal,
+                variant: None,
+                companion_record_index: 92 + 3 * ordinal,
+            })
+            .unwrap()
+        })
+        .collect();
+    let read = |bytes: &[u8], types: &std::collections::HashMap<u64, (&str, u32)>| {
+        crate::test_support::with_decode_context(|ctx| {
+            exact_assembly_alignment_with_types(ctx, bytes, &records, &scope, &owners, types)
+                .unwrap()
+        })
+    };
+    assert_eq!(
+        crate::design::assembly::ownerless_as_built_scope(&scope),
+        !alignment_owners
+    );
+    assert_eq!(
+        crate::design::assembly::placement_ordered_as_built_scope(&scope),
+        alignment_owners
+    );
+    let alignment = read(&bytes, &types).unwrap();
+    assert!(alignment.angle().abs() < f64::EPSILON);
+    assert!(alignment.offset().iter().all(|v| v.abs() < f64::EPSILON));
+    assert_eq!(
+        alignment
+            .operand_path_refs()
+            .unwrap()
+            .map(|p| p.record_index),
+        [65, 68]
+    );
+    if count != 0 {
+        let run = alignment.additional_owner_run.as_ref().unwrap();
+        assert_eq!(run.count.value, count);
+        assert_eq!(run.count.offset, 43 + u64::try_from(shift).unwrap());
+        assert_eq!(
+            run.references.iter().map(|r| r.value).collect::<Vec<_>>(),
+            vec![90 + 3 * alignment_count, 93 + 3 * alignment_count]
+        );
+        let mut wrong_reference = bytes.clone();
+        wrong_reference[48 + shift..52 + shift].copy_from_slice(&95_u32.to_le_bytes());
+        assert!(read(&wrong_reference, &types).is_none());
+    }
+    let frames = alignment.operand_frames().unwrap();
+    assert!(frames[0].transform.rows()[0][3].abs() < f64::EPSILON);
+    assert!((frames[1].transform.rows()[0][3] - 7.0).abs() < f64::EPSILON);
+    if empty_properties {
+        let mut malformed_properties = bytes.clone();
+        malformed_properties[21] = 1;
+        assert!(read(&malformed_properties, &types).is_none());
+    }
+    let mut unregistered = types.clone();
+    unregistered.remove(&10);
+    if !alignment_owners {
+        assert!(read(&bytes, &unregistered).is_none());
+    }
+    let mut wrong_owner_count = bytes.clone();
+    wrong_owner_count[43 + shift..47 + shift].copy_from_slice(&(count + 1).to_le_bytes());
+    assert!(read(&wrong_owner_count, &types).is_none());
+    let mut wrong_joint = bytes.clone();
+    wrong_joint[74 + 11 * count_len + shift..78 + 11 * count_len + shift]
+        .copy_from_slice(&8_u32.to_le_bytes());
+    assert!(read(&wrong_joint, &types).is_none());
+
+    let occurrences: Vec<_> = alignment
+        .operand_path_refs()
+        .unwrap()
+        .into_iter()
+        .enumerate()
+        .map(|(ordinal, path)| {
+            let index = 100 + u32::try_from(ordinal).unwrap();
+            DesignComponentOccurrence::try_new(DesignComponentOccurrenceDraft {
+                id: format!("f3d:Design/BulkStream.dat:design-component-occurrence#{index}"),
+                class_tag: "271".to_owned().try_into().unwrap(),
+                record_index: index,
+                byte_offset: 3000 + u64::from(index) * 300,
+                component_record_index: u64::from(index) + 3,
+                component_guid: path.identity_guids()[0].value.clone(),
+                occurrence_guid: path.occurrence_guids()[0].value.clone(),
+                placement: DesignComponentOccurrencePlacement::Base,
+                owner_entity: 1,
+            })
+            .unwrap()
+        })
+        .collect();
+    let DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut() else {
+        panic!("As-built scope")
+    };
+    *slot = Some(alignment);
+    let motion = DesignJointMotion {
+        id: "f3d:Design/BulkStream.dat:design-joint-motion#0".into(),
+        activation: None,
+        joint_record_index: 9,
+        joint_byte_offset: 0,
+        motion_record_index: 90,
+        motion_byte_offset: 0,
+        freedoms: vec![Located {
+            value: if count == 2 { 8 } else { 2 },
+            offset: 0,
+        }],
+        entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
+        limits: (count == 2).then_some(
+            crate::records::feature::joint_motion::DesignJointLimitLanes {
+                flags_offset: 0,
+                first_flag: 1,
+                second_flag: 1,
+                maximum: 1.1,
+                minimum: -0.4,
+                values_offset: 0,
+                rest: None,
+                rest_malformed: false,
+            },
+        ),
+    };
+    for motions in [&[][..], std::slice::from_ref(&motion)] {
+        let projection = crate::design::assembly::project_assembly_joints(
+            std::slice::from_ref(&scope),
+            &occurrences,
+            &crate::design::components::ComponentInserts::default(),
+            motions,
+        );
+        assert_eq!(projection.joints.len(), 1);
+        assert_eq!(
+            projection
+                .losses
+                .iter()
+                .any(|loss| loss.code
+                    == crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
+            motions.is_empty() && (alignment_owners || count != 0)
+        );
+        let joint = &projection.joints[0];
+        assert!(joint
+            .connectors
+            .iter()
+            .all(|c| matches!(c.operand.container, OperandContainer::Occurrence { .. })));
+        assert_ne!(
+            joint.connectors[0].operand.container,
+            joint.connectors[1].operand.container
+        );
+        assert!(if motions.is_empty() {
+            matches!(joint.form, JointForm::Fixed { .. })
+        } else if count == 2 {
+            matches!(joint.form, JointForm::Slider { .. })
+        } else {
+            matches!(joint.form, JointForm::Revolute { .. })
+        });
+    }
+}
+
+#[test]
+fn expanded_rigid_groups_read_null_construction_member_frames() {
+    use crate::design::decode::scopes::assembly_alignment::exact_assembly_alignment_with_types;
+    use crate::records::feature::assembly::TYPED_OCCURRENCE_PATH_TYPE_GUID;
+    for member_count in [2_u32, 3] {
+        let mut bytes = Vec::new();
+        push_header(&mut bytes, b"405", 10);
+        bytes.extend([0; 10]);
+        bytes[20] = 1;
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.push(0);
+        push_marked(&mut bytes, 90);
+        bytes.extend([0; 4]);
+        bytes.extend(member_count.to_le_bytes());
+        for ordinal in 0..member_count {
+            push_marked(&mut bytes, 64 + 3 * ordinal);
+        }
+        push_marked(&mut bytes, 9);
+        push_lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
+        bytes.extend([0; 3]);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(u32::MAX.to_le_bytes());
+        push_lp_utf16(&mut bytes, "As-built");
+        push_ordinary_tail(&mut bytes, true, true);
+        assert_eq!(
+            bytes.len(),
+            273 + 11 * (usize::try_from(member_count).unwrap() - 2)
+        );
+        push_header(&mut bytes, b"262", 10);
+        bytes.extend([0; 19]);
+        let mut types = std::collections::HashMap::new();
+        for ordinal in 0..member_count {
+            let index = 64 + 3 * ordinal;
+            let start = bytes.len();
+            push_wide_operand_path(
+                &mut bytes,
+                index,
+                10,
+                [
+                    "11111111-1111-1111-1111-111111111111",
+                    "66666666-6666-6666-6666-666666666666",
+                    "77777777-7777-7777-7777-777777777777",
+                ][usize::try_from(ordinal).unwrap()],
+            );
+            bytes[start + 67] = 0;
+            let rows = cadmpeg_ir::transform::Transform::identity().rows();
+            bytes.splice(
+                start + 68..start + 68,
+                rows.iter().flatten().flat_map(|value| value.to_le_bytes()),
+            );
+            bytes.splice(start + 56..start + 67, [0]);
+            types.insert(
+                u64::from(index),
+                ("2E3AC990-483D-4A55-8662-C064B976A957", 5),
+            );
+            types.insert(u64::from(index + 1), (TYPED_OCCURRENCE_PATH_TYPE_GUID, 4));
+        }
+        push_header(&mut bytes, b"300", 80);
+        let records = crate::design::decode::sketch::IndexedRecordOffsets::build(&bytes);
+        let mut scope = crate::design::decode::scopes::parameter_scope::parse_parameter_scope(
+            &bytes,
+            &records,
+            10,
+            &"405".to_owned().try_into().unwrap(),
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        scope.id = "f3d:Design/BulkStream.dat:design-parameter-scope#0".into();
+        assert!(crate::design::assembly::rigid_as_built_scope(&scope));
+        let alignment = crate::test_support::with_decode_context(|ctx| {
+            exact_assembly_alignment_with_types(ctx, &bytes, &records, &scope, &[], &types)
+                .unwrap()
+                .unwrap()
+        });
+        assert!(alignment.operand_frames().is_some());
+        assert_eq!(
+            alignment.additional_members.len(),
+            usize::try_from(member_count).unwrap() - 2
+        );
     }
 }

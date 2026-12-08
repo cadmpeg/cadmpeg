@@ -14,14 +14,14 @@ use super::{
 #[must_use]
 pub fn service_decode_context() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
-    DecodeContext::new(arena, &DecodePolicy::service(), DecodeDepth::Full)
+    DecodeContext::new(arena, &DecodePolicy::service(), DecodeDepth::Design)
 }
 
 /// A desktop-policy decode context, the session of a write under the default
 /// limits, for a test that reads in memory under those limits.
 pub fn desktop_decode_context() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
-    DecodeContext::new(arena, &DecodePolicy::desktop(), DecodeDepth::Full)
+    DecodeContext::new(arena, &DecodePolicy::desktop(), DecodeDepth::Design)
 }
 
 #[derive(Debug)]
@@ -182,6 +182,38 @@ pub(super) fn record_work(work: usize) {
             recorded.set(Some(total.saturating_add(work)));
         }
     });
+}
+
+/// What a decode session has charged in each dimension, and its current
+/// recursion depth.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResourceUsage {
+    /// Input bytes.
+    pub input: u64,
+    /// Decompressed bytes.
+    pub decompressed: u64,
+    /// Retained output bytes.
+    pub retained: u64,
+    /// Entities.
+    pub entities: u64,
+    /// The recursion depth now held.
+    pub depth: u64,
+}
+
+impl DecodeContext<'_> {
+    /// What this session has charged, for a test that compares two decodes
+    /// of one input.
+    #[must_use]
+    pub fn usage(&self) -> ResourceUsage {
+        let state = self.budget.state();
+        ResourceUsage {
+            input: state.input,
+            decompressed: state.decompressed,
+            retained: state.retained,
+            entities: state.entities,
+            depth: state.depth,
+        }
+    }
 }
 
 /// Run a normal policy check while suspending any enclosing charge probe.

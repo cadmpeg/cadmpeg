@@ -34,7 +34,6 @@ fn line_curve(id: u32, start: [f64; 2], end: [f64; 2]) -> Curve {
             )
             .expect("line"),
         )),
-        native_ref: None,
     }
 }
 
@@ -55,7 +54,6 @@ fn half_circle_curve(id: u32, center: [f64; 2], radius: f64, reference: f64) -> 
             )
             .expect("circle"),
         )),
-        native_ref: None,
     }
 }
 
@@ -135,6 +133,10 @@ fn first_loop_curve(holes: &[([f64; 2], f64)]) -> Option<u32> {
             &NativePcurveCandidates::new(),
             NativeCurveEvidence {
                 model_curves: &curves,
+                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
                 typed_nonlinear_curve_ids: &nonlinear,
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },

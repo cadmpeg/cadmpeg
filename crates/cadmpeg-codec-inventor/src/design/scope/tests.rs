@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, View};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
 
 use super::{
-    parse_model_root, parse_parameter_table, project_model_features, resolve_scopes,
-    BrepSegmentName, BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload,
-    PmDcParameterTable, PmDcParameterTablePayload, FLAT_PATTERN_KIND, MODEL_ROOT_TYPE,
-    PARAMETER_TABLE_TYPE,
+    parse_model_root, parse_parameter_table, project_model_nodes, resolve_scopes, BrepSegmentName,
+    BrepSegmentRole, ParameterScope, PmDcModelRoot, PmDcModelRootPayload, PmDcParameterTable,
+    PmDcParameterTablePayload, FLAT_PATTERN_KIND, MODEL_ROOT_TYPE, PARAMETER_TABLE_TYPE,
 };
 use crate::pmdc::PmDcReference;
 use crate::record_identity::{Located, RecordTypeId};
@@ -58,6 +56,42 @@ fn model_root_bytes(table: u32, repeat: u32, segment: &str) -> Vec<u8> {
         );
     }
     push_utf16(&mut bytes, segment);
+    bytes.extend_from_slice(&1.0_f64.to_le_bytes());
+    push_u32(&mut bytes, 0);
+    bytes
+}
+
+/// A segment-major-10 model-root payload without its class-offset words: 11
+/// values with the parameter table at index 4, four identifiers, and five
+/// values.
+fn model_root_v10_bytes(table: u32, repeat: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    push_u32(&mut bytes, 0);
+    push_u16(&mut bytes, 2);
+    push_u32(&mut bytes, 0x8000_0002);
+    push_u32(&mut bytes, 0x40);
+    bytes.extend_from_slice(&[0x11; 16]);
+    push_utf16(&mut bytes, "Part");
+    push_u16(&mut bytes, 2);
+    push_u16(&mut bytes, 0x3000);
+    push_u32(&mut bytes, 0);
+    for index in 0..11 {
+        push_u32(
+            &mut bytes,
+            match index {
+                4 => table,
+                9 => repeat,
+                _ => 0,
+            },
+        );
+    }
+    for identifier in [0x21_u8, 0x22, 0x23, 0x24] {
+        bytes.extend_from_slice(&[identifier; 16]);
+    }
+    for _ in 0..5 {
+        push_u32(&mut bytes, 0);
+    }
+    push_utf16(&mut bytes, DOCUMENT_SEGMENT);
     bytes.extend_from_slice(&1.0_f64.to_le_bytes());
     push_u32(&mut bytes, 0);
     bytes
@@ -206,20 +240,19 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
     // The flat-pattern root projects the native feature that owns its table,
     // after the document features.
     with_view(&[], |ctx, _| {
-        let features =
-            project_model_features(ctx, &roots, &segments(), 7).expect("features project");
+        let features = project_model_nodes(ctx, &roots, &segments(), 7).expect("features project");
         assert_eq!(features.len(), 1);
         assert_eq!(features[0].ordinal, 7);
         assert_eq!(&features[0].id, owner);
-        assert_eq!(
-            features[0].native_ref.as_deref(),
-            Some("inventor:pmdc:model-root#segment-10")
-        );
+        assert_eq!(features[0].record, "inventor:pmdc:model-root#segment-10");
         assert!(matches!(
-            features[0].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Native { kind, parameters })
-                if kind.as_str() == FLAT_PATTERN_KIND && parameters.is_empty()
+            features[0].kind,
+            crate::feature::node::NodeKind::FlatPattern
         ));
+        assert_eq!(
+            features[0].native(&crate::feature::operation::Operations::new()),
+            Some(FLAT_PATTERN_KIND)
+        );
     });
 
     // Two document roots in one segment establish no scope and no feature.
@@ -239,8 +272,25 @@ fn tables_take_the_scope_of_the_model_root_that_owns_them() {
         None
     );
     with_view(&[], |ctx, _| {
-        assert!(project_model_features(ctx, &ambiguous, &segments(), 7)
+        assert!(project_model_nodes(ctx, &ambiguous, &segments(), 7)
             .expect("features project")
             .is_empty());
+    });
+}
+
+#[test]
+fn a_segment_major_10_model_root_stores_identifiers_among_its_values() {
+    let bytes = model_root_v10_bytes(0x8000_0004, 0x8000_0004);
+    let root: PmDcModelRootPayload = with_view(&bytes, |ctx, view| {
+        parse_model_root(ctx, view, 10).expect("segment-major-10 model root parses")
+    });
+    assert_eq!(root.parameter_table.record_ordinal(), Some(3));
+    assert_eq!(root.values.len(), 16);
+    assert_eq!(root.identifiers.len(), 4);
+    assert_eq!(root.identifiers[0], "21".repeat(16));
+    assert_eq!(root.brep_segment, DOCUMENT_SEGMENT);
+    // The version-15 layout reads the same bytes as a different record.
+    with_view(&bytes, |ctx, view| {
+        assert!(parse_model_root(ctx, view, 15).is_err());
     });
 }

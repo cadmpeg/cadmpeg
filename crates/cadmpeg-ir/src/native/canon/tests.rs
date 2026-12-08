@@ -296,20 +296,28 @@ fn raw_json_values_use_the_same_canonical_native_admission() {
         assert_eq!(namespace, before);
     }
 
-    let ordinary = cadmpeg_core::json!({"$serde_json::private::RawValue": "null"});
-    namespace
-        .set_arena(
-            &crate::native::test_ctx(),
-            "records",
-            &[cadmpeg_core::json!({
-                "id": "test:native:record#ordinary", "value": ordinary.clone(),
-            })],
-        )
-        .expect("an ordinary map is not the RawValue struct protocol");
-    assert_eq!(
-        namespace.arenas()["records"][0].field("value"),
-        Some(ordinary)
-    );
+    let before = namespace.clone();
+    for key in [
+        "$serde_json::private::RawValue",
+        "$serde_json::private::RawValueSuffix",
+    ] {
+        let error = namespace
+            .set_arena(
+                &crate::native::test_ctx(),
+                "records",
+                &[cadmpeg_core::json!({
+                    "id": "test:native:record#ordinary", "value": {key: "null"},
+                })],
+            )
+            .expect_err("serde_json refuses raw text that holds the protocol key");
+        assert!(
+            error
+                .to_string()
+                .contains("reserved RawValue protocol name"),
+            "{error}"
+        );
+        assert_eq!(namespace, before);
+    }
 }
 
 /// The canonical serializer recurses one frame per container of the record it
@@ -556,9 +564,10 @@ fn canonical_native_root_and_transparent_wrappers_use_session_depth() {
             3 => canon.serialize_newtype_struct("Wrapped", &7).map(|_| ()),
             _ => unreachable!(),
         };
-        let super::CanonError::Resource(cadmpeg_core::CodecError::ResourceLimit(first)) =
-            result.err().unwrap()
-        else {
+        let super::CanonError::Resource(error) = result.err().unwrap() else {
+            panic!("frame admission must refuse");
+        };
+        let cadmpeg_core::CodecError::ResourceLimit(first) = *error else {
             panic!("frame admission must refuse");
         };
         assert_eq!(first.dimension, ResourceDimension::RecursionDepth);
@@ -692,6 +701,54 @@ fn members_are_placed_in_key_order_however_they_arrive() {
         )]),
     };
     assert_eq!(stored(&nested), oracle(&nested));
+}
+
+/// An object with more members than are placed in key order as they arrive
+/// is still written in key order behind its `id`, and still refuses a key
+/// that it already holds.
+#[test]
+fn a_large_object_with_keys_out_of_order_is_written_in_key_order() {
+    use crate::native::NativeRecord;
+
+    /// The keys `k000` to `k199` from last to first, then `repeat`.
+    struct Descending {
+        repeat: Option<&'static str>,
+    }
+
+    impl Serialize for Descending {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(None)?;
+            for index in (0..200).rev() {
+                map.serialize_entry(&format!("k{index:03}"), &index)?;
+            }
+            map.serialize_entry("id", "test:native:record#large")?;
+            if let Some(key) = self.repeat {
+                map.serialize_entry(key, &0)?;
+            }
+            map.end()
+        }
+    }
+
+    let stored =
+        json::to_string(&NativeRecord::from_typed(&Descending { repeat: None }).unwrap()).unwrap();
+    let members = (0..200)
+        .map(|index| format!(",\"k{index:03}\":{index}"))
+        .collect::<Vec<_>>()
+        .concat();
+    let expected = format!("{{\"id\":\"test:native:record#large\"{members}}}");
+    assert_eq!(stored, expected);
+    for repeat in ["k150", "k000", "id"] {
+        let error = NativeRecord::from_typed(&Descending {
+            repeat: Some(repeat),
+        })
+        .expect_err("a repeated key is refused");
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("duplicate key {repeat}")),
+            "{error}"
+        );
+    }
 }
 
 /// Writes its text in pieces of `piece` characters.

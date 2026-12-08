@@ -3,83 +3,468 @@
 
 use std::collections::BTreeMap;
 
-use cadmpeg_core::text::NonBlankString;
+use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
-    Construction, ConstructionInput, FrameValue, InputReference,
+    ConstructionInput, PlaneValue, Relation, ScalarDimension, Subject,
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
-use cadmpeg_ir::features::{Feature, FeatureOperation as LegacyOperation};
+use cadmpeg_ir::design::selection::OrderedSelection;
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::report::loss::LossNote;
 
+use super::body::{self, construction as built, Source};
+use super::{read, selections};
+use crate::design::datum::{axis, position, Frame};
 use crate::loss::F3dLossCode;
+use crate::records::feature::scope::{DesignJointOriginTransform, DesignParameterScope};
+use crate::records::feature::work_geometry::{
+    DesignWorkPointConstruction, DesignWorkPointInput, DesignWorkPointInputCarrier,
+};
 
 #[cfg(test)]
 mod tests;
 
-pub(super) fn project(feature: &Feature, losses: &mut Vec<LossNote>) -> Option<FeatureOperation> {
-    let operation = feature.evaluation.definition().operation();
-    let LegacyOperation::DatumCoordinateSystem { frame } = operation else {
-        if matches!(operation, LegacyOperation::Native { kind, .. }
-            if matches!(kind.as_str(), "JointOrigin" | "Coordinate System"))
-        {
-            losses.push(F3dLossCode::CoordinateSystemFrameUnresolved.note(format!(
-                "feature {} retains its coordinate frame and construction in the native scope",
-                feature.id
-            )));
-        }
-        return None;
-    };
-    let native_options = feature
-        .source_properties
-        .iter()
-        .filter_map(|(key, value)| {
-            Some((
-                CodecName::new(&cadmpeg_ir::codec_id!("f3d"), key.as_str())?,
-                NativeOption::Text(Dimension::Literal(NonBlankString::new(value.clone())?)),
-            ))
-        })
-        .collect::<NativeOptions>();
-    losses.push(if native_options.is_empty() {
-        F3dLossCode::CoordinateSystemConstructionDropped.note(format!(
-            "feature {} transfers its solved coordinate frame without its construction references and parameter expressions",
-            feature.id
-        ))
-    } else {
-        F3dLossCode::CoordinateSystemConstructionNative.note(format!(
-            "feature {} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings",
-            feature.id
-        ))
-    });
-    Some(FeatureOperation::Datum(Box::new(Datum {
-        element: DatumElement::Frame(Construction {
-            inputs: vec![ConstructionInput {
-                role: None,
-                reference: Some(InputReference::Picks(Selection {
-                    at: Anchor::Input,
-                    picks: Picks::Unread,
-                    native: None,
-                })),
-                value: None,
-                reversed: None,
-            }],
-            resolved: Some(FrameValue {
-                origin: frame.origin(),
-                x_axis: frame.x_axis(),
-                y_axis: frame.y_axis(),
-                z_axis: frame.z_axis(),
-            }),
-            after: Vec::new(),
-            solution: None,
-            mode: None,
-            resolved_in: BTreeMap::new(),
-        }),
+fn datum(element: DatumElement, native_options: NativeOptions) -> FeatureOperation {
+    FeatureOperation::Datum(Box::new(Datum {
+        element,
         link: None,
         native_options,
         source_settings: BTreeMap::default(),
-    })))
+    }))
+}
+
+/// The frame of a work plane in model space.
+pub(super) fn work_plane(scope: &DesignParameterScope) -> Option<PlaneValue> {
+    Frame::from(scope.work_plane_transform()?).plane()
+}
+
+/// A joint origin: its solved frame and the record that constructs it, whose
+/// part in the construction is unread.
+pub(super) fn joint_origin(
+    stored: Option<&DesignJointOriginTransform>,
+    source: &Source<'_>,
+    losses: &mut Vec<LossNote>,
+) -> Option<FeatureOperation> {
+    let Source { feature, scope, .. } = source;
+    let Some((stored, resolved)) = stored.and_then(|stored| {
+        let frame = Frame::from(stored.joint_origin_transform).coordinate_system()?;
+        Some((stored, frame))
+    }) else {
+        losses.push(F3dLossCode::CoordinateSystemFrameUnresolved.note(format!(
+            "feature {feature} retains its coordinate frame and construction in the native scope"
+        )));
+        return None;
+    };
+    let members = scope.reference_members();
+    let native_options = members
+        .values()
+        .enumerate()
+        .filter_map(|(ordinal, record)| {
+            Some((
+                CodecName::new(
+                    &cadmpeg_ir::codec_id!("f3d"),
+                    &format!("reference:{ordinal}"),
+                )?,
+                NativeOption::Integer(Dimension::Literal(i64::from(*record))),
+            ))
+        })
+        .collect::<NativeOptions>();
+    let reference = stored.reference.as_ref().and_then(|reference| {
+        let pick = source.read.pick(scope, reference.joint_origin_reference);
+        selections::selection(vec![pick]).ok()
+    });
+    losses.push(F3dLossCode::CoordinateSystemConstructionNative.note(format!(
+        "feature {feature} transfers its solved coordinate frame; construction references and parameter expressions retain their source meanings"
+    )));
+    let input = body::input(reference.unwrap_or_else(selections::unread), None);
+    Some(datum(
+        DatumElement::Frame(built(vec![input], Some(resolved))),
+        native_options,
+    ))
+}
+
+/// Placement `refType` of a plane offset from its parent plane.
+const OFFSET_REF_TYPE: u32 = 2;
+
+/// The offset of a work plane whose placement has `refType` 2 from its parent
+/// plane: the evaluated `AlongDistance` parameter that the placement's one
+/// value names, where the placement is in its checked solved form, every
+/// `ExtraOffset` parameter of the plane is an evaluated zero, and the
+/// placement's `extraOffset` is absent, null, or names one of them. `None` for
+/// a plane with another `refType` or no unique placement; otherwise why the
+/// offset is not stated, where it is not.
+fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static str>> {
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    if placement.fields.ref_type.value != OFFSET_REF_TYPE {
+        return None;
+    }
+    let owned = |reference: &crate::records::placement_construction::PlacementReference,
+                 role: &str| {
+        let record = u32::try_from(reference.local_target()?).ok()?;
+        source
+            .owner(record, &length)
+            .filter(|parameter| super::pattern::has_role(parameter, role))
+    };
+    Some((|| {
+        if crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
+        {
+            return Err("its placement has no checked solved frame");
+        }
+        let [along] = placement.fields.values.members.as_slice() else {
+            return Err("its placement names no single AlongDistance owner");
+        };
+        let distance = owned(along, "AlongDistance")
+            .filter(|parameter| evaluated(parameter).is_some())
+            .ok_or("its placement value names no evaluated AlongDistance parameter of the plane")?;
+        extra_offset_zero(source, placement)?;
+        Ok(ScalarDimension::Length(Dimension::Parameter(
+            distance.id.clone(),
+        )))
+    })())
+}
+
+/// The evaluated number of `parameter`.
+fn evaluated(parameter: &cadmpeg_ir::design::parameter::DesignParameter) -> Option<f64> {
+    match parameter.value {
+        Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) => Some(value.get()),
+        _ => None,
+    }
+}
+
+/// Whether every `ExtraOffset` parameter of the plane, of any kind, is an
+/// evaluated zero and the placement's `extraOffset` is absent, null, or names
+/// the owner of the plane's `ExtraOffset` length parameter; otherwise why not.
+fn extra_offset_zero(
+    source: &Source<'_>,
+    placement: &crate::records::placement_construction::DesignPlacementConstruction,
+) -> Result<(), &'static str> {
+    if source
+        .held("ExtraOffset")
+        .into_iter()
+        .any(|extra| evaluated(extra) != Some(0.0))
+    {
+        return Err("an ExtraOffset parameter of the plane is not an evaluated zero");
+    }
+    if let Some(extra) = placement
+        .fields
+        .extra_offset
+        .as_ref()
+        .filter(|extra| !extra.is_null())
+    {
+        let named = extra
+            .local_target()
+            .and_then(|record| u32::try_from(record).ok())
+            .and_then(|record| source.owner(record, &ValueKind::Quantity(Quantity::LENGTH)))
+            .is_some_and(|parameter| super::pattern::has_role(parameter, "ExtraOffset"));
+        if !named {
+            return Err("its extraOffset names no ExtraOffset parameter of the plane");
+        }
+    }
+    Ok(())
+}
+
+/// Placement `refType` of a plane midway between two planar faces.
+const MIDPLANE_REF_TYPE: u32 = 5;
+/// Placement `refType` of a plane that holds two edges.
+const TWO_EDGES_REF_TYPE: u32 = 8;
+
+/// The two recipe-selection inputs of a work plane in a Design stream whose
+/// placement has `refType` 5 or 8: the placement in its checked solved form
+/// with plane-reference count, edge-reference count, and value count zero, a
+/// scope frame with no reference record, a reference table of the placement
+/// and two distinct inputs that each have one registered type, the
+/// recipe-selection type, followed for `refType` 8 by one `ExtraOffset` owner,
+/// every `ExtraOffset` parameter an evaluated zero, and a placement
+/// `extraOffset` that is absent or null, or for `refType` 8 names that owner.
+/// `None` for another `refType` or no unique placement; otherwise why the
+/// inputs are not read.
+fn plane_rule_inputs(source: &Source<'_>) -> Option<(u32, Result<[u32; 2], &'static str>)> {
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    let ref_type = placement.fields.ref_type.value;
+    if ![MIDPLANE_REF_TYPE, TWO_EDGES_REF_TYPE].contains(&ref_type) {
+        return None;
+    }
+    Some((
+        ref_type,
+        (|| {
+            if crate::design::decode::placement_construction::checked_solved_frame(placement)
+                .is_none()
+            {
+                return Err("its placement has no checked solved frame");
+            }
+            let fields = &placement.fields;
+            if fields.plane_references.count.value != 0
+                || fields
+                    .edge_references
+                    .as_ref()
+                    .is_none_or(|edges| edges.count.value != 0)
+                || fields.values.count.value != 0
+            {
+                return Err("its placement names references or values that the rule does not read");
+            }
+            if source.scope.work_plane_reference().is_some() {
+                return Err("its frame names a reference record");
+            }
+            extra_offset_zero(source, placement)?;
+            let members = source
+                .scope
+                .reference_members()
+                .values()
+                .copied()
+                .collect::<Vec<u32>>();
+            let extras = source.held("ExtraOffset");
+            let owned_extra = |record: &u32| {
+                extras
+                    .iter()
+                    .any(|parameter| source.is_owned_by(parameter, *record))
+            };
+            let [first, second] = match (ref_type, members.as_slice()) {
+                (MIDPLANE_REF_TYPE, [lead, first, second])
+                    if u64::from(*lead) == placement.record_index =>
+                {
+                    [*first, *second]
+                }
+                (TWO_EDGES_REF_TYPE, [lead, first, second, owner])
+                    if u64::from(*lead) == placement.record_index && owned_extra(owner) =>
+                {
+                    [*first, *second]
+                }
+                _ => {
+                    return Err(
+                        "its reference table is not the placement and two inputs, followed for refType 8 by the ExtraOffset owner",
+                    )
+                }
+            };
+            if first == second {
+                return Err("its two inputs are one record");
+            }
+            let named_extra = fields
+                .extra_offset
+                .as_ref()
+                .filter(|extra| !extra.is_null())
+                .map(crate::records::placement_construction::PlacementReference::local_target);
+            let table_owner = members.get(3).map(|owner| u64::from(*owner));
+            if named_extra.is_some_and(|named| named.is_none() || named != table_owner) {
+                return Err("its extraOffset names no ExtraOffset owner of its reference table");
+            }
+            let stream = crate::ids::native_stream(&source.scope.id)
+                .and_then(|stream| stream.strip_prefix("f3d:"))
+                .and_then(crate::ids::decode_identity_key_component)
+                .ok_or("its stream is not a Design stream")?;
+            let recipe = |input: u32| {
+                let mut types = source.read.index.design_types.iter().filter(|design_type| {
+                    crate::ids::native_stream(design_type.id()).is_some_and(|scope| {
+                        crate::design::decode::meta::meta_scope_matches_bulk(scope, &stream)
+                    }) && design_type
+                        .entities
+                        .values()
+                        .any(|entity| *entity == u64::from(input))
+                });
+                let design_type = types.next();
+                types.next().is_none()
+                    && design_type.is_some_and(|design_type| {
+                        crate::records::feature::path_features::pipe::is_recipe(design_type)
+                    })
+            };
+            if !(recipe(first) && recipe(second)) {
+                return Err("an input is not a recipe selection with one registered type");
+            }
+            Ok([first, second])
+        })(),
+    ))
+}
+
+/// The inputs of a work plane whose placement has `refType` 5 or 8, with the
+/// roles of that rule: the two inputs of `refType` 5 are one `Midway`
+/// reference, and both edges of `refType` 8 are `Coincident`. `None` for
+/// another `refType` or no unique placement; otherwise why the roles are not
+/// stated.
+fn plane_rule(
+    source: &mut Source<'_>,
+) -> Option<Result<(u32, Vec<ConstructionInput>), &'static str>> {
+    let (ref_type, inputs) = plane_rule_inputs(source)?;
+    let [first, second] = match inputs {
+        Ok(inputs) => inputs,
+        Err(reason) => return Some(Err(reason)),
+    };
+    let inputs = if ref_type == MIDPLANE_REF_TYPE {
+        vec![body::input(
+            source.records([first, second], "the planes of the plane"),
+            Some((Subject::Whole, Relation::Midway)),
+        )]
+    } else {
+        [first, second]
+            .into_iter()
+            .map(|record| {
+                body::input(
+                    source.records([record], "an edge of the plane"),
+                    Some((Subject::Whole, Relation::Coincident)),
+                )
+            })
+            .collect()
+    };
+    Some(Ok((ref_type, inputs)))
+}
+
+/// A work plane: the three vertices that construct it, else the inputs of its
+/// placement rule with their roles, else its offset from an unread parent
+/// plane, else the record that its frame refers to, whose part in the
+/// construction is unread.
+pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
+    let scope = source.scope;
+    let resolved = work_plane(scope);
+    if resolved.is_none() && scope.work_plane_construction().is_none() {
+        return None;
+    }
+    let inputs = match scope.work_plane_construction() {
+        Some(construction) => construction
+            .inputs()
+            .iter()
+            .map(|vertex| {
+                body::input(
+                    read::record(vertex.record_index()),
+                    Some((Subject::Whole, Relation::Coincident)),
+                )
+            })
+            .collect(),
+        None => {
+            let reading = match plane_rule(source) {
+                Some(Ok((ref_type, inputs))) => Ok((
+                    F3dLossCode::WorkPlaneInputRolesUnchecked,
+                    format!("the plane states the roles of its inputs from placement refType {ref_type}, by the rule of the documented generation for every generation; it does not resolve the inputs to check those roles against its solved frame"),
+                    inputs,
+                )),
+                Some(Err(reason)) => Err(format!("; its inputs are not stated because {reason}")),
+                None => match plane_offset(source) {
+                    Some(Ok(distance)) => Ok((
+                        F3dLossCode::WorkPlaneOffsetParentUnread,
+                        "the plane states its offset from its parent plane and leaves that parent unread; it takes the documented offset relation, the parent origin plus the distance along the parent normal, for every generation and parent: for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open".to_owned(),
+                        vec![ConstructionInput {
+                            value: Some(distance),
+                            ..body::input(
+                                selections::unread(),
+                                Some((Subject::Whole, Relation::Offset)),
+                            )
+                        }],
+                    )),
+                    Some(Err(reason)) => Err(format!("; its offset is not stated because {reason}")),
+                    None => Err(String::new()),
+                },
+            };
+            match reading {
+                Ok((code, note, inputs)) => {
+                    source.assume(code, note);
+                    inputs
+                }
+                Err(reason) => {
+                    let reference = match scope.work_plane_reference() {
+                        Some(record) => source.records([record], "the reference of the plane"),
+                        None => selections::unread(),
+                    };
+                    source.assume(
+                        F3dLossCode::WorkPlaneConstructionUnread,
+                        format_args!(
+                            "the plane states its solved frame and no relation of its construction{reason}"
+                        ),
+                    );
+                    vec![body::input(reference, None)]
+                }
+            }
+        }
+    };
+    Some(datum(
+        DatumElement::Plane(built(inputs, resolved)),
+        NativeOptions::new(),
+    ))
+}
+
+/// A work axis with the references of its one stored reading.
+pub(super) fn axis(
+    ctx: &DecodeContext<'_>,
+    source: &mut Source<'_>,
+) -> Result<Option<FeatureOperation>, CodecError> {
+    let axis = axis::read(ctx, source.scope, &mut source.assumed)?;
+    if axis.line.is_none() && axis.inputs.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(datum(
+        DatumElement::Axis(built(axis.inputs, axis.line)),
+        axis.native_options,
+    )))
+}
+
+/// A work point: its stored position and the references of its rule.
+pub(super) fn point(
+    stored: &DesignWorkPointConstruction,
+    source: &mut Source<'_>,
+) -> Option<FeatureOperation> {
+    use crate::records::feature::work_geometry::DesignWorkPointRuleForm as Form;
+    let position = position(stored)?;
+    let relation = match stored.rule.form() {
+        Form::CircleCenter { .. } => Some(Relation::Center),
+        Form::DistanceOnEdge { .. } => Some(Relation::AtParameter),
+        Form::TwoEdgeIntersection { .. }
+        | Form::ThreePlaneIntersection { .. }
+        | Form::Vertex { .. }
+        | Form::EdgePlaneIntersection { .. } => Some(Relation::Coincident),
+        Form::Native { .. } => None,
+    };
+    let distance = matches!(relation, Some(Relation::AtParameter))
+        .then(|| source.role("PathDistance", &ValueKind::Quantity(Quantity::REAL)))
+        .flatten()
+        .map(|parameter| ScalarDimension::Ratio(Dimension::Parameter(parameter.id.clone())));
+    let inputs = stored
+        .rule
+        .inputs()
+        .iter()
+        .map(|reference| ConstructionInput {
+            value: distance.clone(),
+            ..body::input(
+                point_reference(reference, source),
+                relation.clone().map(|relation| (Subject::Whole, relation)),
+            )
+        })
+        .collect::<Vec<_>>();
+    let inputs = if inputs.is_empty() {
+        vec![body::input(selections::unread(), None)]
+    } else {
+        inputs
+    };
+    Some(datum(
+        DatumElement::Points(vec![built(inputs, Some(position))]),
+        NativeOptions::new(),
+    ))
+}
+
+fn point_reference(reference: &DesignWorkPointInput, source: &mut Source<'_>) -> OrderedSelection {
+    let record = reference.record_index();
+    let pick = match reference.carrier() {
+        Some(DesignWorkPointInputCarrier::WorkPlane { selection }) => source
+            .read
+            .scope(source.scope, selection.work_plane_scope_record_index)
+            .and_then(|plane| source.read.datum(plane)),
+        Some(DesignWorkPointInputCarrier::SketchPoint { selection }) => source
+            .read
+            .sketch_entity(&selection.point_native_id)
+            .map(|target| read::named(target, record)),
+        Some(
+            DesignWorkPointInputCarrier::EdgeRecipe { .. }
+            | DesignWorkPointInputCarrier::VertexRecipe { .. },
+        )
+        | None => None,
+    };
+    let pick = pick.unwrap_or_else(|| source.read.pick(source.scope, record));
+    source.selection(vec![pick], "a reference of the point")
 }

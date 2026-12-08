@@ -104,12 +104,17 @@ fn retains_support_attachment_and_distinct_offset_frame() {
     );
     assert_eq!(attachments[0].offset().expect("offset").rows()[0][3], 2.0);
     assert_eq!(attachments[0].effective_frame()[0][3], 12.0);
-    let sketch = result.ir().model.sketches.first().expect("sketch");
+    let sketch = result.ir().design.sketches.first().expect("sketch");
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch")
+    };
     assert_eq!(
-        sketch
-            .resolved_placement()
+        plane
+            .resolved
+            .as_ref()
             .expect("resolved sketch placement")
-            .0
+            .origin
+            .get()
             .x,
         10.0
     );

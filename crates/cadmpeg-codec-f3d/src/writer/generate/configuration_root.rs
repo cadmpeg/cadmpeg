@@ -11,13 +11,12 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::write::capacity::{TextCapacity, TextUnit};
 use cadmpeg_ir::codec::write::{record_residual_unavailable, value_unwritable};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::DesignConfiguration as Configuration;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::configuration_table::Written;
 use super::presentation::{GeneratedDesignRegistry, TypeRow};
 use super::records::{encode_configuration_root, EncodedDesignBulkStream};
-use crate::design::configurations::root_document;
+use crate::design::configurations::{root_document, Configuration};
 use crate::records::configuration::table::{rename_ids, ConfigurationTable};
 use crate::records::configuration::{DesignConfiguration, ID_WIDTH};
 
@@ -100,7 +99,7 @@ struct Candidate<'a> {
 /// the table whose rows `source` projects.
 ///
 /// A design scope's active configuration takes precedence over the row that
-/// the earlier arena states active. A Design stream holds one root record, so
+/// the stored table names active. A Design stream holds one root record, so
 /// a second active row is written inactive.
 pub(super) fn plan(
     target: &CadIr,
@@ -179,7 +178,7 @@ pub(super) fn plan(
     ));
     losses.extend(value_unwritable(
         "F3D",
-        "writes these configurations inactive, which the earlier arena states active: a design scope states another row of their table active",
+        "writes these configurations inactive, which the stored configuration table names active: a design scope states another row of their table active",
         overridden,
     ));
     losses.extend(value_unwritable(

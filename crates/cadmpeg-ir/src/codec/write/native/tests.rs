@@ -15,7 +15,7 @@ struct NativeEncoder(NativeDispositions);
 impl EncoderBackend for NativeEncoder {
     const FORMAT: FormatId = FormatId::new("test");
     const NAME: &'static str = "test";
-    const REQUEST: DecodeDepth = DecodeDepth::Full;
+    const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = false;
     type Target = DialectFree;
     const TARGET: DialectFree = DialectFree;

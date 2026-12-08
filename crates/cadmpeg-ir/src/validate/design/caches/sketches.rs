@@ -10,7 +10,7 @@
 //! An entity is read where it is `Free`, or a `Frame` point: a spline, a
 //! conic, and a derived or instanced curve are not checked. A dimension
 //! bound to a parameter reads the parameter's cache in the scope's active
-//! configuration.
+//! configuration. Spatial sketches are checked in [`spatial`].
 
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -27,8 +27,9 @@ use crate::design::ops::sketch::{
     PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
 use crate::design::selection::PrincipalEntity;
-use crate::math::portable::Portable;
+use crate::math::{portable::Portable, Vector3};
 use crate::report::check::Finding;
+use crate::units::Tolerances;
 
 /// A point, a line, or a circle of the sketch plane.
 #[derive(Clone, Copy)]
@@ -58,6 +59,7 @@ struct Sketch<'a, 'v> {
 }
 
 pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) {
+    spatial::check(index, findings);
     let design = &index.ir.design;
     let tolerances = index.ir.tolerances;
     let (linear, angular) = (tolerances.linear.get(), tolerances.angular.get());
@@ -80,21 +82,32 @@ pub(super) fn check_sketches(index: &DesignRecords<'_>, findings: &mut Vec<Findi
             continue;
         }
         let id = record.id.as_str();
-        let active = index
-            .scope_of(MemberKey::Feature(record.owner.as_str()))
+        let scope = index.scope_of(MemberKey::Feature(record.owner.as_str()));
+        let active = scope
             .and_then(|scope| index.scopes.get(scope))
             .and_then(|scope| scope.active_configuration.as_ref())
-            .map(crate::features::ConfigurationId::as_str);
+            .map(crate::design::ids::ConfigurationId::as_str);
+        let Some(chain) = index.configuration_chain(scope, active) else {
+            continue;
+        };
         let held = entities.get(id).map(Vec::as_slice).unwrap_or_default();
         let sketch = Sketch {
             index,
-            chain: index.configuration_chain(active),
+            chain,
             curves: held
                 .iter()
                 .filter_map(|entity| Some((entity.id.as_str(), solved(entity)?)))
                 .collect(),
         };
         for constraint in constraints.get(id).map(Vec::as_slice).unwrap_or_default() {
+            if constraint
+                .active
+                .as_ref()
+                .and_then(|active| dimension_value(index, &sketch.chain, active))
+                == Some(false)
+            {
+                continue;
+            }
             let Some((residual, measure)) = sketch.residual(&constraint.relation) else {
                 continue;
             };
@@ -193,18 +206,20 @@ fn role_position(curve: &PlanarCurve, role: &DefiningRole) -> Option<[f64; 2]> {
     }
 }
 
-impl Sketch<'_, '_> {
-    /// The value of a dimension: its literal, or its parameter's cache in the
-    /// active configuration.
-    fn value<T: Bound + Clone>(&self, dimension: &Dimension<T>) -> Option<T> {
-        let (parameter, negated) = match dimension {
-            Dimension::Literal(value) => return Some(value.clone()),
-            Dimension::Parameter(parameter) => (parameter, false),
-            Dimension::Negated(parameter) => (parameter, true),
-        };
-        from_cache(cache_in(self.index, &self.chain, parameter)?, negated)
-    }
+fn dimension_value<'a, T: Bound + Clone>(
+    index: &DesignRecords<'a>,
+    chain: &[&'a DesignConfiguration],
+    dimension: &Dimension<T>,
+) -> Option<T> {
+    let (parameter, negated) = match dimension {
+        Dimension::Literal(value) => return Some(value.clone()),
+        Dimension::Parameter(parameter) => (parameter, false),
+        Dimension::Negated(parameter) => (parameter, true),
+    };
+    from_cache(cache_in(index, chain, parameter)?, negated)
+}
 
+impl Sketch<'_, '_> {
     fn shape(&self, operand: &Operand<Planar>) -> Option<Shape> {
         match operand {
             Operand::Entity(entity) => shape(self.curves.get(entity.as_str())?),
@@ -278,23 +293,39 @@ impl Sketch<'_, '_> {
                 doubled,
                 value,
             } => {
-                let expected = self.value(value)?.get().abs();
+                let expected = dimension_value(self.index, &self.chain, value)?.get().abs();
                 let (first, second) = (self.shape(a)?, self.shape(b)?);
                 let measured = match along {
-                    None | Some(DistanceAxis::Aligned) => separation(first, second)?,
-                    Some(DistanceAxis::Horizontal) => axis_separation(first, second, 0)?,
-                    Some(DistanceAxis::Vertical) => axis_separation(first, second, 1)?,
+                    None | Some(DistanceAxis::Aligned) => {
+                        separation(self.index.ir.tolerances, first, second)?
+                    }
+                    Some(DistanceAxis::Horizontal) => [axis_separation(first, second, 0)?; 2],
+                    Some(DistanceAxis::Vertical) => [axis_separation(first, second, 1)?; 2],
                     Some(DistanceAxis::Along(_)) => return None,
                 };
                 let factor = if *doubled == Some(true) { 2.0 } else { 1.0 };
-                length((measured * factor - expected).abs())
+                length(outside(measured.map(|end| end * factor), expected))
+            }
+            SketchRelation::Length { of, value } => {
+                let lengths = of
+                    .iter()
+                    .map(|id| match shape(self.curves.get(id.as_str())?)? {
+                        Shape::Line(_, _, length) => length,
+                        Shape::Point(_) | Shape::Circle(..) => None,
+                    });
+                length(total_length(
+                    lengths,
+                    dimension_value(self.index, &self.chain, value)?.get(),
+                )?)
             }
             SketchRelation::Angle {
                 between: AngleOperands::Between([a, b]),
                 value,
                 ..
             } => {
-                let expected = self.value(value)?.get().rem_euclid(TAU);
+                let expected = dimension_value(self.index, &self.chain, value)?
+                    .get()
+                    .rem_euclid(TAU);
                 let (a, b) = (self.shape(a)?, self.shape(b)?);
                 let (first, second) = (direction(a)?, direction(b)?);
                 let between = dot(first, second).clamp(-1.0, 1.0).portable_acos();
@@ -321,7 +352,7 @@ impl Sketch<'_, '_> {
                     RadialMeasure::Diameter => 2.0 * radius,
                     _ => return None,
                 };
-                length((measured - self.value(value)?.get()).abs())
+                length((measured - dimension_value(self.index, &self.chain, value)?.get()).abs())
             }
             SketchRelation::Equal { members } => {
                 let sizes = members
@@ -439,16 +470,96 @@ fn tangency(first: Shape, second: Shape) -> Option<f64> {
 }
 
 /// The distance between two points, a point and a line, or two parallel
-/// lines.
-fn separation(first: Shape, second: Shape) -> Option<f64> {
+/// lines, from its least to its greatest value.
+fn separation(tolerances: Tolerances, first: Shape, second: Shape) -> Option<[f64; 2]> {
     match (first, second) {
-        (Shape::Line(through, direction, _), Shape::Line(other, other_direction, _)) => {
-            (cross(direction, other_direction).abs() == 0.0)
-                .then(|| to_line(other, through, direction))
+        (Shape::Line(through, direction, length), Shape::Line(other, along, other_length)) => {
+            let space = |[x, y]: [f64; 2]| Vector3::new(x, y, 0.0);
+            Straight {
+                through: space(through),
+                direction: space(direction),
+                length,
+            }
+            .apart(
+                Straight {
+                    through: space(other),
+                    direction: space(along),
+                    length: other_length,
+                },
+                tolerances,
+            )
         }
         (Shape::Point(_), Shape::Point(_) | Shape::Line(..))
-        | (Shape::Line(..), Shape::Point(_)) => incidence(first, second),
+        | (Shape::Line(..), Shape::Point(_)) => incidence(first, second).map(|at| [at; 2]),
         _ => None,
+    }
+}
+
+/// How far `expected` lies outside the closed interval.
+fn outside([low, high]: [f64; 2], expected: f64) -> f64 {
+    (low - expected).max(expected - high).max(0.0)
+}
+
+/// How far the lengths of one or more segments sum from `expected`.
+fn total_length(lengths: impl Iterator<Item = Option<f64>>, expected: f64) -> Option<f64> {
+    let lengths = lengths.collect::<Option<Vec<_>>>()?;
+    (!lengths.is_empty()).then(|| (lengths.iter().sum::<f64>() - expected).abs())
+}
+
+/// A line of space, bounded from `through` along `direction` where it has a
+/// length.
+#[derive(Clone, Copy)]
+struct Straight {
+    through: Vector3,
+    direction: Vector3,
+    length: Option<f64>,
+}
+
+impl Straight {
+    fn spread(self) -> f64 {
+        self.length.map_or(0.0, |length| 2.0 / length)
+    }
+
+    fn ends(self) -> impl Iterator<Item = Vector3> {
+        std::iter::once(self.through).chain(
+            self.length
+                .map(|length| self.through + self.direction.scale(length)),
+        )
+    }
+
+    /// The least and the greatest distance to `other`, a line parallel to
+    /// this one within the angular tolerance and what the linear tolerance of
+    /// the segments' ends leaves of their directions: the distance from each
+    /// end of each segment to the other line, with what the linear tolerance
+    /// leaves of a segment's line beyond its ends.
+    fn apart(self, other: Self, tolerances: Tolerances) -> Option<[f64; 2]> {
+        let linear = tolerances.linear.get();
+        let angle = self.direction.cross(other.direction).norm().min(1.0);
+        let spread = self.spread() + other.spread();
+        if angle.portable_asin() > linear.mul_add(spread, tolerances.angular.get()) {
+            return None;
+        }
+        let unbounded = self.length.is_none() && other.length.is_none();
+        let mut range = [f64::INFINITY, f64::NEG_INFINITY];
+        for (ends, line) in [(self, other), (other, self)] {
+            if ends.length.is_none() && !unbounded {
+                continue;
+            }
+            for end in ends.ends() {
+                let offset = end - line.through;
+                let along = offset.dot(line.direction);
+                let beyond = line
+                    .length
+                    .map_or(0.0, |length| (along - length).max(-along).max(0.0));
+                let slack = linear * line.spread() * beyond;
+                let distance = offset.cross(line.direction).norm();
+                range = [
+                    range[0].min(distance - slack),
+                    range[1].max(distance + slack),
+                ];
+            }
+        }
+        Some(range)
     }
 }
 
@@ -462,3 +573,5 @@ fn axis_separation(first: Shape, second: Shape, axis: usize) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+mod spatial;

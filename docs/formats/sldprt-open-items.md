@@ -64,7 +64,7 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Question.** Which sense relation, distance band and bounded support domain admit an unchecked offset with negative support sense, a distance within model resolution or a partially typed support graph?
 
-**Known.** `sldprt.md` §7.5 defines the validity-check state, unused logical, support, distance and nullable scale. A complete node graph with unique positively sensed supports carries the unchecked offset equation through typed analytic, NURBS and swept supports. The node reader resolves canonical pointer indexes. Unchecked transfer requires a distance beyond model resolution. Negative support sense, opaque support dependencies and bounded faces with intersection-chart trims retain unresolved validity.
+**Known.** `sldprt.md` §7.5 defines the validity-check state, unused logical, support, distance and nullable scale. A complete node graph with unique positively sensed supports carries the unchecked offset equation through typed analytic, NURBS and swept supports. The node reader resolves canonical pointer indexes. A valid (`V`) offset at zero distance has the support surface, parameterization and normal for either support sense. Unchecked transfer requires a distance beyond model resolution. The loss `geometry.offset-validity-unresolved` names offset claims whose validity remains unresolved. Unchecked negative support sense, opaque support dependencies and bounded faces with intersection-chart trims retain unresolved validity.
 
 **Need.** Resolve negative support orientation against the neutral carrier normal, the validity of offsets within model resolution, and the selected parameter domain when the support graph contains an opaque dependency.
 
@@ -149,6 +149,14 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 **Note.** An unchecked offset face with these trims keeps opaque geometry and `geometry.offset-validity-unresolved`.
 
 ## 3. Container metadata
+
+### DR-1242. Storage version equality
+
+**Question.** Must all `_MO_VERSION_<v>/...` section names state one number, and must that number equal the `swSolidWorks` XML attribute `swVersion`?
+
+**Known.** The section-name form carries a decimal version token. The XML envelope carries `swVersion`. The decoder compares the tokens, reports disagreements, and gives the envelope precedence. Synthetic tests cover tokens 5300 and 6100 together and tokens that disagree with `swVersion` on either side of the 12000 padding boundary. Equality is not established as a format invariant.
+
+**Need.** Save a model before and after a release change. Compare all section-name tokens and the envelope attribute in each save.
 
 ### CM-01. Cache-cell prefix
 
@@ -311,9 +319,9 @@ image in field data can therefore be classified as a new stream.
 
 **Question.** What native field identifies the role of each optional classless feature-manager node that does not satisfy a defined layout-scoped identity?
 
-**Known.** `sldprt.md` §2 "An `moCurvePattern_c` feature-input object is immediately preceded by its seed feature object" through `sldprt.md` §2 "An `moLPattern_c` interval without a line-reference record carries each displayed translation" identify the annotations container, principal planes, model origin, lights-and-cameras container, ambient and directional lights, sheet-metal node, and exploded-views container. The identities depend on a complete native-class roster. Other source identifiers are allocation positions and are not role codes. `sldprt.md` §2 "A classless Keywords `Feature` whose `Type` token is `EquationDriven` is the equation" identifies the equation container by its operation-family token, which is a role code and needs neither a native class nor a reserved source identifier. `sldprt.md` §8 defines the explicit DisplayLists scene-object source binding. Anonymous scene-object counts do not identify Keywords records.
+**Known.** A classless Keywords `Feature` can carry a source identifier and type token without parameters, properties, text or children. A positive source identifier is an allocation position. A complete native-class roster identifies annotations, principal planes, the model origin, lights and cameras, ambient and directional lights, sheet metal and exploded views. The `EquationDriven` type token identifies the equations container independently of the roster. An explicit DisplayLists scene-object source binding identifies an individual light. Anonymous scene-object counts leave Keywords record identities unresolved. The type token and source identifier are independent stored fields.
 
-**Need.** We must distinguish the remaining binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets, and markups.
+**Need.** Save a part with added and removed feature-manager containers and scene lights. Compare each node's source identifier, type token and explicit scene bindings with the feature-manager layout roster. Include binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets and markups.
 
 ### DI-02. Relation-manager settings boundary
 
@@ -549,6 +557,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 
 **Note.** A complete post-contact path source after a u32 header word supplies the path sketch with `feature.sweep-path-header-assumed`.
 
+### EV-246. Sweep control fields
+
+**Question.** Which fields select guide curves, orientation, twist, thin-wall thickness and end caps for `moSweep_c` and `moSweepCut_c`?
+
+**Known.** The pre-contact general-curve reference selects the section and the post-contact reference selects the path. The path component-reference suffix precedes a 105-byte options record. Its circular-section selector is a u16 at +86, its section word is a u16 at +88, and its diameter is an f64 at +90 in metres. Selector `1` with section word `0` and a positive finite diameter supplies a generated circular section. The other option bytes remain native. The typed sweep retains its section and path and reports `feature.sweep-options-retained` for the control fields.
+
+**Need.** Save boss and cut sweeps with the same section and path. Change one guide curve, orientation mode, twist angle, wall thickness or cap setting per save. Compare the references and options records.
+
 ### DI-29. Composite sweep path identity
 
 **Question.** How do the complete ordered component instances and persistent identifiers select the curves in an earlier feature result?
@@ -568,6 +584,14 @@ Each omitted owner-qualified construction circle can have its own current or ext
 **Note.** A generated circular section supplies the solid construction and section diameter independently of Merge. The decoder applies the Merge reading to this construction and charges `feature.sweep-merge-assumed` whether or not a compact word resolved the shape.
 
 **Conflict.** For an unresolved solid sweep, the compact binder still projects Join when every owned lane supplies word `15`. An owned unknown, malformed or ambiguous lane prevents that consensus, but agreement on word `15` does not supply the independent Merge Boolean carrier required here.
+
+### DI-94. Loft section order, guide curves, object extent, and Boolean operation
+
+**Question.** How are the intermediate sections of a `moBlend_c` loft with three or more sections ordered, which sketch entities form each guide curve, which field bounds a `moBlend_c` object in its stream, and which carrier stores the loft's Boolean operation?
+
+**Known.** `sldprt.md` §2 defines the section count, the section operands and their tail, and the guide curves. A `moCompEntGroup_c` guide child stores, after its ten-byte child prefix, a u16 count of `moGeneralCurveRef_w` component-profile operands that name the guide's sketch, followed by sketch-entity handles of the form class token `ce 80` and a u16 entity identifier. A sketch feature that a loft record holds in place has a name record between the loft's name record and its section count, and a smaller object identifier than the loft. The decoder finds the loft's name record by its object identifier, or by its display name when that record states no other object identifier. It bounds the loft at the first later name record that states no object identifier or names an object other than a sketch feature of the loft's history with a smaller object identifier. Before that bound, it takes the first section-shaped operand that a non-zero u32 and an equal u16 precede as the first section, and ends the loft object at the first name record after it; when that run of sections does not read, the sections stay unread. It takes a class back-reference token where a section or guide structure starts as the class that the structure needs. It reads a guide curve only with a `moCompEntGroup_c` child that holds no complete component source record at a cross-section placement; other guide forms leave the guides unread. It requires a component-reference suffix directly before each guide curve after the first, and one after the start of the last. It reads three or more sections in stored order and states `feature.loft-section-order-assumed`. A section whose source names no unique preceding sketch of the history, or whose sketch is not in the design, stays unread, and the other sections keep their sketches; `feature.loft-sections-unresolved` names each such section and the reason. When the section records do not read, or the lanes disagree on them, or the loft record has no object identifier, the loft states two unread sections and no guides, with `feature.loft-sections-unresolved` and `feature.loft-guides-unresolved`. It states one guide for each stored guide curve, with its curve unread (`design.operand-unread`). A loft whose guide curves do not read, or whose lanes disagree on them, states no guides and `feature.loft-guides-unresolved`. It reads the sections of `moBlend_c` records only.
+
+**Need.** Save a part with a loft through three sketches picked in an order other than their position along the loft, the same loft with a centerline instead of guide curves, a loft that adds material to an existing body, a loft cut, and a surface loft. Compare the section operands, the records after the guide-curve count, and the words before the section count.
 
 ### DI-31. Native neutral-plane Draft direction reversal and outward flag
 
@@ -636,13 +660,11 @@ with a neutral sketch profile.
 
 ### DI-41. Pattern seed identity without a resolved seed relation
 
-**Question.** Which native relation binds the seed of a linear or mirror pattern
-when its component vectors and persistent generated-surface identities do not
-resolve a seed feature?
+**Question.** Which owned relation supplies a complete seed roster when the archive walk stops before the pattern list?
 
-**Known.** Complete component paths and generated-surface identities retain provenance, but do not certify a complete selected-feature roster. A two-seed mirror can store paths that mention only one seed. A derived cosmetic-thread output identifies a generated child, not its input seed. Feature order does not establish ownership. The reader withholds nearest-thread, preceding-object and mirror-provenance seed guesses while preserving explicit seed relations, dimensions, directions, mirror planes and Native records.
+**Known.** Linear and mirror patterns store a counted `suObList` after their mark record. Each member names a source feature through the configuration archive object map. Component paths can omit selected features. Generated cosmetic-thread children identify pattern outputs.
 
-**Need.** Decode the complete manager/instance-holder ownership and selected-list grammar, including configuration-scoped absence and conflicts. A bounded search witness or unique provenance candidate cannot establish complete selection cardinality. Circular and curve-driven seed families require their own independent selection proofs.
+**Need.** Change the selected seed roster and compare the owned lists and their configuration maps for each unparsed pattern form.
 
 ### DI-42. A configuration stream that holds the active configuration's values
 
@@ -735,7 +757,6 @@ resolve a seed feature?
 **Known.** `sldprt.md` gives coordinate-bearing marker codes `1` and `2` as line-or-circle and arc geometry handles. A handle whose record is a curve record of a framed `sgSketch` object with selector bit 0 clear takes its geometry from the point records its indices select (`sldprt.md` §2, "A marker whose record is a point record or a curve record"). Three kinds of handle remain. In a record of the compact `ff ff 07 00 01` generation with no f32 `-1` at +13, the same endpoint, sense and centre cell stands 14 bytes earlier: endpoint indices at +42 and +44, f64 `-1` at +50, the sense at +58 and the centre index at +62; the 14-byte header and point-record bounds of its `sgSketch` object are not framed. A handle whose selector has bit 0 set is open item EV-27. A handle whose `sgSketch` header is not framed has no point-record list. After its last sketch-geometry pass, the decoder gives each remaining entity native kind `sldprt:line-or-circle-handle` or `sldprt:arc-handle`, keeps its identity and relations, and charges `sketch.handle-unresolved`. An arc handle whose inline center and endpoints define no minor arc joins its sketch after that pass, with native kind `sldprt:arc-handle`, its identity and relations, and the same loss. A line handle whose two read endpoints coincide, one of them read from a legacy 140-byte single-incidence profile-point record (`sldprt.md` §2), keeps native kind `sldprt:line-or-circle-handle` and charges `sketch.line-degenerate` when its curve record gives no geometry. The decoder places the point records of a marker sketch on a plane oblique to the model axes with a transform that is not rigid, so an arc record whose endpoints lie at one distance from its centre in the file can end off its placed endpoint point records by more than the linear resolution, `1e-8` m. The decoder then reads no geometry from that record. A handle that a marker layout of `sldprt.md` §2 reads and that no other rule draws takes that arc after the last sketch-geometry pass, about the placed centre from the placed start point record to the direction of the placed end point record in the record's sense, and charges `sketch.arc-record-off-chord`. A marker that another rule of §2 draws as a line keeps that line and charges `sketch.arc-record-conflict`. A marker that the layouts skip gives no entity and charges `sketch.marker-record-unread`. A handle whose read values define no valid line, circle, or ellipse emits no entity, and neither does a kept handle that stores its own coordinates without the geometry locus `05 00 01 00` at marker +23.
 
 **Need.** We must read these handles to complete the sketch geometry and its profiles.
-
 
 ### DI-47. Relation-table framing
 
@@ -883,7 +904,6 @@ resolve a seed feature?
 
 **Note.** The hole pattern has four direct applied compound-hole children. Each child references the same supporting plane and its own cylinder and counterbore geometry. The presentation text for the `.415` callout uses the `<COUNT=#X >` placeholder; the adjacent counterbore text supplies `.625` and `.500`. A history text parameter displays `4X` with the same hole, counterbore and depth values. Its link to the pattern remains unresolved. The direct child list has no two-child subgroup to select either pair, and the placeholder requires its count source to establish the displayed multiplier. The geometric-tolerance display with that dimension parameter has a two-entry feature path, the hole pattern and its first compound-hole child, and depicts the position record. Its frame template is `<COUNT=#X >` followed by `<Gtol>`.
 
-
 ### DI-63. SWIFT `IGTOL` characteristic tokens
 
 **Question.** What does the `IGTOL-` prefix of a SWIFT frame-row characteristic token, such as `<IGTOL-FLAT>` or `<IGTOL-PARA>`, select?
@@ -893,7 +913,6 @@ resolve a seed feature?
 **Need.** Establish the prefix's general role and the remaining `IGTOL-` characteristic meanings.
 
 **Note.** The decoder associates an `IGTOL-FLAT` display with its flatness annotations when the owner or face references select the complete set of at least two rows and all positive row magnitudes agree through one common unit factor. It reports `pmi.swift-internal-flatness-symbol-assumed` for that reading. Other internal symbols remain unresolved.
-
 
 ### DI-64. End of the last SWIFT geometric-tolerance display
 
@@ -937,6 +956,14 @@ resolve a seed feature?
 
 **Need.** A part with two configurations and one feature, saved with the feature suppressed in the configuration that is not active and built in the active one, beside the same part saved with the feature built in both. Compare the feature's Keywords element, the `Config-N-ResolvedFeatures` lane of each configuration, and the `Contents/Features` configuration list of the two saves byte for byte.
 
+### DI-111. Hole Wizard native cells and zero diameter
+
+**Question.** Which field widths and types divide the Hole Wizard native cells, and which stored field supplies the hole diameter when the data-header diameter slot is zero?
+
+**Known.** The 18-byte data header stores six native bytes at +0, a little-endian f64 diameter at +6, and little-endian u32 `1` at +14. The diameter slot can hold zero. The 20-byte catalogue tail prefix stores little-endian u32 values `1`, `1`, and `0xffffffff` at +0, +4, and +8, then eight native bytes at +12. The native cells can contain nonzero bytes. A zero-byte suffix ends at the next declared or class-tagged archive object or at stream end.
+
+**Need.** Save a Hole Wizard hole with a fixed standard, type, and size. Change only its diameter and compare the data header, catalogue tail prefix, parameter records, and generated-profile dimensions. Then change only the catalogue size and compare the same records. Include a save whose data-header diameter slot is zero. Use the changed byte ranges to determine each native field's width and type and the diameter source for the zero-slot form.
+
 ## 6. Container record semantics
 
 ### EV-03. `SWObjects` record content
@@ -952,7 +979,7 @@ resolve a seed feature?
 
 **Known.** `sldprt.md` §2.2: in a block-container part the stream opens with the u32 map count at which `Config-N` ended; in a compound-file part it opens with a u16 and then a class declaration. The compound-file stream continues the `Config-N` map: its first declaration takes the index at which `Config-N` ends. A sketch dimension stores a display scalar (role `1`) and a driving scalar (role `0`) with the same ordered operand cells, and the two values can differ. Each scalar stores its name record, the scalar header, an f64 value in metres, and a trailer that stores the role and the operand cells; each cell stores a u16 tag and a u16 marker address (§2). In the token form, the relation object before the name record stores the relation-class token at prefix +0, a zero u32, and the parameter-class token at prefix +6. A point operand whose cell resolves a marker (§2) has that marker's point as its candidate point. The candidate points of each other point operand are the sketch's entity at the list position that the marker address gives, the coordinate point at that ordinal among the sketch's coordinate points, and each point whose object index or local identifier equals the address. Where no pair of candidate points lies at the dimension's value, an operand whose cell resolves no marker takes every coordinate point of the sketch as a candidate, and an operand whose cell resolves a marker takes the candidates of its marker address and then every coordinate point. The decoder reads every class token as the lane's own, typed by the lane's parameter-class declarations under the order rule of `sldprt.md` §2 and by a relation class declared in place beside the token (`design.parameter-class-assumed`); it finds the two points of a sketch dimension that no declaration claims through its operands' candidate points, gives that dimension the point-to-point class of its relation-class token where exactly one pair of them lies at its driving value, or at its display value where it stores only a display scalar, within the part's linear tolerance. Where the lane declares a relation of that family on the same two points, or such a dimension earlier in lane order forms one, the dimension forms no second relation, and one `sketch.dimension-repeated` note per kept relation names the dimension's scalars and that relation. One `sketch.dimension-class-unknown` note per lane names the scalars of each other such dimension.
 
-**Need.** The compound-file stream does not state the index at which `Config-N` ends, so a reader cannot tell a lane's own class token from a token that names a `Config-N` class, and cannot check a walk of `Config-N` against the stream. Reading every token as the lane's own is an assumption: a lane that writes a `Config-N` class token after one of its own parameter-class declarations gives that token the lane's class. The index at which the stream's map begins, from a field that states it or from a reference in the stream to an object the stream itself declares, settles it.
+**Need.** The compound-file stream does not state the index at which `Config-N` ends, so a reader cannot tell a lane's own class token from a token that names a `Config-N` class, and cannot check a walk of `Config-N` against the stream. Reading every token as the lane's own is an assumption: a lane that writes a `Config-N` class token after one of its own parameter-class declarations gives that token the lane's class. The index at which the stream's map begins, from a field that states it or from a reference in the stream to an object the stream itself declares, settles it. The compound opening is written only by SolidWorks versions with `swVersion` below `12000`. Current releases cannot write these versions, so a controlled save pair is not possible. Evidence must come from existing files. Compare count-form and compound openings at the same version and feature-tree structure. Count inherited class declarations and object entries separately, including nested sketch and body objects. Account for map entries that precede `Config-N`. A feature count alone does not give the shared map counter. A calibration must distinguish identical feature-kind sequences and semantic sketch/body counts with different inherited map counts. Pin a new declaration's index through a typed reference to its object, then count archive events back to the opening. Reconcile the configuration map against that independent index; an unbounded scan's end counter cannot supply its own check.
 
 ### EV-06. Named-object header and feature-object block fields
 
@@ -1054,6 +1081,14 @@ resolve a seed feature?
 
 **Need.** A reader that recovers an extrusion's depth, direction and bodies, and a writer that creates an extrusion, have to read and write these fields.
 
+### DR-1191. The loft options block
+
+**Question.** What do the u32 words at +0 and +8, the two f64 at +16, the three f64 at +40, the two u32 words at +64, the three bytes at +96, the 21 bytes at +139 and the sixteen bytes at +176 of the 201-byte options block of a `moBlend_c` loft state, and does the block keep its length when the loft has more or fewer than two cross-sections?
+
+**Known.** The block follows the cross-sections and u32 `0`. The u32 at +4 is `1` and the u32 at +12 is `0`. A loft with two cross-sections writes 201 bytes, and the end of the stream or an object follows them.
+
+**Need.** A loft saved with three and with four cross-sections, with a guide curve, and with each start and end constraint the application offers, and the block bytes compared across the saves.
+
 ### EV-18. In-context reference fields
 
 **Question.** What do the 64 zero bytes before an in-context reference's context component, the ten bytes a face group writes after its compressed bodies, the six f64 of a group chain, the u16 group count of the sketch in-context block, the ten zero bytes and four f64 of a face support, and the frame data after a `moFaceRefPlnData_c` face reference hold?
@@ -1076,7 +1111,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field of a `moFavoriteHandle_c` decides the length of the bytes after its last `CString`?
 
-**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set. It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
+**Known.** The tail is a u32 flag word and 50 bytes in most handles; 85 bytes after the flag when bit 16 is set, with u32 `0` and a `CString` more when bit 0 is also set; 52 bytes and a `CString` and 18 bytes more when bit 7 is set (14 below `swVersion` 16000, 12 at `swVersion` 13000). It is absent after a pattern-count dimension's handle and when an object follows at once, and can be 28 bytes before a reference object. Before an extrusion's 76-byte block it is zero bytes: usually 54, 50 at `swVersion` 14000, and 52 in some handles of `swVersion` 16000 and 19000. At `swVersion` 15000 and above, no byte of the handle's first 382 bytes separates the 52 from the 54, so a reader finds the 76-byte block after a run of zero bytes. The 122 or 194 bytes of f64 values seen after handles with flag bits 11 and 15 set are the handle's own view block (resolved 2026-10-21; §2.3). Before a sketch's in-context block the tail can be 52 bytes, told by the list that follows: a chain list, or a group header whose group data a reader would otherwise take for a chain count.
 
 **Need.** A writer has to write the tail a handle's reader expects; a wrong length shifts the object index count for the rest of the stream.
 
@@ -1098,21 +1133,85 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ### EV-23. Sheet-metal bends and single-design forms
 
-**Question.** What is the layout of a sheet-metal bend (`moOneBend_c`, the children of a `moEdgeFlange_c`), and of these forms: a polygon relation entry whose head differs from the documented one; a contour chooser whose tail selects sketch entities (a count, handles and identifiers `100000` + *k*); a spline tangent-magnitude dimension whose operands are data; the six f64 and u32 `0` that end one circular pattern at its stream's end; the 168 bytes that end a `moFlatPattern_c`; and the rest of a mirrored part (`moMirrorStock_c`: a `moBodyRef_w` whose `moCompBody_c` holds a context unit component, fields, a mirror frame and the mirrored body's compressed data, then further references and the mirror plane) and of an add-in's custom feature (`moMacroFeature_c`); the geometry of a `moCompRefAxis_c` (105 bytes, framed); the object index that some parts count after the first `moSweepSideSurfIdRep_c` hop (a reader's count falls one short there, and nothing in the bytes shows the extra object); and a sketch's `sgBlock` (its layout is stated in §2.3; open is one block of 720 triples whose sequence after the triples differs)?
+**Question.** Which other five-byte forms after the sheet-metal bend-table path select allowance methods? Which word of the base-flange tail selects two-sided thickness, what does its first flag select, and what does a base flange with no template object before it construct? Which fixed-face record supplies the CADIR flat-pattern anchor? What is the layout of a sheet-metal bend (`moOneBend_c`, the children of a `moEdgeFlange_c`), what does the flag word before the four strings of a `moTemplateSheetMetal_c` state, which fields hold the 77-byte and 79-byte tails of a `moSMBaseFlange_c`, and what is the layout of these forms: a polygon relation entry whose head differs from the documented one; a contour chooser whose tail selects sketch entities (a count, handles and identifiers `100000` + *k*); a spline tangent-magnitude dimension whose operands are data; the six f64 and u32 `0` that end one circular pattern at its stream's end; the 168 bytes that end a `moFlatPattern_c`; and the rest of a mirrored part (`moMirrorStock_c`: a `moBodyRef_w` whose `moCompBody_c` holds a context unit component, fields, a mirror frame and the mirrored body's compressed data, then further references and the mirror plane) and of an add-in's custom feature (`moMacroFeature_c`); the geometry of a `moCompRefAxis_c` (105 bytes, framed); the object index that some parts count after the first `moSweepSideSurfIdRep_c` hop (a reader's count falls one short there, and nothing in the bytes shows the extra object); and a sketch's `sgBlock` (its layout is stated in §2.3; open is one block of 720 triples whose sequence after the triples differs)?
 
-**Known.** A bend is a named feature, then 122 bytes, its radius display, a `moCompFeature_c`, 33 bytes, its `moCompEdge_c` and its display objects, then a block. One block form is 215 or 287 bytes long. It opens with u32 `0` (the last display's flag word), u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100`, eight bytes that repeat in its middle (such as `20 5d 67 ce ce 72 ef bc`) and a frame of 3, 6 or 12 f64; its last 67 bytes are always f64 `1`, u8 `0`, eight `ff` bytes, u32 `1`, u32 `1`, thirty zero bytes and twelve `ff` bytes. Most streams write 34 further bytes before those: f64 `1`, three f64 `0` and u16 `0`. A reader frames that form by the next named object: a class tag, the name object's class tag and a Unicode `CString`. The other form opens `00 00 80 00 08 00 00 00`; it is 608 bytes and ends at the next object (such as a `moScalerDim_c`). A sheet-metal edge flange (`moEdgeFlange_c`) writes its counted children, then a display object, then a block that a reader frames by the next named object (such as a bend). A display dimension parsed at top level writes a view block after its favourite handle, opening u32 `0`, u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100` and the repeated eight-byte identifier; it ends at the next display object (such as 472 bytes). The same block after a display inside a feature belongs to that feature. A top-level display dimension without that view block writes placement data before the next object: an empty Unicode `CString`, u32 values and zero bytes, all within 64 bytes of its end; without a `CString`, f64 and u32 values end at the next display object within 128 bytes.
+**Known.** The sheet-metal template stores five bytes after its bend-table Unicode `CString` and before its next display objects. The complete form `01 00 00 00 01` selects the `D2` K-factor. The independent roles of its bytes remain unresolved. The base flange stores a 71-, 74- or 75-byte tail after its `moCompSheetmetalFeat_c`; this tail holds two flag bytes, two u32 values of `1` and two f64 gaps among zero bytes. Its closing block states the side of a one-sided thickness: the second flag `1` places it along the profile's normal and the pair `0`, `0` against it (`sldprt.md` §2.3). One-sided flanges of one construction write the first flag `0` or `1` beside a second flag `1`, so the first flag does not select two-sided thickness there; what it selects is open, a flange whose pair is `1`, `0` states no side and stays native with a loss, and a flange whose pair is `1`, `1` is typed from its second flag with the loss `design.sheet-wall-first-flag-unread`, which marks the first flag as unread. The flat-pattern record stores two `moCompFace_c` references separated by u16 `0`. A bend is a named feature, then 122 bytes, its radius display, a `moCompFeature_c`, 33 bytes, its `moCompEdge_c` and its display objects, then a block. One block form is 215 or 287 bytes long. It opens with u32 `0` (the last display's flag word), u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100`, eight bytes that repeat in its middle (such as `20 5d 67 ce ce 72 ef bc`) and a frame of 3, 6 or 12 f64; its last 67 bytes are always f64 `1`, u8 `0`, eight `ff` bytes, u32 `1`, u32 `1`, thirty zero bytes and twelve `ff` bytes. Most streams write 34 further bytes before those: f64 `1`, three f64 `0` and u16 `0`. A reader frames that form by the next named object: a class tag, the name object's class tag and a Unicode `CString`. In parts of later versions, the block's trailer is followed by the flange's feature-object block, the flange's display objects and 420 to 600 bytes of data before the next named object (`sldprt.md`, sheet metal). The fields of the 215-byte block, of the 142 bytes after the flange block and of the 420 to 600 bytes of data are open. The flag word of a `moTemplateSheetMetal_c` or `moSheetMetal_c` (the u32 before its u32 `0` and four strings) is `1` in some parts and `0` in others. A base flange's tail is 77 bytes in parts of `swVersion` 16000 and 79 bytes in parts of `swVersion` 19000: 14 zero bytes, a u16, four zero bytes, u32 `1` three times, five zero bytes, an f64, zero bytes and a final u16. The other form opens `00 00 80 00 08 00 00 00`; it is 608 bytes and ends at the next object (such as a `moScalerDim_c`). A sheet-metal edge flange (`moEdgeFlange_c`) writes its counted children, then a display object, then a block that a reader frames by the next named object (such as a bend). A display dimension parsed at top level writes a view block after its favourite handle, opening u32 `0`, u32 `8`, u32 `0x01000000`, u32 `0`, u16 `0x0100` and the repeated eight-byte identifier; it ends at the next display object (such as 472 bytes). The same block after a display inside a feature belongs to that feature. A top-level display dimension without that view block writes placement data before the next object: an empty Unicode `CString`, u32 values and zero bytes, all within 64 bytes of its end; without a `CString`, f64 and u32 values end at the next display object within 128 bytes.
 
-**Need.** A writer that creates sheet-metal flanges has to write bends; a reader that keeps them has to read them.
+**Need.** Saves with distinct allowance methods, a two-sided base flange, a base flange whose flag words are `1`, `0`, a base flange added to an existing sheet and a changed fixed face, with the corresponding fields compared to the final bodies. A writer that creates sheet-metal flanges has to write bends; a reader that keeps them has to read them.
+
+### DR-1164. Header and cabinet forms of older feature streams
+
+**Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
+
+**Known.** A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
+
+**Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
+
+### EV-175. Split operands after the surface-reference prefix
+
+**Question.** Which surface references select tools, which body records select targets, and which operands assign the resulting bodies?
+
+**Known.** `moSplit_c` holds a u16 count followed by surface-identity references. The count can occupy the common tail's word-60 position or follow four zero bytes. A reference can declare `moEndFace3IntSurfIdRep_c` or repeat a surface-identity class. The short first surface identity holds a leading word, `moFR_c` class and producer tokens, a feature identifier, a stamp and three identity words. The decoder retains up to eight scalar words in `SplitFirstSurfaceIdentityWords`; an extended reference contributes its full u32 tag value. It retains the count, first token and bound class as native properties and charges `feature.split-surface-prefix-assumed`. It retains the remaining operands in the native payload and charges `feature.split-operands-unread`.
+
+**Need.** A part with one solid and one splitting plane, saved before and after a Split, then saved with a second splitting tool and with each resulting body selected in turn. Compare the reference lists, body records and result assignments.
+
+### DR-1173. Count in a flat pattern's 269-byte block
+
+**Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
+
+**Known.** The count is `1` or more. It stands after u32 `0` and before an identifier that the first u32 of the following `moPerBodySheetMetalDataNew_c` repeats. In every part whose later `moPerBodySheetMetalDataNew_c` objects each hold count `1`, the previous identifier and the object's own identifier, the count equals the number of `moPerBodySheetMetalDataNew_c` objects in the stream. In a part of many bodies the stream can hold fewer such objects than the count.
+
+**Need.** The bodies of a part whose count is larger than the number of its `moPerBodySheetMetalDataNew_c` objects: the layout of the per-body objects that follow no flat-pattern block, and the count in a part with a body that has no flat pattern.
+
+### DR-1174. Length of the value run in the block that ends a flat pattern
+
+**Question.** What selects the length of the f64 value run (104 or 128 bytes) in the block that ends a `moFlatPattern_c`?
+
+**Known.** The run lies between the `moCompFeature_c` and the u32 `4` run. Files of `swVersion` 12000 and later write 128 bytes; older files write either length.
+
+**Need.** Parts that write the 104-byte run and their `swVersion`, `moFlatPattern_c` and body count, and the meaning of the 24 bytes that a 128-byte run adds.
+
+### DR-1175. Scalar fields of a flat pattern's bend objects
+
+**Question.** What do the u32 word at +64 of the 130-byte trailer of a `moUiBend_c`, the u32 identifier of an earlier feature at +122 of that trailer, and the u32 values and u16 count of a `moBendSketchLineData_c` state?
+
+**Known.** The word at +64 is zero in every file of `swVersion` 16000 and later; older files write zero, a small integer or a value that reads as an f32. The identifier at +122 is smaller than the bend's own identifier. A `moBendSketchLineData_c` writes a count of `1` to `3` nested objects; its first u32 is `0` to `11` and a nested object's u32 is a small integer.
+
+**Need.** Parts whose bend lines, trailer word and identifier can be compared with the bend's geometry (the bend's source feature, the flat pattern's bend-lines sketch).
+
+### DR-1176. Fields of the handle block after a vertex reference of a plane by references
+
+**Question.** What do the u32 identifier at +10 of the 58-byte handle block that follows a `moVertexRef_c` of a plane by references, the f64 that ends the block's tail, and the byte `1` after the flag byte `1` of a `moCompReferenceCurve_c` that has no compressed body state?
+
+**Known.** The block, its optional i32 `-1`, its 16 zero bytes and the f64 stand between the vertex reference and the object of the next reference (`sldprt.md` §2.3 "A `moVertexRef_c` reference of a plane by references"). A flag byte `1` followed by a byte `1` and the eight `ff` bytes ends the reference curve without a body.
+
+**Need.** A plane through a vertex and a line, saved again with the vertex moved and with the line replaced, compared byte by byte to show which of the two entities the identifier and the f64 follow.
+
+### DR-1245. Header and cabinet forms of older feature streams
+
+**Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
+
+**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. The net-blend reader tries the preferred length first and then 60, 64 and 68, and takes the one after which the reference prefix follows. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
+
+**Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
+
+### DR-1169. Handle block of an external edge reference in files of `swVersion` 10000
+
+**Question.** How many bytes after the eight zero bytes that end a `moEdgeRef_c` do the two i32 `-12345` of the handle block stand in a `moCompEdge_c` that a sketch's external reference holds, in a file of `swVersion` 10000?
+
+**Known.** The distance is 86 bytes in files of `swVersion` 11000 and 82 bytes in files of `swVersion` 9000. The reader takes 82 below 10000 and accepts the 86-byte form in every file.
+
+**Need.** A file of `swVersion` 10000 with an external reference to an edge in a sketch's curve list, and the distance in it.
 
 ## 7. Assembly documents
 
-### AS-01. Mate-list record layout
+### AS-01. Mate operand geometry
 
-**Question.** What is the layout of the `moMate*` records in `Contents/Config-N-MatesList` (`sldprt.md` §11.3), and how does each operand bind to its component instance and face?
+**Question.** How does each mate side (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
 
-**Known.** The section holds mate class tokens, mate feature names, instance names `<instance name>@<assembly name>`, the referenced documents' paths, and `SurfIdRep` face references. No field offsets are known.
+**Known.** The side mark, the wrapper classes and the component, face and feature strings of a side are read (§11.3). A face side holds one `SurfIdRep` string and no feature string. A line side and a point side on a body can hold the `SurfIdRep` string of one face, and the string can be equal for two different edges of that face. A side after the listed ones holds geometry of the assembly itself, and the record of the plane that it names is not known. No side of an axis or of a sketch line is known. It is not known whether two faces of one part can share a `SurfIdRep` string. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates.
 
-**Need.** We must know the layout to transfer a mate as an assembly joint. Without it, the mates transfer only as occurrence placements.
+**Need.** We must know how the string selects a face, and the records of the other sides, to transfer a joint that picks an edge, a vertex, an axis, a plane or a reference feature, and to resolve a picked face to a face of a decoded body. Without them, such mates stay in native records.
 
 ### AS-02. Component placements of a compound-file assembly
 
@@ -1138,6 +1237,54 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** We must know their content to transfer it or to state that it is not model geometry. Without it, the document keeps the part losses that report an untransferred Parasolid model.
 
+### AS-05. Display instance placements in other component states
+
+**Question.** Which instance records does `Contents/DisplayLists` hold for a suppressed, hidden or lightweight component, for a pattern or mirrored component in a flexible instance, and for an assembly saved without display data? What object holds an instance record? What do `Contents/CMgr` and a generated configuration state about the solved placements of a flexible instance?
+
+**Known.** The record of an instance and the placement it states are in `sldprt.md` §11.6. The fields of the object after the scale, and the object's length, are not established, so a reader finds a record by the tag or class declaration before its path and by the form of the record. A scale other than `1` is not established. The component tree of an assembly with a flexible instance can be without a generated `<name>-_flexible<n>` configuration (§11.1), and then it holds no other placement for the components of the instance. The placements that a generated configuration holds are not established. `Contents/CMgr` of an assembly with a flexible instance declares the classes `moFlexCompCacheData_c` and `moFlexModelCacheData_c`. This section stores translations of solved component placements as little-endian f64 values in metres. Some records near these values hold a component instance name in UTF-16. Other such values have no name next to them. An object body of this serialization has no length (`sldprt.md` §2.2). The rotation of a solved placement in this section, and the link from a value to its instance, are not established. The reader takes solved placements from the display data only (§11.6), so it reads neither this section nor a generated configuration.
+
+**Need.** Save a flexible sub-assembly instance with one component each hidden, lightweight, patterned and mirrored, and move a free component. Compare the instance records against the placements of a STEP export of the same save. Save it again without display data, and compare the `Contents/CMgr` objects and the component tree of the two saves against the same placements.
+
+### AS-06. Repeated mate class after two or more later classes
+
+**Question.** Which class does a mate record state with a class reference when its list declared two or more mate classes after the first one?
+
+**Known.** The reference is the class-map index (`sldprt.md` §11.3). The header states the index of the first class. The index of a later class depends on every object and class between the two declarations.
+
+**Need.** We must know the records between two mates, to count the class map. Save a list with a coincident, a concentric and a parallel mate and then a second concentric mate, and compare the last class reference with the declarations.
+
+### AS-07. Further mate record fields
+
+**Question.** Where does a mate record store the second limit of a limit mate and the options of the other mate types, and what do the other bytes of the name tail and the u32 at the end of a `moMateCoordinate` record mean?
+
+**Known.** The name tail is 163 bytes (`sldprt.md` §11.3). Its byte at +1 is `0` or `1` and is not the suppression. A `moMateCoordinate` record whose axes are aligned ends with two empty framed strings and u32 `1`.
+
+**Need.** Save pairs of one assembly that differ in one of these controls, and compare the mate records. Without the fields, these options do not transfer.
+
+### AS-08. Dimension flip word
+
+**Question.** Is the flip word at the end of a distance or angle mate record (`sldprt.md` §11.3) the dimension flip of the mate, or a state of the dimension display that follows it?
+
+**Known.** The word is in the bytes after the dimension display object. It is `1` where `FlipDim` of the exchange map is `0`, and `0` where `FlipDim` is `1`. The decoder reads it as the flip and charges `assembly.mate-flip-assumed`.
+
+**Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
+
+### AS-09. Component mirror records
+
+**Question.** How does a component mirror record state a mirror with several seed components, an opposite-hand result and its relation to the seed, a second mirror feature, and the centre through which a copy is reversed?
+
+**Known.** `sldprt.md` §11.7 gives the declared record of a component mirror, its orientation codes for a copy, and the record of the component it makes. The seed array has a count. A class declaration occurs once in a stream; a later object of the class writes a class tag. The data object of an opposite-hand mirror holds the orientation code field and a document path or a configuration name. A u16 of unknown meaning precedes the orientation code. The plane reference has other bytes before and after the plane. Which stored value selects the bounding-box centre, the centre of mass, or the component origin as the centre of a copy is not known.
+
+**Need.** We must read these forms to state the operands of each mirror. Save an assembly with two Mirror Components features and one feature with two seed parts that have no symmetry, and compare the seed arrays and the made components. Save one part copy for each mirror type, with a part whose three centres differ, and compare the data objects. Save a copy of a turned seed across a plane that does not hold the assembly origin, and compare the plane reference. Save an opposite-hand mirror and compare the geometry of the new model with the seed model.
+
+### AS-10. Flag byte of the mate operand-list head
+
+**Question.** What does the flag byte of the operand-list head of a mate record (`sldprt.md` §11.3) state?
+
+**Known.** The byte is at +2 of the head. It is `1` in most records and `0` in some. The alignment, the operand count and the sides of a record with `0` read as they do for a record with `1`.
+
+**Need.** Save pairs of one assembly that differ in one mate control, for example a concentric mate made first and the same mate made after other mates, and compare the byte.
+
 ### EV-25. Turn sense of a partial revolution
 
 **Question.** Is the turn of a partial `moRevolution_c` or `moRevCut_c` whose reverse byte is `0` right-handed about the axis direction its record stores, or about another direction that agrees with it in the stored forms below, such as the drawn direction of the sketch line on the axis?
@@ -1157,7 +1304,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** What do the endpoint and centre indices of a sketch curve record select when bit 0 of its selector (+37) is set, and when bit 0 is clear and its locus (+23) is `05 00 01 00`?
 
-**Known.** The selector takes the values `4`, `5`, `12`, `13`, `68`, `69`, `132` and `133`. Selectors `68` and `132` mark the compact legacy link-bearing forms of `sldprt.md` §2. With bit 0 clear and a locus other than `05 00 01 00`, the indices select point records of the same `sgSketch` object (`sldprt.md` §2.3 "In a curve record whose selector (+37) has bit 0 clear"). With bit 0 clear and locus `05 00 01 00`, the current-prefix 92-byte selector-4 line that `sldprt.md` §2 reads takes each endpoint value plus one as the object index of a point marker. The decoder reads the indices of the other such records as point-record positions and charges `sketch.point-record-index-basis-assumed`. With bit 0 set, the centre index of a full circle can select the centre of a cylindrical face of the stored solid while its endpoint index selects a point record that is not on that face. In a rectangular profile, a 92-byte line record with an identity trailer at +88 reads as the bottom line under the one-based ordinal rule and as the top line under zero-based endpoint indices; the stored solid has a top face and the decoded profile has none.
+**Known.** The selector takes the values `4`, `5`, `12`, `13`, `68`, `69`, `132` and `133`. Selectors `68` and `132` mark the compact legacy link-bearing forms of `sldprt.md` §2. With bit 0 clear and a locus other than `05 00 01 00`, the indices select point records of the same `sgSketch` object (`sldprt.md` §2.3 "In a curve record whose selector (+37) has bit 0 clear"). With bit 0 clear and locus `05 00 01 00`, the current-prefix 92-byte selector-4 line of a framed `sgSketch` object selects point records by zero-based position: in corner-rectangle profiles with no, one and four filleted corners, positions close the profile on the corners of the stored solid. The decoder reads the indices of every such record as point-record positions and charges `sketch.point-record-index-basis-assumed`. With bit 0 set, the centre index of a full circle can select the centre of a cylindrical face of the stored solid while its endpoint index selects a point record that is not on that face.
 
 **Need.** The field or list that gives such a record's curve, checked against the faces its feature produces.
 
@@ -1239,7 +1386,7 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Which profile line sweeps a side face whose local identifier no `+84` value of the profile names, and what do the entries of a blend edge's component path name for a producer other than an extrusion?
 
-**Known.** `sldprt.md` §5 gives the join from the local identifier of an extrusion side face to its profile line, and the order of a component path's entries for an extrusion. A line record whose u32 at marker +80 is nonzero stores zero at +84 in two profiles. A side identifier of 1 cannot be told from the §2 direct-form selector, which stores u32 `1` at +84 with a nonzero identity at +88; the join states no face from such a record. In a seven-line profile, the closing line record has `00 00 02 00` at +80 and stores `1` at +84. In a rectangular profile, two of the four line records are line handles whose geometry is not read (EV-27), so the join states no sketch entity for their faces.
+**Known.** `sldprt.md` §5 gives the join from the local identifier of an extrusion side face to its profile line, and the order of a component path's entries for an extrusion. A line record whose u32 at marker +80 is nonzero stores zero at +84 in two profiles. A u32 `1` at +84 with a nonzero identity at +88 is both the §2 direct-form selector of the current-prefix direct profile line and the local identifier of side face 1: where the feature has side identifier 1 and no other +84 value of the profile is `1`, the join states side face 1 from such a record, and otherwise it states no face from it. A fillet path that lists faces 1 and 4 of a centre rectangle whose second record stores `1` this way rounds the corner of the third and fourth lines, which settles the reading, so the join charges no loss on the assignment. In a seven-line profile, the closing line record has `00 00 02 00` at +80 and stores `1` at +84. In a rectangular profile, the four line records are current-prefix selector-4 lines on locus `05 00 01 00`, whose endpoint indices the decoder reads as point-record positions (EV-27), so the join gives each record's face its line as the sketch entity that generates it, and the decoder charges `sketch.point-record-index-basis-assumed` on each of those records.
 
 **Need.** The identifier that a record with nonzero `+80` gives the next line; whether the closing record's `+84` names the first line's face where it is nonzero; and the entry order and entities of a component path for producers other than an extrusion.
 
@@ -1247,9 +1394,9 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** How does a `moCirPattern_c` whose angle is less than a full turn place its instances, and what does the byte after its axis tail select?
 
-**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values. A pattern whose listed angle dimension is `D3` holds the full turn. A pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart, so its angle is the step between neighbours. The decoder types only full-turn circular patterns from the walked object.
+**Known.** The byte follows the circular pattern's axis tail (`sldprt.md` §2.3) and takes the values `0` and `1`. With a full turn the instances lie evenly around the axis for both values, and the decoder states `Spacing::Fit`. A pattern whose listed angle dimension is `D3` holds the full turn. In one design, a pattern whose listed angle dimension is `D2`, with value 90° and 4 instances, places its copies 90° apart. One design does not establish that a `D2` angle below a full turn is the step between neighbours (Rule H1 of `cadir-v11.md` §3.1 needs three distinct designs), and no stored file holds a `D3` angle below a full turn. Not established: whether an angle below a full turn is the step between neighbours or the angle from the first instance to the last, for either dimension name, and what the byte selects below a full turn. The decoder does not compare the copies in the stored solid with the angle. Below a full turn, and where the angle is not read, it states `Spacing::Native("sldprt:circular_angle")` and keeps the count and the angle as native options under their dimension names (`sldprt:D1`, `sldprt:D2`).
 
-**Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid.
+**Need.** Save one profile cut patterned circularly 4 times over 90°, once with equal spacing and once with the instance spacing, each with the pattern direction reversed and not reversed. Compare the angle parameter's name and value, the byte after the axis tail, and the angles of the copies in the stored solid. A reading stated without a check of the stored solid needs agreement in at least three distinct designs.
 
 ### EV-40. The word of a cut-list folder tail
 
@@ -1267,6 +1414,141 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a weldment part with a cut list. Save it again after each change of one cut-list control: automatic update, automatic sort, and the sort options. Compare the u32 before `moCutListSortOptions_c`.
 
+### EV-42. The own bytes of a weldment feature
+
+**Question.** Does the u32 `1` that a weldment feature writes of its own change with a weldment option?
+
+**Known.** A `moWeldmentFeature_c` writes, after its feature-object block, u32 `0` and u32 `1`, and the next object follows them (`sldprt.md` §2.3). The decoder reads the feature only when both words have these values.
+
+**Need.** Save a weldment part. Save it again after each change of one weldment-feature option. Compare the two u32 after the feature-object block.
+
+### EV-43. The sense of an extrusion's draft and of its face offset
+
+**Question.** Which native field states whether the draft angle of an extrusion tapers its sides outward, and whether the offset of its end from a face lies before or beyond the face?
+
+**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The drafted block can hold an additional display pointer before its tail, at `swVersion` 10000 and at 16000; which version or second-direction state decides it is not established. At `swVersion` 10000, the compact tail holds 20 zero bytes, u32 `1` and eight zero bytes. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
+
+**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid. Save a two-direction extrusion after a change to only its second draft angle, and compare the display pointers and the tail flag.
+
+### EV-44. Object layouts of a stream whose `swVersion` is below 10000
+
+**Question.** Which class bodies after the feature-object block differ in a `ResolvedFeatures` stream whose `swVersion` is below 10000, and which classes of such a stream have no rule?
+
+**Known.** `sldprt.md` §2.3 gives the named-object header and the block tail of these streams: no `CString` at name string +16, and a block that ends at tail +60. The folder objects and the first reference plane have the lengths of the later layout after these two changes. A stream can declare a class that has no rule (`moMultiEdgeFlangeDataPerEdge_c`, `moConfigTableFeature_c`, `sgEntHandleData_c`, `moSM3dBend_c` and others), and the walk stops at it.
+
+**Need.** Read each class that follows the reference planes in a stream below 10000, starting with the sketch classes and the extrusion classes. Compare its bytes with the layout of a stream from 10000 and list each class whose length differs.
+
+### EV-45. The own word of a live-section folder
+
+**Question.** What does the little-endian u32 `1` that a `moLiveSectionFolder_c` object writes after its feature-object block hold, and what follows it when the folder owns items?
+
+**Known.** Parts of `swVersion` 10000 write the folder before the `moDocsFolder_c`. In every part read, the word is `1` and the next object follows at once. The reader accepts only that word and refuses another.
+
+**Need.** Save a part with one section view and again with two. Compare the folder's bytes and the objects that follow it.
+
+### EV-106. Bounding-box component-body continuation
+
+**Question.** What selection role do the component bodies, identifiers and trailing words have after `moBBoxCenterData_c`?
+
+**Known.** The box closes with u32 `1`. A u16 body count precedes that many `moCompSolidBody_c` objects. Each object holds a unit component and an object pointer. A u32 identifier count precedes that many u32 identifiers and four u32 words. The feature's `moPMarkRecord_c` follows. The body count takes `1` or `2`. The identifier list can hold `103`. The trailing words can hold `27`, `109`, `53`, `1`. These fields remain in the native stream with loss `feature.bounding-box-body-list-native`.
+
+**Need.** Save an extrusion with one selected body, then change only its body selection to two bodies. Compare the box continuation, component pointers, identifier list and trailing words.
+### EV-48. The chain count of a region below 11000
+
+**Question.** Which fields make the six bytes that a `moSketchRegion_c` object of a part below `swVersion` 11000 writes after its 30 zero bytes when it has no chain, and what does the region write when it has chains?
+
+**Known.** From `swVersion` 11000 the region writes two little-endian u32 after the 30 zero bytes (§2). A region of `swVersion` 10000 without chains ends six bytes after them, and the sketch tail's marker follows. The six bytes are zero in every region read. The reader skips them only when they are zero and the marker follows; a region with chains in these parts reads two u32 and is not verified.
+
+**Need.** Save a sketch with one closed profile in a part of `swVersion` 10000 and read the region. Save a second sketch with a chain that the profile does not close.
+
+### EV-49. The two zero bytes after a contour chooser below 11000
+
+**Question.** What do the two zero bytes write that a plane trailer or a face geometry writes after its `moContourChooser_c` hops, and why do parts of `swVersion` 10000 omit them before an object?
+
+**Known.** The reader takes the two bytes when they are zero and ends the list without them when an object follows at once.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face and a sketch on a plane, each followed by an extrusion, and compare the trailer bytes.
+
+### EV-50. The block of a vertex projected into a sketch below 11000
+
+**Question.** Which field of the 54-byte handle block of a projected vertex in a part of `swVersion` 10000 holds the four bytes that a 58-byte block writes?
+
+**Known.** The block has two i32 `-12345`, u32 `0`, the version and 18 zero bytes, and the name follows. The 58-byte block of later files writes 22 zero bytes after the version. The reader takes 18 zero bytes only when the name follows.
+
+**Need.** Save a sketch with one projected vertex in a part of `swVersion` 10000 and again in 11000, then compare the bytes after the version.
+
+### EV-51. The zero bytes before an offset chain list below 11000
+
+**Question.** What do the 14 zero bytes write that stand before the first chain of a sketch's chain list in a part of `swVersion` 10000, when the in-context block holds no group and a non-zero size?
+
+**Known.** In `swVersion` 10000 parts with offset entities, the block's zero u32, u16 group count `0` and u16 size (`2` or `3`) are followed by 14 zero bytes, then a `moSketchChain_c`-style chain whose u32 count is at most 64 and whose offset profile data follow it. The reader skips the 14 bytes when they are zero and that count follows them.
+
+**Need.** Save one sketch with an offset of a closed profile in a part of `swVersion` 10000, then add a second offset, and compare the block.
+
+### EV-52. The second word of a sketch head
+
+**Question.** What does the u16 after a sketch's point count write when it is `1`?
+
+**Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
+
+**Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
+
+### EV-53. The selection data of a shell in an old part
+
+**Question.** Which fields do the bytes between the face list of a `moShell_c` and its thickness hold, and which field of a `moPMarkRecord_c` do the omitted counts of a part of `swVersion` 10000 belong to?
+
+**Known.** A `moShell_c` in a part of `swVersion` 10000 writes a feature, 58 bytes, a `moPMarkRecord_c` with its `suObList` of faces written after the 30 zero bytes at once, a block, the thickness as a `moLengthParameter_c`, and a second `suObList` (`sldprt.md` §2). The decoder frames the block by the thickness. In the same parts the placement block of a feature dimension has a short form.
+
+**Need.** Save a part with a shell of one removed face and a thickness, save it again with two removed faces and with a changed thickness, and compare the block between the face list and the thickness. Compare the placement block of a feature dimension in the same part.
+
+### EV-54. The four zero bytes after the hop lists of a face-plane geometry trailer
+
+**Question.** Which field do the four zero bytes after the two hop lists of a `moFaceRefPlnData_c` geometry trailer belong to, and why does a part of `swVersion` 10000 omit them before the next object?
+
+**Known.** The trailer ends with a little-endian u16 count and that many hops, a little-endian u16 count and that many hops, and four zero bytes (`sldprt.md` §2, EV-18). In a part of `swVersion` 10000 the next object follows the second list at once.
+
+**Need.** Save a part of that version with a face reference plane and save it again with a second hop in each list. Compare the bytes behind the second list.
+
+### EV-58. Operations of classes that keep a native kind in an old part
+
+**Question.** Which operation family and which operands do a `moNetBlend_c` feature and a `moSketchBlockInst_c` feature state, and which tree role does a classless node hold in a part whose folder and light identifiers fit none of the layouts?
+
+**Known.** `sldprt.md` §2 "A complete native-class roster selects one feature-manager allocation layout" gives the roles of the classless nodes of a part that matches a layout, and §8 gives the scene-class binding of a light. A `moNetBlend_c` and a `moSketchBlockInst_c` feature decode with no parameters and keep a native kind; the design states no operation for them. A part of `swVersion` 4700 whose folder and light identifiers fit none of the layouts keeps its lights-and-cameras container, its annotations container and its sheet-metal node as native features.
+
+**Need.** A part with one net blend and a part with one sketch block instance, each saved with the feature suppressed and active, to compare the feature's block with its dimensions. A part of that old form whose tree nodes carry a native class, to give the roles of those nodes.
+
+### EV-55. The shortened face support block of a part of swVersion 10000
+
+**Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
+
+**Known.** A later part writes, after the gap, eight zero bytes, a u32, twelve bytes (zero bytes, i32 `-1`, zero bytes), three i32 `-12345`, four zero bytes, the version u32 and twelve zero bytes, then four f64 (`sldprt.md` §2.3, `moEndSpec_c`). These parts write two i32 `-12345` and eight zero bytes after the version, eight bytes less. In some of them the twelve bytes after the u32 are zero bytes alone. The reader accepts both forms and keeps the u32 and the omitted fields unread.
+
+**Need.** Save a part of `swVersion` 10000 with an extrusion up to a face, and compare the block with the block of a part saved by a later version.
+
+### EV-56. The shortened handle block of a backed-up reference below 11000
+
+**Question.** Which field does the handle block of a sketch reference with a backed-up copy omit in some parts of `swVersion` 10000?
+
+**Known.** The block holds two i32 `-12345`, four zero bytes and the version u32, then sixteen zero bytes in later parts (`sldprt.md` §2.3). These parts write twelve zero bytes, and a non-zero word follows them. The reader accepts the form.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch that references an edge of a face, and compare the block with the block of a part saved by a later version.
+
+### EV-57. The old form of a context component
+
+**Question.** What do the word after the pointers of a `moContextChainComponent_c` and the 25-byte lead of its referenced entity write in some parts of `swVersion` 10000?
+
+**Known.** A later part writes `00 00 04 00 01 00 00 00` (`05` in place of `04` in some) after the two pointers (`sldprt.md` §2, "In-context references"). Some parts of `swVersion` 10000 write a word of 70 or more in place of the 4. These parts write, after the identifier twice and the version, four zero bytes, u32 `1`, seventeen zero bytes and the object of the referenced entity in place, where a later part writes 24 bytes, sixteen `ff` bytes and 20 bytes. The reader keeps the word and the lead unread and reads the object; the bytes that follow the object of a `moVertexRef_c` are not read.
+
+**Need.** Save a part of `swVersion` 10000 with a sketch on a face of an inserted part, once with an edge and once with a vertex converted as the sketch's reference, and compare the component's word and the bytes after the object.
+
+### EV-47. The number of a chain component
+
+**Question.** What does the little-endian u32 that a `moChainComponent_c` object writes after its pointer to its `moReferenceChain_c` hold?
+
+**Known.** The object is written in place as the target of a `moHistoryCompItemData_c` item of a history folder. Its value is a small integer that differs between the items of one folder. The reader takes it as a number and keeps it.
+
+**Need.** A reader that ties a history component item to its object, and a writer that creates one, have to know the field. Compare it with the identifier of the object the chain names, in a part saved with one in-context reference and again with a second.
+
 ### EV-24. Bytes after the last top-level object
 
 **Question.** What owns the four zero bytes some `ResolvedFeatures` streams write after their last top-level object, and the two zero bytes an in-context part writes after a top-level `moProfileFeature_c` whose sketch plane is written in place?
@@ -1274,6 +1556,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** `sldprt.md` §2.2 gives the stream framing. The trailing bytes lie outside every top-level object. The specification gives no field that names them.
 
 **Need.** A writer that reemits the stream has to know whether to write them.
+
+### EV-247. Corner relief and hem control semantics
+
+**Question.** Which fields of the corner relief and hem records (`sldprt.md` §2.3) state the relief size and ratio, and which state the hem form, position and input edge?
+
+**Known.** In `corpus/solidworks-2023` S03a, the 64-byte `moCircularCornerReliefParameters_c` object stores f64 `0.002` at +8, u32 `0` at +16 and `2` at +20, u32 `8`, `1`, `1` and `2` at +32 to +44, f64 `0.0001` at +48 and f64 `0.004` at +56. In S04a, the hem's `HemBend` child is written as an object of an earlier-declared class whose bytes after the name follow the `moOneBend_c` layout of the edge flange's `EdgeBend1` child, and its `moHemEdgeChain_c` holds one `moHemEdgeChainElement_c`. The `HemBend` history feature states `D7` and `D8`. The corpus holds no `moRectangularCornerReliefParameters_c` or `moTearCornerReliefParameters_c` object.
+
+**Need.** One relief of each type on the same corner, then each saved again with only its size, ratio or corner changed. Closed, open, tear-drop and rolled hems on the same edge, then each saved again with only its length, gap, radius, angle, side or bend position changed. Compare the parameter records, the `HemBend` object's class declaration, the dimensions and the edge-chain references.
 
 ### GC-31. Mesh facet payload and ownership
 
@@ -1371,7 +1661,7 @@ The design reads a built circle in this order. A built circle that has the cente
 
 **Question.** Which plane holds a profile sketch whose profile object holds no `moCompRefPlane_c` record that the decoder reads as a plane? Does a component reference-plane record of the profile's own object with `3` or `2` at +122, or with the byte `fb` at +126, place the profile?
 
-**Known.** The object pointer at the end of a profile's `sgSketch` names its plane (`sldprt.md` §2.3). Where the profile writes that object in full, the record lies inside the profile object: a principal-plane component record names Top or Right by its selector, and the declared record with selector `3` names Front (`sldprt.md` §2). A profile object holds, of its own, a declared Front record, a principal-plane component record, a component reference-plane record (`sldprt.md` §2), a selector-0 record with a transform (below), several of these, or no record of this family. The component reference-plane record also has selector `0` and a transform; the two forms differ at +0, where the component reference-plane record stores the feature number of a datum plane and the selector-0 record stores `0`, `1` or `0x100ff`. The first three bind the profile (`sldprt.md` §2): the declared Front record and the principal-plane component record by the plane they name, and the component reference-plane record by its placement. Records of the component reference-plane layout also occur with `3` or `2` at +122, and with the byte `fb` or `f9` at +126 in place of the first `ff`. The decoder reads only component reference-plane records whose u32 at +122 is `4` and whose four bytes at +126 are `ff`, and places a profile by such a record of its own object. The profiles that hold a record with `3` or `2` at +122 are not consumed by a feature, and for most of them the B-rep holds no vertex at their points on either the record's frame or the frame the decoder gives. For the profiles that hold a record with `fb` at +126, the record's frame fits the B-rep of some better and of others worse than the frame the decoder gives. Whether such records place their profiles is open. The decoder reads no declared record in a feature-input lane that holds no class name `moCompRefPlane_c` (`sldprt.md` §2), and none whose object-kind byte is less than `0x65`; some declared Front records hold a smaller byte. The decoder places a profile whose own object holds only records it does not read, or none, by the record of the preceding object or the lane default. In the profiles whose stream an archive walk reads to the profile's end, each plane pointer the walk reads is a record of the profile's own object or a plane written in place (feature number `-1`). Counted by B-rep vertices at the sketch points, shifted along the normal by the lengths of the features that consume the sketch, some sketches placed on the Front plane by the record of the preceding object or the lane default lie on more vertices on the Top or the Right plane. For a revolved profile whose axis lies in both the Front and the Top plane, the revolved faces are the same on either plane, and the vertex count does not decide the plane.
+**Known.** A profile-local declared `moFaceRefPlnData_c` fixed frame supplies its face support before an inherited plane reference. Class-reference forms remain open (EV-130). The object pointer at the end of a profile's `sgSketch` names its plane (`sldprt.md` §2.3). Where the profile writes that object in full, the record lies inside the profile object: a principal-plane component record names Top or Right by its selector, and the declared record with selector `3` names Front (`sldprt.md` §2). A profile object holds, of its own, a declared Front record, a principal-plane component record, a component reference-plane record (`sldprt.md` §2), a selector-0 record with a transform (below), several of these, or no record of this family. The component reference-plane record also has selector `0` and a transform; the two forms differ at +0, where the component reference-plane record stores the feature number of a datum plane and the selector-0 record stores `0`, `1` or `0x100ff`. The first three bind the profile (`sldprt.md` §2): the declared Front record and the principal-plane component record by the plane they name, and the component reference-plane record by its placement. Records of the component reference-plane layout also occur with `3` or `2` at +122, and with the byte `fb` or `f9` at +126 in place of the first `ff`. The decoder reads only component reference-plane records whose u32 at +122 is `4` and whose four bytes at +126 are `ff`, and places a profile by such a record of its own object. The profiles that hold a record with `3` or `2` at +122 are not consumed by a feature, and for most of them the B-rep holds no vertex at their points on either the record's frame or the frame the decoder gives. For the profiles that hold a record with `fb` at +126, the record's frame fits the B-rep of some better and of others worse than the frame the decoder gives. Whether such records place their profiles is open. The decoder reads no declared record in a feature-input lane that holds no class name `moCompRefPlane_c` (`sldprt.md` §2), and none whose object-kind byte is less than `0x65`; some declared Front records hold a smaller byte. The decoder places a profile whose own object holds only records it does not read, or none, by the record of the preceding object or the lane default. In the profiles whose stream an archive walk reads to the profile's end, each plane pointer the walk reads is a record of the profile's own object or a plane written in place (feature number `-1`). Counted by B-rep vertices at the sketch points, shifted along the normal by the lengths of the features that consume the sketch, some sketches placed on the Front plane by the record of the preceding object or the lane default lie on more vertices on the Top or the Right plane. For a revolved profile whose axis lies in both the Front and the Top plane, the revolved faces are the same on either plane, and the vertex count does not decide the plane.
 
 The selector-0 record matches the principal-plane component record of `sldprt.md` §2 from +4 through its transform: the u32 at +4 is `0`, the selector is `0`, the matrix-present byte is `1`, and a row-major f64 matrix, a translation and the homogeneous scale `1` follow. The u32 at +0 is `0`, `1` or `0x100ff`; that it is a feature number is open. The byte at +126 is `fb`, the byte of the declared record's trailer, where the principal-plane component record has the sentinel `ffffffff`, in every such record whose u32 at +0 is `1` or `0x100ff` and in some whose u32 at +0 is `0`; whether that trailer belongs to this record is open. Its extent is open: 138 bytes by the extent of the principal-plane component record, 139 by that of the declared record. Read as the frame whose axes are the columns of the matrix `M` and whose origin is `-M * t` for the translation `t`, the inverse of the transform as for the component transform of `sldprt.md` §2, the record's frame fits more B-rep vertices or faces than the Front plane for more sketches than it fits fewer; with `t` read as the origin, it fits fewer for more sketches than it fits more. Whether the record names the profile's plane is open.
 
@@ -1433,7 +1723,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which plane does the profile sketch of a revolution lie on where the axis read from its `moLineRef_w` record lies outside the plane the decoder binds the sketch to?
 
-**Known.** The record ends with its tail, a scalar, a point and a unit direction (`sldprt.md` §2). The decoder keeps such an axis and names the revolution under `feature.revolve-axis-off-profile-plane`. Each such axis compared with the B-rep is the axis of a B-rep cylinder, cone or torus of the part, or passes through the centre of a B-rep sphere of the part. An axis runs parallel to the bound plane at an offset, along its normal, or oblique to it. The decoder tests the axis against the plane at `1e-8` m, the usual value of the BODY node's `resolution_linear` field (`sldprt.md` §4.1), in place of the value the part states. The sketches are bound by the plane records of open item DI-73. The bound plane of an offset reference plane can itself be misplaced: the decoder places it at the distance the history text of its `D1` displays, rounded to the displayed decimals, and reads a number without a unit as millimetres whatever the document's length unit. A profile sketch on such a plane can lie on a plane that holds its axis while the bound plane does not.
+**Known.** The record ends with its tail, a scalar, a point and a unit direction (`sldprt.md` §2). The decoder reads such an axis, states no axis for the revolution, and names it under `feature.revolve-axis-off-profile-plane`. Each such axis compared with the B-rep is the axis of a B-rep cylinder, cone or torus of the part, or passes through the centre of a B-rep sphere of the part. An axis runs parallel to the bound plane at an offset, along its normal, or oblique to it. The decoder tests the axis against the plane at `1e-8` m, the usual value of the BODY node's `resolution_linear` field (`sldprt.md` §4.1), in place of the value the part states. The sketches are bound by the plane records of open item DI-73. The bound plane of an offset reference plane can itself be misplaced: the decoder places it at the distance the history text of its `D1` displays, rounded to the displayed decimals, and reads a number without a unit as millimetres whatever the document's length unit. A profile sketch on such a plane can lie on a plane that holds its axis while the bound plane does not.
 
 **Need.** For each revolution named, the plane record of its profile sketch, compared with the plane through the stored axis that holds the most profile points on B-rep vertices.
 
@@ -1441,7 +1731,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** What do the words before the scalar record store in a revolution `moLineRef_w` record whose prefix the forms of `sldprt.md` §2 do not describe?
 
-**Known.** Each such record holds two `c7 cf ff ff` handle words, then a zero u32, a stream address, zero bytes, and the tail of `sldprt.md` §2 with its zero byte before a class declaration or an instance token. One prefix form has the source cell, the u32 values `0`, a nonzero variant, `1`, `0`, a nonzero stream address, a nonzero u32 eight bytes before the handles, and a zero stream address after the handles. Another has a source identifier and a nonzero identity with a null token and no `ff ff ff ff` word, in an interval that also declares an `moCompRefAxis_c` record. The decoder reads the axis from the tail of such a record and names the revolution under `feature.revolve-axis-record-prefix-unread`. Where the tails of several such records in one interval state different axes, the decoder takes no axis from them.
+**Known.** Each such record holds two `c7 cf ff ff` handle words, then a zero u32, a stream address, zero bytes, and the tail of `sldprt.md` §2 with its zero byte before a class declaration or an instance token. One prefix form has the source cell, the u32 values `0`, a nonzero variant, `1`, `0`, a nonzero stream address, a nonzero u32 eight bytes before the handles, and a zero stream address after the handles. Another has a source identifier and a nonzero identity with a null token and no `ff ff ff ff` word, in an interval that also declares an `moCompRefAxis_c` record. A three-handle addressed prefix (`sldprt.md` §2) also occurs in an interval that declares an `moCompRefAxis_c` reference before the handles; whether that reference names an axis feature independently of the profile source is not established. The decoder reads the axis from the tail of such a record and names the revolution under `feature.revolve-axis-record-prefix-unread`. Where the tails of several such records in one interval state different axes, the decoder takes no axis from them.
 
 **Need.** For each prefix form, the profile object its source cell names, compared with the profile the revolution consumes, and the record that the u32 before the handles addresses.
 
@@ -1449,7 +1739,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which stored field of an `moRevolution_c` object tells a revolution that makes a new body from a revolution that joins the bodies before it?
 
-**Known.** The u32 before the object's class marker or object-name token (`sldprt.md` §2) is `6` on a revolution that makes the first body of the part. It is also `6` on a revolution that follows a body-making feature in a part that holds one body after it, where no later feature combines bodies. It is `8` on a revolution that follows a body-making feature. Where the bytes before that u32 are `ff ff ff ff`, a zero u32 and a nonzero u32, the u32 is `6` or `8`; other byte forms before the class marker give other values in the same position. The named-object header after the revolution's name string (`sldprt.md` §2.3) holds the same family word, operation byte and schema byte on every revolution. The decoder states form `8` as a join and leaves the operation of the other forms unread. The design states a revolution that adds material as a new body where no member before it can hold a body, and states no boolean, under `design.revolve-boolean-unstated`, after such a member.
+**Known.** The u32 before the object's class marker or object-name token (`sldprt.md` §2) is `6` on a revolution that makes the first body of the part. It is also `6` on a revolution that follows a body-making feature in a part that holds one body after it, where no later feature combines bodies. It is `8` on a revolution that follows a body-making feature. Where the bytes before that u32 are `ff ff ff ff`, a zero u32 and a nonzero u32, the u32 is `6` or `8`; other byte forms before the class marker give other values in the same position. The named-object header after the revolution's name string (`sldprt.md` §2.3) holds the same family word, operation byte and schema byte on every revolution. The decoder states form `8` as a join and leaves the operation of the other forms unread. The design states a revolution that adds material as a new body where no member before it can hold a body, and states no boolean, under `design.operand-unread`, after such a member.
 
 **Need.** A part with a boss extrusion and a boss revolution that overlaps it, saved once with the revolution's merge-result option set and once with it clear, and the bytes of the two `moRevolution_c` objects compared.
 
@@ -1457,7 +1747,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** Which bytes of a `moEdgeFlange_c` feature state that its bend radius and K-factor are the sheet-metal feature's (the "use default" choice) in place of its own `D1` and `D2`?
 
-**Known.** An edge flange stores its own `D1` (radius) and `D2` (K-factor) scalar and `PMISemanticDataDB` records after its `moOneBend_c` child (`sldprt.md` §2, sheet-metal dimensions). Where the sheet-metal feature states a radius and K-factor other than the edge flange's own `D1` and `D2` and the bend uses the sheet-metal feature's, the child's `D1` equals the sheet-metal feature's `D1` and is the inner radius of the bend's cylindrical faces. No byte of the edge flange is known to differ between the two choices.
+**Known.** An edge flange stores its own `D1` (radius) and `D2` (K-factor) scalar and `PMISemanticDataDB` records after its `moOneBend_c` child (`sldprt.md` §2, sheet-metal dimensions). Where the sheet-metal feature states a radius and K-factor other than the edge flange's own `D1` and `D2` and the bend uses the sheet-metal feature's, the child's `D1` equals the sheet-metal feature's `D1` and is the inner radius of the bend's cylindrical faces. No byte of the edge flange is known to differ between the two choices. The bend child's `D2` is the template's K-factor in some files and `0.5` in others, and no stored byte states which allowance the bend uses.
 
 **Need.** An edge flange that applies its own radius and K-factor in a part whose sheet-metal feature states others, beside the same part with the default chosen, compared byte for byte.
 
@@ -1485,12 +1775,452 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### DI-112. Crossing segments of a compact line profile
+
+**Question.** Does a closed compact line profile whose stored segments cross state a different profile, or does the record state a profile that crosses?
+
+**Known.** The segments and their join order are what the record states. A closed loop of at least three segments whose segments cross keeps its profile in that join order, and the decoder charges `sketch.profile-crossing-kept`. Two segments cross when each has endpoints on opposite sides of the other at a perpendicular distance greater than `1e-8` mm. The dimensioned-rectangle path and the marker profile reader also state loops that cross as profiles. No sample states a crossing profile, and the specification gives no rule that two segments must not cross.
+
+**Need.** A compact sketch with a crossing loop, saved, with its sketch shown in the application, to settle whether the stored coordinates or the join order are the intended reading.
+
+### EV-125. End-face class cells without an inline identity
+
+**Question.** How does an end-face class declaration bind its repeated cell when nested objects precede its first surface identity?
+
+**Known.** A surface identity carries a type prefix, feature source, local identifier and component signature. Reuse of an inline identity binds its repeated cell. One end-face class can have nested declarations after its class name instead of an inline surface identity. When identity joins leave one cell and one such end-face class, the decoder assigns that cell by elimination and charges `feature.surface-class-cell-assumed`.
+
+**Need.** Save an extruded polygon with an end-face selection and a later blend. Change the selection from the start face to the end face. Compare the class declarations, nested object references and repeated cells.
+
+### EV-120. Split-body operands
+
+**Question.** Which records identify the source bodies, tools, and retained pieces of `moSplitBody_c`?
+
+**Known.** The single-input feature body head stores *h* `1`, *n* `1`, *f* `0`, *m* `1`, and *t*, *g*, *e*, *x* `0`. One short object pointer and one *M* value precede eighteen state bytes and the terminal u32 `1`. A class reference follows the head. Objects after the head declare `moCompSplitFeatBody_c`, `moContextUnitComponent_c`, `moCompBodyFeature_c`, and `moExtObject_c`. An inline `moExtObject_c` begins with a `moCStringHandle_c` for a part path. These fields do not establish the source bodies or retained pieces.
+
+**Need.** A body split by one plane, with one resulting body saved as a derived part; compare the split and derived-part records before and after a change to the retained body and source link.
+
+### EV-70. Thin revolve wall placement and end controls
+
+**Question.** Which fields select the wall placement and end treatment of
+`Revolve-Thin` and `Cut-Revolve-Thin`?
+
+**Known.** The input classes are `moRevolutionThin_c` and `moRevCutThin_c`.
+The feature dimensions include angle `D1` and scalars `D3` and `D4`.
+The wall-length reading gives the latter scalars units of metres. A
+`moThinSpec_c` record holds two dimension display pointers, a little-endian
+u32, two little-endian f64 values, eight bytes, a third dimension display
+pointer and twelve zero bytes. The existing design wall form needs a thickness
+and its placement relative to the profile. The decoder retains the native
+operation and its dimensions with `feature.thin-revolve-retained`.
+
+**Need.** Save an additive thin revolve and a thin revolved cut of one open
+profile. Change one wall thickness at a time, then change one-sided,
+symmetric and two-sided placement. Change the end treatment separately.
+Compare the dimensions and `moThinSpec_c` fields after each save.
+
 ## 8. Edited parts
+
+### DR-1165. Stamp of a sketch-plane start in a `moFromEndSpec_c`
+
+**Question.** What do the 16 bytes after the start type `0` of a `moFromEndSpec_c` state?
+
+**Known.** The start type `0` (the sketch plane) is followed by 16 bytes, then a u32 flag in files of `swVersion` 16000 and above, an f64 offset and an i32 (`sldprt.md` §2). The 16 bytes are all zero in some parts. In others they hold nonzero words in one of two forms: a u32 at +4, a u32 `0` at +8 and an eight-byte word at +12, or two u32 at +4 and +8, a u32 `0` at +12 and a u32 at +16. Objects of the first form hold the same words in every part saved by one build of the application, and different words in a part saved by another build.
+
+**Need.** One part saved in two builds of the application, with an extrusion that starts on the sketch plane, and the 16 bytes compared with the parts' build stamps and creation times.
+
+### DR-1177. The word in the trailer of a bend's block
+
+**Question.** What does the u32 word at offset 51 of the 67-byte trailer of a bend's block state?
+
+**Known.** The word is `0` or `1`. The flange block and the display objects that follow the trailer have the same layout for both values.
+
+**Need.** A part with one bend saved with each value of the word, and the edit in the application that changes it.
+
+### DR-1178. The edge data of a flange
+
+**Question.** What do the fifteen f64 values of a `moLinearEdgeGeom_c` object state, and what do the 194 bytes that follow the last edge object of a flange (when no display object follows the edge data) hold?
+
+**Known.** An edge object holds a `moLinearEdgeGeom_c` object or a null pointer. The 194 bytes follow the last edge object in both forms, and the next named object follows them. The 194 bytes hold a class tag, u32 values and back-references.
+
+**Need.** A part with one flange saved with an edge of each geometry kind (a straight edge and a curved edge), and the list of the values of the edge in the application.
+
+### DR-1179. The words in the tail of a corner relief
+
+**Question.** What do the u32 word at +14 of the 126 bytes that follow the feature of a `moCornerRelief_c`, and the three identifiers of the object after its u32 `1` pair, state?
+
+**Known.** The word is `58` or `59`. The object's class tag names a class of the configuration stream. Its first identifier is a small number (25 to 583); its second and third identifiers are equal in all but one design. A display object follows the 126 bytes.
+
+**Need.** A corner relief saved with each kind of relief the application offers and with a changed number of earlier features, and the identifiers of those features in the application.
+
+### DR-1180. The second child and the fields of a hem
+
+**Question.** What do the 359 bytes that follow the in-place plane of the first child of a `moHem_c` state?
+
+**Known.** The bytes begin with the class tag of the second child, whose class the configuration stream declares. The bytes hold f64 values (`0.1`, `1`, `-1` and others), i32 `-4` and `-5`, flags and a u32 whose value is between 103 and 112. The next named object follows the 359 bytes.
+
+**Need.** A hem saved with each hem type, length and gap the application offers, and the values in the application.
+
+### DR-1185. The objects after the display objects of a corner relief
+
+**Question.** What do the 19 bytes, the `moCompFeature_c` object and the objects that the class declarations open state, between the display objects of a `moCornerRelief_c` and the next named object?
+
+**Known.** The 19 bytes are three zero bytes, u32 `1`, u32 `1` and eight zero bytes. A `moCompFeature_c` object follows them. Class declarations of `moOneCornerRelief_c`, `moOneBendEnd_c`, `moCompBodyFeature_c`, `moCompFace_c`, `moUnBendSurfIdRep_c`, `moBendEndSurfIdRep_c`, `moRadiateSurfIdRep_c`, `moCircularCornerReliefParameters_c` and `moSolidRef_w` lie among the objects. The next named object is a `moTemplateFlatPattern_c`.
+
+**Need.** A corner relief saved with each relief type and size the application offers, and the faces and bend ends that the application lists for it.
+
+### DR-1186. The edge data of a hem's bend
+
+**Question.** What do the objects between the flange's display objects and the last display objects of a hem's bend state?
+
+**Known.** Four empty `CString` values and 24 bytes precede a `moCompFeature_c` object. `moCompEdge_c` objects and class declarations of `moHemEdgeChainData_c`, `moHemEdgeChain_c` and `moHemEdgeChainElement_c` follow. The second word of the head of the bend's block is `9` and the first display object of the flange begins 130 bytes after the flange's feature-object block.
+
+**Need.** A hem saved with each hem type, length and gap the application offers, and the edges of the hem in the application.
+
+### DR-1190. The objects after the display objects of a break corner
+
+**Question.** What do the parameter objects, the `moCompEdge_c` objects, the `moEdgeRef_c` objects and the objects that the class declarations open state, between the display objects of a `moBreakCornerFeat_c` and the next named object, and what do the u32 word and the identifiers in the 126 bytes after its feature state?
+
+**Known.** The 126 bytes have the layout of the tail of a `moCornerRelief_c` (DR-1179); the word is `58`. Named parameter objects with the identifier `-1`, `moCompEdge_c` objects and `moEdgeRef_c` objects lie among the objects, and class declarations of `moCompEdge_c`, `moEdgeRef_c`, `moSurfaceIdRep_c` and `moFilletSurfIdRep_c` open some of them. A `suObArray` class declaration and the class declaration of the next named object, a `moTemplateFlatPattern_c`, follow them.
+
+**Need.** A break corner saved as a round and as a chamfer, with a changed size, and with one and with several broken corners, and the shape, the size and the broken corners in the application.
+
+### DR-1183. The words of a sketch's head and the gap between its counted records
+
+**Question.** What do the first two u16 after the record count of an `sgSketch` state, and what does the u32 in the gap between two counted records state?
+
+**Known.** The head is a u32 count *N*, u16, u16, u16 `0` and a u32 index of the first record (`1`). Both u16 before the `0` are `0` in a planar sketch. In a spatial sketch the first is `0` or `1` and the second is `0` or `2`; the first is `1` in a sketch whose first record is projected from outside the sketch (an `sgExtEnt_c` at +35). The gap before a counted record that follows a point record holds eight zero bytes, a u32 and the u32 index of the record; the first u32 is `0`, `3` or `5`. The layout of the records and of the bytes after them is the same for each value.
+
+**Need.** A spatial sketch with a known number of projected records and of points, saved after each edit that adds or removes one, and the head and the gaps compared across the saves.
+
+### DR-1184. The dimensions of a spatial sketch
+
+**Question.** What do the 120 bytes between the parameter trailer of a spatial sketch's `sgPntPntDist` and its operand handles state, what do the two u32 words of a `moRefDim2E_c` state, and what do the u16 identifier, the u32 flag, the u16 `13` before each operand, the ordinal of each operand and the block that follows the operands in a `moSkDimHandleValG2_c` of a spatial sketch state?
+
+**Known.** The word at +26 of the 32-byte parameter trailer is `1` and the u16 at +30 is `1` where the 120 bytes stand. The 120 bytes are a 3×3 matrix of f64 (the identity), u32 `1`, 28 zero bytes, f64 `1` and eight zero bytes; the operand count `2` of the trailer counts the handles that follow them. The two u32 words of a `moRefDim2E_c` are `197` and `28` in files of `swVersion` 14000 and 16000, and `193` and `26` in files of `swVersion` 19000. The u16 identifier of a `moSkDimHandleValG2_c` of a spatial sketch is `188` in files of `swVersion` 14000 and 16000 and `184` in files of `swVersion` 19000. The u32 flag after the identifier is `0` or `1`; twelve zero bytes follow it. The operand ordinals are `2,3` or `3,5` in operand order. The block after the operands starts with the bytes `00 00 01 00 01 00`.
+
+**Need.** Spatial sketches with a dimension between two points, between a point and a line and between two lines, and with a reference dimension of each kind, saved in one build, and the values of each dimension in the application.
+
+### DR-1166. Bends that hold a table among their flange display objects
+
+**Question.** What is the layout of the data between the third and the fourth flange display object of a bend in the parts described in Known, and what is the block of a bend whose block does not end in the 67-byte trailer (`sldprt.md`, sheet metal)?
+
+**Known.** In the parts of a later version, a bend's flange display objects follow its block. In some parts, the favourite handle of the third display object is followed by u32 `1`, u32 `0`, a run of about 17,000 bytes that holds f64 values (a few values, each repeated many times), four empty `CString` values, a reference to a `moCompFeature_c` and the fourth display object. In a few parts, a bend's block does not end in the trailer: the block holds eight display objects before the next named object, which lies more than 18,000 bytes after the bend.
+
+**Need.** A part with one bend whose table is edited (or removed) in the application, and a part with a bend without a trailer saved with and without the table, compared byte by byte.
 
 ### DR-1062. The edits a stored part can hold
 
 **Question.** When the patch of an edited part and its synthesis without the SolidWorks history both refuse the document, which of its edits can the writer write into the stored part, and which edits must it keep as stored?
 
-**Known.** The decoder stamps one codec digest over each kind of record: the neutral features (`sldprt_neutral_feature_local_sha256`), the neutral parameters (`sldprt_neutral_parameter_local_sha256`), the neutral configurations (`sldprt_neutral_configuration_local_sha256`), the native feature-history records (`sldprt_native_history_sha256`) and the native parameter entries (`sldprt_native_parameter_sha256`). A moved digest isolates the kind of record that the edit changes. The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
+**Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-195. Blend edge operands and mark references
+
+**Question.** Which edge vectors select the operands of a blend when every vector lies inside a mark record?
+
+**Known.** An edge vector lists the two faces beside its edge and the faces at its ends. Each entry carries an instance cell and a local identifier. Mark records also carry edge vectors. The decoder uses vectors outside mark records as operands when these are present. When all vectors lie inside mark records, it retains them as operands and charges `feature.blend-mark-references-assumed`.
+
+**Need.** A rectangular extrusion with one vertical edge filleted, saved before and after adding a second edge to the selection; compare the edge vectors inside and outside the mark records. Repeat with one top edge chamfered.
+
+### EV-196. Complete generator joins for blend operands
+
+**Question.** How does a blend operand name a sketch generator when a side-face local identifier has no unique profile-line join?
+
+**Known.** An extrusion edge path stores its adjacent faces followed by its endpoint faces. The side-face and end-face classes distinguish equal local identifiers. A class-83 side face stores two integers after its local identifier, and two such faces can store the same local identifier with different integers; the role of those integers is not established, so the decoder gives the faces one name and assigns no index. A side-face local identifier joins to a profile line through the line record's next-side field. An unread line handle supplies no typed sketch entity. The decoder retains the face identifier and reports the selection and unresolved component position with `feature.blend-edge-generator-unstated`.
+
+**Need.** Save a polygon extrusion with each blend operand selected separately. Replace each line handle with a full line record while the profile stays fixed. Compare the side-face identities, next-side fields, and operand paths.
+
+### EV-165. Extrusion profile ownership across intervening objects
+
+**Question.** Which archive pointer or compact selection binds an extrusion to a profile when no explicit profile property, child list, nested profile stream, or supported adjacency relation resolves it?
+
+**Known.** Extrusion and profile objects have separate feature identities. A feature-input lane can contain other named objects between them. The decoder retains these identities and sketch-input records. It leaves the profile selection unread and emits `sldprt/design.extrude-profile-unresolved` when no supported ownership relation resolves the operand. A `moSketchBitmap_c` and its `moSketchBitmapData_c` can stand between a `moProfileFeature_c` name and the point and curve lists of its `sgSketch`. The decoder applies the enclosing feature interval to the geometry and plane support across the picture and emits `sldprt/sketch.bitmap-ownership-assumed`. A count of one sketch does not establish ownership or select its regions.
+
+**Need.** Save an extrusion with a sketch picture and a selected contour. Change the profile sketch and then the contour selection separately. Compare the extrusion archive pointers, compact selections, and sketch object references.
+
+### EV-160. Extrusion termination without a decoded end spec
+
+**Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
+
+**Known.** An extrusion without an `EndCondition` property, an owned `Depth` or `D1` scalar, or a decoded compact end spec retains an unread end limit (§2). Compact end specs carry a class identity, direction count, reversal flag and termination codes. A face or vertex end also requires a reference child. The decoder reports this limit with `design.extrude-termination-unread` and retains the independent profile, direction and Boolean operation.
+
+**Need.** Save a cut extrusion with each end condition in turn. Compare its archive object references, end-spec children and compact selection vectors. For face and vertex ends, compare the selected topology identity with the referenced feature result.
+
+### EV-180. Construction order outside the resolved object roster
+
+**Question.** Which record gives construction order for Keywords features with no unique object-name record in the active configuration’s ResolvedFeatures?
+
+**Known.** Keywords stores feature elements with identifiers and parent links. ResolvedFeatures stores object names with object identities in byte order. A source identity selects a unique object name; a unique display name supplies a secondary match. Features outside this roster keep their Keywords sibling slots. Sibling features follow roster order; a parent and its nested features occupy one contiguous ordinal run. An absent or conflicting active configuration roster retains Keywords order and charges history.construction-order-assumed for histories with at least two features. Unmatched features without a fixed metadata slot, and all shared roster claims, retain their sibling slots and charge the count. The active configuration index selects the roster. A non-empty roster admits fixed Keywords sibling slots for established lights-and-cameras folder, ambient light, directional light, and exploded-view metadata roles with no object-name candidate. The equivalence of Config-0 to an unresolved active configuration is unknown.
+
+**Need.** A part with a suppressed feature and two configurations, saved with each configuration active, with the Keywords order and the object-name rosters compared.
+
+### EV-80. CAM member record dispatch
+
+**Question.** Which record schemas delimit the machine, stock, setup, tool, operation, and motion fields of the CAM members?
+
+**Known.** The member names are `ThirdPty/GSSLMachineWorks` and `ThirdPty/GSSLCAMWorksPDM`.
+
+**Need.** Save a part with a box stock and one setup. Change one stock face offset, then one setup origin component. Compare the containing records.
+
+### EV-81. Setup placement and direction
+
+**Question.** Which setup records own the evaluated placement and its frame axes?
+
+**Known.** `MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 occur in the setup archive. `MWOpSetupAxis` carries the direction (0, 0, -1). Class declarations do not select the evaluated instance. A single direction leaves rotation about that direction unresolved. Both classes remain native with `cam.setup-frame-native`.
+
+**Need.** Save a setup at the stock centre, then move each origin component and rotate each frame axis independently. Compare the placement records and their object references.
+
+### EV-82. Tool stations and crib membership
+
+**Question.** Which references bind crib tools to tool stations and NC numbers?
+
+**Known.** The archive declares `MWActiveToolSet` schema 3, `MWToolStation` schema 18, `MWTool` schema 13, and `CToolCribStruct` schema 4. A crib starts with a numeric identity and a counted name. Class declarations do not count tool instances or establish station assignments; the reader retains `cam.tools-native`.
+
+**Need.** Save a crib with one tool, add a second tool, then change one station number and one cutter diameter. Compare list counts, references, and tools.
+
+### EV-83. Operation order and tool references
+
+**Question.** Which list orders operations and binds each operation to its tool?
+
+**Known.** `MWFaceMillOp`, `MWMillRoughOp`, `MWMillFinishOp`, `MWCenterDrillOp`, and `MWDrillOp` are archive classes. `MWBaseOperation` has schema 15. Declaration order does not specify instance order; operation references remain unread with `cam.operations-native`.
+
+**Need.** Save one operation, add another, reorder the pair, then change the second operation's tool. Compare list references and operation records.
+
+### EV-84. Stored toolpath record extents
+
+**Question.** Which counts and extents delimit the generated toolpath records?
+
+**Known.** `MWToolPath` has schema 11. `MWToolpathLength`, `MWToolpathAnalysis`, and `MWTPBoundBox` are separate archive classes. Their declarations do not delimit motion payloads; record counts and sizes remain unread with `cam.toolpaths-native`.
+
+**Need.** Save one generated linear toolpath, add one motion, then clear the generated path. Compare the referenced path records and their byte extents.
+
+### EV-85. Relative-stock side-face order
+
+**Question.** Which of the first four face offsets belongs to each x and y side?
+
+**Known.** `MWWorkpieceOffset` schema 1 stores a reference word and six f64 offsets. The last two offsets are top and bottom. The decoder applies the first four as +x, -x, +y, -y and charges `cam.stock-side-order-assumed`.
+
+**Need.** Save relative box stock with four distinct side offsets. Increase each side independently and compare the offset record and stock bounds.
+
+### EV-86. Machine selection and configuration labels
+
+**Question.** Which reference selects the machine of a configuration?
+
+**Known.** `MWConfiguration` schema 3 carries a counted Unicode label and `MWMachine` schema 5 carries machine data. `MWBaseMachine` schema 8 carries the machine name. The decoder selects the first declared machine for the setup, uses a configuration label when the machine name is unread, and charges `cam.machine-selection-assumed`. A machine whose label is unread is kept with no name, and a setup without a readable workpiece-offset record is kept with no stock and charged `cam.stock-record-unread`.
+
+**Need.** Save two configurations with different machines. Switch the active configuration and change one machine selection. Compare the configuration labels, machine references, and active-configuration state.
+
+### EV-87. Post selection
+
+**Question.** Which identifier selects the post, and which reference binds it to the machine or program?
+
+**Known.** `MWPost` schema 5 is serialized with the machine data. Its selector fields and reference targets remain unread with `cam.post-native`. A post class declaration does not identify the selected post.
+
+**Need.** Save one setup with two different post selections. Keep the machine, tools, and operations unchanged. Compare the post records and the machine references to them.
+
+### EV-155. Tool membership record extents
+
+**Question.** Which record extents delimit tool counts, station assignments, and cutter parameters?
+
+**Known.** `MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool` schema 13 select native tool losses independently of cutter class declarations. A declaration identifies a schema. It does not delimit a tool instance or establish the count of crib members. Operation tool links remain unread. `CMillcStruct` schema 15 has a u32 selector, a counted label, and three positive f64 values. The partial reader retains these values in a native note. The continuation has a u32 selector, a counted string, two u32 selectors, one f64 scalar, a counted string, and three f64 scalars. Native notes retain the selectors and finite scalars in stream order. The diameter, flute-length, and overall-length interpretation and the corner-radius location remain unresolved.
+
+**Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.
+
+### EV-88. Compact mate-list class map
+
+**Question.** Which class-map count precedes a compact mate list?
+
+**Known.** The compact header holds a u16 mate count. A new-class tag follows it. It carries no initial class-map count. Declared mate classes and their parameters remain readable. Class references need the preceding archive map.
+
+**Need.** Save an assembly with two coincident mates, add a distance mate, and compare the class declarations and references in the configuration and its mate list.
+
+### EV-60. Wrap scalar meaning and operands
+
+**Question.** Which wrap control supplies the scalar, and which records identify its effect, sketch, and face?
+
+**Known.** A `moEmboss_c` object carries a named feature followed by a record with f64 `2` at its start. The compact record carries a finite f64 at +55, a high-bit u16 class token at +63, u32 `30` at +65, and an empty Unicode CString at +69. The expanded record carries these fields at +63, +71, +73, and +77. The remaining prefix bytes have unresolved meanings.
+
+**Need.** Save a cylindrical face and one sketch with emboss, deboss, and scribe effects. Change the depth and document length unit separately. Compare the scalar and operand records.
+
+**Note.** The decoder retains the scalar as the native `StoredWrapScalar` property and charges `feature.wrap-scalar-retained`. An unmatched record or ambiguous owner charges `feature.wrap-inputs-unread`.
+### EV-95. Attribute operation
+
+**Question.** How do attribute records bind their definition and values to a design target?
+
+**Known.** A Keywords feature can carry the `Attribute` type without a source identifier or a bound input class. Its native feature record retains its attributes and child content.
+
+**Need.** Create an attribute with one integer, real, and text field. Attach it to a face, change one field, and compare the Keywords records and input objects.
+
+### EV-96. Sketch picture operation
+
+**Question.** Which references complete the sketch picture placement and image binding?
+
+**Known.** The `moSketchBitmapData_c` object carries six f64 values, two pixel dimensions, a name, and checked constant words. The `moSketchBitmap_c` object links the feature to that data object; further references follow.
+
+**Need.** Insert a picture in a sketch. Change its origin, scale, angle, and image separately. Compare the data object and following references.
+
+### EV-97. Classless annotations container
+
+**Question.** Which stored relation identifies an annotations container without its native class?
+
+**Known.** The `moDetailCabinet_c` class identifies the annotations container. A Keywords `Annotations` type alone does not state that class or its child ownership.
+
+**Need.** Save a part with one annotation and one user folder. Change the annotation folder membership and compare the Keywords identifiers, native classes, and parent links.
+
+### EV-98. Weldment operation
+
+**Question.** Which records bind the weldment root to its members and settings?
+
+**Known.** The `moWeldmentFeature_c` record contains the common feature and checked u32 words `0` and `1`. Those words do not specify member profiles or member paths.
+
+**Need.** Create a weldment with one member. Change the member profile and path separately and compare the root and child records.
+
+### EV-99. Coincident operation
+
+**Question.** Which stored references and flags define the coincident feature operands?
+
+**Known.** A Keywords `Coincident` feature can bind to `moMateCoincident`. The type token does not specify the operand geometry, alignment, or coordinate frame.
+
+**Need.** Create a coincident relation between two planar faces. Reverse alignment, change one operand, and compare the operand references and flags.
+
+### EV-100. Imported reference surface operation
+
+**Question.** Which face and edge identities define the imported surface result?
+
+**Known.** The `moRefSurface_c` record contains face and edge identity-hop lists, a fixed byte region, and a `moPMarkRecord_c`. The lists do not establish a complete design operation without a result binding.
+
+**Need.** Create an imported surface with two faces. Change one source face and compare the identity hops, result-body binding, and mark record.
+
+### EV-150. Hole Wizard end condition
+
+**Question.** Which fields state the Hole Wizard end condition independently of the generated profile?
+
+**Known.** The catalogue group has two parameter names, three control words, and the standard, fastener type and size strings. The profile sketch supplies diameter and depth parameters. A profile depth states an amount. The catalogue designation does not establish Blind, Through All, Up To Next or Up To Surface. The typed hole retains the profile amount or inferred Through All value with losses for the inferred extent and unread end condition.
+
+**Need.** A part with one plain Hole Wizard hole, saved with Blind, Through All, Up To Next and Up To Surface at the same diameter and position. Compare the data groups, profile dimensions and terminating references with one control changed per save.
+
+### EV-152. Hole Wizard start face
+
+**Question.** Which reference identifies the start face of a Hole Wizard operation?
+
+**Known.** The operation owns a position sketch and a generated profile sketch. Position-sketch points and a placement frame locate the hole axes. The catalogue group supplies standard, fastener type and size strings. These fields do not identify a start face. The typed hole retains its positions and direction with a loss for the unread start face.
+
+**Need.** A part with one plain Hole Wizard hole, saved on each of two parallel planar faces with the same diameter and end condition. Compare operation references and position-sketch support references. Repeat on two nonparallel faces.
+
+### EV-135. Datum identity of a mirror plane outside the compact forms
+
+**Question.** Which reference-plane identity does each non-compact mirror-plane operand name?
+
+**Known.** A mirror has an independent plane operand. The compact plane-reference forms provide a source identifier. A unique source that selects an earlier reference-plane feature supplies a coincident construction input. A plane frame without a resolved source retains the frame and charges the unread-operand loss.
+
+**Need.** A mirror about a principal plane and a mirror about an offset datum plane, each saved before and after a change of the selected plane; compare the plane operands and the datum source identifiers.
+
+### EV-130. Profile face-plane class references
+
+**Question.** Which class-reference records supply a profile face frame when the profile has no local `moFaceRefPlnData_c` class declaration?
+
+**Known.** A local `moFaceRefPlnData_c` declaration can precede a 97-byte frame with an origin in metres, a unit normal, marker byte `1`, and two orthogonal unit in-plane axes. The frame supplies the profile support before an inherited principal-plane reference. The decoder reads this declared form. A class reference requires the archive class table to identify the frame body.
+
+**Need.** Save face-supported sketches with repeated face-plane data classes, change the support face, and compare the class references and frame bodies.
+
+### EV-170. Net-blend input roles
+
+**Question.** Which cells define counts and modes, and which operation and constraints do the `moNetBlend_c` reference prefix and control cells state?
+
+**Known.** The compact body after the versioned named feature-object block has a zero u16, two eight-byte reference cells and six control cells. Each reference cell has the four-byte marker `01 00 00 00`, u16 `1` and a positive u16 archive back-reference. The control cells have widths 2, 4, 4, 4, 4 and 2 bytes. Contact, direction, compound-profile and loft-synchronization objects follow. The prefix stores archive object references and native control words.
+
+**Need.** Save a boundary feature with two profiles in each direction. Add one profile in each direction separately, change each contact and direction control, and compare the reference cells, control cells and nested objects.
+
+### EV-145. Addressed Draft wrapper roles
+
+**Question.** Which wrapper fields distinguish step and parting-line Draft operands from neutral-plane operands?
+
+**Known.** The addressed face-reference prefix contains a duplicated identity, a nonzero address, a component selector, and a component path. A bounded plane frame between the first two wrappers carries bounds, origin, and normal. Incomplete operands retain the named `design.operand-unread` loss. The decoder reads the first addressed wrapper as the neutral plane, the following wrappers as the drafted faces, and the frame between the first two wrappers as the pull direction, and charges `feature.draft-addressed-roles-assumed` for each such Draft; a step or parting-line Draft that stores its wrappers in the same order reads the same way.
+
+**Need.** Save neutral-plane, parting-line, and step drafts with the same face selections. Change each mode independently and compare wrapper roles and plane frames.
+
+### EV-146. Draft component paths without surface identity hops
+
+**Question.** Which identity records bind a Draft component path to a face when no surface selection with the same path supplies a face-identity hop?
+
+**Known.** The addressed neutral-plane form stores separate neutral and drafted component paths. Each component stores an instance, a twelve-byte type signature, and a local identifier. A surface selection with the same complete path supplies a face-identity hop. Conflicting hops leave the path native.
+
+**Need.** Save a neutral-plane Draft on each face of a rectangular extrusion. Change the neutral face and drafted face separately. Compare the component paths, surface selections, and face identity records before and after each change.
+
+### EV-105. Detail cabinet scalar and link semantics
+
+**Question.** Which annotation controls do the selector, two f64 values, and link word of `moDetailCabinet_c` represent?
+
+**Known.** The cabinet writes a feature-object block, a u16 selector, an additional u16 when the selector is `1`, and two f64 values. At `swVersion` 10000 a four-byte tail can contain two zero bytes and a nonzero u16 with bit 15 clear. An object declaration follows the word. The decoder retains these values as native parameters and reports `feature.detail-cabinet-tail-unresolved`.
+
+**Need.** Save a part with an annotations folder. Change one annotation display control per save. Compare the cabinet selector, f64 values, link word, and object references.
+
+### EV-210. Intersection chart with null chordal bound
+
+**Question.** Which record bounds the positional error of a chart whose `chordal_error` is null?
+
+**Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
+
+**Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
+
+### EV-205. Base-body geometry scope and trailer fields
+
+**Question.** Which records select the stored output bodies of a base-body feature, and what do the first trailer string and trailer word mean?
+
+**Known.** A `moBaseBody_c` object holds a feature-object block, a feature body head and a `moPMarkRecord_c`. Its optional trailer holds a `CString`, a little-endian u32 and a final `CString` with the feature name. The head has a counted list of object pointers and a separate counted list of u32 values. The object back-reference indices belong to the archive map; they are separate from partition body identities. The head scalars include `h`, `n`, `f`, `m`, `t`, `g`, `e` and `x`; the *m* list and trailer word are separate fields.
+
+**Note.** The decoder retains the fields in native feature properties and charges `feature.native-kind-retained` while the output-body scope is unknown. Fields after a read head that stop the reader charge `feature.imported-tail-unread`.
+
+**Need.** Save a part with one imported solid body, then with two imported solid bodies. Change the import link and body names separately. Compare the body-head lists, mark records, trailer fields and partition body identities.
+
+### EV-206. Class maps for standalone imported-head reads
+
+**Question.** Which class-map start and named-header layout establish every object reference and body-head boundary of an imported feature when its resolved-feature stream states no map count?
+
+**Known.** A resolved-feature stream can start with a class declaration or with a u16 followed by a class declaration. The latter form continues the configuration map without its ending count. A class and the object it opens consume separate map entries. A named-object header starts with a `moNodeName_c` object; a base-body head is followed by a `moPMarkRecord_c`. A compact body head can hold a `moAtom_c` in place. The compact atom has a null name pointer, fourteen header bytes and a separate 64-byte data region. Its body-head closing words have ten bytes between them. A base-body head form has `h=1`, `f=0`, `t=0`, `g=0` and `x=0`.
+
+**Note.** A standalone read takes the named-object and mark field classes as its reading, uses the first checked short or compact block tail when the named header is unread, checks these head values and reports `feature.imported-head-layout-assumed`. A unique matching name attaches the fields to the native history feature when its archive readings agree.
+
+**Need.** Save one imported solid body, then insert a datum before it and add a second imported body. Rename the imported features separately. Compare the configuration's class declarations and object count with the resolved-feature class tags, named-object headers and mark records. Repeat with a declared header version and with each count-free stream opening. Compare the atom header and data regions as the imported body and its link change.
+
+### DR-1168. Exact thickness and bend radius of older sheet-metal templates
+
+**Question.** Which record states the thickness of a sheet-metal template whose stream writes the thickness dimension class as a class token, and which object holds the scalars of a template that follows a `moSMEnvTableFeat_c` object?
+
+**Known.** A template whose stream declares `ParallelPlaneDistanceDim_c` after it states its thickness in four f64 cells (`sldprt.md` §2, sheet metal). Its scalar `D1` is its bend radius. The cells of a template whose thickness dimension class is declared earlier in the stream are not located. A template that a `moSMEnvTableFeat_c` object follows writes its dimension display objects, and their scalars, after the gauge table's name marker, so the scalars lie in the interval of the gauge table's object.
+
+**Need.** The class-token map of the stream (open item EV-05) applied to the template's dimension objects, and the object identifiers of the scalars compared with the template's dimension identifiers.
+
+### DR-1171. Width extent of an edge flange
+
+**Question.** Which bytes of a `moEdgeFlange_c` state the extent of the flange along its edge: the full edge, an offset from a corner with a width, or two offsets?
+
+**Known.** The bend block, the edge record and the dimension list of an edge flange are the same for the full edge and for a part-width extent (`sldprt.md` §2, sheet metal). The three points of the edge record lie in the plane through the middle of the extent. The end coordinates of a part-width extent appear among the display coordinates of the dimension objects of the flange. A decoder that states a full-width flange takes the proof from the bend faces of the final body.
+
+**Need.** Edge flanges on one edge of one sheet that differ only in the extent option, with the display coordinates of every dimension object located and compared.
+
+### DR-1172. Other position and datum words and later edge records of an edge flange
+
+**Question.** What do the other values of the position word at +40 and of the datum word at +64 of the bend block of an edge flange select, and where does the edge record of the second and later edge flange of a stream lie?
+
+**Known.** The position word is `1` or `2` and the datum word `1` or `0` where the geometry of the flange states the option (`sldprt.md` §2, sheet metal). A flange with a profile sketch child writes `7` in the position word. The stream declares the class `moMultiEdgeFlangeDataPerEdge_c` once, so the edge record of a later flange is written with a class token and no declaration marks it.
+
+**Need.** One flange per bend-position option and per height-datum option on one sheet, and the class-token map of the stream (open item EV-05) applied to the later edge records.
+
+### EV-240. Hole placement support selection roles
+
+**Question.** Which surface selection identifies the entry face when a hole's placement sketch has multiple surface selections?
+
+**Known.** A `moHoleWzd_c` feature holds placement and profile sketches. Surface selections retain an owning feature reference, component-path entries and producer references. A single selection owned by the placement sketch supplies a candidate start face. The profile sketch supplies the bore shape. The decoder charges `design.hole-start-assumed` for the placement-support reading and `design.operand-native` when the candidate retains a native path.
+
+**Need.** Save a hole on a planar face with one placement point, then add an external face reference to the placement sketch. Compare the selection records and their roles. Repeat with a simple Hole and with a Hole Wizard hole on an offset datum plane.
+
+### EV-190. Linked sub-assembly storage
+
+**Question.** Which neutral storage form can retain the link to an unread sub-assembly and the child instances recorded by its parent?
+
+**Known.** The component instance tree joins `swModel/swFileRef` to `swFile/id`. `swFile/swPath` holds the document path and `swModel/swConfigurationName` holds its configuration. The model can own `swReference` children. The decoder retains the link in `native.sldprt/assembly_links`, keyed by product definition identity (`sldprt.md` §11.1). Neutral `Embedded` storage retains the child occurrences. One `assembly.document-link-native` loss reports the storage gap for all linked definitions. A sub-assembly without a readable path gets one `assembly.document-link-unread` loss. The root model and virtual component models get no link. Neutral `External` storage forbids child occurrences.
+
+**Need.** Save an assembly with two instances of a linked sub-assembly in different configurations. Change one configuration and compare the model links and child references. Define neutral storage that retains both without stating that the linked document was read.

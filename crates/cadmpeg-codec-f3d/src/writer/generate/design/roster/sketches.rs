@@ -263,7 +263,7 @@ pub(super) fn write(
         };
         identity = item
             .write(out, identity)
-            .map_err(|failure| failure.or_named(|| Culprit::Sketch(planned.feature.clone())))?;
+            .map_err(|failure| failure.or_named(|| Culprit::Sketch(planned.sketch.clone())))?;
     }
     let containers = roster
         .items
@@ -419,7 +419,7 @@ impl Item<'_> {
     /// Returns the next free identity.
     fn write(&self, out: &mut DesignRecords, mut identity: u64) -> Result<u64, RecordFailure> {
         #[cfg(test)]
-        if let Some(error) = super::super::requested_record_failure(self.planned.feature) {
+        if let Some(error) = super::super::requested_record_failure(&self.planned.failure_id()) {
             return Err(error.into());
         }
         self.container(out)?;
@@ -541,7 +541,7 @@ impl Item<'_> {
             .byte(0)
             .byte(1)
             .reference(super::SKETCHES)
-            .lp_utf16("")?
+            .lp_utf16(self.planned.name.unwrap_or(""))?
             .byte(0)
             .u32(count(members.len())?);
         for member in members {

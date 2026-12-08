@@ -9,13 +9,13 @@ use crate::math::{distance_at_most, distance_below};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::nurbs_surface_partials;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 #[cfg(test)]
 use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
 use cadmpeg_ir::geometry::SurfaceGeometry;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, PositiveReal};
 use cadmpeg_ir::topology::IncreasingParameterInterval;
+use cadmpeg_ir::units::FinitePoint3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -438,9 +438,12 @@ pub(crate) struct ResolvedConsolidatedEdgeBlock {
     pub(crate) endpoint_loci: Option<[Point3; 2]>,
 }
 
+/// The points of each grid cell with their indices, keyed by cell coordinates.
+type GridCells = HashMap<(i64, i64, i64), Vec<(Point3, usize)>, cadmpeg_ir::index::FastBuildHasher>;
+
 struct PointGrid3 {
     cell_size: f64,
-    cells: HashMap<(i64, i64, i64), Vec<(Point3, usize)>>,
+    cells: GridCells,
     overflow: Vec<(Point3, usize)>,
 }
 
@@ -448,7 +451,7 @@ impl PointGrid3 {
     fn new(cell_size: f64) -> Self {
         Self {
             cell_size,
-            cells: HashMap::new(),
+            cells: HashMap::default(),
             overflow: Vec::new(),
         }
     }
@@ -1696,7 +1699,29 @@ pub(crate) fn resolve_selected_consolidated_edge_blocks(
     include: impl Fn(&ConsolidatedEdgeBlock) -> bool,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Result<Vec<ResolvedConsolidatedEdgeBlock>, cadmpeg_core::CodecError> {
-    let surfaces = a5_surfaces_from_records(data, records, refusal)?;
+    let blocks = consolidated_edge_blocks_from_records(data, records)
+        .into_iter()
+        .filter(include)
+        .collect::<Vec<_>>();
+    if blocks.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut surfaces = Vec::new();
+    let mut surface_refusals = BTreeMap::new();
+    for record in records.iter().filter(|record| {
+        record.family() == crate::wire::records::ConsolidatedFamily::A && record.class() == 0x34
+    }) {
+        let mut local = crate::nurbs::LaneRefusals::new();
+        let decoded = a5_surfaces_from_records(data, std::slice::from_ref(record), &mut local)?;
+        let notes = local.take_notes();
+        if !notes.is_empty() {
+            surface_refusals
+                .entry(record.byte_offset())
+                .or_insert_with(Vec::new)
+                .extend(notes);
+        }
+        surfaces.extend(decoded);
+    }
     let points = object_stream_vertices_from_records(data, records);
     let standalone = (b2_cylinders_from_records(data, records)).collect::<Vec<_>>();
     let circles = (b2_circles_from_records(data, records)).collect::<Vec<_>>();
@@ -1718,10 +1743,8 @@ pub(crate) fn resolve_selected_consolidated_edge_blocks(
         &surfaces,
     );
     let mut resolved = Vec::new();
-    for block in consolidated_edge_blocks_from_records(data, records)
-        .into_iter()
-        .filter(include)
-    {
+    let mut used_nurbs_positions = std::collections::BTreeSet::new();
+    for block in blocks {
         let mut supports = [None, None];
         for side in [0, 1] {
             supports[side] =
@@ -1775,12 +1798,22 @@ pub(crate) fn resolve_selected_consolidated_edge_blocks(
         let endpoint_loci = shared_loci
             .as_ref()
             .and_then(|points| Some([*points.first()?, *points.last()?]));
+        for binding in supports.iter().flatten() {
+            if let ConsolidatedSupportBinding::NurbsCarrier { pos, .. } = *binding {
+                used_nurbs_positions.insert(pos);
+            }
+        }
         resolved.push(ResolvedConsolidatedEdgeBlock {
             block,
             supports,
             shared_loci,
             endpoint_loci,
         });
+    }
+    for pos in used_nurbs_positions {
+        if let Some(notes) = surface_refusals.remove(&pos) {
+            refusal.extend(notes);
+        }
     }
     Ok(resolved)
 }
@@ -2564,7 +2597,7 @@ mod tests {
             .map(|site| {
                 let point = super::b2_cylinder_point(cylinder, site.point.get())
                     .expect("finite cylinder site");
-                cadmpeg_ir::features::geometry::FinitePoint3::new(point).expect("finite point")
+                cadmpeg_ir::units::FinitePoint3::new(point).expect("finite point")
             })
             .collect();
         let mut point_grid = super::PointGrid3::new(2e-3);

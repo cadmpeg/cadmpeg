@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Detail-view boundary carrier decoding.
+//! Detail-view record decoding.
 
 use std::ops::Range;
 
-use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
+use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::scalar::NonNegativeReal;
 
 use crate::chunks::{chunk_at, ArchiveVersion, BoundedReader};
-use crate::curves::{DecodedCurve, GeometryError};
+use crate::curves::GeometryError;
+use crate::settings::MillimeterScale;
 use crate::wire::Uuid;
 
 const ANONYMOUS: u32 = 0x4000_8000;
@@ -17,10 +18,12 @@ pub(crate) const CLASS: Uuid = Uuid::from_canonical([
 
 #[derive(Debug, Clone)]
 pub(crate) struct Detail {
-    pub(crate) source_range: Range<usize>,
-    pub(crate) view_range: Range<usize>,
-    pub(crate) boundary: DecodedCurve,
-    pub(crate) page_per_model_ratio: NonNegativeReal,
+    /// The children of the view record.
+    pub(crate) view: Range<usize>,
+    /// The border of the detail on its page.
+    pub(crate) boundary: NurbsCurve,
+    /// Page length per model length.
+    pub(crate) page_per_model_ratio: Option<NonNegativeReal>,
 }
 
 fn anonymous<'a>(
@@ -53,6 +56,7 @@ pub(crate) fn decode(
     data: &[u8],
     range: Range<usize>,
     archive: ArchiveVersion,
+    scale: MillimeterScale,
 ) -> Result<Detail, GeometryError> {
     let (mut outer, next, minor) = anonymous(data, range.start, range.end, archive, "detail")?;
     if next != range.end || minor < 0 {
@@ -64,7 +68,6 @@ pub(crate) fn decode(
     let view_start = outer.position();
     let (view, view_next, _view_minor) =
         anonymous(data, view_start, outer.end(), archive, "detail view state")?;
-    let view_range = view.position()..view.end();
     outer.skip(view_next - outer.position())?;
 
     let boundary_start = outer.position();
@@ -75,27 +78,24 @@ pub(crate) fn decode(
         archive,
         "detail boundary",
     )?;
-    let geometry = crate::surfaces::read_nurbs_curve(
-        &mut boundary,
-        crate::settings::MillimeterScale::IDENTITY,
-    )?;
+    let geometry = crate::surfaces::read_nurbs_curve(&mut boundary, scale)?;
     boundary.skip_remaining()?;
     outer.skip(boundary_next - outer.position())?;
-    let page_per_model_ratio = if minor >= 1 { outer.f64()? } else { 0.0 };
-    let page_per_model_ratio = NonNegativeReal::new(page_per_model_ratio).ok_or_else(|| {
-        GeometryError::malformed(
-            outer.position() - 8,
-            "detail page-to-model ratio is invalid",
-        )
-    })?;
+    let page_per_model_ratio = if minor >= 1 {
+        let ratio = NonNegativeReal::new(outer.f64()?).ok_or_else(|| {
+            GeometryError::malformed(
+                outer.position() - 8,
+                "detail page-to-model ratio is invalid",
+            )
+        })?;
+        Some(ratio)
+    } else {
+        None
+    };
     outer.skip_remaining()?;
     Ok(Detail {
-        source_range: range,
-        view_range,
-        boundary: DecodedCurve::leaf(
-            CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(geometry)),
-            crate::loss::Diagnostics::new(),
-        ),
+        view: view.position()..view.end(),
+        boundary: geometry,
         page_per_model_ratio,
     })
 }
@@ -104,8 +104,8 @@ pub(crate) fn decode(
 mod tests {
     use super::{decode, ANONYMOUS};
     use crate::chunks::ArchiveVersion;
+    use crate::settings::MillimeterScale;
     use crate::test_support::test_dump::crc_chunk;
-    use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 
     fn anonymous(minor: i32, suffix: &[u8]) -> Vec<u8> {
         let mut body = 1_i32.to_le_bytes().to_vec();
@@ -162,7 +162,13 @@ mod tests {
             .windows(8)
             .position(|window| window == (-0.5_f64).to_le_bytes())
             .expect("ratio in fixture");
-        let error = decode(&bytes, 0..bytes.len(), ArchiveVersion::V8).expect_err("negative ratio");
+        let error = decode(
+            &bytes,
+            0..bytes.len(),
+            ArchiveVersion::V8,
+            MillimeterScale::IDENTITY,
+        )
+        .expect_err("negative ratio");
         assert!(
             matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
         );
@@ -175,15 +181,20 @@ mod tests {
             .windows(8)
             .position(|window| window == f64::NAN.to_le_bytes())
             .expect("ratio in fixture");
-        let error =
-            decode(&bytes, 0..bytes.len(), ArchiveVersion::V8).expect_err("nonfinite ratio");
+        let error = decode(
+            &bytes,
+            0..bytes.len(),
+            ArchiveVersion::V8,
+            MillimeterScale::IDENTITY,
+        )
+        .expect_err("nonfinite ratio");
         assert!(
             matches!(error, crate::curves::GeometryError::Malformed(crate::chunks::FramingError::Structural { offset: actual, message }) if actual == offset && message == "detail page-to-model ratio is invalid")
         );
     }
 
     #[test]
-    fn decodes_boundary_and_bounds_native_view_state() {
+    fn decodes_boundary_past_the_native_view_state() {
         let view = anonymous(2, &[7, 8, 9]);
         let mut boundary_body = boundary();
         boundary_body.extend([0xaa, 0xbb]);
@@ -194,20 +205,19 @@ mod tests {
         content.extend([0xcc, 0xdd]);
         let bytes = anonymous(4, &content);
 
-        let detail =
-            decode(&bytes, 0..bytes.len(), ArchiveVersion::V8).expect("required invariant");
-        assert_eq!(detail.page_per_model_ratio.get(), 0.5);
-        assert_eq!(&bytes[detail.view_range], &[7, 8, 9]);
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(boundary)) =
-            detail.boundary.reported_geometry()
-        else {
-            panic!("detail boundary must be NURBS");
-        };
-        assert_eq!(boundary.control_points()[1].x, 2.0);
+        let detail = decode(
+            &bytes,
+            0..bytes.len(),
+            ArchiveVersion::V8,
+            MillimeterScale::IDENTITY,
+        )
+        .expect("required invariant");
+        assert_eq!(detail.page_per_model_ratio.map(f64::from), Some(0.5));
+        assert_eq!(detail.boundary.control_points()[1].x, 2.0);
     }
 
     #[test]
-    fn minor_zero_defaults_ratio_and_skips_outer_suffix() {
+    fn minor_zero_stores_no_ratio_and_skips_outer_suffix() {
         let view = anonymous(0, &[7, 8, 9]);
         let boundary = anonymous(0, &boundary());
         let mut content = view;
@@ -215,11 +225,15 @@ mod tests {
         content.extend([0xcc, 0xdd]);
         let bytes = anonymous(0, &content);
 
-        let detail =
-            decode(&bytes, 0..bytes.len(), ArchiveVersion::V8).expect("required invariant");
+        let detail = decode(
+            &bytes,
+            0..bytes.len(),
+            ArchiveVersion::V8,
+            MillimeterScale::IDENTITY,
+        )
+        .expect("required invariant");
 
-        assert_eq!(detail.page_per_model_ratio.get(), 0.0);
-        assert_eq!(&bytes[detail.view_range], &[7, 8, 9]);
+        assert_eq!(detail.page_per_model_ratio, None);
     }
 
     #[test]
@@ -230,14 +244,14 @@ mod tests {
         content.extend(boundary);
         let bytes = anonymous(0, &content);
 
-        let detail =
-            decode(&bytes, 0..bytes.len(), ArchiveVersion::V5).expect("required invariant");
-        let CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(boundary)) =
-            detail.boundary.reported_geometry()
-        else {
-            panic!("detail boundary must be NURBS");
-        };
-        assert_eq!(boundary.control_points()[0].z, 7.0);
-        assert_eq!(boundary.control_points()[1].z, 8.0);
+        let detail = decode(
+            &bytes,
+            0..bytes.len(),
+            ArchiveVersion::V5,
+            MillimeterScale::IDENTITY,
+        )
+        .expect("required invariant");
+        assert_eq!(detail.boundary.control_points()[0].z, 7.0);
+        assert_eq!(detail.boundary.control_points()[1].z, 8.0);
     }
 }

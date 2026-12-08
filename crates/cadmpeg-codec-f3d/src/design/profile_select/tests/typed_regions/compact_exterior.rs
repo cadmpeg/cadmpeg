@@ -23,11 +23,7 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
             SketchEntity::new(
                 neutral_sketch_curve_id(&sketch_id, id, 0),
                 sketch_id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(a.0, a.1),
-                    end: Point2::new(b.0, b.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(a.0, a.1), Point2::new(b.0, b.1)).unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -37,10 +33,9 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
     let sketches = [Sketch {
         id: sketch_id,
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     }];
     let mut selections = [selection(10, 0, 1, true), selection(11, 1, 1, true)];
@@ -85,8 +80,8 @@ fn compact_exteriors_resolve_subdivisions_and_refuse_descendant_groups() {
         })
         .unwrap()
     };
-    let Some(cadmpeg_ir::features::profiles::ProfileRef::Planar(
-        cadmpeg_ir::features::profiles::PlanarProfileRef::SketchRegions { regions, .. },
+    let Some(crate::design::profiles::ProfileRef::Planar(
+        crate::design::profiles::PlanarProfileRef::SketchRegions { regions, .. },
     )) = resolve(&selections)
     else {
         panic!("exact compact exterior union");

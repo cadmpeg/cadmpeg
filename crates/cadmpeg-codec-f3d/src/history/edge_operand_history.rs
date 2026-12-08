@@ -202,12 +202,18 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
                     &mut caches,
                     &mut face_boundaries,
                 ) {
-                    Ok(true) => {
+                    Ok(EdgeReading::Plain) => {}
+                    Ok(reading) => {
                         if let Some(edge) = operand.resolved_edge_slot {
-                            inferred.push((position, operand.id.clone(), previous.state_id, edge));
+                            inferred.push((
+                                position,
+                                reading,
+                                operand.id.clone(),
+                                previous.state_id,
+                                edge,
+                            ));
                         }
                     }
-                    Ok(false) => {}
                     Err(error) => keep_first_error(&mut first_error, position, error),
                 }
             }
@@ -219,7 +225,10 @@ pub(crate) fn bind_edge_operand_history_candidates_with_notes(
     inferred.sort_by_key(|(position, ..)| *position);
     let notes = inferred
         .into_iter()
-        .map(|(_, operand, state, edge)| inferred_edge_selection_note(&operand, state, edge))
+        .map(|(_, reading, operand, state, edge)| match reading {
+            EdgeReading::OneSideZeroBased => one_side_zero_based_note(&operand, state, edge),
+            _ => inferred_edge_selection_note(&operand, state, edge),
+        })
         .collect();
     Ok((face_boundaries.into_records(), notes))
 }
@@ -306,7 +315,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
     recipe_record_indices: &HashMap<&str, i32>,
     caches: &mut EdgeOperandCaches<'a>,
     face_boundaries: &mut FaceBoundaryArena,
-) -> Result<bool, cadmpeg_core::CodecError> {
+) -> Result<EdgeReading, cadmpeg_core::CodecError> {
     let &EdgeOperandTransition {
         scope,
         state,
@@ -379,7 +388,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
         })
         .as_ref()
     else {
-        return Ok(false);
+        return Ok(EdgeReading::Plain);
     };
     let changed_faces = &sets.changed_faces;
     let inserted_faces = &sets.inserted_faces;
@@ -495,7 +504,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
             topology,
             topology_queries,
         );
-        return Ok(false);
+        return Ok(EdgeReading::Plain);
     }
     if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Sweep)
@@ -525,8 +534,16 @@ pub(super) fn bind_historical_edge_operand<'a>(
             crate::design::edge_resolve::unique_incidence_edge_shared_by_reference_faces(
                 &operand.recipe_selectors,
                 reference_edge_sets.iter().map(Vec::as_slice),
-            );
-        return Ok(false);
+            )
+            .or_else(|| {
+                side_one_recipe_edge(
+                    operand.recipe_structure.as_ref(),
+                    &operand.recipe_reference_contexts,
+                    &operand.recipe_selectors,
+                    &operand.preceding_boundary_edge_slots,
+                )
+            });
+        return Ok(EdgeReading::Plain);
     }
     if crate::design::design_feature_family(&scope.kind())
         == Some(crate::design::DesignFeatureFamily::Revolve)
@@ -574,7 +591,7 @@ pub(super) fn bind_historical_edge_operand<'a>(
         if let Some(axis) = resolved_axis {
             operand.resolved_axis = Some(axis);
         }
-        return Ok(false);
+        return Ok(EdgeReading::Plain);
     }
     let edge_contexts = topology_queries
         .edge_contexts
@@ -684,10 +701,22 @@ pub(super) fn bind_historical_edge_operand<'a>(
             topology_queries,
         ) {
             operand.resolved_edge_slot = Some(edge.slot);
-            return Ok(edge.inferred);
+            return Ok(if edge.inferred {
+                EdgeReading::Inferred
+            } else {
+                EdgeReading::Plain
+            });
+        }
+        operand.resolved_edge_slot = super::reference_edge::fan_pair_common_edge(
+            operand.recipe_structure.as_ref(),
+            &operand.recipe_reference_contexts,
+            &operand.transition_deleted_edge_slots,
+        );
+        if operand.resolved_edge_slot.is_some() {
+            return Ok(EdgeReading::OneSideZeroBased);
         }
     }
-    Ok(false)
+    Ok(EdgeReading::Plain)
 }
 
 /// The note for an edge operand whose edge the faces its recipe's first
@@ -700,6 +729,29 @@ pub(crate) fn inferred_edge_selection_note(
     crate::loss::F3dLossCode::HistoricalEdgeSelectionInferred.note(format!(
         "edge operand {operand} reads edge slot {edge} of history state {state} from the faces its recipe's first side names: they share only that edge. The edge bounds none of the recipe's candidate faces, so the reading assumes those candidates are incomplete."
     ))
+}
+
+/// The note for an edge operand whose one-side recipe the zero-based
+/// prefix-reference reading resolves.
+pub(crate) fn one_side_zero_based_note(
+    operand: &str,
+    state: i64,
+    edge: i64,
+) -> cadmpeg_ir::report::loss::LossNote {
+    crate::loss::F3dLossCode::HistoricalEdgeOneSideBaseAssumed.note(format!(
+        "edge operand {operand} reads edge slot {edge} of history state {state} from a one-side recipe whose two values are taken as zero-based prefix-reference ordinals; the one-based first-side readings select no edge."
+    ))
+}
+
+/// How a bound edge operand was read.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum EdgeReading {
+    /// A proven reading, or no edge.
+    Plain,
+    /// The named faces alone select the edge.
+    Inferred,
+    /// The two values of a one-side recipe read as zero-based ordinals.
+    OneSideZeroBased,
 }
 
 /// An edge read from the faces a recipe's first side names.
@@ -718,8 +770,8 @@ pub(super) fn design_axis(
     direction: cadmpeg_ir::math::Vector3,
 ) -> Option<crate::records::feature::patterns::DesignAxis> {
     crate::records::feature::patterns::DesignAxis::from_parts(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
-        cadmpeg_ir::features::geometry::FiniteVector3::new(direction)?,
+        cadmpeg_ir::units::FinitePoint3::new(origin)?,
+        cadmpeg_ir::units::FiniteVector3::new(direction)?,
     )
 }
 

@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -2136,7 +2138,6 @@
         {
           "id": "edrawings:model:occurrence#0",
           "name": "Cube-1",
-          "native_ref": "assempart0",
           "overrides": [],
           "prototype": "edrawings:model:definition#0",
           "transform": [
@@ -2163,7 +2164,6 @@
         {
           "id": "edrawings:model:occurrence#1",
           "name": "Group A",
-          "native_ref": "subassem1",
           "overrides": [],
           "prototype": "edrawings:model:definition#3",
           "transform": [
@@ -2190,7 +2190,6 @@
         {
           "id": "edrawings:model:occurrence#2",
           "name": "Group B",
-          "native_ref": "subassem2",
           "overrides": [],
           "prototype": "edrawings:model:definition#4",
           "transform": [
@@ -2217,7 +2216,6 @@
         {
           "id": "edrawings:model:occurrence#3",
           "name": "Box-1",
-          "native_ref": "assempart3",
           "overrides": [],
           "prototype": "edrawings:model:definition#1",
           "transform": [
@@ -2244,7 +2242,6 @@
         {
           "id": "edrawings:model:occurrence#4",
           "name": "Cube-2",
-          "native_ref": "assempart4",
           "overrides": [],
           "prototype": "edrawings:model:definition#0",
           "transform": [
@@ -2274,7 +2271,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -2286,9 +2282,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Cube-1",
-          "native_ref": "/include library/model_1_include/shared/body0",
           "occurrences": [],
-          "representations": [],
           "source_name": "body0",
           "storage": {
             "kind": "embedded"
@@ -2303,9 +2297,7 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Box-1",
-          "native_ref": "/include library/model_1_include/shared/body1",
           "occurrences": [],
-          "representations": [],
           "source_name": "body1",
           "storage": {
             "kind": "embedded"
@@ -2321,7 +2313,6 @@
             "edrawings:model:occurrence#0",
             "edrawings:model:occurrence#1"
           ],
-          "representations": [],
           "source_name": "synthetic assembly.sldasm",
           "storage": {
             "document": {},
@@ -2334,12 +2325,10 @@
           "id": "edrawings:model:definition#3",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem1",
           "occurrences": [
             "edrawings:model:occurrence#2",
             "edrawings:model:occurrence#4"
           ],
-          "representations": [],
           "source_name": "Group A",
           "storage": {
             "kind": "embedded"
@@ -2351,11 +2340,9 @@
           "id": "edrawings:model:definition#4",
           "instance_bodies": [],
           "kind": "group",
-          "native_ref": "subassem2",
           "occurrences": [
             "edrawings:model:occurrence#3"
           ],
-          "representations": [],
           "source_name": "Group B",
           "storage": {
             "kind": "embedded"
@@ -2363,15 +2350,27 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2440,7 +2439,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

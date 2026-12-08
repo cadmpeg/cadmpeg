@@ -805,9 +805,11 @@ fn reject_lossy_decode_judges_the_cadir_read_report() {
         .as_array_mut()
         .unwrap()
         .swap(0, 1);
+    value["future_member"] = cadmpeg_core::json!(true);
     let input = dir.path().join("unsorted.cadir.json");
     fs::write(&input, value.to_string()).unwrap();
     let output = dir.path().join("out.cadir.json");
+    let report = dir.path().join("refusal.json");
     let args = [
         "convert",
         input.to_str().unwrap(),
@@ -819,12 +821,21 @@ fn reject_lossy_decode_judges_the_cadir_read_report() {
         .unwrap()
         .args(args)
         .arg("--reject-lossy=decode")
+        .arg("--report")
+        .arg(&report)
         .assert()
         .code(1)
-        .stderr(predicate::str::contains(
-            "the read's strictness refuses read/spelling.normalized",
-        ));
+        .stderr(predicate::str::contains("the read's strictness refuses"));
     assert!(!output.exists());
+    let value: serde_json::Value = json::from_slice(&fs::read(report).unwrap()).unwrap();
+    let losses: Vec<cadmpeg_ir::report::loss::LossNote> =
+        json::from_value(value["decode_report"]["losses"].clone()).unwrap();
+    assert!(losses.iter().any(|loss| {
+        cadmpeg_ir::report::strictness::code_name(&loss.code) == "read/spelling.normalized"
+    }));
+    assert!(losses.iter().any(|loss| {
+        cadmpeg_ir::report::strictness::code_name(&loss.code) == "read/member.ignored"
+    }));
 
     Command::cargo_bin("cadmpeg")
         .unwrap()

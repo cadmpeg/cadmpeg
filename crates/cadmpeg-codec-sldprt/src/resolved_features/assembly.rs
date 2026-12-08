@@ -29,14 +29,20 @@ pub(crate) type AssembledLanes = (
     MarkSpans,
     ConfigurationMaps,
     WalkedPatterns,
+    Vec<crate::carchive::reader::BaseBody>,
+    Vec<(String, [u8; 5])>,
 );
 
-/// A lane's walked mark records, its `Config-N` class map, and its walked
-/// feature patterns.
+/// A lane's walked mark records, its `Config-N` class map, its walked
+/// feature patterns, its imported base bodies, its sheet allowances, and its
+/// detail cabinet tails.
 type ArchiveReadings = (
     Vec<crate::carchive::reader::MarkOwner>,
     Option<ConfigurationMap>,
     Vec<crate::carchive::PatternSeeds>,
+    Vec<crate::carchive::reader::BaseBody>,
+    Vec<(String, [u8; 5])>,
+    Vec<crate::carchive::reader::CabinetTail>,
 );
 
 pub(crate) fn is_supplemental_config_lane(lane: &FeatureInputLane) -> bool {
@@ -72,6 +78,7 @@ pub(crate) fn lanes(
     scan: &ContainerScan,
     annotations: &mut Annotations,
     losses: &mut Vec<LossNote>,
+    histories: &mut [crate::records::FeatureHistory],
 ) -> Result<AssembledLanes, cadmpeg_core::CodecError> {
     let has_explicit_lanes = scan.sections().any(|source| {
         source
@@ -84,6 +91,8 @@ pub(crate) fn lanes(
     let mut mark_spans = MarkSpans::new();
     let mut configuration_maps = ConfigurationMaps::new();
     let mut walked_patterns = WalkedPatterns::new();
+    let mut base_bodies = Vec::new();
+    let mut sheet_allowances = Vec::new();
     for source in scan.sections() {
         let Some(section) = source.name() else {
             continue;
@@ -97,15 +106,59 @@ pub(crate) fn lanes(
         }
         let mut lane = feature_input_lane(ctx, source, section, "resolved-features", annotations)?;
         if has_explicit_lanes {
-            let (marks, configuration, patterns) = type_scalars_from_archive(
-                ctx,
-                scan,
-                section,
-                source.payload(),
-                &mut lane,
-                &mut exact,
-                losses,
-            )?;
+            let (marks, configuration, patterns, bodies, allowances, cabinets) =
+                type_scalars_from_archive(
+                    ctx,
+                    scan,
+                    section,
+                    source.payload(),
+                    &mut lane,
+                    &mut exact,
+                    losses,
+                )?;
+            base_bodies.extend(bodies.into_iter().map(|mut body| {
+                body.lane.clone_from(&lane.id);
+                body
+            }));
+            sheet_allowances.extend(allowances);
+            for cabinet in cabinets {
+                let mut features = histories
+                    .iter_mut()
+                    .flat_map(|history| &mut history.features)
+                    .filter(|feature| cabinet.name.as_deref() == Some(feature.name.as_str()));
+                if let Some(feature) = features.next().filter(|_| features.next().is_none()) {
+                    let mut parameters = vec![
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.selector"),
+                            cabinet.selector.to_string(),
+                        ),
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.first"),
+                            cabinet.values[0].to_string(),
+                        ),
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.second"),
+                            cabinet.values[1].to_string(),
+                        ),
+                        (
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.word"),
+                            cabinet.word.to_string(),
+                        ),
+                    ];
+                    if let Some(option) = cabinet.option {
+                        parameters.push((
+                            cadmpeg_core::nonblank_literal!("detail_cabinet.option"),
+                            option.to_string(),
+                        ));
+                    }
+                    for (key, value) in parameters {
+                        feature.parameters.insert(key, value);
+                    }
+                }
+                losses.push(SldprtLossCode::FeatureDetailCabinetTailUnresolved.note(
+                    "the detail cabinet tail values remain native; the u16 word is read as a link before the next object"
+                ));
+            }
             mark_spans.insert(
                 lane.id.clone(),
                 marks
@@ -125,6 +178,7 @@ pub(crate) fn lanes(
                 walked_patterns.insert(lane.id.clone(), patterns);
             }
         }
+        super::parameter_classes::recover_lane_real_cells(&mut lane);
         result.push(lane);
     }
     Ok((
@@ -134,6 +188,8 @@ pub(crate) fn lanes(
         mark_spans,
         configuration_maps,
         walked_patterns,
+        base_bodies,
+        sheet_allowances,
     ))
 }
 
@@ -155,7 +211,14 @@ fn type_scalars_from_archive(
     losses: &mut Vec<LossNote>,
 ) -> Result<ArchiveReadings, cadmpeg_core::CodecError> {
     let Some(config_name) = configuration_name(section) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
     let Some(config) = scan.sections().find_map(|other| {
         other
@@ -163,24 +226,75 @@ fn type_scalars_from_archive(
             .filter(|name| name.replace('\\', "/").eq_ignore_ascii_case(&config_name))
             .map(|_| other.payload())
     }) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
     let Some(count) = crate::archive::resolved_count(resolved) else {
-        return Ok((Vec::new(), None, Vec::new()));
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
-    let Some(map) = crate::archive::class_index_map(config, count, ctx)? else {
-        return Ok((Vec::new(), None, Vec::new()));
+    let Some(map) = crate::archive::class_index_map(config, count, resolved, ctx)? else {
+        return Ok((
+            Vec::new(),
+            None,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
     let configuration = Some(ConfigurationMap::reconciled(count, &map));
     let Some(version) =
         crate::carchive::walk_version(crate::container::declared_sw_version(scan), config)
     else {
-        return Ok((Vec::new(), configuration, Vec::new()));
+        return Ok((
+            Vec::new(),
+            configuration,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
-    let Some(mut walk) = crate::carchive::walk_configuration(ctx, &map, resolved, Some(version))?
+    let Some(mut walk) =
+        crate::carchive::walk_configuration(ctx, &map, resolved, Some(version), &lane.names)?
     else {
-        return Ok((Vec::new(), configuration, Vec::new()));
+        return Ok((
+            Vec::new(),
+            configuration,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+        ));
     };
+    let bodies = std::mem::take(&mut walk.base_bodies);
+    let allowances = std::mem::take(&mut walk.sheet_allowances);
+    if !walk.native_body_lists.is_empty() {
+        losses.push(SldprtLossCode::FeatureBoundingBoxBodyListNative.note(format!(
+            "{} bounding-box body lists retain their component pointers, identifiers and trailing words in the native stream; their selection role is unresolved",
+            walk.native_body_lists.len()
+        )));
+    }
+    for assumption in std::mem::take(&mut walk.layout_assumptions) {
+        losses.push(SldprtLossCode::FeatureArchiveLayoutAssumed.note(assumption));
+    }
+    let cabinets = std::mem::take(&mut walk.cabinet_tails);
+    exact
+        .inputs
+        .insert(lane.id.clone(), std::mem::take(&mut walk.profile_inputs));
     let marks = std::mem::take(&mut walk.marks);
     let patterns = std::mem::take(&mut walk.pattern_seeds);
     if walk.status == crate::carchive::Status::End {
@@ -190,18 +304,18 @@ fn type_scalars_from_archive(
     for scalar in &mut lane.scalars {
         scalar.archive_object_id = object_ids.get(&scalar.offset).copied();
     }
-    if let crate::carchive::Status::Stop(_) = walk.status {
+    if let Some(stopped) = walk.stop_description() {
         losses.push(SldprtLossCode::FeatureInputArchiveWalkStopped.note(format!(
             "the archive walk of {config_name} stopped before the end of the stream, so its \
-             scalars keep no parameter class"
+             scalars keep no parameter class: it stopped in {section} on {stopped}"
         )));
-        return Ok((marks, configuration, patterns));
+        return Ok((marks, configuration, patterns, bodies, allowances, cabinets));
     }
     let classes = scalar_archive_classes(&walk);
     for scalar in &mut lane.scalars {
         scalar.archive_class = classes.get(&scalar.offset).copied();
     }
-    Ok((marks, configuration, patterns))
+    Ok((marks, configuration, patterns, bodies, allowances, cabinets))
 }
 
 /// The `Config-N` name a `Config-N-ResolvedFeatures` section belongs to.
@@ -375,29 +489,3 @@ fn legacy_sketch_object_stream(payload: &[u8]) -> Result<bool, cadmpeg_core::Cod
 
 #[cfg(test)]
 mod assembly_tests;
-
-/// The profile bodies a decode of the source image `scan` binds in `ctx`, for
-/// each lane of `lanes` whose bytes the image holds unchanged.
-///
-/// # Errors
-///
-/// Propagates a decode refusal of the image.
-pub(crate) fn source_image_profiles(
-    ctx: &DecodeContext<'_>,
-    scan: &crate::container::ContainerScan<'_>,
-    lanes: &[FeatureInputLane],
-) -> Result<super::profiles::ExactProfiles, cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let (source_lanes, mut exact, _, _, _, _) = ctx.with_arena(&arena, |ctx| {
-        self::lanes(ctx, scan, &mut Annotations::default(), &mut Vec::new())
-    })?;
-    exact.retain(|id| {
-        let payload = |of: &[FeatureInputLane]| {
-            of.iter()
-                .find(|lane| lane.id == id)
-                .map(|lane| lane.native_payload.clone())
-        };
-        payload(&source_lanes).is_some_and(|source| Some(source) == payload(lanes))
-    });
-    Ok(exact)
-}

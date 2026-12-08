@@ -289,21 +289,17 @@ fn curve_and_patch_losses_are_emitted() {
 fn export_losses_are_emitted() {
     let curves = decode("#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token type = \"linear\"\n    int[] curveVertexCounts = [2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n");
     let (mut ir, _, _) = curves.into_parts();
-    let circle = cadmpeg_ir::geometry::analytic::CircleCurve::try_new(
-        Point3::new(0.0, 0.0, 0.0),
-        Vector3::new(0.0, 0.0, 1.0),
-        Vector3::new(1.0, 0.0, 0.0),
-        1.0,
-    )
-    .unwrap();
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    let point =
+        cadmpeg_ir::geometry::analytic::DegenerateCurve::try_new(Point3::new(0.0, 0.0, 0.0))
+            .unwrap();
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point));
     let (_, report) = encode(&ir);
     assert!(emitted(&report.losses, UsdLossCode::ExportCurveNotWritten));
 
     let free = decode("#usda 1.0\ndef BasisCurves \"C\"\n{\n    uniform token type = \"linear\"\n    int[] curveVertexCounts = [2]\n    point3f[] points = [(0, 0, 0), (1, 0, 0)]\n}\n");
     let (mut ir, _, _) = free.into_parts();
     ir.geometry.edges.clear();
-    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Circle(circle));
+    ir.geometry.curves[0].geometry = CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(point));
     let (_, report) = encode(&ir);
     assert!(emitted(
         &report.losses,
@@ -385,8 +381,14 @@ fn export_losses_are_emitted() {
     let meshed = decode(&mesh(TRIANGLE));
     let (mut ir, _, _) = meshed.into_parts();
     let tessellation = ir.model.tessellations.remove(0);
-    let channel =
-        TessellationChannel::new(ChannelAddressing::Vertex {}, 4, 1, 0, vec![0; 12]).unwrap();
+    let channel = TessellationChannel::new(
+        ChannelAddressing::Vertex {},
+        4,
+        cadmpeg_ir::codec_name!("test:channel"),
+        None,
+        vec![0; 12],
+    )
+    .unwrap();
     let mesh = tessellation.mesh().clone();
     ir.model
         .tessellations
@@ -458,7 +460,7 @@ fn unknown_schema_losses_are_emitted() {
 #[test]
 fn physics_losses_are_emitted() {
     assert_decode_emits(
-        "#usda 1.0\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body1 = </B>\n    float physics:breakForce = 10\n}\n",
+        "#usda 1.0\ndef Xform \"B\"\n{\n}\ndef PhysicsRevoluteJoint \"J\"\n{\n    rel physics:body1 = </B>\n    float physics:lowerLimit = 90\n    float physics:upperLimit = -90\n}\n",
         UsdLossCode::JointPropertyNotTransferred,
     );
     let source = decode("#usda 1.0\ndef Xform \"A\"\n{\n}\ndef Xform \"B\"\n{\n}\ndef PhysicsFixedJoint \"J\"\n{\n    rel physics:body0 = </A>\n    rel physics:body1 = </B>\n}\n");
@@ -476,8 +478,9 @@ fn physics_losses_are_emitted() {
         panic!("not a joint feature");
     };
     joint.kind = cadmpeg_ir::design::ops::shared::JointKind::Parallel;
-    let (_, report) = encode(&ir);
+    let (text, report) = encode(&ir);
     assert!(emitted(&report.losses, UsdLossCode::ExportJointNotWritten));
+    assert!(!text.contains("PhysicsRigidBodyAPI"), "{text}");
 }
 
 /// A joint that the decoder reads and leaves out is given up by its id, one
@@ -513,15 +516,6 @@ fn a_rejected_joint_is_given_up_with_its_cause() {
         );
         let result = decode(&text);
         let joint = crate::ids::joint("/J");
-        assert!(
-            result
-                .ir()
-                .model
-                .assembly_joints
-                .iter()
-                .all(|record| record.id != joint),
-            "{text}"
-        );
         let feature = crate::ids::joint_feature("/J");
         assert!(result
             .ir()

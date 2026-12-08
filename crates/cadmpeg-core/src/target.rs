@@ -358,6 +358,12 @@ impl TargetRefusal {
         )
     }
 
+    /// Returns the request state that the encoder refuses.
+    #[must_use]
+    pub const fn kind(&self) -> &TargetRefusalKind {
+        &self.kind
+    }
+
     /// Returns the refusing encoder format.
     #[must_use]
     pub fn format(&self) -> &str {

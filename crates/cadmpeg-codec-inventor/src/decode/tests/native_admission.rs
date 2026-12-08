@@ -44,6 +44,7 @@ fn property_set_name_is_absent_without_property_255() {
         fmtid: [0; 16],
         code_page: None,
         offsets_ordered: true,
+        code_page_assumed: false,
         dictionary_entries: 0,
         properties: vec![Property {
             id: 1,
@@ -131,6 +132,7 @@ fn selected_active_carrier_projects_its_native_record() {
 #[test]
 fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
     let inventory = AssemblyInventory {
+        instances: Vec::new(),
         occurrences: vec![AssemblyOccurrence {
             segment_token: "segment".into(),
             record_ordinal: 1,
@@ -172,6 +174,7 @@ fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
 fn assembly_placement_native_record_refuses_entity_limit_before_creation() {
     let suffix = [1_u8];
     let inventory = AssemblyInventory {
+        instances: Vec::new(),
         occurrences: Vec::new(),
         placements: vec![AssemblyPlacement {
             segment_token: "segment".into(),
@@ -281,7 +284,10 @@ fn preview_asset_refuses_entity_limit_before_creation() {
     .expect("admitted preview");
     assert_eq!(asset.id.as_str(), "inventor:document:asset#preview-0");
     assert_eq!(
-        asset.native_ref.as_deref(),
+        asset
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some("inventor:property:value#1-0-17")
     );
 }
