@@ -14,12 +14,12 @@ use crate::design::configuration::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::{Feature, FeatureDefinition};
+use crate::design::ids::{ConfigurationId, FeatureId, ParameterId};
 use crate::design::parameter::{DesignParameter, ParameterValue};
 use crate::design::refs::ConfigurationRef;
 use crate::design::scope::DesignScope;
 use crate::design::selection::{OccurrencePath, StepRef};
 use crate::document::Design;
-use crate::features::{ConfigurationId, FeatureId, ParameterId};
 use crate::ids::{OccurrenceId, ProductDefinitionId};
 use crate::CadIr;
 
@@ -511,7 +511,7 @@ fn cache_as<T: DeserializeOwned>(
         }
         (ParameterValue::Integer(_) | ParameterValue::Text(_), true) => {
             return Err(refusal(
-                "a negated binding takes a signed quantity or a Boolean".into(),
+                "a negated binding takes a quantity or a Boolean".into(),
             ));
         }
     };

@@ -1,24 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The operations of an NX part's feature history, as the decoder reads them.
 //!
-//! An operation states each operand in the field of its role. `arena` is the
-//! copy of the operation that the model arenas hold.
+//! An operation states each operand in the field of its role.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::ids::ArrangementId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::dressup::StandardSize;
-use cadmpeg_ir::features::geometry::{FeatureDirection3, FinitePoint3};
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::ids::{BodyId, FaceId, FeatureResultTopologyId};
+use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::scalar::{InteriorAngle, Length, NonZeroLength, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::{FinitePoint3, NonzeroVector3};
 
 use super::features::FeatureBooleanKind;
-
-mod arena;
 
 /// One labeled operation of the feature history.
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +28,8 @@ pub(crate) struct Operation {
     pub(crate) definition: Definition,
     /// The result bodies the operation record relates to it.
     pub(crate) outputs: Vec<BodyId>,
+    /// Earlier operations that supply a body or construction used by this operation.
+    pub(crate) parents: Vec<FeatureId>,
     pub(crate) uses: Vec<ParameterUse>,
 }
 
@@ -115,12 +114,18 @@ pub(crate) enum Definition {
         parameters: BTreeMap<NonBlankString, String>,
     },
     IntersectionCurve,
+    /// A line segment that a construction builds from references.
+    AssociativeLine,
     /// The outlines of a text.
     TextCurve {
         content: NonBlankString,
         font: Option<NonBlankString>,
     },
     Loft,
+    /// A revolution whose profile, axis and extent are unread.
+    Revolve,
+    /// A sweep whose profile and path are unread.
+    Sweep,
     CurveMesh,
     FreeformSurface,
     Draft,
@@ -129,6 +134,7 @@ pub(crate) enum Definition {
     MoveObject,
     DeleteFace,
     MirrorFace,
+    MirrorFeature,
     Subdivision,
     TopologyOptimization,
     Rib,
@@ -300,12 +306,12 @@ pub(crate) enum HolePosition {
     /// A line the hole lies on, with no drilling direction.
     Axis {
         origin: FinitePoint3,
-        axis: FeatureDirection3,
+        axis: NonzeroVector3,
     },
     /// The entry point and the drilling direction.
     Directed {
         position: FinitePoint3,
-        direction: FeatureDirection3,
+        direction: NonzeroVector3,
     },
 }
 
@@ -438,15 +444,11 @@ pub(crate) struct ArrangementRecord {
     pub(crate) active_use: Option<String>,
 }
 
-/// The result state an operation's body write names: the bodies it states and
-/// the current members of their GROUPs.
+/// The current members of the GROUPs that an operation's body writes name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResultState {
-    pub(crate) id: FeatureResultTopologyId,
     pub(crate) feature: FeatureId,
-    pub(crate) bodies: Vec<NonBlankString>,
     pub(crate) members: ResultMembers,
-    pub(crate) native_ref: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

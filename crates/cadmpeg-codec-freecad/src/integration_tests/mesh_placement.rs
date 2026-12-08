@@ -8,6 +8,8 @@ use std::fmt::Write;
 use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 
+const EPS_COORDINATE: f64 = 1.0e-10;
+
 fn placement(name: &str, position: [f64; 3], quarter_turn: bool) -> String {
     let [x, y, z] = position;
     let qz = usize::from(quarter_turn);
@@ -122,7 +124,7 @@ fn assert_vertices(result: &cadmpeg_ir::DecodeResult, index: usize, expected: [[
         let point = point.get();
         for (actual, expected) in [point.x, point.y, point.z].into_iter().zip(expected) {
             assert!(
-                (actual - expected).abs() < 1.0e-10,
+                (actual - expected).abs() < EPS_COORDINATE,
                 "{actual} != {expected}"
             );
         }
@@ -603,7 +605,11 @@ fn a_link_to_a_mesh_places_after_the_mesh_occurrence() {
         .iter()
         .find_map(|feature| match &feature.definition.operation {
             cadmpeg_ir::design::feature::FeatureOperation::Place(place)
-                if feature.native_ref.as_deref() == Some("fcstd:native:object#Link") =>
+                if feature
+                    .native_ref
+                    .as_ref()
+                    .map(cadmpeg_ir::ids::Identity::as_str)
+                    == Some("fcstd:native:object#Link") =>
             {
                 Some(place)
             }

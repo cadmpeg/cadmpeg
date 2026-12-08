@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::ids::ProcessParameterId;
 use super::selection::OccurrencePath;
-use crate::features::ParameterId;
+use crate::design::ids::ParameterId;
 use crate::ids::ProductDefinitionId;
 
 /// A value that a parameter can drive: a literal, or a binding to a
@@ -31,8 +31,7 @@ pub enum Dimension<T, P = ParameterId> {
     /// A binding to a parameter of the scope that holds the dimension.
     Parameter(P),
     /// A binding to a parameter with the opposite sign, or the complement
-    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
-    /// `bool`.
+    /// where `T` is `bool`. It occurs only where `T` is a quantity or `bool`.
     Negated(P),
 }
 
@@ -53,8 +52,7 @@ pub enum DimensionSchema<T, P> {
     /// A binding to a parameter of the scope that holds the dimension.
     Parameter(P),
     /// A binding to a parameter with the opposite sign, or the complement
-    /// where `T` is `bool`. It occurs only where `T` is a signed quantity or
-    /// `bool`.
+    /// where `T` is `bool`. It occurs only where `T` is a quantity or `bool`.
     Negated(P),
 }
 
@@ -126,6 +124,7 @@ pub enum RefTarget {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParamRef {
     /// A process parameter.
     Process(ProcessParameterId),

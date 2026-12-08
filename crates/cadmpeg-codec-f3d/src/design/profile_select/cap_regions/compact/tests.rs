@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bounded_lateral_cylinder_cap, bounded_lateral_ellipse, Piece, PlaneFrame};
+use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
+use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
 use crate::history_records::{
     AsmHistoricalCarrierBinding, AsmHistoricalCoedge, AsmHistoricalCylinder, AsmHistoricalPlane,
     AsmHistoricalRelation, AsmHistoricalTopology,
 };
+use crate::records::feature::extrude::DesignExtrudeOperation;
+use crate::test_support::extrusion::distance;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 
 const TOLERANCE: f64 = 1.0e-6;
@@ -189,33 +193,34 @@ pub(in crate::design::profile_select) fn prism_over(width: f64) -> AsmHistorical
     topology
 }
 
-#[test]
-fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carriers() {
-    use crate::design::extrude_travel::{ExtrudeTravel, TravelSides, TravelStart};
+/// `added_candidate` over the unit square sketch on z = 0 against `topology`
+/// as the state after a transition from an empty state.
+fn added_run(
+    topology: AsmHistoricalTopology,
+    start: TravelStart,
+    reversed: bool,
+    length: f64,
+    operation: DesignExtrudeOperation,
+) -> Option<PlanarProfileRef> {
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use crate::history_records::AsmDeltaState;
-    use crate::records::feature::extrude::DesignExtrudeOperation;
-    use crate::test_support::extrusion::distance;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
     let id = SketchId::mint("synthetic:test:sketch#added-prism").unwrap();
     let sketch = Sketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let corners = [
         Point2::new(0.0, 0.0),
@@ -228,71 +233,78 @@ fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carrie
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{i}")).unwrap(),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: corners[i],
-                    end: corners[(i + 1) % 4],
-                })
-                .unwrap(),
+                SketchGeometry::line(corners[i], corners[(i + 1) % 4]).unwrap(),
             )
         })
         .collect::<Vec<_>>();
-    let run = |topology, length, operation: DesignExtrudeOperation| {
-        let states = [(2, topology), (1, AsmHistoricalTopology::default())]
-            .into_iter()
-            .map(|(state_id, topology)| {
-                (
-                    AsmDeltaState {
-                        id: format!("synthetic:test:state#{state_id}"),
-                        parent: "synthetic:test:history#prism".into(),
-                        byte_offset: 0,
-                        state_id,
-                        version_flag: 1,
-                        state_flag: 0,
-                        previous_ref: None,
-                        next_ref: None,
-                        node_index: state_id,
-                        partner_ref: None,
-                        owner_ref: 0,
-                        bulletin_boards: Vec::new(),
-                        records: Vec::new(),
-                        transition: None,
-                    },
-                    Some(topology),
-                    Vec::new(),
-                )
-            })
-            .collect();
-        let history = crate::test_support::history::history(
-            "synthetic:test:history#prism".into(),
-            0,
-            None,
-            false,
-            states,
-        );
-        crate::test_support::with_decode_context(|ctx| {
-            let work = ProfileGeometryWork::new();
-            let resolution = ScopedExtrudeProfileResolution {
-                entities: &entities,
-                spatial_entities: &[],
-                histories: std::slice::from_ref(&history),
-                linear_tolerance: TOLERANCE,
-                angular_tolerance: TOLERANCE,
-                profile_work: &work,
-                ctx,
-            };
-            super::added_candidate(
-                &sketch,
-                resolution,
-                (2, 1),
-                &ExtrudeTravel {
-                    operation,
-                    reversed: Some(false),
-                    start: TravelStart::ProfilePlane,
-                    sides: TravelSides::One(distance(length)),
+    let states = [(2, topology), (1, AsmHistoricalTopology::default())]
+        .into_iter()
+        .map(|(state_id, topology)| {
+            (
+                AsmDeltaState {
+                    id: format!("synthetic:test:state#{state_id}"),
+                    parent: "synthetic:test:history#prism".into(),
+                    byte_offset: 0,
+                    state_id,
+                    version_flag: 1,
+                    state_flag: 0,
+                    previous_ref: None,
+                    next_ref: None,
+                    node_index: state_id,
+                    partner_ref: None,
+                    owner_ref: 0,
+                    bulletin_boards: Vec::new(),
+                    records: Vec::new(),
+                    transition: None,
                 },
+                Some(topology),
+                Vec::new(),
             )
         })
-        .unwrap()
+        .collect();
+    let history = crate::test_support::history::history(
+        "synthetic:test:history#prism".into(),
+        0,
+        None,
+        false,
+        states,
+    );
+    crate::test_support::with_decode_context(|ctx| {
+        let work = ProfileGeometryWork::new();
+        let resolution = ScopedExtrudeProfileResolution {
+            entities: &entities,
+            spatial_entities: &[],
+            histories: std::slice::from_ref(&history),
+            linear_tolerance: TOLERANCE,
+            angular_tolerance: TOLERANCE,
+            profile_work: &work,
+            ctx,
+        };
+        super::added_candidate(
+            &sketch,
+            resolution,
+            (2, 1),
+            &ExtrudeTravel {
+                operation,
+                reversed: Some(reversed),
+                start,
+                sides: TravelSides::One(distance(length)),
+            },
+        )
+    })
+    .unwrap()
+}
+
+#[test]
+fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carriers() {
+    let run = |topology, length, operation| {
+        added_run(
+            topology,
+            TravelStart::ProfilePlane,
+            false,
+            length,
+            operation,
+        )
     };
     assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::Join).is_some());
     assert!(run(prism_topology(), 2.0, DesignExtrudeOperation::NewBody).is_some());
@@ -303,6 +315,57 @@ fn added_cap_certificate_requires_the_blind_distance_and_analytic_lateral_carrie
     let mut unsupported = prism_topology();
     unsupported.surface_planes[2].origin = Point3::new(0.0, 0.5, 0.0);
     assert!(run(unsupported, 2.0, DesignExtrudeOperation::Join).is_none());
+}
+
+#[test]
+fn an_offset_slab_proves_the_regions_of_the_profile_plane_extrude_moved_to_its_interval() {
+    // A slab of thickness 2 from z = -4 to z = -2, swept from the offset
+    // plane z = -2 against the profile normal.
+    let slab = || prism_moved(Vector3::new(0.0, 0.0, -4.0));
+    let join = DesignExtrudeOperation::Join;
+    let reversed = added_run(slab(), TravelStart::Offset(-2.0), true, 2.0, join);
+    assert!(reversed.is_some());
+    // The same slab from the offset plane z = -4 along the profile normal.
+    let forward = added_run(slab(), TravelStart::Offset(-4.0), false, 2.0, join);
+    assert_eq!(forward, reversed);
+    // The profile-plane extrude of the same prism sitting on z = 0.
+    let on_plane = added_run(
+        prism_topology(),
+        TravelStart::ProfilePlane,
+        false,
+        2.0,
+        join,
+    );
+    assert_eq!(on_plane, reversed);
+}
+
+#[test]
+fn an_offset_slab_whose_caps_do_not_match_is_not_proven() {
+    let slab = || prism_moved(Vector3::new(0.0, 0.0, -4.0));
+    let run = |start: TravelStart, reversed: bool, length: f64| {
+        added_run(
+            slab(),
+            start,
+            reversed,
+            length,
+            DesignExtrudeOperation::Join,
+        )
+    };
+    // The far cap is not at the end of the interval.
+    assert!(run(TravelStart::Offset(-2.0), true, 1.0).is_none());
+    assert!(run(TravelStart::Offset(-2.0), false, 2.0).is_none());
+    assert!(run(TravelStart::Offset(-3.0), true, 2.0).is_none());
+    // An offset start that is not the slab, read as the profile plane.
+    assert!(run(TravelStart::ProfilePlane, true, 2.0).is_none());
+    // A Cut leaves no far cap over empty material.
+    assert!(added_run(
+        slab(),
+        TravelStart::Offset(-2.0),
+        true,
+        2.0,
+        DesignExtrudeOperation::Cut
+    )
+    .is_none());
 }
 
 /// `prism_over(1.0)` moved by `offset`.
@@ -396,27 +459,24 @@ fn two_sided_lateral_bounds_require_continuations_at_both_ends() {
 }
 
 fn concentric_circles() -> (
-    cadmpeg_ir::sketches::Sketch,
-    Vec<cadmpeg_ir::sketches::SketchEntity>,
+    crate::design::sketches::Sketch,
+    Vec<crate::design::sketches::SketchEntity>,
 ) {
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::scalar::Length;
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
     let sketch = Sketch {
         id: SketchId::mint("synthetic:test:sketch#floor").unwrap(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let entities = [("outer", 3.0), ("inner", 1.75)]
         .into_iter()
@@ -424,11 +484,8 @@ fn concentric_circles() -> (
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                    center: Point2::new(0.0, 0.0),
-                    radius: Length::new(radius).unwrap(),
-                })
-                .unwrap(),
+                SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap())
+                    .unwrap(),
             )
         })
         .collect();
@@ -622,7 +679,7 @@ fn run_intersect(
     operation: DesignExtrudeOperation,
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
-) -> (Option<PlanarProfileRef>, [bool; 11]) {
+) -> (Option<PlanarProfileRef>, [bool; 12]) {
     run_intersect_with_gaps(lines, before, after, operation, named, sweep, &[])
 }
 
@@ -636,33 +693,30 @@ fn run_intersect_with_gaps(
     named: &[&str],
     sweep: (TravelStart, bool, TravelSides),
     gaps: &[i64],
-) -> (Option<PlanarProfileRef>, [bool; 11]) {
+) -> (Option<PlanarProfileRef>, [bool; 12]) {
     use super::super::tests::plane_faces;
     use crate::design::geometry::ProfileGeometryWork;
     use crate::design::profile_select::ScopedExtrudeProfileResolution;
+    use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
     use crate::history_records::{
         AsmDeltaState, AsmHistoricalTransition, AsmHistory, AsmStateSnapshot,
     };
-    use cadmpeg_ir::sketches::{
-        Sketch, SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-        SketchPlacement, SketchProfiles,
-    };
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use std::collections::{BTreeMap, HashSet};
 
     let id = SketchId::mint("synthetic:test:sketch#intersect").unwrap();
     let sketch = Sketch {
         id: id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::try_resolved(
+        frame: crate::design::sketches::SketchFrame::new(
             Point3::new(0.0, 0.0, 0.0),
             Vector3::new(0.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
         )
         .unwrap(),
-        profiles: SketchProfiles::default(),
+        profiles: Vec::new(),
     };
     let entities = lines
         .iter()
@@ -670,11 +724,8 @@ fn run_intersect_with_gaps(
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:curve#{name}")).unwrap(),
                 id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect::<Vec<_>>();
@@ -785,11 +836,6 @@ fn selected_curves(selection: Option<PlanarProfileRef>) -> Vec<String> {
     curves.dedup();
     curves
 }
-
-use crate::design::extrude_travel::{ExtrudeTravel, TravelEnd, TravelSides, TravelStart};
-use crate::records::feature::extrude::DesignExtrudeOperation;
-use crate::test_support::extrusion::distance;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, SketchProfileRegion};
 
 /// Two unit squares side by side whose shared edge is a middle curve. A
 /// body over both squares loses the second square at the Intersect.

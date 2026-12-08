@@ -10,7 +10,7 @@ use super::eval::{
 };
 use super::rewrite_parameter_expression;
 use super::{bare_text_parameter_literal, formatted_text_dimension_literal};
-use cadmpeg_ir::features::parameters::{DimensionDisplay, ParameterValue};
+use crate::design_read::parameters::{DimensionDisplay, ParameterValue};
 
 /// A finite test value as the formatter's checked input.
 fn real(value: f64) -> cadmpeg_ir::scalar::FiniteReal {

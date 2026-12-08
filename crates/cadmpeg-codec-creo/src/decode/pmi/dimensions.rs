@@ -7,6 +7,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::document::CadIr;
@@ -270,7 +271,7 @@ pub(super) fn transfer(
             unformed.push(record);
             continue;
         };
-        let is_unknown_kind = matches!(dimension_kind, DimensionKind::Other(_));
+        let is_unknown_kind = matches!(dimension_kind, DimensionKind::Native(_));
         let quantity = dimension_kind.quantity().unwrap_or(PmiQuantity::Length);
         if quantity == PmiQuantity::Angle
             && !matches!(
@@ -532,7 +533,10 @@ fn dimension_kind(source: &str) -> Option<DimensionKind> {
         "Diameter" => DimensionKind::Diameter,
         "Radius" => DimensionKind::Radius,
         "Angle" => DimensionKind::Angular,
-        _ => DimensionKind::Other(NonBlankString::new(source.to_owned())?),
+        _ => DimensionKind::Native(NativeName::text(
+            cadmpeg_ir::codec_id!("creo"),
+            NonBlankString::new(source)?,
+        )),
     })
 }
 

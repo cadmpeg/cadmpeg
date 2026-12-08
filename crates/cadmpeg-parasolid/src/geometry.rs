@@ -9,7 +9,6 @@
 
 pub mod nurbs;
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, EllipseCurve, LineCurve, PlaneSurface,
     SphereSurface, TorusSurface,
@@ -22,6 +21,7 @@ use cadmpeg_ir::scalar::{
     Angle, FiniteReal, Magnification, NonNegativeLength, NonZeroLength, PositiveLength,
     PositiveReal,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 
 use crate::records::node_type::{CIRCLE, CONE, CYLINDER, ELLIPSE, LINE, PLANE, SPHERE, TORUS};

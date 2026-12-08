@@ -121,7 +121,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -509,7 +508,6 @@
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -592,7 +590,7 @@
       }
     ],
     "notes": [
-      "outer V5_CFV2 container: directory offset 543 + length 0 = 543 (file size 543); variant: E5 0D 03 record stream: direct analytic carrier decode supported",
+      "outer V5_CFV2 container: directory offset 543 + length 0 = 543 (file size 543); document kind: CATPart; variant: E5 0D 03 record stream: direct analytic carrier decode supported",
       "nested V5_CFV2 at file offset 16 with a CATIA_V5 CB0001 directory of 2 stream(s)",
       "MainDataStream census: 0 FBB group(s) containing 0 face row(s), 2 vertex record(s), 0 edge-table delimiter(s)",
       "record-family census: 0 a9 03, 11 e5 0d 03",
@@ -618,19 +616,9 @@
         }
       },
       "provenance": {
-        "catia:e5:curve#0": {
-          "offset": 32,
-          "stream": "catia:e5_0d_03",
-          "tag": "circle_carrier"
-        },
-        "catia:e5:surf#0": {
-          "offset": 32,
-          "stream": "catia:e5_0d_03",
-          "tag": "analytic_surface"
-        },
         "catia:payload:unknown#e5": {
           "offset": 0,
-          "stream": "catia:MainDataStream+SurfacicReps",
+          "stream": "catia:MainDataStream",
           "tag": "catia:e5-stream"
         }
       }
@@ -646,7 +634,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:MainDataStream+SurfacicReps",
+        "stream": "catia:MainDataStream",
         "untyped": []
       }
     },

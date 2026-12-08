@@ -14,16 +14,15 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::rc::Rc;
 
+use crate::design::ids::{SketchEntityId, SketchId};
 use crate::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use crate::design::selection::{BoundaryUse, Fragment, SketchRegion};
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::math::portable::Portable;
 use crate::math::Point2;
 use crate::scalar::PositiveLength;
-use crate::sketches::{SketchEntityId, SketchId};
 
 mod faces;
-mod v10;
 
 pub use faces::{Face, FaceUse, Faces};
 

@@ -19,6 +19,7 @@ use crate::design::construction::{
 };
 use crate::design::dimension::Dimension;
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::ParameterId;
 use crate::design::names::{NameKind, TopoName};
 use crate::design::ops::shared::{
     Alignment, AxisLimits, Bounds, ChainLayout, ChainLink, ChainLinks, Coupling, DimensionRun,
@@ -37,13 +38,12 @@ use crate::design::selection::{
     Unordered,
 };
 use crate::design::tests::unit_variants::{self, assert_units_refuse_value, Reader};
-use crate::features::geometry::FinitePoint3;
-use crate::features::ParameterId;
 use crate::math::Point3;
 use crate::scalar::{
     Angle, FiniteReal, Fraction, Length, NonNegativeLength, NonNegativeReal, NonZeroReal,
     PositiveReal,
 };
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 
 fn id<T>(kind: &str, key: u32) -> T
@@ -676,7 +676,7 @@ fn joint_drives() -> Vec<JointDrive> {
             target_velocity: Some(real(-1.5)),
             stiffness: Some(non_negative_real(100.0)),
             damping: Some(non_negative_real(0.0)),
-            max_force: Some(positive_real(20.0)),
+            max_force: Some(non_negative_real(0.0)),
         },
         JointDrive {
             axis: DriveAxis::Translation { axis: FrameAxis::Y },

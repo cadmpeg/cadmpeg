@@ -4,16 +4,14 @@ use super::super::region_members::resolve_later_curve_boundary;
 use super::super::ScopedExtrudeProfileResolution;
 use super::{curve, placement, profile_region_member};
 use crate::design::geometry::ProfileGeometryWork;
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity, SketchGeometry};
 use crate::ids::{neutral_sketch_curve_id, neutral_sketch_id};
 use crate::records::topology::sketch_profile::{
     DesignSketchProfileOperand, DesignSketchProfileOperandDraft, DesignSketchProfileRegion,
     DesignSketchProfileRegionSelection,
 };
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{
-    Sketch, SketchEntity, SketchGeometry, SketchGeometryDefinition, SketchPlacement, SketchProfiles,
-};
+use cadmpeg_ir::math::Point2;
 
 const STREAM: &str = "stream";
 
@@ -83,15 +81,9 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
     let sketch = Sketch {
         id: neutral_sketch_id(&placement),
         name: None,
-        configuration: None,
         visible: None,
-        placement: SketchPlacement::try_resolved(
-            Point3::new(0.0, 0.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-            Vector3::new(1.0, 0.0, 0.0),
-        )
-        .unwrap(),
-        profiles: SketchProfiles::default(),
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: Vec::new(),
         native_ref: None,
     };
     let specs = [
@@ -109,16 +101,12 @@ fn resolve(named: &[u32], later: Later) -> (Option<PlanarProfileRef>, Vec<String
             identity.owner_reference = Some(later.owner);
             identity.tail_marker = later.tail_marker;
         }
-        let mut entity = SketchEntity::new(
+        let entity = SketchEntity::new(
             neutral_sketch_curve_id(&sketch.id, *primary, 0),
             sketch.id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                start: Point2::new(start.0, start.1),
-                end: Point2::new(end.0, end.1),
-            })
-            .unwrap(),
-        );
-        entity.native_ref = Some(identity.id.clone());
+            SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1)).unwrap(),
+        )
+        .with_native_ref(Some(identity.id.clone()));
         curves.push(identity);
         entities.push(entity);
     }

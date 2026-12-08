@@ -2150,7 +2150,18 @@
       "appearance_bindings": [],
       "appearances": [],
       "articulations": [],
-      "assets": [],
+      "assets": [
+        {
+          "content": {
+            "data": "PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyMTBtbSIgaGVpZ2h0PSIyOTdtbSIgdmlld0JveD0iMCAwIDIxMCAyOTciPjxyZWN0IHg9IjUiIHk9IjUiIHdpZHRoPSIyMDAiIGhlaWdodD0iMjg3IiBmaWxsPSJub25lIiBzdHJva2U9ImJsYWNrIi8+PHRleHQgeD0iMTAiIHk9IjI4OCI+Y2FkbXBlZyBDQzA8L3RleHQ+PC9zdmc+",
+            "kind": "embedded"
+          },
+          "id": "fcstd:model:asset#cc0_template.svg:file",
+          "media_type": "image/svg+xml",
+          "name": "cc0_template.svg",
+          "native_ref": "fcstd:native:entry#cc0_template.svg"
+        }
+      ],
       "attributes": [],
       "colliders": [],
       "declared_measures": [],
@@ -2198,12 +2209,11 @@
               }
             }
           },
-          "unstated": "members",
           "visible": true
         },
         {
           "assets": [
-            "fcstd:native:entry#cc0_template.svg"
+            "fcstd:model:asset#cc0_template.svg:file"
           ],
           "definition": {
             "fields": [],
@@ -2291,7 +2301,7 @@
               "kind": "text",
               "value": {
                 "kind": "literal",
-                "value": "__elided_authoring_path_sha256:a5fccab6942217b6880d94e60e8a3d0a8721c21259dc7e6d06a506947c836292"
+                "value": "cc0_template.svg"
               }
             }
           },
@@ -2318,7 +2328,6 @@
             "hidden_line": "exact",
             "iso_count": 0,
             "kind": "view",
-            "scale": 1.0,
             "scale_from": "sheet",
             "shows": [
               {
@@ -2358,6 +2367,13 @@
                 "value": false
               }
             },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
             "fcstd:ScrubCount": {
               "kind": "integer",
               "value": {
@@ -2373,7 +2389,346 @@
       "occurrences": [],
       "physical_materials": [],
       "physics_scenes": [],
-      "pmi": [],
+      "pmi": [
+        {
+          "definition": {
+            "dimension": {
+              "kind": "linear"
+            },
+            "kind": "dimension",
+            "measured": {
+              "kind": "view",
+              "value": "fcstd:model:drawing#View:entity"
+            },
+            "modifiers": []
+          },
+          "id": "fcstd:model:pmi#Dimension:dimension",
+          "name": "Dimension",
+          "native_options": {
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:UseActualArea": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": true
+              }
+            }
+          },
+          "native_ref": "fcstd:native:object#Dimension",
+          "source_settings": {},
+          "targets": [
+            {
+              "entity": {
+                "element": {
+                  "kind": "native",
+                  "value": {
+                    "codec": "fcstd",
+                    "value": {
+                      "kind": "text",
+                      "value": "Edge1"
+                    }
+                  }
+                },
+                "kind": "view_element",
+                "view": "fcstd:model:drawing#View:entity"
+              }
+            }
+          ]
+        },
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "anchors": [],
+              "kind": "dimension",
+              "negated": false,
+              "number_format": {
+                "decimals": 2,
+                "prefix": "",
+                "suffix": "",
+                "trim_zeros": true,
+                "unit_shown": false
+              }
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "drawing",
+              "value": {
+                "at": [
+                  80.0,
+                  125.0
+                ],
+                "on": "fcstd:model:drawing#View:entity"
+              }
+            },
+            "semantics": [
+              "fcstd:model:pmi#Dimension:dimension"
+            ]
+          },
+          "id": "fcstd:model:pmi#Dimension:presentation",
+          "native_options": {
+            "fcstd:Caption": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:Rotation": {
+              "kind": "angle",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            }
+          },
+          "native_ref": "fcstd:native:object#Dimension",
+          "source_settings": {
+            "fcstd:BoxCorners": {
+              "kind": "list",
+              "value": [
+                {
+                  "kind": "vector",
+                  "value": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                },
+                {
+                  "kind": "vector",
+                  "value": {
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0
+                  }
+                }
+              ]
+            },
+            "fcstd:ExtensionAngle": {
+              "kind": "angle",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:FormatSpecOverTolerance": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "%+.2w"
+              }
+            },
+            "fcstd:FormatSpecUnderTolerance": {
+              "kind": "text",
+              "value": {
+                "kind": "literal",
+                "value": "%+.2w"
+              }
+            },
+            "fcstd:LineAngle": {
+              "kind": "angle",
+              "value": {
+                "kind": "literal",
+                "value": 0.0
+              }
+            },
+            "fcstd:LockPosition": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
+            "fcstd:ScaleType": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            }
+          },
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "note"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "drawing",
+              "value": {
+                "at": [
+                  105.0,
+                  148.5
+                ],
+                "on": "fcstd:model:drawing#Page:entity",
+                "rotation": 0.0
+              }
+            },
+            "semantics": [],
+            "text": "CC0 INSPECTION NOTE",
+            "text_style": {
+              "font_family": "osifont",
+              "height": 5.0
+            }
+          },
+          "id": "fcstd:model:pmi#Note:presentation",
+          "name": "Note",
+          "native_options": {
+            "fcstd:Caption": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            }
+          },
+          "native_ref": "fcstd:native:object#Note",
+          "source_settings": {
+            "fcstd:LineSpace": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 100
+              }
+            },
+            "fcstd:LockPosition": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:MaxWidth": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": -1.0
+              }
+            },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
+            "fcstd:ScaleType": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            },
+            "fcstd:TextColor": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 556083711
+              }
+            },
+            "fcstd:TextStyle": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 0
+              }
+            }
+          },
+          "targets": [],
+          "visible": true
+        },
+        {
+          "definition": {
+            "anchor": {
+              "horizontal": "center",
+              "vertical": "middle"
+            },
+            "assets": [],
+            "curves": [],
+            "form": {
+              "kind": "symbol"
+            },
+            "kind": "presentation",
+            "placement": {
+              "kind": "drawing",
+              "value": {
+                "at": [
+                  105.0,
+                  148.5
+                ],
+                "on": "fcstd:model:drawing#Page:entity",
+                "rotation": 0.0
+              }
+            },
+            "semantics": []
+          },
+          "id": "fcstd:model:pmi#Symbol:presentation",
+          "name": "Symbol",
+          "native_options": {
+            "fcstd:Caption": {
+              "kind": "blank",
+              "value": ""
+            },
+            "fcstd:EditableTexts": {
+              "kind": "list",
+              "value": []
+            },
+            "fcstd:Label2": {
+              "kind": "blank",
+              "value": ""
+            }
+          },
+          "native_ref": "fcstd:native:object#Symbol",
+          "source_settings": {
+            "fcstd:LockPosition": {
+              "kind": "bool",
+              "value": {
+                "kind": "literal",
+                "value": false
+              }
+            },
+            "fcstd:Scale": {
+              "kind": "real",
+              "value": {
+                "kind": "literal",
+                "value": 1.0
+              }
+            },
+            "fcstd:ScaleType": {
+              "kind": "integer",
+              "value": {
+                "kind": "literal",
+                "value": 2
+              }
+            }
+          },
+          "targets": [],
+          "visible": true
+        }
+      ],
       "point_clouds": [],
       "presentation_layers": [],
       "product_definitions": [
@@ -2392,173 +2747,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [
-        {
-          "assets": [
-            "fcstd:native:entry#BoxCorners",
-            "fcstd:native:entry#Dimension.SavedGeometry.0.brp"
-          ],
-          "basic": false,
-          "dimension_kind": {
-            "kind": "distance"
-          },
-          "format": "%.2w",
-          "id": "fcstd:model:semantic-annotation#Dimension:content",
-          "kind": "dimension",
-          "measured_on": "view",
-          "native_ref": "fcstd:native:annotation#Dimension",
-          "negated": false,
-          "number_format": {
-            "decimals": 2,
-            "prefix": "",
-            "suffix": "",
-            "trim_zeros": true,
-            "unit_shown": false
-          },
-          "object": "fcstd:native:object#Dimension",
-          "parameters": {
-            "AngleOverride": "<Property name=\"AngleOverride\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "Arbitrary": "<Property name=\"Arbitrary\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "ArbitraryTolerances": "<Property name=\"ArbitraryTolerances\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "BoxCorners": "<Property name=\"BoxCorners\" type=\"App::PropertyVectorList\">\n                    <VectorList file=\"BoxCorners\"/>\n                </Property>",
-            "Caption": "<Property name=\"Caption\" type=\"App::PropertyString\" status=\"134217736\">\n                    <String value=\"\"/>\n                </Property>",
-            "EqualTolerance": "<Property name=\"EqualTolerance\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"true\"/>\n                </Property>",
-            "ExpressionEngine": "<Property name=\"ExpressionEngine\" type=\"App::PropertyExpressionEngine\" status=\"67108864\">\n                    <ExpressionEngine count=\"0\">\n                    </ExpressionEngine>\n                </Property>",
-            "ExtensionAngle": "<Property name=\"ExtensionAngle\" type=\"App::PropertyAngle\" status=\"134217728\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "FormatSpec": "<Property name=\"FormatSpec\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"%.2w\"/>\n                </Property>",
-            "FormatSpecOverTolerance": "<Property name=\"FormatSpecOverTolerance\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"%+.2w\"/>\n                </Property>",
-            "FormatSpecUnderTolerance": "<Property name=\"FormatSpecUnderTolerance\" type=\"App::PropertyString\" status=\"134217732\">\n                    <String value=\"%+.2w\"/>\n                </Property>",
-            "Inverted": "<Property name=\"Inverted\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "Label": "<Property name=\"Label\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"Dimension\"/>\n                </Property>",
-            "Label2": "<Property name=\"Label2\" type=\"App::PropertyString\" status=\"67108992\">\n                    <String value=\"\"/>\n                </Property>",
-            "LineAngle": "<Property name=\"LineAngle\" type=\"App::PropertyAngle\" status=\"134217728\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "LockPosition": "<Property name=\"LockPosition\" type=\"App::PropertyBool\" status=\"134217736\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "MeasureType": "<Property name=\"MeasureType\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"1\"/>\n                </Property>",
-            "OverTolerance": "<Property name=\"OverTolerance\" type=\"App::PropertyQuantityConstraint\" status=\"134217728\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "References3D": "<Property name=\"References3D\" type=\"App::PropertyLinkSubList\" status=\"4\">\n                    <LinkSubList count=\"0\">\n                    </LinkSubList>\n                </Property>",
-            "Rotation": "<Property name=\"Rotation\" type=\"App::PropertyAngle\" status=\"134217740\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "SavedGeometry": "<Property name=\"SavedGeometry\" type=\"Part::PropertyTopoShapeList\" status=\"8192\">\n                    <ShapeList count=\"1\">\n                        <TopoShape                         file=\"Dimension.SavedGeometry.0.brp\"/>\n                    </ShapeList>\n                </Property>",
-            "Scale": "<Property name=\"Scale\" type=\"App::PropertyFloatConstraint\" status=\"12\">\n                    <Float value=\"1.0000000000000000\"/>\n                </Property>",
-            "ScaleType": "<Property name=\"ScaleType\" type=\"App::PropertyEnumeration\" status=\"134217740\">\n                    <Integer value=\"0\"/>\n                </Property>",
-            "ShowUnits": "<Property name=\"ShowUnits\" type=\"App::PropertyBool\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "TheoreticalExact": "<Property name=\"TheoreticalExact\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "Type": "<Property name=\"Type\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"0\"/>\n                </Property>",
-            "UnderTolerance": "<Property name=\"UnderTolerance\" type=\"App::PropertyQuantityConstraint\" status=\"134217732\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "UseActualArea": "<Property name=\"UseActualArea\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"true\"/>\n                </Property>",
-            "Visibility": "<Property name=\"Visibility\" type=\"App::PropertyBool\" status=\"648\">\n                    <Bool value=\"true\"/>\n                </Property>",
-            "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"80.0000000000000000\"/>\n                </Property>",
-            "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"125.0000000000000000\"/>\n                </Property>"
-          },
-          "reference_anchors": [],
-          "references": {
-            "References2D": [
-              {
-                "native": {
-                  "codec": "fcstd",
-                  "value": {
-                    "kind": "text",
-                    "value": "View.Edge1"
-                  }
-                },
-                "target": {
-                  "kind": "drawing",
-                  "value": {
-                    "drawing": "fcstd:model:drawing#View:entity",
-                    "part": {
-                      "kind": "unread"
-                    }
-                  }
-                }
-              }
-            ]
-          },
-          "runtime_type": "TechDraw::DrawViewDimension",
-          "text": [
-            "%.2w"
-          ],
-          "text_style": {}
-        },
-        {
-          "assets": [],
-          "id": "fcstd:model:semantic-annotation#Note:content",
-          "kind": "text",
-          "native_ref": "fcstd:native:annotation#Note",
-          "object": "fcstd:native:object#Note",
-          "parameters": {
-            "Caption": "<Property name=\"Caption\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"\"/>\n                </Property>",
-            "ExpressionEngine": "<Property name=\"ExpressionEngine\" type=\"App::PropertyExpressionEngine\" status=\"67108864\">\n                    <ExpressionEngine count=\"0\">\n                    </ExpressionEngine>\n                </Property>",
-            "Font": "<Property name=\"Font\" type=\"App::PropertyFont\">\n                    <String value=\"osifont\"/>\n                </Property>",
-            "Label": "<Property name=\"Label\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"Note\"/>\n                </Property>",
-            "Label2": "<Property name=\"Label2\" type=\"App::PropertyString\" status=\"67108992\">\n                    <String value=\"\"/>\n                </Property>",
-            "LineSpace": "<Property name=\"LineSpace\" type=\"App::PropertyInteger\">\n                    <Integer value=\"100\"/>\n                </Property>",
-            "LockPosition": "<Property name=\"LockPosition\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "MaxWidth": "<Property name=\"MaxWidth\" type=\"App::PropertyFloat\">\n                    <Float value=\"-1.0000000000000000\"/>\n                </Property>",
-            "Rotation": "<Property name=\"Rotation\" type=\"App::PropertyAngle\" status=\"134217728\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "Scale": "<Property name=\"Scale\" type=\"App::PropertyFloatConstraint\" status=\"12\">\n                    <Float value=\"1.0000000000000000\"/>\n                </Property>",
-            "ScaleType": "<Property name=\"ScaleType\" type=\"App::PropertyEnumeration\" status=\"134217736\">\n                    <Integer value=\"0\"/>\n                </Property>",
-            "Text": "<Property name=\"Text\" type=\"App::PropertyStringList\">\n                    <StringList count=\"1\">\n                        <String value=\"CC0 INSPECTION NOTE\"/>\n                    </StringList>\n                </Property>",
-            "TextColor": "<Property name=\"TextColor\" type=\"App::PropertyColor\">\n                    <PropertyColor value=\"556083711\"/>\n                </Property>",
-            "TextSize": "<Property name=\"TextSize\" type=\"App::PropertyLength\">\n                    <Float value=\"5.0000000000000000\"/>\n                </Property>",
-            "TextStyle": "<Property name=\"TextStyle\" type=\"App::PropertyEnumeration\">\n                    <Integer value=\"0\"/>\n                </Property>",
-            "Visibility": "<Property name=\"Visibility\" type=\"App::PropertyBool\" status=\"648\">\n                    <Bool value=\"true\"/>\n                </Property>",
-            "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"105.0000000000000000\"/>\n                </Property>",
-            "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"148.5000000000000000\"/>\n                </Property>"
-          },
-          "reference_anchors": [],
-          "references": {
-            "Owner": [
-              {
-                "target": {
-                  "kind": "null"
-                }
-              }
-            ]
-          },
-          "runtime_type": "TechDraw::DrawViewAnnotation",
-          "text": [
-            "CC0 INSPECTION NOTE"
-          ],
-          "text_style": {
-            "font_family": "osifont",
-            "height": 5.0
-          }
-        },
-        {
-          "assets": [],
-          "id": "fcstd:model:semantic-annotation#Symbol:content",
-          "kind": "symbol",
-          "native_ref": "fcstd:native:annotation#Symbol",
-          "object": "fcstd:native:object#Symbol",
-          "parameters": {
-            "Caption": "<Property name=\"Caption\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"\"/>\n                </Property>",
-            "EditableTexts": "<Property name=\"EditableTexts\" type=\"App::PropertyStringList\">\n                    <StringList count=\"0\">\n                    </StringList>\n                </Property>",
-            "ExpressionEngine": "<Property name=\"ExpressionEngine\" type=\"App::PropertyExpressionEngine\" status=\"67108864\">\n                    <ExpressionEngine count=\"0\">\n                    </ExpressionEngine>\n                </Property>",
-            "Label": "<Property name=\"Label\" type=\"App::PropertyString\" status=\"134217728\">\n                    <String value=\"Symbol\"/>\n                </Property>",
-            "Label2": "<Property name=\"Label2\" type=\"App::PropertyString\" status=\"67108992\">\n                    <String value=\"\"/>\n                </Property>",
-            "LockPosition": "<Property name=\"LockPosition\" type=\"App::PropertyBool\" status=\"134217728\">\n                    <Bool value=\"false\"/>\n                </Property>",
-            "Rotation": "<Property name=\"Rotation\" type=\"App::PropertyAngle\" status=\"134217728\">\n                    <Float value=\"0.0000000000000000\"/>\n                </Property>",
-            "Scale": "<Property name=\"Scale\" type=\"App::PropertyFloatConstraint\">\n                    <Float value=\"1.0000000000000000\"/>\n                </Property>",
-            "ScaleType": "<Property name=\"ScaleType\" type=\"App::PropertyEnumeration\" status=\"134217728\">\n                    <Integer value=\"2\"/>\n                </Property>",
-            "Symbol": "__elided_authoring_path_sha256:2b25790b13dd250c3b22415fb776cfa6d8dba840cae08d2a270fda72f57b2ef7",
-            "Visibility": "<Property name=\"Visibility\" type=\"App::PropertyBool\" status=\"648\">\n                    <Bool value=\"true\"/>\n                </Property>",
-            "X": "<Property name=\"X\" type=\"App::PropertyDistance\">\n                    <Float value=\"105.0000000000000000\"/>\n                </Property>",
-            "Y": "<Property name=\"Y\" type=\"App::PropertyDistance\">\n                    <Float value=\"148.5000000000000000\"/>\n                </Property>"
-          },
-          "reference_anchors": [],
-          "references": {
-            "Owner": [
-              {
-                "target": {
-                  "kind": "null"
-                }
-              }
-            ]
-          },
-          "runtime_type": "TechDraw::DrawViewSymbol",
-          "text": [],
-          "text_style": {}
-        }
-      ],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2590,24 +2778,24 @@
       },
       "__arena_sha256": {
         "fcstd": {
-          "annotations": "c74391f48553a73d9607242a8ae4bfa2021edce975741f27e19161c667c4c93f",
-          "applications": "a2d4b4b0e1c220308225fbc8a6e95ea222d7e598cad139b610c75f7c296cdc74",
-          "byte_coverage": "a80605792f4defd0bd2bf8417b540530e553c202041b23b3c4c48b8e78c828f3",
+          "annotations": "9f53598b85362bb2efbd3dd5eaa50b3bac34cc91fb367bd0b21b97466320d159",
+          "applications": "4d6b5e4bf84b6ba4ef2ae1fc7aa1e43ada5e4b57e3adb3814a380955b344be8d",
+          "byte_coverage": "e1f648ae76bcd28bdcc9fb39ed79b076f7894bd680271b4140bf703bca603e6e",
           "carrier_census": "efa84ccb5acbee7f3408b19c2d98278e5324cb914eae7422f6137782c9f45aec",
           "document": "49c32df2c71ab8d28178fc633c063765d5d41f35656d27686d0fabd47fb26485",
           "drawings": "ff1cc29b303e56020fa1ca4aba911864ec6b42ec20f32ff67fe436d4fefe8688",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "entries": "79f225f6b4969c8724282d6fb640a39df0b9a9e2c3db7677359d9281314fb219",
+          "entries": "f3c4bcd7edef6acd2928784cbd8d2841eb3ef159bd30549183e169c0c0d4d58d",
           "extensions": "591c321408a3afc92e72ad67590a489a98ea5d23662a7b93757493b8310b095f",
           "gui_documents": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_properties": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "gui_view_providers": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "joints": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "logical_ledger": "ae6dc42c0dc8de36661733550307086f878ae8f8e8225ff20627b1d5d61fd03e",
-          "objects": "958927243c96567f3f526b0c4935392329d1a127ef1967d04f56ffd896696566",
-          "physical_ledger": "a5a34d2f8a4dd4692f975cbd1448c63c5225d6ca8b3f1c860827d2a68e6096f2",
+          "logical_ledger": "4813d3c352cd89b34d01b482fd9890bf3f6c338cdbf0411e9a98ba71766f9cb0",
+          "objects": "5f24547d3180d446e198e44c7bc27d43261514a4dd2cba64fa62c04c6c8899bc",
+          "physical_ledger": "c782c18801d740a0d1a0bbed0512c2e001e279b88e776f5722602531e1bbc174",
           "product_nodes": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
-          "properties": "1ccacf02cb538308289c10b9137703cf90d4a460a81bf8d359860f0d67ff61ff",
+          "properties": "c8b7762ff98dd7174f31f1b30cedd286bc914d723b6757f54e632788f17c49c9",
           "shape_payloads": "f0f267eb5382396b2bc292e9f88e5ca3b8b4d8dcea81903bc96040fb0fe44593",
           "string_tables": "4f6f6cceca6ea119f3668ff3a172117f84c610a3266dc4414d3070969caa5c4f"
         }
@@ -2782,18 +2970,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "drawing.fact-unstated",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "drawing fcstd:model:drawing#Page:entity does not state the listed Dimension, Note, Symbol",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "drawing.view-geometry-not-stored",
             "kind": "record_not_typed",
             "namespace": "fcstd"
@@ -2811,31 +2987,19 @@
             "namespace": "fcstd"
           }
         },
-        "message": "fcstd:native:object#Dimension: untyped font properties, alignment, colour, line spacing, rich text, captions and dimension presentation remain native",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "drawing.style-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
-        "message": "fcstd:native:object#Note: untyped font properties, alignment, colour, line spacing, rich text, captions and dimension presentation remain native",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
-            "code": "drawing.style-not-transferred",
-            "kind": "record_not_typed",
-            "namespace": "fcstd"
-          }
-        },
         "message": "fcstd:native:object#Template: SVG stroke, fill and font appearance remain in the asset; specified text em sizes are millimetres",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "drawing.fact-unstated",
+            "kind": "record_not_typed",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "annotation fcstd:model:pmi#Symbol:presentation does not state Symbol",
         "severity": "warning"
       }
     ],
@@ -2865,7 +3029,7 @@
       "fcstd_uncarried_local_sha256": "<elided: digest over tolerantly compared geometry>"
     },
     "content_digest": "<elided: digest over tolerantly compared geometry>",
-    "decode_digest": "6bc4c0e639b8055640c0bb02e2828a63184c787d42bda85d661707de3db84317",
+    "decode_digest": "d2b54108dbd453b1e7b05efdd156dd69c6fa32f6bed29a83f7c74fd8577e38ae",
     "file_digests": {},
     "retained_records": {},
     "unrepresented": []

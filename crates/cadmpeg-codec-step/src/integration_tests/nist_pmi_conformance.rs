@@ -10,6 +10,7 @@ use std::sync::OnceLock;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
 use cadmpeg_ir::design::parameter::{FitDeviations, Tolerance as DimensionTolerance};
+use cadmpeg_ir::pmi::modifiers::{DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::{
     DimensionModifier, FitZone, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
     PmiDimensionKind as DimensionKind,
@@ -128,7 +129,7 @@ struct Tolerance {
     /// Datum-reference compartments in precedence order; a common datum
     /// joins its identifications with `-`.
     datums: Vec<String>,
-    modifiers: Vec<String>,
+    modifiers: Vec<ToleranceModifier>,
 }
 
 impl Tolerance {
@@ -141,8 +142,8 @@ impl Tolerance {
         }
     }
 
-    fn modified(mut self, modifiers: &[&str]) -> Self {
-        self.modifiers = modifiers.iter().map(|value| (*value).to_owned()).collect();
+    fn modified(mut self, modifiers: &[ToleranceModifier]) -> Self {
+        self.modifiers = modifiers.to_vec();
         self
     }
 
@@ -194,7 +195,10 @@ fn dimensions(ir: &CadIr) -> Vec<Dimension> {
                             DimensionModifier::ControlledRadius => "controlled radius",
                             DimensionModifier::Envelope => "envelope requirement",
                             DimensionModifier::Independency => "independency",
-                            DimensionModifier::Other(text) => text.as_str(),
+                            DimensionModifier::TheoreticallyExact => crate::pmi_words::THEORETICAL,
+                            DimensionModifier::Native(name) => {
+                                crate::pmi_words::free_text(name, |_| false).expect("a text")
+                            }
                         }
                         .to_owned()
                     })
@@ -245,8 +249,9 @@ fn datum_compartments(ir: &CadIr, system: &cadmpeg_ir::ids::PmiId) -> Vec<String
         };
         let mut label = identification.as_str().to_owned();
         for modifier in &reference.modifiers {
+            let word = crate::pmi_words::datum_enumerator(modifier).expect("a simple modifier");
             label.push('(');
-            label.push_str(modifier);
+            label.push_str(&word.to_ascii_lowercase());
             label.push(')');
         }
         compartments
@@ -267,7 +272,7 @@ fn tolerances(ir: &CadIr) -> Vec<Tolerance> {
         .filter_map(|annotation| match &annotation.definition {
             PmiDefinition::GeometricTolerance {
                 tolerance,
-                magnitude,
+                magnitude: Some(magnitude),
                 datum_system,
                 modifiers,
                 ..
@@ -369,7 +374,7 @@ fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
         // Row 3: ⌓ | 1.25 | A | B | C, applied between A and B.
         Tolerance::new(SurfaceProfile, 1.25, &["A", "B", "C"]),
         // Row 4: ⌓ | 0.5 | A, applied all around.
-        Tolerance::new(SurfaceProfile, 0.5, &["A"]).modified(&["all_around"]),
+        Tolerance::new(SurfaceProfile, 0.5, &["A"]).modified(&[ToleranceModifier::AllAround]),
         // Row 10: ⌖ | 0.75 | A | B | C, two examples.
         Tolerance::new(Position, 0.75, &["A", "B", "C"]),
         Tolerance::new(Position, 0.75, &["A", "B", "C"]),
@@ -385,7 +390,7 @@ fn nist_ctc_01_semantic_pmi_matches_the_nist_definition() {
         .iter()
         .find(|annotation| {
             matches!(&annotation.definition, PmiDefinition::GeometricTolerance { modifiers, .. }
-            if modifiers.iter().any(|modifier| modifier == "all_around"))
+            if modifiers.contains(&ToleranceModifier::AllAround))
         })
         .expect("CTC-01 all-around profile");
     assert_eq!(
@@ -606,8 +611,10 @@ fn nist_ctc_02_datum_material_conditions_preserve_the_serialized_pmi() {
         Tolerance::new(SurfaceProfile, 0.8, &["G", "H", "J"]),
         // Workbook row 21 specifies 1.2; source #184 references #355,
         // whose MEASURE_WITH_UNIT stores LENGTH_MEASURE(1.).
-        Tolerance::new(Position, 1.0, &["A", "B", "C"]).modified(&["least_material_requirement"]),
-        Tolerance::new(Position, 1.5, &["A", "B", "C"]).modified(&["maximum_material_requirement"]),
+        Tolerance::new(Position, 1.0, &["A", "B", "C"])
+            .modified(&[ToleranceModifier::LeastMaterialRequirement]),
+        Tolerance::new(Position, 1.5, &["A", "B", "C"])
+            .modified(&[ToleranceModifier::MaximumMaterialRequirement]),
     ];
     assert_each_present(&expected, &tolerances(result.ir()), Tolerance::agrees);
 }
@@ -659,7 +666,7 @@ fn nist_ctc_03_inch_dimensions_and_tolerances_match_the_nist_definition() {
         Tolerance::new(Perpendicularity, 0.01 * MM_PER_INCH, &["E"]),
         Tolerance::new(Position, 0.02 * MM_PER_INCH, &["A", "B"]),
         Tolerance::new(Position, 0.05 * MM_PER_INCH, &["D", "B", "C"])
-            .modified(&["maximum_material_requirement"]),
+            .modified(&[ToleranceModifier::MaximumMaterialRequirement]),
         Tolerance::new(Angularity, 0.04 * MM_PER_INCH, &["A"]),
         Tolerance::new(Position, 0.03 * MM_PER_INCH, &["D", "B", "C"]),
         Tolerance::new(
@@ -671,7 +678,7 @@ fn nist_ctc_03_inch_dimensions_and_tolerances_match_the_nist_definition() {
                 "C(maximum_material_requirement)",
             ],
         )
-        .modified(&["maximum_material_requirement"]),
+        .modified(&[ToleranceModifier::MaximumMaterialRequirement]),
         Tolerance::new(Position, 0.06 * MM_PER_INCH, &["D", "B", "C"]),
         Tolerance::new(Flatness, 0.005 * MM_PER_INCH, &[]),
     ];
@@ -744,7 +751,7 @@ fn nist_ftc_06_preserves_the_spherical_position_tolerance_zone() {
         .expect("spherical position tolerance");
     let PmiDefinition::GeometricTolerance {
         zones,
-        magnitude,
+        magnitude: Some(magnitude),
         tolerance: kind,
         ..
     } = &tolerance.definition
@@ -769,9 +776,9 @@ fn nist_ftc_07_profile_and_statistical_tolerances_match_the_nist_definition() {
     let expected = [
         Tolerance::new(Parallelism, 0.03 * MM_PER_INCH, &["A"]),
         Tolerance::new(Position, 0.04 * MM_PER_INCH, &["A", "B", "C"])
-            .modified(&["maximum_material_requirement"]),
+            .modified(&[ToleranceModifier::MaximumMaterialRequirement]),
         Tolerance::new(Position, 0.05 * MM_PER_INCH, &["A", "B", "C"])
-            .modified(&["statistical_tolerance"]),
+            .modified(&[ToleranceModifier::StatisticalTolerance]),
         Tolerance::new(Flatness, 0.01 * MM_PER_INCH, &[]),
         Tolerance::new(SurfaceProfile, 0.06 * MM_PER_INCH, &["A", "B", "C"]),
         Tolerance::new(SurfaceProfile, 0.04 * MM_PER_INCH, &["A", "B", "C"]),
@@ -798,7 +805,7 @@ fn nist_ftc_07_profile_and_statistical_tolerances_match_the_nist_definition() {
     assert!(
         (flatness.0.expect("unit diameter").value.get() - MM_PER_INCH).abs() < NIST_VALUE_TOLERANCE
     );
-    assert_eq!(flatness.1.as_deref(), Some("circular"));
+    assert_eq!(flatness.1, &Some(DefinedAreaUnit::Circular));
 }
 
 #[test]
@@ -853,7 +860,7 @@ fn nist_ftc_10_fit_and_zero_material_tolerances_match_the_nist_definition() {
             .expect("FTC-10 all-around tolerance");
         let PmiDefinition::GeometricTolerance {
             tolerance,
-            magnitude,
+            magnitude: Some(magnitude),
             modifiers,
             ..
         } = &annotation.definition
@@ -862,7 +869,7 @@ fn nist_ftc_10_fit_and_zero_material_tolerances_match_the_nist_definition() {
         };
         assert_eq!(*tolerance, kind);
         assert!((magnitude.get().value.get() - value).abs() < NIST_VALUE_TOLERANCE);
-        assert!(modifiers.iter().any(|modifier| modifier == "all_around"));
+        assert!(modifiers.contains(&ToleranceModifier::AllAround));
         assert_eq!(
             annotation
                 .targets
@@ -876,8 +883,8 @@ fn nist_ftc_10_fit_and_zero_material_tolerances_match_the_nist_definition() {
         Tolerance::new(Cylindricity, 0.1, &[]),
         Tolerance::new(Symmetry, 0.5, &["A", "J"]),
         Tolerance::new(Straightness, 0.2, &[]),
-        Tolerance::new(Position, 0.0, &["A", "B", "C"]).modified(&["maximum_material_requirement"]),
-        Tolerance::new(Position, 0.0, &["H", "K", "L"]).modified(&["least_material_requirement"]),
+        Tolerance::new(Position, 0.0, &["A", "B", "C"]).modified(&[ToleranceModifier::MaximumMaterialRequirement]),
+        Tolerance::new(Position, 0.0, &["H", "K", "L"]).modified(&[ToleranceModifier::LeastMaterialRequirement]),
         Tolerance::new(Position, 0.8, &["D", "E(maximum_material_requirement)-F(maximum_material_requirement)-G(maximum_material_requirement)"]),
     ], &tolerances(result.ir()), Tolerance::agrees);
 }

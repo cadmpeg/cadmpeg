@@ -48,9 +48,7 @@ fn unreadable_unrelated_members_preserve_geometry_source_image_and_named_loss() 
         );
         assert_eq!(decoded.ir().geometry, baseline.ir().geometry);
         assert_eq!(decoded.ir().model, baseline.ir().model);
-        assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-            .unwrap()
-            .is_ok());
+        assert!(cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().is_ok());
         assert!(<F3dCodec as CodecBackend>::validate_native(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             decoded.ir(),
@@ -324,9 +322,7 @@ fn each_member_part_links_to_its_own_member_definition() {
     owners.sort_unstable();
     owners.dedup();
     assert_eq!(owners.len(), 2, "each member owns its own part");
-    let findings = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
-        .unwrap()
-        .findings;
+    let findings = cadmpeg_ir::validate_neutral(decoded.ir()).unwrap().findings;
     assert!(
         !findings
             .iter()

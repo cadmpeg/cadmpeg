@@ -62,6 +62,9 @@ pub(super) fn boundary_fill(
     if boolean.is_none() {
         source.unstated("the result operation");
     }
+    if matches!(boolean, Some(Some(_))) {
+        source.unread.push("the target bodies");
+    }
     let tools_after = operands
         .and_then(|operands| operands.removal.as_ref())
         .map(|removal| {

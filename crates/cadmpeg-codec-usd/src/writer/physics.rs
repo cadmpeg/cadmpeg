@@ -1098,7 +1098,9 @@ impl Writer<'_> {
                 ),
                 (
                     "maxForce",
-                    drive.max_force.map(cadmpeg_ir::scalar::PositiveReal::get),
+                    drive
+                        .max_force
+                        .map(cadmpeg_ir::scalar::NonNegativeReal::get),
                     force,
                 ),
             ] {

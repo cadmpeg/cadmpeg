@@ -22,6 +22,7 @@ use crate::reader::design::Source;
 use crate::reader::features;
 use crate::reader::refusal::{Cause, Reading, Refusal};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// The assumption a chamfer with two setbacks states: the first lies on
 /// the face whose loop runs along the edge's own direction (§6.4), swapped
@@ -40,6 +41,18 @@ fn controls() -> BlendControls {
         keep_features: None,
         round_corners: None,
     }
+}
+
+/// Refuse an edge selection that repeats an id.
+fn stored_edges(ids: &[&str]) -> Reading<()> {
+    let mut distinct = BTreeSet::new();
+    if !ids.iter().all(|id| distinct.insert(*id)) {
+        return Err(Refusal::new(
+            Cause::Parameter("entities".into()),
+            "a deterministic selection repeats an id",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<FeatureOperation> {
@@ -89,7 +102,8 @@ pub(super) fn fillet(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
     }
     let input = context.state(source);
     let ids = picks::ids(source, "entities")?;
-    let seeds = picks::edge_picks(&ids, input.as_deref())?;
+    stored_edges(&ids)?;
+    let seeds = picks::edge_picks(source, "entities", &ids, input.as_deref())?;
     if seeds.is_empty() {
         return Err(Refusal::new(
             Cause::Parameter("entities".into()),
@@ -228,6 +242,7 @@ pub(super) fn chamfer(
             "entities names no edges",
         ));
     }
+    stored_edges(&ids)?;
     let tangent = source.flag("tangentPropagation")?;
     let flip = sided && source.flag("oppositeDirection")?;
     let overridden = if sided && features::parameter(source.record, "directionOverrides").is_ok() {
@@ -240,7 +255,7 @@ pub(super) fn chamfer(
         .copied()
         .filter(|id| tangent || !overridden.contains(id))
         .collect();
-    let overrides = picks::edge_picks(&overridden, input.as_deref())?;
+    let overrides = picks::edge_picks(source, "entities", &overridden, input.as_deref())?;
     let set = |edges, flip| ChamferSet {
         edges,
         size: Some(size.clone()),
@@ -250,7 +265,7 @@ pub(super) fn chamfer(
     };
     let mut sets = Vec::new();
     if !base.is_empty() {
-        let base = picks::edge_picks(&base, input.as_deref())?;
+        let base = picks::edge_picks(source, "entities", &base, input.as_deref())?;
         let edges = if tangent || features::parameter(source.record, "tangentPropagation").is_ok() {
             picks::blend(
                 base,
@@ -275,6 +290,8 @@ pub(super) fn chamfer(
             &mut native_options,
             "chamfer_seed_order",
             NativeOption::OrderedSelection(picks::selection(picks::edge_picks(
+                source,
+                "entities",
                 &ids,
                 input.as_deref(),
             )?)?),
@@ -502,7 +519,7 @@ pub(super) fn hole(source: &Source<'_>, context: &Context<'_, '_>) -> Reading<Fe
             }
             Targets::unread(Anchor::Input)
         } else {
-            Targets::Selected(picks::named_ids(ids)?)
+            Targets::Selected(picks::owned_ids(source, "scope", ids)?)
         }
     } else {
         Targets::unread(Anchor::Input)
@@ -659,5 +676,26 @@ fn standard(
             ))
         }
         _ => Err("the hole standard is outside the clearance and tapped forms".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_id_is_refused_on_the_entities_parameter() {
+        assert_eq!(
+            stored_edges(&["upright", "upright"]).unwrap_err(),
+            Refusal::new(
+                Cause::Parameter("entities".into()),
+                "a deterministic selection repeats an id",
+            )
+        );
+    }
+
+    #[test]
+    fn every_distinct_edge_is_admitted() {
+        assert_eq!(stored_edges(&["upright", "other"]), Ok(()));
     }
 }

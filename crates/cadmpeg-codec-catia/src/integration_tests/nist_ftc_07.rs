@@ -38,7 +38,6 @@ fn nist_ftc_07_transfers_every_solid_face_carrier(decoded: &EditableDecodeResult
     let validation = cadmpeg_ir::validate::validate_neutral_with_annotations(
         decoded.ir(),
         &decoded.source_fidelity().annotations,
-        decoded.report().losses.clone(),
     )
     .expect("validate FTC-07 exactness paths");
     let invalid_annotations: Vec<_> = validation
@@ -927,7 +926,7 @@ fn nist_ftc_07_transfers_the_semantic_step_geometric_tolerances(decoded: &Editab
         {
             decoded_tolerances.push((
                 tolerance.clone(),
-                magnitude.get().value.get(),
+                magnitude.as_ref().expect("magnitude").get().value.get(),
                 datum_system.as_ref().map(&labels).unwrap_or_default(),
             ));
         }

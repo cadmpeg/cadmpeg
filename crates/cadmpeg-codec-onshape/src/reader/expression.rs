@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use serde_json::Value;
 
 use super::history::History;
@@ -13,8 +13,18 @@ fn refused() -> Refusal {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Dimension {
     Scalar,
+    Count,
     Length,
     Angle,
+}
+
+impl Dimension {
+    pub(super) fn expression_dimension(self) -> Self {
+        match self {
+            Self::Count => Self::Scalar,
+            dimension => dimension,
+        }
+    }
 }
 
 pub(crate) struct Evaluated {
@@ -24,23 +34,11 @@ pub(crate) struct Evaluated {
     pub display_unit: Option<String>,
 }
 
-/// How the text of a definition relates to the text its record stores.
-#[derive(Debug, Clone)]
-pub(crate) enum SourceText {
-    /// The text is the stored text, or renders a stored value.
-    Rendered,
-    /// The text renders this stored text.
-    Source(String),
-    /// The text is a stored text the reader does not evaluate.
-    Untranslated,
-}
-
 /// The definition of a stored quantity: its text and the variables it reads.
 #[derive(Debug, Clone)]
 pub(crate) struct Definition {
     pub expression: String,
     pub dependencies: Vec<ParameterId>,
-    pub text: SourceText,
 }
 
 /// The definition of the stored quantity `parameter` of `dimension`. An
@@ -58,22 +56,16 @@ pub(super) fn definition(
             .ok_or("quantity expression must be a string")?;
         return Ok(match evaluate(source, dimension, history) {
             Ok(evaluated) => Definition {
-                text: if source == evaluated.expression {
-                    SourceText::Rendered
-                } else {
-                    SourceText::Source(source.to_owned())
-                },
                 expression: evaluated.expression,
                 dependencies: evaluated.dependencies,
             },
             Err(_) => Definition {
                 expression: source.to_owned(),
                 dependencies: Vec::new(),
-                text: SourceText::Untranslated,
             },
         });
     }
-    let unit = if dimension == Dimension::Scalar {
+    let unit = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         ""
     } else {
         unit(super::text(parameter, "units")?)
@@ -86,7 +78,6 @@ pub(super) fn definition(
             .trim_end()
             .to_owned(),
         dependencies: Vec::new(),
-        text: SourceText::Rendered,
     })
 }
 
@@ -104,7 +95,7 @@ pub(super) fn unit(unit: &str) -> Option<(f64, Dimension, &'static str)> {
 }
 
 pub(super) fn stored(parameter: &Value, dimension: Dimension) -> Option<f64> {
-    let factor = if dimension == Dimension::Scalar {
+    let factor = if matches!(dimension, Dimension::Scalar | Dimension::Count) {
         1.0
     } else {
         let (factor, actual, _) = unit(super::text(parameter, "units").ok()?)?;
@@ -145,7 +136,10 @@ pub(super) fn evaluate(
         display_unit: None,
     };
     let (value, actual, expression) = parser.sum(0)?;
-    if !parser.rest.trim().is_empty() || actual != dimension || !value.is_finite() {
+    if !parser.rest.trim().is_empty()
+        || actual != dimension.expression_dimension()
+        || !value.is_finite()
+    {
         return Err(Refusal::form("the variable expression has unresolved or mismatched units; this expression is not supported yet"));
     }
     Ok(Evaluated {
@@ -261,7 +255,11 @@ impl Parser<'_> {
             if !self.dependencies.contains(&param.id) {
                 self.dependencies.push(param.id.clone());
             }
-            return Ok((value, param.dimension, param.name.clone()));
+            return Ok((
+                value,
+                param.dimension.expression_dimension(),
+                param.name.clone(),
+            ));
         }
         self.rest = self.rest.trim_start();
         if self.rest.starts_with(|c: char| c.is_ascii_alphabetic()) {

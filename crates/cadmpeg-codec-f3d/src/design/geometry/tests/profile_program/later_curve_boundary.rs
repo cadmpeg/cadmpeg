@@ -46,11 +46,8 @@ fn lines(sketch: &Sketch, specs: &[LineSpec<'_>]) -> Vec<SketchEntity> {
             SketchEntity::new(
                 SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
                 sketch.id.clone(),
-                SketchGeometry::try_from(SketchGeometryDefinition::Line {
-                    start: Point2::new(start.0, start.1),
-                    end: Point2::new(end.0, end.1),
-                })
-                .unwrap(),
+                SketchGeometry::line(Point2::new(start.0, start.1), Point2::new(end.0, end.1))
+                    .unwrap(),
             )
         })
         .collect()

@@ -14,7 +14,7 @@ use crate::validate::referential_integrity::check_typed_references;
 /// The rules a nest check runs on a topology.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::validate) enum NestRules {
-    /// The rules history-body admission runs on a nest: coedge pairing, shell
+    /// The rules a decoder's reading of one body passes: coedge pairing, shell
     /// connectivity, wire topology, and edge ends, after the identity,
     /// reference, and typed reference checks of a closed nest.
     Admission,
@@ -27,8 +27,8 @@ pub(in crate::validate) enum NestRules {
 }
 
 /// The findings of `rules` on one `Topology` that `document` holds outside
-/// its current geometry: a resolved state, a history body's nest, or a
-/// witness body. The topology is checked as the geometry of a document of
+/// its current geometry: a resolved state or a witness body, or that a
+/// decoder reads. The topology is checked as the geometry of a document of
 /// its own, at `document`'s tolerances (part 10, Coincidence). A nest
 /// `closed` over its own references, with the keys of the `File` definitions
 /// of `document`, also has its identities, their order, and every reference

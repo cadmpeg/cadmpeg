@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Semantic annotation graph recovery.
+//! Annotation object graph recovery.
+
+pub(crate) mod hosts;
+pub(crate) mod pmi;
+mod text;
 
 use std::collections::{BTreeMap, HashMap};
 
 use cadmpeg_core::decode::DecodeContext;
+use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::Model;
-use cadmpeg_ir::scalar::{Angle, FiniteReal};
-use cadmpeg_ir::semantic_annotations::{
-    AnnotationDimensionKind, LineDirections, MeasuredOn, NumberFormat, SemanticAnnotation,
-    SemanticAnnotationId, SemanticAnnotationKind, ViewAxis,
-};
+use cadmpeg_ir::design::names::NativeNameValue;
+use cadmpeg_ir::pmi::display::NumberFormat;
+use cadmpeg_ir::scalar::FiniteReal;
 
 use crate::native::{
     sole_named_property, AnnotationRuntimeType, ObjectRecord, PropertyRecord,
@@ -34,7 +36,6 @@ pub(crate) fn transfer(
     let mut records = Vec::new();
     for object in objects {
         if let Some(kind) = AnnotationRuntimeType::from_label(&object.type_name) {
-            let schema = annotation_schema(kind);
             let source = by_owner
                 .get(object.id().as_str())
                 .map_or(&[][..], Vec::as_slice);
@@ -58,14 +59,11 @@ pub(crate) fn transfer(
                 }
             }
             let mut text = Vec::new();
-            if let Some(carrier) = schema.text {
-                for property in owned
-                    .iter()
-                    .filter(|property| property.name == carrier.property)
-                {
-                    match strict_text_values(ctx, property, carrier.type_name) {
+            if let Some((name, type_name)) = text_carrier(kind) {
+                for property in owned.iter().filter(|property| property.name == name) {
+                    match strict_text_values(ctx, property, type_name) {
                         Ok(values) => {
-                            text.extend(values);
+                            text.extend(values.into_iter().filter(|text| !text.trim().is_empty()));
                         }
                         Err(CodecError::ResourceLimit(limit)) => {
                             return Err(CodecError::ResourceLimit(limit))
@@ -94,201 +92,32 @@ pub(crate) fn transfer(
     Ok(records)
 }
 
-pub(crate) fn neutral_annotation_id(object: &str) -> Result<SemanticAnnotationId, CodecError> {
-    SemanticAnnotationId::mint(crate::native::model_id(
-        "semantic-annotation",
-        object,
-        "content",
-    ))
-    .map_err(CodecError::malformed)
-}
-
-pub(crate) fn transfer_neutral(
-    ctx: &DecodeContext<'_>,
-    model: &mut Model,
-    records: &[SemanticAnnotationRecord],
-    properties: &[PropertyRecord],
-    link_targets: &crate::drawing::LinkTargets,
-) -> Result<(), CodecError> {
-    for record in records {
-        let schema = annotation_schema(record.kind);
-        let mut owned = Vec::new();
-        owned.extend(
-            properties
-                .iter()
-                .filter(|property| property.owner == record.object),
-        );
-        validate_text_carriers(ctx, &owned, &schema)?;
-        let mut references = BTreeMap::new();
-        for (role, targets) in &record.references {
-            let mut selections = Vec::new();
-            for link in targets {
-                selections.extend(crate::drawing::link_references(
-                    link.as_ref(),
-                    link_targets,
-                )?);
-            }
-            references.insert(role.to_owned(), selections);
-        }
-        let mut parameters = BTreeMap::new();
-        for (name, value) in &record.parameters {
-            parameters.insert(name.to_owned(), value.to_owned());
-        }
-        let mut assets = Vec::new();
-        for name in &record.side_entries {
-            assets.push(
-                cadmpeg_ir::ids::Identity::try_from(crate::native::native_id("entry", name))
-                    .map_err(CodecError::malformed)?,
-            );
-        }
-        model.semantic_annotations.push(SemanticAnnotation {
-            text: record.text.clone(),
-            references: cadmpeg_core::text::named_entries(&record.object, references)?,
-            value: None,
-            format: match schema.text {
-                Some(carrier) if carrier.has_format_spec => {
-                    string_property(ctx, &owned, carrier.property, carrier.type_name)?
-                }
-                _ => None,
-            },
-            position: annotation_position(ctx, &owned, schema.position)?,
-            parameters: cadmpeg_core::text::named_entries(&record.object, parameters)?,
-            assets,
-            ..SemanticAnnotation::new(
-                neutral_annotation_id(&record.object)?,
-                cadmpeg_ir::ids::Identity::try_from(record.object.as_str())
-                    .map_err(CodecError::malformed)?,
-                schema.kind.clone(),
-                Some(record.kind.as_str().to_owned()),
-                Some(record.id.clone()),
-            )
-        });
-    }
-    Ok(())
-}
-
 pub(crate) fn is_annotation_type(type_name: &str) -> bool {
     AnnotationRuntimeType::from_label(type_name).is_some()
 }
 
-#[derive(Clone)]
-struct AnnotationSchema {
-    kind: SemanticAnnotationKind,
-    text: Option<TextCarrier>,
-    position: Option<&'static str>,
-}
-
-#[derive(Clone, Copy)]
-struct TextCarrier {
-    property: &'static str,
-    type_name: &'static str,
-    has_format_spec: bool,
-}
-
-fn annotation_schema(runtime_type: AnnotationRuntimeType) -> AnnotationSchema {
-    use SemanticAnnotationKind as Kind;
+/// The property whose text an annotation of the runtime type shows, with its
+/// property type.
+fn text_carrier(runtime_type: AnnotationRuntimeType) -> Option<(&'static str, &'static str)> {
+    use AnnotationRuntimeType as Kind;
     match runtime_type {
-        AnnotationRuntimeType::Annotation => AnnotationSchema {
-            kind: Kind::Text,
-            text: Some(TextCarrier {
-                property: "LabelText",
-                type_name: "App::PropertyStringList",
-                has_format_spec: false,
-            }),
-            position: Some("Position"),
-        },
-        AnnotationRuntimeType::AnnotationLabel => AnnotationSchema {
-            kind: Kind::Text,
-            text: Some(TextCarrier {
-                property: "LabelText",
-                type_name: "App::PropertyStringList",
-                has_format_spec: false,
-            }),
-            position: Some("TextPosition"),
-        },
-        AnnotationRuntimeType::DrawViewAnnotation
-        | AnnotationRuntimeType::DrawViewAnnotationPython => AnnotationSchema {
-            kind: Kind::Text,
-            text: Some(TextCarrier {
-                property: "Text",
-                type_name: "App::PropertyStringList",
-                has_format_spec: false,
-            }),
-            position: None,
-        },
-        AnnotationRuntimeType::DrawRichAnno | AnnotationRuntimeType::DrawRichAnnoPython => {
-            AnnotationSchema {
-                kind: Kind::Text,
-                text: Some(TextCarrier {
-                    property: "AnnoText",
-                    type_name: "App::PropertyString",
-                    has_format_spec: false,
-                }),
-                position: None,
-            }
+        Kind::Annotation | Kind::AnnotationLabel => Some(("LabelText", "App::PropertyStringList")),
+        Kind::DrawViewAnnotation | Kind::DrawViewAnnotationPython => {
+            Some(("Text", "App::PropertyStringList"))
         }
-        AnnotationRuntimeType::DrawViewDimension
-        | AnnotationRuntimeType::DrawViewDimExtent
-        | AnnotationRuntimeType::LandmarkDimension => AnnotationSchema {
-            kind: Kind::Dimension,
-            text: Some(TextCarrier {
-                property: "FormatSpec",
-                type_name: "App::PropertyString",
-                has_format_spec: true,
-            }),
-            position: None,
-        },
-        AnnotationRuntimeType::DrawViewBalloon => AnnotationSchema {
-            kind: Kind::Balloon,
-            text: Some(TextCarrier {
-                property: "Text",
-                type_name: "App::PropertyString",
-                has_format_spec: false,
-            }),
-            position: None,
-        },
-        AnnotationRuntimeType::DrawLeaderLine | AnnotationRuntimeType::DrawLeaderLinePython => {
-            AnnotationSchema {
-                kind: Kind::Leader,
-                text: None,
-                position: None,
-            }
+        Kind::DrawRichAnno | Kind::DrawRichAnnoPython => Some(("AnnoText", "App::PropertyString")),
+        Kind::DrawViewDimension | Kind::DrawViewDimExtent | Kind::LandmarkDimension => {
+            Some(("FormatSpec", "App::PropertyString"))
         }
-        AnnotationRuntimeType::DrawViewSymbol
-        | AnnotationRuntimeType::DrawViewSymbolPython
-        | AnnotationRuntimeType::DrawWeldSymbol
-        | AnnotationRuntimeType::DrawWeldSymbolPython => AnnotationSchema {
-            kind: Kind::Symbol,
-            text: Some(TextCarrier {
-                property: "TailText",
-                type_name: "App::PropertyString",
-                has_format_spec: false,
-            }),
-            position: None,
-        },
-    }
-}
-
-fn annotation_position(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    carrier: Option<&str>,
-) -> Result<Option<cadmpeg_ir::units::FiniteVector<3>>, CodecError> {
-    match carrier {
-        Some(name) => {
-            let position =
-                optional_vector_property(ctx, properties, name, &["App::PropertyVector"])?;
-            position
-                .map(|position| {
-                    cadmpeg_ir::units::FiniteVector::new(position).ok_or_else(|| {
-                        CodecError::Malformed(
-                            "annotation position contains a non-finite coordinate".into(),
-                        )
-                    })
-                })
-                .transpose()
-        }
-        None => Ok(None),
+        Kind::DrawViewBalloon => Some(("Text", "App::PropertyString")),
+        Kind::DrawViewSymbol
+        | Kind::DrawViewSymbolPython
+        | Kind::DrawWeldSymbol
+        | Kind::DrawWeldSymbolPython => Some(("TailText", "App::PropertyString")),
+        Kind::DrawLeaderLine
+        | Kind::DrawLeaderLinePython
+        | Kind::DrawViewImage
+        | Kind::DrawViewImagePython => None,
     }
 }
 
@@ -345,28 +174,6 @@ fn optional_vector_property(
             property.id
         ))),
     }
-}
-
-fn string_property(
-    ctx: &DecodeContext<'_>,
-    properties: &[&PropertyRecord],
-    name: &str,
-    type_name: &str,
-) -> Result<Option<String>, CodecError> {
-    let Some(property) = typed_property(properties, name, &[type_name])? else {
-        return Ok(None);
-    };
-    let attributes = direct_value_attributes(ctx, property, "String", &["value"])?;
-    attributes
-        .into_iter()
-        .find_map(|(name, value)| (name == "value").then_some(value))
-        .map(Some)
-        .ok_or_else(|| {
-            CodecError::malformed(format_args!(
-                "annotation property {} string value is missing value",
-                property.id
-            ))
-        })
 }
 
 /// The value of a Boolean property.
@@ -435,36 +242,28 @@ pub(crate) fn enumeration_entry<'a>(
     label.as_deref().or_else(|| built_in.get(*index).copied())
 }
 
+/// The property `name`, where it has one of the expected types.
 fn typed_property<'a>(
     properties: &[&'a PropertyRecord],
     name: &str,
     type_names: &[&str],
 ) -> Result<Option<&'a PropertyRecord>, CodecError> {
-    let Some(property) = sole_named_property("annotation", properties, name)? else {
-        return Ok(None);
-    };
-    if !type_names.contains(&property.type_name.as_str()) {
-        let expected = type_names.join(" or ");
-        return Err(CodecError::malformed(format_args!(
-            "annotation property {name} has runtime type {}, expected {expected}",
-            property.type_name
-        )));
-    }
-    Ok(Some(property))
+    Ok(sole_named_property("annotation", properties, name)?
+        .filter(|property| type_names.contains(&property.type_name.as_str())))
 }
 
-fn validate_text_carriers(
+/// The text fragments of the annotation's text property, blank ones too.
+fn texts(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
-    schema: &AnnotationSchema,
-) -> Result<(), CodecError> {
-    let Some(carrier) = &schema.text else {
-        return Ok(());
+    runtime_type: AnnotationRuntimeType,
+) -> Result<Option<Vec<String>>, CodecError> {
+    let Some((name, type_name)) = text_carrier(runtime_type) else {
+        return Ok(None);
     };
-    if let Some(property) = typed_property(properties, carrier.property, &[carrier.type_name])? {
-        strict_text_values(ctx, property, carrier.type_name)?;
-    }
-    Ok(())
+    typed_property(properties, name, &[type_name])?
+        .map(|property| strict_text_values(ctx, property, type_name))
+        .transpose()
 }
 
 fn direct_value_attributes(
@@ -541,11 +340,7 @@ fn strict_text_values(
                     property.id
                 ))
             })?;
-        let mut values = Vec::new();
-        if !value.trim().is_empty() {
-            values.push(value);
-        }
-        return Ok(values);
+        return Ok(vec![value]);
     }
     let document = ctx
         .parse_xml(property.xml.text(), "FreeCAD XML tree")
@@ -628,9 +423,7 @@ fn strict_text_values(
                 property.id
             ))
         })?;
-        if !value.trim().is_empty() {
-            texts.push(value.to_owned());
-        }
+        texts.push(value.to_owned());
     }
     Ok(texts)
 }
@@ -675,204 +468,57 @@ fn has_non_whitespace_text(value: roxmltree::Node<'_, '_>) -> bool {
         .any(|child| child.is_text() && child.text().is_some_and(|text| !text.trim().is_empty()))
 }
 
-pub(crate) fn enrich_dimensions(
-    ctx: &DecodeContext<'_>,
-    model: &mut Model,
-    properties: &[PropertyRecord],
-    losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
-) -> Result<(), CodecError> {
-    use crate::loss::FreecadLossCode;
-    use cadmpeg_ir::semantic_annotations::AnnotationDimensionKind as DimensionKind;
-
-    for annotation in &mut model.semantic_annotations {
-        if annotation.kind != SemanticAnnotationKind::Dimension {
-            continue;
-        }
-        let owned: Vec<_> = properties
-            .iter()
-            .filter(|p| p.owner == annotation.object.as_str())
-            .collect();
-        if let Some(property) = typed_property(&owned, "Type", &["App::PropertyEnumeration"])? {
-            let xml = ctx.parse_xml(property.xml.text(), "dimension type")?;
-            let selected = xml
-                .root_element()
-                .children()
-                .find(|n| n.has_tag_name("Integer"))
-                .and_then(|n| n.attribute("value"))
-                .unwrap_or("");
-            let custom = xml
-                .root_element()
-                .children()
-                .find(|n| n.has_tag_name("CustomEnumList"));
-            let label = custom.and_then(|list| {
-                let index = selected.parse::<usize>().ok()?;
-                list.children()
-                    .filter(|n| n.has_tag_name("Enum"))
-                    .nth(index)?
-                    .attribute("value")
-            });
-            let kind = match label {
-                Some("Distance") => Some(DimensionKind::Distance),
-                Some("DistanceX") => Some(DimensionKind::HorizontalDistance),
-                Some("DistanceY") => Some(DimensionKind::VerticalDistance),
-                Some("Radius") => Some(DimensionKind::Radius),
-                Some("Diameter") => Some(DimensionKind::Diameter),
-                Some("Angle") => Some(DimensionKind::Angle),
-                Some("Angle3Pt") => Some(DimensionKind::ThreePointAngle),
-                Some("Area") => Some(DimensionKind::Area {
-                    holes_excluded: None,
-                }),
-                None if custom.is_none() && selected == "0" => Some(DimensionKind::Distance),
-                None if custom.is_none() => match selected {
-                    "1" => Some(DimensionKind::HorizontalDistance),
-                    "2" => Some(DimensionKind::VerticalDistance),
-                    "4" => Some(DimensionKind::Radius),
-                    "5" => Some(DimensionKind::Diameter),
-                    "6" => Some(DimensionKind::Angle),
-                    "7" => Some(DimensionKind::ThreePointAngle),
-                    "8" => Some(DimensionKind::Area {
-                        holes_excluded: None,
-                    }),
-                    _ => None,
-                },
-                _ => None,
-            };
-            annotation.dimension_kind = Some(kind.unwrap_or_else(|| {
-                losses.push(
-                    FreecadLossCode::DrawingDimensionKindNotTransferred.note(property.id.clone()),
-                );
-                DimensionKind::Other {
-                    native_type: label.unwrap_or(selected).to_owned(),
-                }
-            }));
-        }
-        let mut arbitrary_tolerances = false;
-        for name in ["Arbitrary", "ArbitraryTolerances"] {
-            if let Some(property) = typed_property(&owned, name, &["App::PropertyBool"])? {
-                let attributes = direct_value_attributes(ctx, property, "Bool", &["value"])?;
-                let enabled = match attributes.get("value").map(String::as_str) {
-                    Some("true" | "1") => true,
-                    Some("false" | "0") => false,
-                    _ => return Err(CodecError::malformed("invalid dimension arbitrary flag")),
-                };
-                if name == "Arbitrary" && enabled {
-                    annotation.text_override.clone_from(&annotation.format);
-                }
-                if name == "ArbitraryTolerances" {
-                    arbitrary_tolerances = enabled;
-                }
-            }
-        }
-        let angular = matches!(
-            annotation.dimension_kind,
-            Some(DimensionKind::Angle | DimensionKind::ThreePointAngle)
-        );
-        for (name, slot) in [
-            ("OverTolerance", &mut annotation.upper_tolerance),
-            ("UnderTolerance", &mut annotation.lower_tolerance),
-        ] {
-            let value =
-                optional_scalar_property(ctx, &owned, name, &["App::PropertyQuantityConstraint"])?;
-            if let Some(value) = value {
-                let value = FiniteReal::new(if angular { value.to_radians() } else { value })
-                    .ok_or_else(|| CodecError::malformed("dimension tolerance must be finite"))?;
-                if value.get() != 0.0 {
-                    if arbitrary_tolerances {
-                        losses.push(
-                            FreecadLossCode::DrawingDimensionToleranceNotTransferred
-                                .note(format!("{}: {name}", annotation.id)),
-                        );
-                    } else {
-                        *slot = Some(value);
-                    }
-                }
-            }
-        }
-        if arbitrary_tolerances {
-            for name in ["FormatSpecOverTolerance", "FormatSpecUnderTolerance"] {
-                if string_property(ctx, &owned, name, "App::PropertyString")?.is_some() {
-                    losses.push(
-                        FreecadLossCode::DrawingDimensionToleranceNotTransferred
-                            .note(format!("{}: {name}", annotation.id)),
-                    );
-                }
-            }
-        }
-        dimension_semantics(ctx, annotation, &owned)?;
-    }
-    Ok(())
+/// What a dimension object measures.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DimensionType {
+    Distance,
+    DistanceX,
+    DistanceY,
+    Radius,
+    Diameter,
+    Angle,
+    Angle3Pt,
+    Area,
+    /// Another selection, by its label or its index.
+    Other(NativeNameValue),
 }
 
-/// The `TechDraw` 1.1.4 dimension properties that state what a dimension
-/// measures and how it shows its value (`DrawViewDimension.cpp`,
-/// `DimensionFormatter.cpp`).
-fn dimension_semantics(
+/// The selection of a dimension's `Type`. A dimension that stores none has
+/// the first.
+pub(crate) fn dimension_type(
     ctx: &DecodeContext<'_>,
-    annotation: &mut SemanticAnnotation,
-    owned: &[&PropertyRecord],
-) -> Result<(), CodecError> {
-    if annotation.runtime_type.as_deref() == Some("TechDraw::DrawViewDimExtent") {
-        let direction = enumeration_property(ctx, owned, "DirExtent")?;
-        let axis = match enumeration_entry(direction.as_ref(), &["Horizontal", "Vertical"]) {
-            Some("Horizontal") => Some(ViewAxis::X),
-            Some("Vertical") => Some(ViewAxis::Y),
-            _ => None,
-        };
-        if let Some(axis) = axis {
-            annotation.dimension_kind = Some(AnnotationDimensionKind::Extent { axis });
-        }
-    }
-    if let Some(AnnotationDimensionKind::Area { holes_excluded }) = &mut annotation.dimension_kind {
-        *holes_excluded = bool_property(ctx, owned, "UseActualArea")?;
-    }
-    annotation.measured_on =
-        if annotation.runtime_type.as_deref() == Some("TechDraw::LandmarkDimension") {
-            Some(MeasuredOn::Model)
-        } else {
-            let measure = enumeration_property(ctx, owned, "MeasureType")?;
-            match enumeration_entry(measure.as_ref(), &["True", "Projected"]) {
-                Some("True") => Some(MeasuredOn::Model),
-                Some("Projected") => Some(MeasuredOn::View),
-                _ => None,
-            }
-        };
-    annotation.basic = bool_property(ctx, owned, "TheoreticalExact")?;
-    if let Some(inverted) = bool_property(ctx, owned, "Inverted")? {
-        if matches!(
-            annotation.dimension_kind,
-            Some(AnnotationDimensionKind::Angle | AnnotationDimensionKind::ThreePointAngle)
-        ) {
-            annotation.reflex = Some(inverted);
-        } else {
-            annotation.negated = Some(inverted);
-        }
-    }
-    if bool_property(ctx, owned, "AngleOverride")? == Some(true) {
-        let angle = |name| -> Result<Option<Angle>, CodecError> {
-            Ok(
-                optional_scalar_property(ctx, owned, name, &["App::PropertyAngle"])?
-                    .and_then(|degrees| Angle::new(degrees.to_radians())),
-            )
-        };
-        if let (Some(dimension_line), Some(extension_lines)) =
-            (angle("LineAngle")?, angle("ExtensionAngle")?)
-        {
-            annotation.line_directions = Some(LineDirections {
-                dimension_line,
-                extension_lines,
-            });
-        }
-    }
-    if bool_property(ctx, owned, "EqualTolerance")? == Some(true) {
-        if let Some(upper) = annotation.upper_tolerance {
-            annotation.lower_tolerance = FiniteReal::new(-upper.get());
-        }
-    }
-    annotation.number_format = annotation.format.as_deref().and_then(number_format);
-    if let Some(format) = &mut annotation.number_format {
-        format.unit_shown = bool_property(ctx, owned, "ShowUnits")?;
-    }
-    Ok(())
+    properties: &[&PropertyRecord],
+) -> Result<DimensionType, CodecError> {
+    const BUILT_IN: &[&str] = &[
+        "Distance",
+        "DistanceX",
+        "DistanceY",
+        "DistanceZ",
+        "Radius",
+        "Diameter",
+        "Angle",
+        "Angle3Pt",
+        "Area",
+    ];
+    let Some(selected) = enumeration_property(ctx, properties, "Type")? else {
+        return Ok(DimensionType::Distance);
+    };
+    let (index, _) = &selected;
+    Ok(match enumeration_entry(Some(&selected), BUILT_IN) {
+        Some("Distance") => DimensionType::Distance,
+        Some("DistanceX") => DimensionType::DistanceX,
+        Some("DistanceY") => DimensionType::DistanceY,
+        Some("Radius") => DimensionType::Radius,
+        Some("Diameter") => DimensionType::Diameter,
+        Some("Angle") => DimensionType::Angle,
+        Some("Angle3Pt") => DimensionType::Angle3Pt,
+        Some("Area") => DimensionType::Area,
+        label => DimensionType::Other(match label.and_then(NonBlankString::new) {
+            Some(label) => NativeNameValue::Text(label),
+            None => NativeNameValue::Integers(vec![i64::try_from(*index)
+                .map_err(|_| CodecError::malformed("dimension type index exceeds i64"))?]),
+        }),
+    })
 }
 
 /// The meaning of a `FormatSpec`: `%.Nf` is `decimals: N`, `%.Nw` the same
@@ -912,9 +558,10 @@ fn number_format(spec: &str) -> Option<NumberFormat> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::is_annotation_type;
+    use crate::test_support::presentation;
     use crate::test_support::test_archive::{archive, archive_entries, assert_valid_document};
     use crate::FcstdCodec;
-    use cadmpeg_ir::semantic_annotations::SemanticAnnotationKind as Kind;
+    use cadmpeg_ir::pmi::{Placement, PmiAnnotation, PmiTarget, PresentationForm};
     use cadmpeg_ir::{Codec, DecodeOptions};
     use std::io::Cursor;
 
@@ -937,6 +584,8 @@ pub(crate) mod tests {
             "TechDraw::DrawViewSymbolPython",
             "TechDraw::DrawWeldSymbol",
             "TechDraw::DrawWeldSymbolPython",
+            "TechDraw::DrawViewImage",
+            "TechDraw::DrawViewImagePython",
         ] {
             assert!(is_annotation_type(runtime_type), "{runtime_type}");
         }
@@ -951,6 +600,21 @@ pub(crate) mod tests {
         }
     }
 
+    /// The stated value of one stored property.
+    fn option(annotation: &PmiAnnotation, name: &str) -> serde_json::Value {
+        let (_, value) = annotation
+            .native_options
+            .iter()
+            .chain(&annotation.source_settings)
+            .find(|(key, _)| key.as_str().strip_prefix("fcstd:") == Some(name))
+            .unwrap_or_else(|| panic!("{name}"));
+        cadmpeg_core::serde_erase::json::to_value(value).expect("option")
+    }
+
+    fn length(value: f64) -> serde_json::Value {
+        cadmpeg_core::json!({"kind": "length", "value": {"kind": "literal", "value": value}})
+    }
+
     #[test]
     fn transfers_app_annotation_text_and_position_carriers() {
         let document = r#"<Document SchemaVersion="4" FileVersion="1">
@@ -963,7 +627,8 @@ pub(crate) mod tests {
   <Property name="LabelText" type="App::PropertyStringList"><StringList count="1"><String value="NOTE"/></StringList></Property>
   <Property name="Position" type="App::PropertyVector"><PropertyVector valueX="1" valueY="2" valueZ="3"/></Property>
  </Properties></Object>
- <Object name="Label"><Properties Count="2">
+ <Object name="Label"><Properties Count="3">
+  <Property name="BasePosition" type="App::PropertyVector"><PropertyVector valueX="10" valueY="20" valueZ="30"/></Property>
   <Property name="LabelText" type="App::PropertyStringList"><StringList count="1"><String value="LABEL"/></StringList></Property>
   <Property name="TextPosition" type="App::PropertyVector"><PropertyVector valueX="4" valueY="5" valueZ="6"/></Property>
  </Properties></Object>
@@ -975,25 +640,24 @@ pub(crate) mod tests {
             )
             .expect("App annotations");
 
-        let annotations = &result.ir().model.semantic_annotations;
-        assert_eq!(annotations.len(), 2);
-        let note = annotations
-            .iter()
-            .find(|annotation| annotation.runtime_type.as_deref() == Some("App::Annotation"))
-            .expect("note annotation");
-        assert_eq!(note.text, ["NOTE"]);
+        for (name, text, at) in [
+            ("Note", "NOTE", [1.0, 2.0, 3.0]),
+            ("Label", "LABEL", [14.0, 25.0, 36.0]),
+        ] {
+            let (_, shown) = presentation(result.ir(), name);
+            assert_eq!(shown.form, Some(PresentationForm::Note));
+            assert_eq!(shown.text.as_deref(), Some(text));
+            let Some(Placement::Point(point)) = &shown.placement else {
+                panic!("{name} is at {:?}", shown.placement)
+            };
+            assert_eq!([point.x, point.y, point.z], at);
+        }
         assert_eq!(
-            note.position.map(cadmpeg_ir::units::FiniteVector::get),
-            Some([1.0, 2.0, 3.0])
-        );
-        let label = annotations
-            .iter()
-            .find(|annotation| annotation.runtime_type.as_deref() == Some("App::AnnotationLabel"))
-            .expect("label annotation");
-        assert_eq!(label.text, ["LABEL"]);
-        assert_eq!(
-            label.position.map(cadmpeg_ir::units::FiniteVector::get),
-            Some([4.0, 5.0, 6.0])
+            option(presentation(result.ir(), "Label").0, "BasePosition"),
+            cadmpeg_core::json!({
+                "kind": "vector",
+                "value": {"x": 10.0, "y": 20.0, "z": 30.0}
+            })
         );
     }
 
@@ -1179,18 +843,15 @@ pub(crate) mod tests {
             )
             .expect("historical annotation positions");
 
-        assert_eq!(
-            result
-                .ir()
-                .model
-                .semantic_annotations
-                .iter()
-                .map(|annotation| annotation
-                    .position
-                    .map(cadmpeg_ir::units::FiniteVector::get))
-                .collect::<Vec<_>>(),
-            [None, None]
-        );
+        for (name, x, y) in [("Note", 10.0, 20.0), ("Rich", 30.0, 40.0)] {
+            let (annotation, shown) = presentation(result.ir(), name);
+            assert_eq!(shown.placement, None);
+            let stored = |name| option(annotation, name)["value"]["value"].clone();
+            assert_eq!(
+                [stored("X"), stored("Y")],
+                [x, y].map(serde_json::Value::from)
+            );
+        }
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
     }
@@ -1210,11 +871,11 @@ pub(crate) mod tests {
                 &DecodeOptions::default(),
             )
             .unwrap();
-        assert_eq!(result.ir().model.semantic_annotations.len(), 3);
-        for annotation in &result.ir().model.semantic_annotations {
-            assert!(annotation.position.is_none());
-            assert!(annotation.parameters["X"].contains("10"));
-            assert!(annotation.parameters["Y"].contains("20"));
+        for name in ["Dim", "Balloon", "Note"] {
+            let (annotation, shown) = presentation(result.ir(), name);
+            assert_eq!(shown.placement, None);
+            assert_eq!(option(annotation, "X"), length(10.0));
+            assert_eq!(option(annotation, "Y"), length(20.0));
         }
     }
 
@@ -1250,7 +911,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn rejects_wrong_annotation_carrier_types() {
+    fn an_annotation_property_of_another_type_stays_an_option() {
         let documents = [
             r#"<Document SchemaVersion="4" FileVersion="1">
 <Objects Count="1"><Object type="App::Annotation" name="Note"/></Objects>
@@ -1265,16 +926,21 @@ pub(crate) mod tests {
 <Property name="Position" type="App::PropertyString"><String value="1,2,3"/></Property>
 </Properties></Object></ObjectData></Document>"#,
         ];
-        for document in documents {
-            assert!(matches!(
-                FcstdCodec.decode(
+        for (document, name, stored) in [
+            (documents[0], "LabelText", "NOTE"),
+            (documents[1], "Position", "1,2,3"),
+        ] {
+            let result = FcstdCodec
+                .decode(
                     &mut Cursor::new(archive(document)),
                     &DecodeOptions::default(),
-                ),
-                Err(cadmpeg_ir::DecodeFailure::Codec(
-                    cadmpeg_core::CodecError::Malformed(_)
-                ))
-            ));
+                )
+                .expect("a property of another type refuses no document");
+            let (annotation, shown) = presentation(result.ir(), "Note");
+            assert_eq!(shown.text.is_none(), name == "LabelText");
+            assert_eq!(shown.placement.is_none(), name == "Position");
+            assert_eq!(option(annotation, name)["value"]["value"], stored);
+            assert_valid_document(result.ir());
         }
     }
 
@@ -1359,54 +1025,24 @@ pub(crate) mod tests {
             .drawings
             .iter()
             .all(|drawing| !drawing.id.as_str().ends_with("#Dimension:entity")));
-        assert_eq!(result.ir().model.semantic_annotations.len(), 2);
-        let semantic_dimension = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.object.as_str().ends_with("#Dimension"))
-            .expect("semantic dimension");
-        assert_eq!(
-            semantic_dimension.kind,
-            cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Dimension
-        );
-        assert_eq!(semantic_dimension.text, ["12.5 mm"]);
-        assert_eq!(semantic_dimension.format.as_deref(), Some("12.5 mm"));
-        assert_eq!(semantic_dimension.value, None);
-        assert!(semantic_dimension.position.is_none());
-        assert_eq!(
-            semantic_dimension.references["References2D"][0].native_text(),
-            Some("Model.Edge1")
-        );
-        let semantic_note = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.object.as_str().ends_with("#Note"))
-            .expect("semantic note");
-        assert_eq!(
-            semantic_note.kind,
-            cadmpeg_ir::semantic_annotations::SemanticAnnotationKind::Text
-        );
-        assert_eq!(semantic_note.text, ["INSPECT"]);
-        let neutral_view = result
-            .ir()
-            .model
-            .drawings
-            .iter()
-            .find(|drawing| drawing.id.as_str().ends_with("#View:entity"))
-            .expect("neutral view");
-        assert_eq!(
-            semantic_note.references["View"],
-            [cadmpeg_ir::ReferenceSelection::new(
-                cadmpeg_ir::ReferenceTarget::Drawing {
-                    drawing: neutral_view.id.clone(),
-                    part: None,
-                }
-            )]
-        );
+        let (semantic, _) = crate::test_support::dimension(result.ir(), "Dimension");
+        let (shown, depiction) = presentation(result.ir(), "Dimension");
+        assert_eq!(depiction.semantics, vec![semantic.id.clone()]);
+        assert_eq!(depiction.placement, None);
+        assert_eq!(depiction.text, None);
+        let text = |text: &str| cadmpeg_core::json!({"kind": "text", "value": {"kind": "literal", "value": text}});
+        let links = |text_of: &str| cadmpeg_core::json!({"kind": "list", "value": [text(text_of)]});
+        assert_eq!(option(shown, "FormatSpec"), text("12.5 mm"));
+        assert_eq!(option(semantic, "BaseView"), links("View"));
+        assert_eq!(option(semantic, "Source3d"), links("Model.Edge2"));
+        assert!(matches!(
+            semantic.targets.as_slice(),
+            [target] if matches!(&target.entity, PmiTarget::Unresolved { .. })
+        ));
+        let (note, shown) = presentation(result.ir(), "Note");
+        assert_eq!(shown.form, Some(PresentationForm::Note));
+        assert_eq!(shown.text.as_deref(), Some("INSPECT"));
+        assert_eq!(option(note, "View"), links("View"));
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
     }
@@ -1442,39 +1078,40 @@ pub(crate) mod tests {
                 &DecodeOptions::default(),
             )
             .expect("annotation families");
-        let kinds = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .map(|annotation| annotation.kind.clone())
-            .collect::<Vec<_>>();
-        assert_eq!(kinds, [Kind::Balloon, Kind::Leader, Kind::Symbol]);
-        assert!(result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .all(|annotation| !annotation.object.as_str().ends_with("#Datum")
-                && !annotation.object.as_str().ends_with("#Tolerance")));
-        let balloon = &result.ir().model.semantic_annotations[0];
-        assert_eq!(balloon.text, ["7"]);
+        assert_eq!(result.ir().model.pmi.len(), 3);
+        let (balloon, shown) = presentation(result.ir(), "Balloon");
+        assert_eq!(shown.form, Some(PresentationForm::Balloon { tip: None }));
+        assert_eq!(shown.text.as_deref(), Some("7"));
         assert_eq!(
-            balloon.references["Source"][0]
-                .native_text()
-                .and_then(|text| text.split_once('.'))
-                .map(|(_, subelement)| subelement),
-            Some("Face1")
+            option(balloon, "Source"),
+            cadmpeg_core::json!({
+                "kind": "list",
+                "value": [{"kind": "text", "value": {"kind": "literal", "value": "Model.Face1"}}]
+            })
         );
-        let symbol = result
-            .ir()
-            .model
-            .semantic_annotations
-            .iter()
-            .find(|annotation| annotation.kind == Kind::Symbol)
-            .expect("semantic symbol");
+        let (_, leader) = presentation(result.ir(), "Leader");
+        assert_eq!(
+            leader.form,
+            Some(PresentationForm::Leader { path: Vec::new() })
+        );
+        let (_, symbol) = presentation(result.ir(), "Symbol");
+        assert_eq!(symbol.form, Some(PresentationForm::Symbol));
         assert_eq!(symbol.assets.len(), 1);
-        assert!(symbol.assets[0].as_str().ends_with("symbol.svg"));
+        let [asset] = result.ir().model.assets.as_slice() else {
+            panic!("one picture")
+        };
+        assert_eq!(asset.id.as_str(), symbol.assets[0].as_str());
+        assert_eq!(
+            asset
+                .media_type
+                .as_ref()
+                .map(cadmpeg_core::text::NonBlankString::as_str),
+            Some("image/svg+xml")
+        );
+        assert!(matches!(
+            &asset.content,
+            cadmpeg_ir::assets::AssetContent::Embedded { data } if data.as_bytes() == b"<svg/>"
+        ));
         assert!(crate::test_support::validate_native(result.ir()).is_empty());
         assert_valid_document(result.ir());
     }

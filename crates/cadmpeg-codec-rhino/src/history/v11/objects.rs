@@ -6,14 +6,14 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::IdentityKey;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::FiniteVector;
 
 use super::options::{
@@ -282,24 +282,6 @@ impl<'c, 'd> NativeObject<'c, 'd> {
             }
         }
         self.state(id, "polyedge_reference", options, picks, None)
-    }
-
-    /// A detail view. `boundary` names the boundary curve.
-    pub(crate) fn detail(
-        self,
-        page_per_model_ratio: Option<f64>,
-        boundary: &str,
-    ) -> Result<PendingNative, CodecError> {
-        let id = FeatureId::compose(
-            &cadmpeg_ir::identity_namespace!("rhino", "detail", "feature"),
-            self.key.clone(),
-        );
-        let mut options = self.options();
-        options.carrier("boundary", boundary)?;
-        if let Some(ratio) = page_per_model_ratio {
-            options.scalar("page_per_model_ratio", ratio)?;
-        }
-        self.state(id, "detail_view", options, BTreeMap::new(), None)
     }
 
     /// A curve on a surface: each of its carriers under its role.

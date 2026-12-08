@@ -921,12 +921,23 @@ fn multi_asset_f3d(include_design_brep: bool, design_subtype: &str) -> Vec<u8> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SketchAnnotationCase {
     Valid,
+    /// The points are 5e-6 mm further apart than the dimension states.
+    Residual,
     Ambiguous,
     UnknownOperand,
     MetadataCount,
 }
 
 pub(crate) fn f3d_with_generated_sketch_annotation(case: SketchAnnotationCase) -> Vec<u8> {
+    f3d_with_generated_sketch_annotation_and_tolerance(case, 1.0e-6)
+}
+
+/// [`f3d_with_generated_sketch_annotation`] with `resabs`, in cm, as the linear
+/// tolerance of the kernel.
+pub(crate) fn f3d_with_generated_sketch_annotation_and_tolerance(
+    case: SketchAnnotationCase,
+    resabs: f64,
+) -> Vec<u8> {
     let (mut bulk, mut records) = generated_design_sketch_dimension_bulkstream();
     let offset = |index| {
         usize::try_from(
@@ -941,7 +952,10 @@ pub(crate) fn f3d_with_generated_sketch_annotation(case: SketchAnnotationCase) -
     let owner = offset(1203);
     let parameter = offset(1204);
     let companion = offset(1205);
-    if case != SketchAnnotationCase::Valid {
+    if case == SketchAnnotationCase::Residual {
+        let second_point_u = offset(1302) + 89;
+        bulk[second_point_u..second_point_u + 8].copy_from_slice(&(1.0f64 + 5e-7).to_le_bytes());
+    } else if case != SketchAnnotationCase::Valid {
         let second_point_v = offset(1302) + 97;
         bulk[second_point_v..second_point_v + 8].copy_from_slice(&1.0f64.to_le_bytes());
     }
@@ -999,12 +1013,13 @@ pub(crate) fn f3d_with_generated_sketch_annotation(case: SketchAnnotationCase) -
     frame.resize(paired + 59, 0);
     insert_frame_in_preceding_companion(&mut bulk, &mut records, &frame);
     let meta = generated_design_sketch_dimension_metastream(&records);
-    f3d_with_smbh_and_instance_properties_and_design_with_metastream(
-        &synthetic_geometry_smbh(),
-        &[],
-        &bulk,
-        &meta,
-    )
+    let mut smbh = synthetic_geometry_smbh();
+    let stated = smbh
+        .windows(8)
+        .position(|bytes| bytes == 1.0e-6f64.to_le_bytes())
+        .expect("synthetic kernel tolerance");
+    smbh[stated..stated + 8].copy_from_slice(&resabs.to_le_bytes());
+    f3d_with_smbh_and_instance_properties_and_design_with_metastream(&smbh, &[], &bulk, &meta)
 }
 
 fn insert_frame_in_preceding_companion(

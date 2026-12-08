@@ -130,10 +130,20 @@ pub(super) enum BooleanAt<'a> {
     Own,
 }
 
+/// The operation whose `SolidOutput` holds a `ThinWall`.
+#[derive(Clone, Copy)]
+pub(super) enum WallOwner<'a> {
+    /// An extrude, with its span.
+    Extrude(Option<&'a Span<Length>>),
+    /// Any other operation.
+    Other,
+}
+
 pub(super) fn check_solid_output(
     index: &DesignRecords<'_>,
     site: Site<'_, '_>,
     output: &SolidOutput,
+    owner: WallOwner<'_>,
     findings: &mut Vec<Finding>,
 ) {
     if let Some(boolean) = &output.boolean {
@@ -147,6 +157,24 @@ pub(super) fn check_solid_output(
     }
     if let Some(BodyForm::Thin(wall)) = &output.body {
         check_thickness(site, &wall.thickness, findings);
+        if let Some(start) = &wall.start {
+            check_thickness(site, start, findings);
+            let two_sided = matches!(
+                owner,
+                WallOwner::Extrude(Some(Span::Between { start, .. }))
+                    if !matches!(**start, Limit::AtOrigin)
+            );
+            if !two_sided {
+                error(
+                    findings,
+                    site.entity,
+                    crate::rule!(
+                        "design.thinwall-start-occurs-only-two-sided-extrude",
+                        "ThinWall.start occurs only in an extrude whose span is Between with a start that is not AtOrigin"
+                    ),
+                );
+            }
+        }
     }
 }
 
@@ -167,8 +195,8 @@ pub(super) fn check_sheet_output(
     }
 }
 
-/// `Assemble`, `Compound`, and `UnionTrim` occur only in `Combine`; `Sew`
-/// only in a sheet output; `Selected` targets pick bodies; a member of a
+/// `Assemble` and `Compound` occur only in `Combine`; `Sew` only in a sheet
+/// output; `Selected` targets pick bodies; a member of a
 /// `Body` container names no targets.
 pub(super) fn check_boolean(
     index: &DesignRecords<'_>,
@@ -181,7 +209,7 @@ pub(super) fn check_boolean(
         return;
     };
     match op {
-        BooleanOp::Assemble | BooleanOp::Compound | BooleanOp::UnionTrim => error(
+        BooleanOp::Assemble | BooleanOp::Compound => error(
             findings,
             site.entity,
             crate::rule!(
@@ -279,7 +307,6 @@ const fn op_name(op: &BooleanOp) -> &'static str {
         BooleanOp::Assemble => "Assemble",
         BooleanOp::Sew => "Sew",
         BooleanOp::Compound => "Compound",
-        BooleanOp::UnionTrim => "UnionTrim",
         BooleanOp::Native(_) => "Native",
     }
 }
@@ -304,19 +331,35 @@ pub(super) fn check_length_span(
     }
 }
 
-/// An angular span: its limits, and a symmetric amount that is not zero and
-/// at most π per side or 2π in total.
+/// An angular span: its limits, two angles at most 2π in total, and a
+/// symmetric amount that is not zero and at most π per side or 2π in total,
+/// each within the angular tolerance.
 pub(super) fn check_angle_span(
+    index: &DesignRecords<'_>,
     site: Site<'_, '_>,
     field: &str,
     span: &Span<Angle>,
     findings: &mut Vec<Finding>,
 ) {
+    let past = |angle: f64, most: f64| angle.abs() - most > index.ir.tolerances.angular.get();
     match span {
         Span::Between { start, end } => {
             check_between(site, field, start, end, findings);
             check_limit(site, field, start, true, findings);
             check_limit(site, field, end, true, findings);
+            site.bound(findings, |values| {
+                let mut total = 0.0;
+                for limit in [start, end] {
+                    total += match &**limit {
+                        Limit::AtOrigin => 0.0,
+                        Limit::Amount(amount) => values.get(amount)?.get(),
+                        _ => return None,
+                    };
+                }
+                past(total, std::f64::consts::TAU).then(|| {
+                    format!("{field} is an angular span of {total}; a span is at most 2π in total")
+                })
+            });
         }
         Span::Symmetric { amount, measure } => {
             let most = match measure {
@@ -325,7 +368,7 @@ pub(super) fn check_angle_span(
             };
             site.bound(findings, |values| {
                 let value = values.get(amount.as_ref()?)?.get();
-                (value == 0.0 || value.abs() > most).then(|| {
+                (value == 0.0 || past(value, most)).then(|| {
                     format!("{field} is a symmetric angular span of {value}; an amount is nonzero and at most π per side or 2π in total")
                 })
             });

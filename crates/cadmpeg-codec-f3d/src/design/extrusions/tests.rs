@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
+use crate::design::profiles::PlanarProfileRef;
 
 use super::*;
 use crate::design::extrude_travel::TravelSides;

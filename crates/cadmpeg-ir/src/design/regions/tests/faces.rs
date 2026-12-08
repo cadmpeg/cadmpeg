@@ -7,6 +7,7 @@ use cadmpeg_core::nonblank_literal;
 use super::{
     arc, arrange, circle, construction, entity, entity_id, line, point, sketch, square_and_cut,
 };
+use crate::design::ids::SketchId;
 use crate::design::names::{NativeName, NativeNameValue};
 use crate::design::ops::sketch::{Planar, PlanarCurve, SketchEntity};
 use crate::design::options::ProfileRef;
@@ -18,10 +19,9 @@ use crate::design::selection::{
 };
 use crate::geometry::pcurve::PcurveNurbs;
 use crate::scalar::{FiniteReal, PositiveLength};
-use crate::sketches::SketchId;
 use crate::units::UnitVector2;
 
-fn key(entity: &crate::sketches::SketchEntityId) -> &str {
+fn key(entity: &crate::design::ids::SketchEntityId) -> &str {
     entity.as_str().rsplit('#').next().expect("key")
 }
 
@@ -832,4 +832,22 @@ fn a_loose_ring_far_from_the_origin_is_oriented_by_its_own_area() {
     let region = super::region_of(&drawn, &uses, super::NO_HOLES).expect("a region");
     let order = region.outer.iter().map(|usage| key(&usage.entity));
     assert_eq!(order.collect::<Vec<_>>(), keys);
+}
+
+/// The left side of `a` runs along the right side of `b`, the chord `cut`
+/// divides `a`, and its end outside `a` bounds nothing.
+#[test]
+fn a_piece_has_the_edge_of_the_piece_it_runs_along() {
+    let mut drawn = rectangle("a", (0.0, 0.0), (5.0, 5.0));
+    drawn.extend(rectangle("b", (-5.0, 0.0), (0.0, 5.0)));
+    drawn.push(line("cut", (2.0, 0.0), (2.0, 9.0)));
+    let arrangement = arrange(&drawn);
+    let edges = |key: &str| arrangement.borders(&entity_id(key)).expect("borders");
+    assert_eq!(edges("aw"), edges("be"));
+    assert!(edges("aw")[0].is_some());
+    assert_ne!(edges("aw"), edges("bw"));
+    let cut = edges("cut");
+    assert_eq!(cut.len(), 2);
+    assert!(cut[0].is_some() && cut[1].is_none());
+    assert!(arrangement.borders(&entity_id("none")).is_err());
 }

@@ -12,10 +12,11 @@ use cadmpeg_core::CodecError;
 
 use cadmpeg_ir::drawings::{DrawingDefinition, SheetSize, TitleBlockField};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
 
 use crate::loss::FreecadLossCode;
 use crate::native::{ObjectRecord, PropertyRecord};
+
+pub(crate) use dimension::Measurement;
 
 type Properties<'a> = BTreeMap<&'a str, Vec<&'a PropertyRecord>>;
 
@@ -25,7 +26,8 @@ pub(super) fn transfer(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     entries: &BTreeMap<String, View<'_>>,
-) -> Result<Vec<LossNote>, CodecError> {
+    losses: &mut Vec<LossNote>,
+) -> Result<BTreeMap<String, Measurement>, CodecError> {
     let mut indexed = Properties::new();
     for record in properties {
         indexed
@@ -34,7 +36,6 @@ pub(super) fn transfer(
             .push(record);
     }
     let properties = &indexed;
-    let mut losses = Vec::new();
     for drawing in &mut ir.model.drawings {
         let Some(owner) = drawing
             .native_ref
@@ -51,7 +52,7 @@ pub(super) fn transfer(
                 entries,
                 stated.size.as_ref(),
                 &stated.fields,
-                &mut losses,
+                losses,
             );
             match result {
                 Ok(content) => stated.geometry = content,
@@ -65,32 +66,7 @@ pub(super) fn transfer(
             }
         }
     }
-    dimension::transfer(ir, objects, properties, entries, &mut losses)?;
-    for annotation in &mut ir.model.semantic_annotations {
-        if !annotation
-            .runtime_type
-            .as_deref()
-            .is_some_and(|value| value.starts_with("TechDraw::"))
-        {
-            continue;
-        }
-        if let Some(height) = scalar(
-            properties,
-            annotation.object.as_str(),
-            "TextSize",
-            "App::PropertyLength",
-        )?
-        .and_then(PositiveLength::new)
-        {
-            annotation.text_style.height = Some(height);
-            if let Some(font) = property(properties, annotation.object.as_str(), "Font")?
-                .filter(|property| property.type_name == "App::PropertyFont")
-            {
-                annotation.text_style.font_family = font_family(font);
-            }
-        }
-    }
-    Ok(losses)
+    dimension::measure(ctx, ir, objects, properties, entries, losses)
 }
 
 fn template(
@@ -122,57 +98,6 @@ fn template(
         .map(|field| (field.name.as_str(), field.value.as_str()))
         .collect();
     svg::parse(xml.tree(), size, &editable, owner, losses).map(Some)
-}
-
-fn font_family(property: &PropertyRecord) -> Option<String> {
-    let [value] = property.values() else {
-        return None;
-    };
-    if value.tag != "String"
-        || value.attributes.len() != 1
-        || value
-            .text
-            .as_ref()
-            .is_some_and(|text| !text.trim().is_empty())
-    {
-        return None;
-    }
-    value
-        .attributes
-        .get("value")
-        .filter(|value| !value.trim().is_empty())
-        .cloned()
-}
-
-fn scalar(
-    properties: &Properties<'_>,
-    owner: &str,
-    name: &str,
-    carrier: &str,
-) -> Result<Option<f64>, CodecError> {
-    let Some(property) = property(properties, owner, name)? else {
-        return Ok(None);
-    };
-    if property.type_name != carrier {
-        return Ok(None);
-    }
-    let [value] = property.values() else {
-        return Ok(None);
-    };
-    if value.tag != "Float"
-        || value.attributes.len() != 1
-        || value
-            .text
-            .as_ref()
-            .is_some_and(|text| !text.trim().is_empty())
-    {
-        return Ok(None);
-    }
-    Ok(value
-        .attributes
-        .get("value")
-        .and_then(|value| value.parse::<f64>().ok())
-        .filter(|value| value.is_finite()))
 }
 
 fn property<'a>(

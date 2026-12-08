@@ -6,11 +6,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 
@@ -181,7 +181,7 @@ fn scalar(kind: &str, value: &str) -> Option<NativeOption> {
 
 fn binding(parameter: &DesignParameter) -> Option<NativeOption> {
     let id = parameter.id.clone();
-    Some(match &parameter.kind {
+    Some(match parameter.kind.as_ref()? {
         ValueKind::Quantity(Quantity::LENGTH) => NativeOption::Length(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::ANGLE) => NativeOption::Angle(Dimension::Parameter(id)),
         ValueKind::Quantity(Quantity::REAL) => NativeOption::Real(Dimension::Parameter(id)),

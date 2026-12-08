@@ -4,10 +4,10 @@ use super::*;
 use crate::design::profile_select::{
     bind_extrude_profile_selections, SketchCurveSelectionResolution,
 };
+use crate::design::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use cadmpeg_core::json;
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef, SketchProfileRegion};
 
 #[test]
 fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_count() {
@@ -24,10 +24,9 @@ fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_
         let sketch = Sketch {
             id: sketch_id.clone(),
             name: None,
-            configuration: None,
             visible: None,
-            placement: SketchPlacement::Unresolved {},
-            profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(profiles).unwrap(),
+            frame: crate::design::test_support::sketch_frame(),
+            profiles,
             native_ref: None,
         };
         let scope =
@@ -51,7 +50,6 @@ fn compact_members_with_missing_geometry_retain_the_selection_for_every_profile_
                     members: &[],
                     sketches: &sketches,
                     curve_resolution: &SketchCurveSelectionResolution {
-                        scopes: &scopes,
                         groups: &[],
                         operands: &[],
                         profile_curves: &selections,
@@ -99,25 +97,19 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
         SketchEntity::new(
             neutral_sketch_curve_id(&sketch_id, primary, 0),
             sketch_id.clone(),
-            SketchGeometry::try_from(SketchGeometryDefinition::Circle {
-                center: Point2::new(0.0, 0.0),
-                radius: Length::new(radius).unwrap(),
-            })
-            .unwrap(),
+            SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(radius).unwrap()).unwrap(),
         )
     });
     let sketches = [Sketch {
         id: sketch_id.clone(),
         name: None,
-        configuration: None,
         visible: None,
         native_ref: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::try_from(vec![vec![SketchEntityUse {
+        frame: crate::design::test_support::sketch_frame(),
+        profiles: vec![vec![SketchEntityUse {
             entity: entities[0].id().clone(),
             reversed: false,
-        }]])
-        .unwrap(),
+        }]],
     }];
     let operand: DesignSketchProfileOperand = json::from_value(json!({
         "scope_reference_ordinal": 0, "record_index": 10, "byte_offset": 10,
@@ -152,7 +144,6 @@ fn a_complete_compact_loop_can_name_the_single_sketch_profile() {
             &scope,
             &sketches[0],
             &SketchCurveSelectionResolution {
-                scopes: &[],
                 groups: &groups,
                 operands: &[],
                 profile_curves: selections,

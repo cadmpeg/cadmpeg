@@ -155,7 +155,6 @@ fn documents() -> Vec<Value> {
     let examples = [
         CadIr::empty(),
         cadmpeg_ir::examples::unit_cube().expect("the unit cube builds"),
-        cadmpeg_ir::examples::unit_cube_with_history_body().expect("the history cube builds"),
         cadmpeg_ir::examples::directed_subd_sum().expect("the subd sum builds"),
     ];
     documents.extend(
@@ -309,7 +308,10 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                     "targets": [],
                     "definition": {
                         "kind": "dimension",
-                        "dimension": {"kind": "other", "value": "chamfer"},
+                        "dimension": {
+                            "kind": "native", "codec": "step",
+                            "value": {"kind": "text", "value": "chamfer"}
+                        },
                         "modifiers": [],
                     },
                     "native_options": {},
@@ -323,6 +325,7 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                         "semantics": [],
                         "curves": [],
                         "assets": [],
+                        "anchor": {"horizontal": "left", "vertical": "baseline"},
                         "text_style": {"height": 2.5, "font_family": "iso"},
                         "form": {"kind": "dimension", "anchors": []},
                     },
@@ -336,7 +339,10 @@ fn seed_documents() -> Vec<(&'static str, Value)> {
                         "kind": "geometric_tolerance",
                         "magnitude": {"quantity": "length", "value": 0.05},
                         "modifiers": [],
-                        "tolerance": {"kind": "other", "value": "vendor"},
+                        "tolerance": {
+                            "kind": "native", "codec": "step",
+                            "value": {"kind": "text", "value": "vendor"}
+                        },
                         "zones": [],
                     },
                     "native_options": {},

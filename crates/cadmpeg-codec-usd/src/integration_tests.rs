@@ -223,6 +223,7 @@ fn rounded(text: &str) -> String {
     let flush = |token: &mut String, out: &mut String| {
         let real = token.contains(['.', 'e']);
         match token.parse::<f64>() {
+            Ok(_) if token == "-0" => out.push('0'),
             Ok(value) if real => {
                 let value = if value == 0.0 { 0.0 } else { value };
                 write!(

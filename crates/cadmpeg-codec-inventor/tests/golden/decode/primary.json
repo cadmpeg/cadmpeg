@@ -70,7 +70,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -511,7 +510,6 @@
       "external_references": 0,
       "face_color_appearances": 0,
       "feature_record_issues": 0,
-      "feature_result_topologies_transferred": 0,
       "features_transferred": 0,
       "kernel_unknown_records": 0,
       "kernel_unknown_surface_faces": 0,
@@ -531,6 +529,7 @@
       "pm_dc_sketch_constraints": 0,
       "pm_dc_sketch_entities": 0,
       "pm_dc_sketches": 0,
+      "pm_dc_spatial_sketches": 0,
       "pm_dc_transforms": 0,
       "pm_dc_units": 0,
       "pm_graphics_faces": 0,

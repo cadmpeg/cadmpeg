@@ -69,6 +69,17 @@ pub(crate) enum StepLossCode {
     SourceSchemaEditionAssumed,
     /// An attribute string field failed to decode.
     AttributeStringInvalid,
+    /// A user-defined attribute of a part is not read: its name is not valid
+    /// text, a general property associated with it has another name, it has
+    /// no single representation or item, or its item is of a kind or form
+    /// that the decoder does not read.
+    UserAttributeUnread,
+    /// The user-defined attributes found for a product definition differ in
+    /// number from the part count its attribute validation property states.
+    UserAttributeCountDiffers,
+    /// An attribute validation property states a part count that does not
+    /// read, or its properties state different part counts.
+    UserAttributeCountUnread,
     /// `AXIS2_PLACEMENT_3D` reference direction was parallel to its axis.
     PlacementReferenceInferred,
     /// Geometry records belong to representations with conflicting units.
@@ -245,10 +256,12 @@ pub(crate) enum StepLossCode {
     SubdOmitted,
     /// Parametric or design records were not represented.
     ParametricDesignRecordsOmitted,
-    /// Drawing or presentation records were not represented.
+    /// Drawing records were not written.
     DrawingPresentationRecordsOmitted,
-    /// Semantic annotations were not represented.
-    SemanticAnnotationOmitted,
+    /// A drawing was written without a part of it.
+    DrawingReduced,
+    /// A view was written with a camera that the document does not state in full.
+    DrawingCameraAssumed,
     /// Document assets were not represented.
     DocumentAssetOmitted,
     /// Assembly joints were not represented.
@@ -275,6 +288,8 @@ pub(crate) enum StepLossCode {
     InstancePrototypeBodiesOmitted,
     /// PMI annotations were not written.
     PmiAnnotationNotWritten,
+    /// A PMI annotation was written without a part of it.
+    PmiAnnotationReduced,
     /// A PMI dimension was written under an assumed or restated characteristic.
     PmiDimensionKindAssumed,
     /// An all-around scope has fewer than two writable geometric components.
@@ -291,6 +306,13 @@ pub(crate) enum StepLossCode {
     AppearanceBindingMetadataReduced,
     /// Source attribute records were not written.
     SourceAttributeNotWritten,
+    /// A declared measure has no geometric validation property form: the
+    /// target schema, its basis, its target, or a target body's placement,
+    /// ownership or representation.
+    DeclaredMeasureNotWritten,
+    /// A written declared measure's precision has no geometric validation
+    /// property form.
+    DeclaredMeasurePrecisionOmitted,
     /// Procedural definitions were reduced to solved STEP carriers.
     ProceduralReducedToCarrier,
     /// Helix definitions without a solved carrier were written as fitted
@@ -439,10 +461,14 @@ pub(crate) enum StepLossCode {
     PmiProductTargetUnresolved,
     /// A dimension's type qualifier has no member of the dimension to fill.
     PmiTypeQualifierUnread,
+    /// The magnitude of a geometric tolerance is not a measure of at least 0.
+    PmiToleranceMagnitudeUnread,
     /// A geometric tolerance tolerances a dimension, which is no target.
     PmiToleranceOnDimension,
     /// A parameter or the datum of a datum target is not read.
     PmiDatumTargetParameterUnread,
+    /// A modifier of a datum reference has a value that it cannot have or a name AP242 does not have.
+    PmiDatumModifierUnread,
     /// A dimension of a kind without a path follows a path.
     PmiDimensionPathOmitted,
     /// A curve or a mesh that an annotation occurrence draws has no carrier of its presentation.
@@ -481,6 +507,9 @@ impl StepLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceSchemaEditionAssumed => "source.schema-edition-assumed",
             Self::AttributeStringInvalid => "attribute.string-invalid",
+            Self::UserAttributeUnread => "user-attribute.unread",
+            Self::UserAttributeCountDiffers => "user-attribute.count-differs",
+            Self::UserAttributeCountUnread => "user-attribute.count-unread",
             Self::PlacementReferenceInferred => "geometry.placement-reference-inferred",
             Self::ConflictingRepresentationUnits => "geometry.conflicting-representation-units",
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
@@ -580,7 +609,8 @@ impl StepLossCode {
             Self::SubdOmitted => "geometry.subd-omitted",
             Self::ParametricDesignRecordsOmitted => "design.parametric-records-omitted",
             Self::DrawingPresentationRecordsOmitted => "presentation.drawing-records-omitted",
-            Self::SemanticAnnotationOmitted => "pmi.semantic-annotation-omitted",
+            Self::DrawingReduced => "presentation.drawing-reduced",
+            Self::DrawingCameraAssumed => "presentation.drawing-camera-assumed",
             Self::DocumentAssetOmitted => "asset.document-omitted",
             Self::AssemblyJointOmitted => "assembly.joint-omitted",
             Self::ProductNonPartKind => "product.non-part-kind",
@@ -593,6 +623,7 @@ impl StepLossCode {
             Self::InstancePathUnresolved => "product.instance-path-unresolved",
             Self::InstancePrototypeBodiesOmitted => "product.instance-prototype-bodies-omitted",
             Self::PmiAnnotationNotWritten => "pmi.annotation-not-written",
+            Self::PmiAnnotationReduced => "pmi.annotation-reduced",
             Self::PmiDimensionKindAssumed => "pmi.dimension-kind-assumed",
             Self::PmiAllAroundComponentsUnresolved => "pmi.all-around-components-unresolved",
             Self::SourceAssociationOmitted => "source.association-omitted",
@@ -601,6 +632,10 @@ impl StepLossCode {
             Self::AppearanceReducedToBaseColor => "appearance.reduced-to-base-color",
             Self::AppearanceBindingMetadataReduced => "appearance.binding-metadata-reduced",
             Self::SourceAttributeNotWritten => "attribute.source-record-not-written",
+            Self::DeclaredMeasureNotWritten => "validation.declared-measure-not-written",
+            Self::DeclaredMeasurePrecisionOmitted => {
+                "validation.declared-measure-precision-omitted"
+            }
             Self::ProceduralReducedToCarrier => "geometry.procedural-reduced-to-carrier",
             Self::HelixFittedToBspline => "geometry.helix-fitted-to-bspline",
             Self::ProceduralSampledToBspline => "geometry.procedural-sampled-to-bspline",
@@ -665,8 +700,10 @@ impl StepLossCode {
             Self::PmiDrawingFrameUnstated => "pmi.drawing-frame-unstated",
             Self::PmiProductTargetUnresolved => "pmi.product-target-unresolved",
             Self::PmiTypeQualifierUnread => "pmi.type-qualifier-unread",
+            Self::PmiToleranceMagnitudeUnread => "pmi.tolerance-magnitude-unread",
             Self::PmiToleranceOnDimension => "pmi.tolerance-on-dimension",
             Self::PmiDatumTargetParameterUnread => "pmi.datum-target-parameter-unread",
+            Self::PmiDatumModifierUnread => "pmi.datum-modifier-unread",
             Self::PmiDimensionPathOmitted => "pmi.dimension-path-omitted",
             Self::PmiPresentationElementOmitted => "pmi.presentation-element-omitted",
             Self::CalloutVisibilityMixed => "pmi.callout-visibility-mixed",
@@ -727,6 +764,8 @@ impl StepLossCode {
             | Self::AppearanceReducedToBaseColor
             | Self::AppearanceBindingMetadataReduced
             | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted
             | Self::ProceduralReducedToCarrier
             | Self::HelixFittedToBspline
             | Self::ProceduralSampledToBspline
@@ -755,6 +794,9 @@ impl StepLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::MetadataStringInvalid
+            | Self::UserAttributeUnread
+            | Self::UserAttributeCountDiffers
+            | Self::UserAttributeCountUnread
             | Self::TopologyAliasRootNameDropped
             | Self::SchemaObjectIdentifierOutOfRange
             | Self::PresentationAnnotationTextUnordered
@@ -788,8 +830,12 @@ impl StepLossCode {
             | Self::CoedgeUseCurveNotRepresented
             | Self::TopologyMetadataNotRepresented
             | Self::DrawingPresentationRecordsOmitted
+            | Self::DrawingReduced
+            | Self::DrawingCameraAssumed
             | Self::DisplayColorUnstyled
-            | Self::SourceAttributeNotWritten => LossTaxonomy::AttributesNotTransferred,
+            | Self::SourceAttributeNotWritten
+            | Self::DeclaredMeasureNotWritten
+            | Self::DeclaredMeasurePrecisionOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::PlacementReferenceInferred => LossTaxonomy::CarrierAxisInferred,
             Self::ConflictingRepresentationUnits
             | Self::UncertaintyLengthAmbiguous
@@ -903,8 +949,8 @@ impl StepLossCode {
             | Self::WireBodyTransparencyOmitted => LossTaxonomy::MaterialNotTransferred,
             Self::SubdOmitted => LossTaxonomy::SubdOmitted,
             Self::ParametricDesignRecordsOmitted => LossTaxonomy::ParametricRecordOmitted,
-            Self::SemanticAnnotationOmitted
-            | Self::PmiAnnotationNotWritten
+            Self::PmiAnnotationNotWritten
+            | Self::PmiAnnotationReduced
             | Self::PmiDimensionKindAssumed
             | Self::PmiAllAroundComponentsUnresolved
             | Self::PmiZoneUnresolved
@@ -922,8 +968,10 @@ impl StepLossCode {
             | Self::PmiDrawingFrameUnstated
             | Self::PmiProductTargetUnresolved
             | Self::PmiTypeQualifierUnread
+            | Self::PmiToleranceMagnitudeUnread
             | Self::PmiToleranceOnDimension
             | Self::PmiDatumTargetParameterUnread
+            | Self::PmiDatumModifierUnread
             | Self::PmiDimensionPathOmitted
             | Self::PmiPresentationElementOmitted
             | Self::CalloutVisibilityMixed
@@ -1009,6 +1057,9 @@ mod tests {
                 "source.dialect-unverified",
                 "source.schema-edition-assumed",
                 "attribute.string-invalid",
+                "user-attribute.unread",
+                "user-attribute.count-differs",
+                "user-attribute.count-unread",
                 "geometry.placement-reference-inferred",
                 "geometry.conflicting-representation-units",
                 "geometry.uncertainty-length-ambiguous",
@@ -1096,7 +1147,8 @@ mod tests {
                 "geometry.subd-omitted",
                 "design.parametric-records-omitted",
                 "presentation.drawing-records-omitted",
-                "pmi.semantic-annotation-omitted",
+                "presentation.drawing-reduced",
+                "presentation.drawing-camera-assumed",
                 "asset.document-omitted",
                 "assembly.joint-omitted",
                 "product.non-part-kind",
@@ -1109,6 +1161,7 @@ mod tests {
                 "product.instance-path-unresolved",
                 "product.instance-prototype-bodies-omitted",
                 "pmi.annotation-not-written",
+                "pmi.annotation-reduced",
                 "pmi.dimension-kind-assumed",
                 "pmi.all-around-components-unresolved",
                 "source.association-omitted",
@@ -1117,6 +1170,8 @@ mod tests {
                 "appearance.reduced-to-base-color",
                 "appearance.binding-metadata-reduced",
                 "attribute.source-record-not-written",
+                "validation.declared-measure-not-written",
+                "validation.declared-measure-precision-omitted",
                 "geometry.procedural-reduced-to-carrier",
                 "geometry.helix-fitted-to-bspline",
                 "geometry.procedural-sampled-to-bspline",
@@ -1179,8 +1234,10 @@ mod tests {
                 "pmi.drawing-frame-unstated",
                 "pmi.product-target-unresolved",
                 "pmi.type-qualifier-unread",
+                "pmi.tolerance-magnitude-unread",
                 "pmi.tolerance-on-dimension",
                 "pmi.datum-target-parameter-unread",
+                "pmi.datum-modifier-unread",
                 "pmi.dimension-path-omitted",
                 "pmi.presentation-element-omitted",
                 "pmi.callout-visibility-mixed",

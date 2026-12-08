@@ -759,7 +759,6 @@ The design states these records as `Native` features:
 | morph control (18.5)         | `rhino:morph_control`      | `rhino:objects:group#native`  |
 | hatch (18.2)                 | `rhino:hatch`              | `rhino:objects:group#native`  |
 | persistent polyedge (18.6)   | `rhino:polyedge_reference` | `rhino:objects:group#native`  |
-| detail view (18.3)           | `rhino:detail_view`        | `rhino:objects:group#native`  |
 | curve on surface (12.7)      | `rhino:curve_on_surface`   | `rhino:objects:group#native`  |
 
 Both groups are unordered. A feature of `rhino:objects:group#native` carries
@@ -1034,13 +1033,6 @@ A persistent polyedge states:
 | `segment.<k>.proxy_domain.start`, `.end`                         | `Real`, the referenced curve's domain          |
 | `segment.<k>.edge_domain.start`, `.end`                          | `Real`, the Brep edge subdomain                |
 | `segment.<k>.trim_domain.start`, `.end`                          | `Real`, the Brep trim subdomain                |
-
-A detail view states:
-
-| Key                    | Option                                             |
-| ---------------------- | -------------------------------------------------- |
-| `boundary`             | carrier pick of the boundary curve                 |
-| `page_per_model_ratio` | `Real`; outer minor 1 or later                     |
 
 A curve on surface states:
 
@@ -1550,8 +1542,8 @@ for this UUID.
 The formula itself is not userdata bytes. In the legacy common annotation
 chunk, the minor-2 field in section 18.3 is the direct UTF-16 text formula.
 Reading and writing that field updates the runtime userdata through
-`SetTextFormula`; CADIR uses the existing annotation text mapping and creates
-no separate userdata record.
+`SetTextFormula`; CADIR states it as the annotation's text (section 18.1) and
+creates no separate userdata record.
 
 #### 7.2.12 `ON_DisplacementUserData`
 
@@ -4608,6 +4600,63 @@ fields and remain in the retained source record. When duplicate records for an
 attached built-in dimension extension occur, the first serialized matching
 record owns the extension state.
 
+#### 18.1.1 Dimension annotations
+
+CADIR states a dimension object as two PMI annotations: the dimension
+`rhino:dimension:pmi#<key>` and its presentation `rhino:presentation:pmi#<key>`.
+The dimension has the object's name and the presentation its visibility. A
+center mark is one presentation with the form `CenterMark` and its radius. A
+dimension that is a member of an instance definition is retained.
+
+The dimension is `Linear`, `Angular`, `Diameter`, `Radius`, or `Ordinate`. The
+objects that a dimension measures are not stored as references, so it has no
+targets. A model-space dimension measures the model, and a page-space dimension
+that names a detail view measures that view. A page-space dimension that names
+none measures the sheet of its page, where its plane is parallel to the page;
+the direction of a skew one has no member and a `drawing.fact-unstated` loss. A
+linear dimension is measured along its plane's x axis, and an ordinate along the
+plane axis it selects: as a model direction in model space, as the sheet's x or
+y axis on a page, and as the model direction that the page direction has in the
+measured detail view where it is neither.
+
+The nominal is the measured value of section 18.1, a derived field, except the
+angle of a legacy angular dimension, which is stored. A length is stated in
+model space, on a page whose unit is the model unit, and on a page where the
+dimension names no detail view and its distance scale is one. openNURBS does
+not settle which of the two units another page length has after its distance
+scale, so it is named in `drawing.fact-unstated`.
+
+A model-space presentation lies in the dimension's plane, with two-dimensional
+members in plane coordinates. A page-space presentation lies on its sheet
+(section 18.3), with them in sheet millimetres; the plane is parallel to the
+page, and `rotation` is the sheet angle of its x axis, where its z axis points
+to the reader. A page that the document has no sheet for, and a plane that is not
+parallel to the page, give no placement and a `drawing.fact-unstated` loss. `at`
+is the text point where the dimension stores one that it uses. A text's `anchor` is its stored
+alignment: horizontal left, center, or right, and vertical top (0), bottom of top, which is the
+baseline of the first line (2), middle (3), or bottom of the bounding box (6). Bottom (5), and the
+bottom of a V5 justification, is the baseline of the last line, which is an anchor in a text of one
+line that is not wrapped. A V5 justification with neither bit of a direction is left or bottom. Any
+other alignment, an archive version 2 to 4 text, and a dimension state no anchor. A dot's anchor is
+its centre. `line_at` is the
+dimension-line point, and of an ordinate the leader point. The anchors of a
+linear dimension are the plane origin and the definition point; of a radial
+dimension the point on the circle; of an ordinate the definition point. An
+angular dimension has none. Text height is the stored one of a legacy dimension.
+
+The user text is the presentation's text where it replaces the number. A user
+text that is blank or `<>` shows the number. A text around `<>`, or with a field
+`%<...>%`, is the option `rhino:user_text`; a field also has a
+`drawing.fact-unstated` loss. The shown text is the option `rhino:rich_text`
+where it differs. RTF text is stated without its markup, and a stacked fraction
+`[[a/b]]` as `a/b`. The other stored facts are options: on the dimension
+`rhino:annotation_type`, `rhino:distance_scale` where it is not one, and
+`rhino:detail_measured` where the detail view is not one the document states; on
+the presentation the style reference, arrow flips and position, text scaling,
+horizontal direction, justification, text display mode, angular directions and
+extension offsets, ordinate kink offsets, the V2 points and radius, and, on a
+page, `rhino:plane_origin`.
+
 ### 18.2 Hatches
 
 `ON_Hatch` uses packed version 1.1 before archive 60 and packed version 1.2 in
@@ -4741,19 +4790,43 @@ geometry. Each child reader consumes its known prefix and skips remaining bytes
 before that child's bounded end. The boundary uses the ordinary NURBS curve
 layout without a class wrapper. OpenNURBS writes and reads the member's
 positive source dimension and its corresponding control-point coordinates. The
-page-layout coordinates are the x and y control-point coordinates in
-millimeters, and are not multiplied by the model document scale. CADIR
-decision: typed detail admission accepts dimensions 2 and 3; a dimension-2
-pole receives a zero z coordinate in CADIR, and a dimension-3 pole retains its
-z coordinate. The page-per-model ratio is finite, nonnegative, and
-dimensionless; detail minor 0 defaults it to zero.
+page coordinates are the x and y control-point coordinates in the page unit
+(section 20.4). CADIR decision: typed detail admission accepts dimensions 2 and
+3; a dimension-2 pole receives a zero z coordinate in CADIR, and a dimension-3
+pole retains its z coordinate. The page-per-model ratio is finite, nonnegative,
+and dimensionless; detail minor 0 defaults it to zero.
 
-CADIR creates one linked neutral curve for each accepted detail object's
-boundary and one native `detail_view` feature (section 7.1.1), which picks the
-boundary and holds the page-per-model ratio where the file stores it. The view
-state is not decoded into the neutral `views` arena. This is a CADIR transfer
-boundary and emits `detail.view-not-transferred`; the source detail object
-remains retained for native fidelity.
+#### 18.3.1 Layouts
+
+A page is a view of the active-view list whose view-attributes type is 1
+(page). An object whose active space is page (2 in version-2 attributes, 1 in
+version-1 attributes) lies on the page whose viewport has the UUID that the
+object states: item 20 of version-2 attributes, and in version-1 attributes the
+first UUID of the explicit display-material pair whose second is
+`9BBB37E9-2131-4FB8-B9C6-5524859B98B8`. The coordinates of such an object are
+page coordinates: x to the right and y up from the lower-left corner of the
+page, in the page unit.
+
+CADIR states a page as the sheet `rhino:layout:drawing#active-<index>` with the
+view's name, the page-settings width and height, or the view-attributes page
+width and height where the settings' are not positive, and the page number as
+the option `rhino:page_number`.
+
+A detail object is a view `rhino:detail:drawing#<key>` that the sheet of its
+page lists. Its position on the sheet is the center of the box of the boundary's
+poles, and the boundary is a linked neutral curve. The view's `origin` is the
+model point at the center of the frustum, on the near plane for a perspective
+projection; `direction` is the camera's z axis and `x_direction` its x axis.
+`perspective` is the near distance, stated where the frustum is centered on the
+camera axis. The scale is the page-per-model ratio of a parallel projection
+where it is positive, and otherwise the ratio of the box to the frustum window
+where the two axes agree, a derived field. A view whose three view-scale values
+are not one states no scale. A ratio that the view does not state is the option
+`rhino:page_per_model_ratio`. The name is the object's, and otherwise the view's.
+The view state is a `native.rhino.views` record, `rhino:document:view#detail-<n>`.
+A detail that names no page of the document, and a missing camera, eye, or
+scale, are named in `drawing.fact-unstated`. A detail that is a member of an
+instance definition is retained.
 
 ### 18.4 NURBS cages
 
@@ -5741,8 +5814,9 @@ payload has no modern height, secondary-text, font, or display fields, those
 fields use neutral values: height `0`, empty secondary text and font, and
 false display flags. V2 annotation arrows enter
 `native.rhino.annotation_arrows` with their scaled tail and head points and
-source links. CADIR does not create a neutral curve or semantic annotation
-for an arrow because the V2 class carries only its display endpoints.
+source links. CADIR does not create a neutral curve or a presentation for an
+arrow: it is a leader in space with no plane, and a presentation's leader path
+lies in a plane.
 
 The remaining V2 annotation classes use these class UUIDs:
 
@@ -5827,22 +5901,19 @@ dimensions and text objects have no source point-count gate. A failed minimum
 gate clears the converted point array. These conversion gates are separate
 from the CADIR admission decision below.
 
-CADIR decision: V2 linear, radial, and angular dimensions enter the semantic
-annotation arena. Linear and radial admission requires the points needed for
+CADIR decision: V2 linear, radial, and angular dimensions are dimension
+annotations (section 18.1.1). Linear and radial admission requires the points needed for
 the roles above; angular admission requires two direction points. A record
 that does not provide those roles remains retained and does not receive a
-typed semantic definition. The semantic measurement for linear and radial
-families is the source numeric distance after document-unit conversion. The
-semantic angular measurement is the stored angle in radians. Its degree
-conversion is retained as `v2_numeric_value_degrees`; this is the
-stored V2 value, not the possibly recomputed angle from the V2-to-V5
-conversion path.
-`v2_points`, `v2_default_text`, and the angular `v2_angle_radians` and
-`v2_radius` parameters preserve the V2 fields that have no common neutral
-field. CADIR uses the explicit stored angular values for its neutral
+typed definition. The nominal of linear and radial families is the source
+numeric distance after document-unit conversion. The angular nominal is the
+stored angle in radians; this is the stored V2 value, not the possibly
+recomputed angle from the V2-to-V5 conversion path. The options `rhino:points`,
+`rhino:radius`, and `rhino:default_text` preserve the V2 fields that have no
+member. CADIR uses the explicit stored angular values for its neutral
 dimension-line point and retains the source direction vectors unchanged; the
 source conversion may recompute an angular plane, angle, and radius from valid
-direction vectors. Linear text uses the default semantic text location
+direction vectors. Linear text uses the default text location
 because the V2-to-V5 conversion does not enable user positioning for that
 family. Radial and angular text use their optional points only when the
 serialized flag is true.
@@ -5856,8 +5927,8 @@ type 6 or 7 receives the native `leader` or `text` kind; all other base types,
 including recognized dimension types, use native kind `annotation` and retain
 the numeric `annotation_type`. An unrecognized type also remains a native
 `annotation` record with its raw signed `i32` value; CADIR does not apply the
-source reader's fallback to `dtNothing`. No V2 text or leader is fabricated as
-a modern dimension or curve.
+source reader's fallback to `dtNothing`. Each record is also a presentation
+(section 20.3.1), a direct base annotation of another kind one without a form.
 
 Group and light records use packed major-1 versions. The group class UUID is
 `721D9F97-3645-44C4-8BE6-B2CF697D25CE`. A group table record is:
@@ -6406,7 +6477,7 @@ CADIR maps the class data to one `native.rhino.text_dots` record. Center
 coordinates are model-space lengths and are converted to millimeters using the
 document unit scale. Height in points, both UTF-16 strings, font face, and the
 four display flags are not scaled. The record links to its object record and
-does not create a neutral model point or other geometry carrier.
+creates no geometry carrier; the dot is a presentation.
 
 In archive versions 2 through 4, the V5 text and leader class-data payload has
 no outer anonymous chunk. It begins with packed version 1.0 and stores the
@@ -6461,6 +6532,26 @@ record under `controls.font_characteristics`, represented by its source offset,
 byte length, and SHA-256. CADIR does not create a second text-style identity
 for this embedded resource. The child uses the font grammar above, and its
 complete source record remains available through native-record fidelity.
+
+#### 20.3.1 Text, leader, and dot annotations
+
+CADIR states each text, leader, and text-dot object, and each V2 annotation that
+is no dimension, as the presentation `rhino:presentation:pmi#<key>` with the
+object's name and visibility; the native record keeps every stored field. A text
+and a dot are a `Note`, a leader is a `Leader` with its points as the path, and
+a V2 annotation of another kind states no form. A text or a leader lies in its
+plane at the plane origin, or on its sheet, as a dimension does (section
+18.1.1). The rotation of a modern text's content is the placement's `rotation`,
+on a sheet added to the angle of the plane's x axis. openNURBS turns no leader
+and no dimension by it. A dot lies at its model point, or at its point on the sheet. The text
+is the user text of a V4 or V5 annotation where it is not blank, and otherwise,
+or where the user text has a field that the rich text shows evaluated, the rich
+text, without RTF markup and with a stacked fraction `[[a/b]]` as `a/b`.
+A dot's text has no markup. A text with a field `%<...>%`, RTF that does not read, and a placement that
+cannot be stated have a `drawing.fact-unstated` loss. The text style is the
+stored height of a legacy annotation and the font face of a V2 text or a dot. A
+dot's secondary text is the option `rhino:secondary_text`. An annotation that is
+a member of an instance definition is retained.
 
 ### 20.4 Views and document presentation
 
@@ -7184,7 +7275,9 @@ parent. Linetype source values are 0 layer, 1 object, and 3 parent. The
 parent values fall back to the layer when no parent exists.
 
 The page-units anonymous child is a boundary wrapper; its body starts with the
-ordinary `i32` units structure version from §8.2. The earth-anchor body is:
+ordinary `i32` units structure version from §8.2. The page unit is the length
+unit of page coordinates; a file that stores none has its pages in the model
+unit. The earth-anchor body is:
 
 ```text
 i32 anonymous major = 1

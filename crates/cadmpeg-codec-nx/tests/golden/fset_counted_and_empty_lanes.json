@@ -164,7 +164,6 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -586,7 +585,7 @@
               "namespace": "nx"
             }
           },
-          "message": "The label of these NX feature operations assigns no construction: FSET (3).",
+          "message": "The construction of these NX feature operations is not stated; their labels are retained as native: FSET (3).",
           "severity": "warning"
         }
       ],

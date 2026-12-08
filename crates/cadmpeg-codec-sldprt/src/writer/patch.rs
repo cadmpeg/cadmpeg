@@ -19,17 +19,18 @@ use cadmpeg_ir::design::edit::EditError;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::Expression;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SpatialSketchEntityId};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition};
 use cadmpeg_ir::document::{ArenaName, CadIr};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId, ParameterId};
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::schema::EntityKind;
-use cadmpeg_ir::sketches::{SketchEntityId, SpatialSketchEntityId};
 
 use super::RetainedImage;
+use crate::design_read::DesignRead;
 use crate::native::SldprtNative;
 
 mod carriers;
@@ -71,9 +72,11 @@ pub(crate) type ShapingEdit = (Option<ConfigurationId>, String);
 
 /// A document as the semantic writer writes it onto its retained source.
 pub(crate) struct Patch {
-    /// The document, with the arenas the CADIR wire omits as the source's
-    /// decode states them, each written edit applied.
+    /// The document.
     pub(crate) ir: CadIr,
+    /// What the decode of its source read of the design, each written edit
+    /// applied.
+    pub(crate) read: DesignRead,
     /// The document's native records with each written edit applied.
     pub(crate) native: Option<SldprtNative>,
     /// The serialized object names to rewrite.
@@ -105,13 +108,15 @@ pub(crate) fn patch(
     ir: &CadIr,
     image: &RetainedImage<'_>,
 ) -> Result<Patch, CodecError> {
-    let stored = image.baseline(ctx)?.comparison(ctx)?.ir();
+    let source = image.baseline(ctx)?;
+    let stored = source.comparison(ctx)?.ir();
+    let source = source.read.clone();
     let native = native_records(ctx, ir)?;
-    let mut written = ir.clone();
-    written.model.adopt_omitted_arenas(&stored.model);
+    let written = ir.clone();
     if ir.design == stored.design {
         return Ok(Patch {
             ir: written,
+            read: source,
             native,
             renames: Vec::new(),
             values: HashSet::new(),
@@ -122,13 +127,13 @@ pub(crate) fn patch(
         });
     }
     let held = native.is_some();
-    let mut replayed = stored.clone();
-    replayed.model.adopt_omitted_arenas(&CadIr::empty().model);
+    let replayed = stored.clone();
     let mut patcher = Patcher {
         ctx,
         read: ir,
         stored,
         image,
+        source,
         native: native.unwrap_or_default(),
         written,
         replayed,
@@ -150,21 +155,20 @@ pub(crate) fn patch(
 }
 
 /// The document written without a decode of its source: with its native
-/// records, or with none where it is `synthesized`. It keeps no arena the
-/// CADIR wire omits, so that a document and its CADIR make one part.
+/// records, or with none where it is `synthesized`.
 pub(crate) fn unpatched(
     ctx: &DecodeContext<'_>,
     ir: &CadIr,
     synthesized: bool,
 ) -> Result<Patch, CodecError> {
     let mut written = ir.clone();
-    written.model.adopt_omitted_arenas(&CadIr::empty().model);
     if synthesized {
         written.native.0.remove("sldprt");
     }
     let native = native_records(ctx, &written)?;
     Ok(Patch {
         ir: written,
+        read: DesignRead::default(),
         native,
         renames: Vec::new(),
         values: HashSet::new(),
@@ -229,6 +233,8 @@ pub(super) struct Patcher<'a> {
     /// The decode of its retained source.
     stored: &'a CadIr,
     image: &'a RetainedImage<'a>,
+    /// What the decode of the source read, with each written edit applied.
+    source: DesignRead,
     native: SldprtNative,
     written: CadIr,
     /// `stored` with each written edit applied, and what it derives.
@@ -409,6 +415,15 @@ impl Patcher<'_> {
                     {
                         extrude.direction.clone_from(&edited.direction);
                     }
+                    for configuration in &mut self.replayed.design.configurations {
+                        let own = configuration.overrides.features.get_mut(&feature.id);
+                        let own = own.and_then(|own| own.definition.as_mut());
+                        if let Some(FeatureOperation::Extrude(extrude)) =
+                            own.map(|definition| &mut definition.operation)
+                        {
+                            extrude.direction.clone_from(&edited.direction);
+                        }
+                    }
                     self.shaped.push((None, feature.id.as_str().to_owned()));
                 }
                 self.settle(
@@ -447,8 +462,7 @@ impl Patcher<'_> {
         let active_configuration = self.edits.iter().any(|edit| match edit {
             Edit::ActiveConfiguration(_) => true,
             Edit::ConfigurationName(id) => self
-                .written
-                .model
+                .source
                 .configurations
                 .iter()
                 .any(|configuration| configuration.active && configuration.id == *id),
@@ -456,6 +470,7 @@ impl Patcher<'_> {
         });
         Ok(Patch {
             ir: self.written,
+            read: self.source,
             native: held.then_some(self.native),
             renames: self.renames,
             values: self.values,
@@ -534,7 +549,7 @@ fn dropped_losses(dropped: &[(String, Option<String>)]) -> Vec<LossNote> {
     for (path, why) in dropped {
         let kind = ArenaName::ALL
             .iter()
-            .zip(EntityKind::ALL)
+            .zip(EntityKind::ALL.iter().copied())
             .find(|(arena, _)| {
                 path.strip_prefix("design.")
                     .and_then(|path| path.strip_prefix(arena.as_str()))

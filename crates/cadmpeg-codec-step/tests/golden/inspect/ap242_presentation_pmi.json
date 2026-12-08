@@ -56,6 +56,18 @@
       "code": {
         "kind": "namespaced",
         "value": {
+          "code": "pmi.presentation-element-omitted",
+          "kind": "pmi_omitted",
+          "namespace": "step"
+        }
+      },
+      "message": "text literal #7 states the alignment \"left\" and the path \"RIGHT\"",
+      "severity": "warning"
+    },
+    {
+      "code": {
+        "kind": "namespaced",
+        "value": {
           "code": "decode.opaque-record-preserved",
           "kind": "record_not_typed",
           "namespace": "step"

@@ -6,10 +6,13 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::drawings::DrawingId;
 use cadmpeg_ir::ids::{CurveId, PmiId, ProductDefinitionId};
 use cadmpeg_ir::pmi::{
-    Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm, TextStyle,
+    HorizontalAnchor, Placement, PmiDefinition, PmiTarget, Presentation, PresentationForm,
+    TextAnchor, TextStyle, VerticalAnchor, ViewElementRef,
 };
+use cadmpeg_ir::presentation::PresentationItem;
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::tessellation::{Meshed, TessellationId};
@@ -42,6 +45,14 @@ pub(in crate::reader) struct Outcome {
     pub(in crate::reader) flat: Vec<FlatPlacement>,
 }
 
+impl Outcome {
+    /// The callouts and occurrences of the presentations that a drawing places.
+    pub(in crate::reader) fn flat_items(&self) -> BTreeSet<u64> {
+        let items = self.flat.iter().flat_map(|flat| flat.items.iter());
+        items.copied().collect()
+    }
+}
+
 /// A `DRAUGHTING_MODEL_ITEM_ASSOCIATION` and what its definition names.
 struct Link {
     id: u64,
@@ -67,6 +78,8 @@ struct Plane {
 struct Carrier {
     id: u64,
     text: Option<(String, Option<String>)>,
+    /// The point of the text that lies at the placement.
+    anchor: Option<TextAnchor>,
     placement: Option<Located>,
 }
 
@@ -113,6 +126,44 @@ struct TessellatedWalk<'a> {
     visited: BTreeMap<u64, bool>,
 }
 
+/// Leaves the curve of each occurrence in `strokes` to the view that draws it.
+/// A presentation that states no more than that curve is removed, and another
+/// one names the curve.
+pub(in crate::reader) fn settle_strokes(strokes: &BTreeMap<u64, (DrawingId, u32)>, ir: &mut CadIr) {
+    let strokes = strokes
+        .iter()
+        .map(|(id, curve)| (pmi_id(*id), curve))
+        .collect::<BTreeMap<_, _>>();
+    let layers = ir.model.presentation_layers.iter();
+    let layered = layers
+        .flat_map(|layer| &layer.items)
+        .filter_map(|item| match &item.entity {
+            PresentationItem::Pmi { annotation } => Some(annotation.clone()),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let nothing = PmiDefinition::Presentation(Presentation::new(None, None, Vec::new()));
+    ir.model.pmi.retain_mut(|annotation| {
+        let Some((view, index)) = strokes.get(&annotation.id) else {
+            return true;
+        };
+        let more = annotation.definition != nothing
+            || annotation.name.is_some()
+            || annotation.visible.is_some()
+            || annotation.unstated.is_some()
+            || !annotation.targets.is_empty()
+            || layered.contains(&annotation.id);
+        if more {
+            let element = PmiTarget::ViewElement {
+                view: view.clone(),
+                element: Some(ViewElementRef::Curve(*index)),
+            };
+            annotation.targets.push(InstanceTarget::new(element));
+        }
+        more
+    });
+}
+
 struct Reader<'a, 'b> {
     source: Source<'a>,
     ir: &'b mut CadIr,
@@ -144,16 +195,23 @@ pub(super) fn read(
     let mut units = Vec::new();
     let mut in_callout = BTreeSet::new();
     for id in exchange.matching_entity_ids(is_callout_name) {
-        let record = &exchange.records()[&id];
+        let Some(record) = exchange.records().get(id) else {
+            continue;
+        };
         let members = contents(record)
             .into_iter()
-            .filter(|member| exchange.records().contains_key(member))
+            .filter(|member| exchange.records().contains_key(*member))
             .collect::<Vec<_>>();
         in_callout.extend(members.iter().copied());
         units.push(Unit { id, members });
     }
     for id in exchange.matching_entity_ids(is_presentation_annotation) {
-        if !in_callout.contains(&id) && !is_callout(&exchange.records()[&id]) {
+        if !in_callout.contains(&id)
+            && exchange
+                .records()
+                .get(id)
+                .is_some_and(|record| !is_callout(record))
+        {
             units.push(Unit {
                 id,
                 members: vec![id],
@@ -189,12 +247,12 @@ pub(super) fn read(
 
 impl Reader<'_, '_> {
     fn record(&self, id: u64) -> Option<&RawRecord> {
-        self.source.exchange.records().get(&id)
+        self.source.exchange.records().get(id)
     }
 
     fn unit(&mut self, unit: &Unit, ctx: &DecodeContext<'_>) -> Result<(), CodecError> {
         let exchange = self.source.exchange;
-        let Some(record) = exchange.records().get(&unit.id) else {
+        let Some(record) = exchange.records().get(unit.id) else {
             return Ok(());
         };
         let mut name = self.name(unit.id);
@@ -328,6 +386,7 @@ impl Reader<'_, '_> {
                     height: None,
                     font_family: Some(font),
                 });
+                presentation.anchor = carrier.anchor;
                 self.typed.insert(carrier.id);
             }
         }
@@ -386,7 +445,7 @@ impl Reader<'_, '_> {
 
     fn name(&mut self, id: u64) -> Option<String> {
         let exchange = self.source.exchange;
-        let record = exchange.records().get(&id)?;
+        let record = exchange.records().get(id)?;
         let value = named_parameter(record, "REPRESENTATION_ITEM", 0).or_else(|| {
             record
                 .simple_name()
@@ -456,7 +515,7 @@ impl Reader<'_, '_> {
         }
         let _depth = ctx.enter_nested("step_pmi_annotation_text_walk")?;
         let exchange = self.source.exchange;
-        let Some(record) = exchange.records().get(&item) else {
+        let Some(record) = exchange.records().get(item) else {
             return Ok(());
         };
         if let Some(literal) = text_literal(record) {
@@ -468,12 +527,13 @@ impl Reader<'_, '_> {
                 "PMI annotation text",
                 StepLossCode::MetadataStringInvalid,
             );
-            self.charge_alignment(item, &literal);
+            let anchor = self.anchor(item, &literal);
             let font = self.font(literal.font);
             let placement = literal.placement.and_then(|id| self.located(id));
             carriers.push(Carrier {
                 id: item,
                 text: text.map(|text| (text, font)),
+                anchor,
                 placement: placed_within(within, placement),
             });
         } else if let Some(members) = composite_text(record) {
@@ -481,22 +541,22 @@ impl Reader<'_, '_> {
                 self.carriers(member?, within, visited, carriers, ctx)?;
             }
         } else if let Some((map, target)) = annotation_map(record) {
-            let symbol = exchange.records().get(&target).and_then(symbol_placement);
+            let symbol = exchange.records().get(target).and_then(symbol_placement);
             let target = self.located(symbol.unwrap_or(target));
-            let origin = exchange.records().get(&map).and_then(map_source);
+            let origin = exchange.records().get(map).and_then(map_source);
             let Some((origin, mapped)) = origin else {
                 return Ok(());
             };
             let placement = mapped_within(target, self.located(origin));
             let items = exchange
                 .records()
-                .get(&mapped)
+                .get(mapped)
                 .and_then(representation::items);
             let mut inside = Vec::new();
             for inner in items.into_iter().flatten() {
                 let draws = exchange
                     .records()
-                    .get(&inner)
+                    .get(inner)
                     .is_some_and(|record| record.partial("GEOMETRIC_CURVE_SET").is_some());
                 if draws || self.curves.contains_key(&inner) {
                     self.charge(
@@ -517,6 +577,7 @@ impl Reader<'_, '_> {
                 inside.push(Carrier {
                     id: item,
                     text: None,
+                    anchor: None,
                     placement: placed_within(within, target),
                 });
             }
@@ -525,6 +586,7 @@ impl Reader<'_, '_> {
             carriers.push(Carrier {
                 id: item,
                 text: None,
+                anchor: None,
                 placement: placed_within(within, self.located(placement)),
             });
         }
@@ -552,9 +614,9 @@ impl Reader<'_, '_> {
         })
     }
 
-    /// Charges a text alignment or a writing direction that is not the usual
-    /// one. No member of a presentation holds them.
-    fn charge_alignment(&mut self, id: u64, literal: &TextLiteral<'_>) {
+    /// The point of the text that a text literal places. Charges another
+    /// alignment, and a writing direction that is not to the right.
+    fn anchor(&mut self, id: u64, literal: &TextLiteral<'_>) -> Option<TextAnchor> {
         let alignment = literal.alignment.and_then(|value| {
             decode_text(
                 self.source.exchange,
@@ -566,21 +628,24 @@ impl Reader<'_, '_> {
             )
         });
         let alignment = alignment.as_deref().map_or("", str::trim);
-        let aligned = matches!(alignment, "" | "left" | "baseline left");
-        if !aligned || literal.path.is_some_and(|path| path != "RIGHT") {
+        let anchor = text_anchor(alignment);
+        if anchor.is_none() && !alignment.is_empty()
+            || literal.path.is_some_and(|path| path != "RIGHT")
+        {
             self.losses
                 .push(StepLossCode::PmiPresentationElementOmitted.note(format!(
                     "text literal #{id} states the alignment {alignment:?} and the path {:?}",
                     literal.path.unwrap_or_default()
                 )));
         }
+        anchor
     }
 
     /// The font family that a text literal names. A blank name names none.
     fn font(&mut self, id: Option<u64>) -> Option<String> {
         let id = id?;
         let exchange = self.source.exchange;
-        let record = exchange.records().get(&id)?;
+        let record = exchange.records().get(id)?;
         if !matches!(
             record.simple_name()?,
             "DRAUGHTING_PRE_DEFINED_TEXT_FONT"
@@ -693,7 +758,7 @@ impl Reader<'_, '_> {
                     for id in held {
                         self.charge(
                             id,
-                            "has other axes than the annotation on it, whose plane the presentation states",
+                            "has another normal than the annotation on it, whose plane the presentation states",
                         );
                     }
                 }
@@ -714,7 +779,7 @@ impl Reader<'_, '_> {
         let mut leaders = Vec::new();
         let mut partly = BTreeSet::new();
         for &member in &unit.members {
-            let Some(record) = self.source.exchange.records().get(&member) else {
+            let Some(record) = self.source.exchange.records().get(member) else {
                 continue;
             };
             let Some(item) = drawn_item(record) else {
@@ -770,7 +835,7 @@ impl Reader<'_, '_> {
         if let Some(curves) = self.curves.get(&item) {
             return Ok((curves.clone(), true));
         }
-        let Some(record) = self.source.exchange.records().get(&item) else {
+        let Some(record) = self.source.exchange.records().get(item) else {
             return Ok((Vec::new(), true));
         };
         let elements = [
@@ -812,7 +877,7 @@ impl Reader<'_, '_> {
         let exchange = self.source.exchange;
         let name = exchange
             .records()
-            .get(&set)
+            .get(set)
             .and_then(|record| match record.simple_name() {
                 Some(_) => record.parameter(0),
                 None => named_parameter(record, "REPRESENTATION_ITEM", 0),
@@ -870,14 +935,16 @@ impl Reader<'_, '_> {
         let exchange = self.source.exchange;
         let children = exchange
             .records()
-            .get(&item)
+            .get(item)
             .and_then(|set| set.partial("TESSELLATED_GEOMETRIC_SET"))
             .and_then(|partial| partial.parameters.last())
             .and_then(ValueExt::list);
         if let Some(children) = children {
             let mut read = self.holds_set_name(item, walk.name);
-            let placement = exchange.records()[&item]
-                .partial("REPOSITIONED_TESSELLATED_ITEM")
+            let placement = exchange
+                .records()
+                .get(item)
+                .and_then(|record| record.partial("REPOSITIONED_TESSELLATED_ITEM"))
                 .map(|partial| partial.parameters.last().and_then(ValueExt::reference));
             if let Some(placement) = placement {
                 read &=
@@ -937,7 +1004,7 @@ impl Reader<'_, '_> {
         leaders: &[(u64, Vec<CurveId>)],
         presentation: &mut Presentation,
     ) -> Option<PresentationForm> {
-        let record = self.source.exchange.records().get(&unit.id)?;
+        let record = self.source.exchange.records().get(unit.id)?;
         if record
             .partials
             .iter()
@@ -985,9 +1052,9 @@ impl Reader<'_, '_> {
                 continue;
             }
             let target = occurrence_item(record)
-                .and_then(|item| exchange.records().get(&item))
+                .and_then(|item| exchange.records().get(item))
                 .and_then(annotation_map)
-                .and_then(|(_, target)| exchange.records().get(&target))
+                .and_then(|(_, target)| exchange.records().get(target))
                 .and_then(symbol_placement)
                 .and_then(|id| self.located(id));
             if let Some(target) = target {
@@ -1066,7 +1133,7 @@ fn read_links(
             Meaning::Targets(aspects.resolve(definition, ctx)?)
         } else if exchange
             .records()
-            .get(&definition)
+            .get(definition)
             .is_some_and(|record| record.partial("PRODUCT_DEFINITION_SHAPE").is_some())
         {
             losses.push(StepLossCode::PmiProductTargetUnresolved.note(format!(
@@ -1097,7 +1164,7 @@ fn read_planes(source: &Source<'_>, losses: &mut Vec<LossNote>) -> BTreeMap<u64,
             named_parameter(record, "ANNOTATION_PLANE", 0)
         };
         let transform = occurrence_item(record)
-            .and_then(|item| source.exchange.records().get(&item))
+            .and_then(|item| source.exchange.records().get(item))
             .and_then(|item| {
                 let position = match item.simple_name() {
                     Some("PLANE") => item.parameter(1),
@@ -1157,7 +1224,8 @@ pub(in crate::reader) fn is_callout_name(name: &str) -> bool {
 fn is_dimension_callout(name: &str) -> bool {
     matches!(
         name,
-        "LINEAR_DIMENSION"
+        "DIMENSION_CALLOUT"
+            | "LINEAR_DIMENSION"
             | "ANGULAR_DIMENSION"
             | "RADIUS_DIMENSION"
             | "DIAMETER_DIMENSION"
@@ -1264,6 +1332,26 @@ struct TextLiteral<'a> {
     font: Option<u64>,
 }
 
+/// The point that an alignment of two words states.
+fn text_anchor(alignment: &str) -> Option<TextAnchor> {
+    let (vertical, horizontal) = alignment.split_once(' ')?;
+    Some(TextAnchor {
+        horizontal: match horizontal {
+            "left" => HorizontalAnchor::Left,
+            "centre" | "center" => HorizontalAnchor::Center,
+            "right" => HorizontalAnchor::Right,
+            _ => return None,
+        },
+        vertical: match vertical {
+            "top" => VerticalAnchor::Top,
+            "middle" => VerticalAnchor::Middle,
+            "baseline" => VerticalAnchor::Baseline,
+            "bottom" => VerticalAnchor::Bottom,
+            _ => return None,
+        },
+    })
+}
+
 /// The attributes of a text literal. A simple instance states the name of the
 /// representation item before them; some writers leave it out.
 fn text_literal(record: &RawRecord) -> Option<TextLiteral<'_>> {
@@ -1339,14 +1427,14 @@ fn glyph_placement(exchange: &Exchange, record: &RawRecord) -> Option<u64> {
         return value.reference();
     }
     if let Some(value) = named_parameter(record, "DEFINED_SYMBOL", simple + 1) {
-        return symbol_placement(exchange.records().get(&value.reference()?)?);
+        return symbol_placement(exchange.records().get(value.reference()?)?);
     }
     let elements = named_parameter(record, "GEOMETRIC_SET", simple).and_then(ValueExt::list)?;
     let mut placements = elements
         .iter()
         .filter_map(ValueExt::reference)
         .filter(|id| {
-            let record = exchange.records().get(id);
+            let record = exchange.records().get(*id);
             record.is_some_and(|record| record.partial("AXIS2_PLACEMENT_3D").is_some())
         });
     let placement = placements.next()?;

@@ -4,8 +4,9 @@ use cadmpeg_ir::scalar::Length;
 use serde_json::Value;
 
 use super::history::{History, OffsetPlane, Staged};
+use super::operation::Operation;
 use super::refusal::{Cause, Reading, Refusal};
-use super::{definition, features, sketch, topology, Mapping};
+use super::{features, sketch, topology, Mapping};
 
 const MATRIX_PERPENDICULAR_TOLERANCE: f64 = 64.0 * f64::EPSILON;
 const MATRIX_ROTATION_TOLERANCE: f64 = 64.0 * f64::EPSILON;
@@ -16,9 +17,12 @@ pub(super) fn map(
     inputs: &topology::Inputs<'_>,
     history: &History,
     staged: &mut Staged,
-) -> Reading<Value> {
+) -> Reading<Operation> {
     if let Some(reason) = unsupported(feature)? {
         return Err(Refusal::form(reason));
+    }
+    if features::value(feature, "cplaneType") != Some("OFFSET") {
+        return Ok(Operation::StoredGeometry);
     }
     let source = json!({"parameters":[{
         "parameterId":"sketchPlane", "queries":features::queries(feature,"entities")?
@@ -32,30 +36,32 @@ pub(super) fn map(
         &|native| Ok(history.plane(native)?.json()),
     )?;
     let distance = features::quantity(features::parameter(feature, "offset")?, false, history)?;
-    staged.plane = Some(OffsetPlane {
+    let distance = if features::enabled(feature, "oppositeDirection")? {
+        -distance
+    } else {
+        distance
+    };
+    let plane = OffsetPlane {
         support: sketch::SketchFrame::from_json(&frame)?,
         distance: Length::new(distance).ok_or("the plane offset is not finite")?,
-    });
-    Ok(definition(
-        "datum_offset_plane",
-        json!({
-            "reference":{"kind":"resolved_plane","frame":frame},
-            "distance":distance
-        }),
-    ))
+    };
+    staged.plane = Some(plane);
+    Ok(Operation::OffsetPlane)
 }
 
 const FACE_ORIENTATION_UNPROVEN: &str = "the offset support face orientation and in-plane axis need a stored attachment proof (ONSHAPE-009)";
 
-fn unsupported(feature: &Value) -> Reading<Option<&'static str>> {
-    if features::value(feature, "cplaneType") != Some("OFFSET") {
-        return Ok(Some("this cplaneType is not supported yet"));
+fn unsupported(feature: &Value) -> Reading<Option<String>> {
+    if !matches!(
+        features::value(feature, "cplaneType"),
+        Some("OFFSET" | "PLANE_POINT" | "LINE_POINT" | "THREE_POINT" | "MID_PLANE" | "CURVE_POINT")
+    ) {
+        let kind = features::value(feature, "cplaneType").unwrap_or("<missing>");
+        return Ok(Some(format!(
+            "cplaneType {kind}: the definition inputs and oriented in-plane frame are unresolved"
+        )));
     }
     for (key, reason) in [
-        (
-            "oppositeDirection",
-            "a flipped offset plane is not supported yet (ONSHAPE-008)",
-        ),
         (
             "flipNormal",
             "flipNormal reverses the constructed normal (ONSHAPE-008)",
@@ -66,7 +72,7 @@ fn unsupported(feature: &Value) -> Reading<Option<&'static str>> {
         ),
     ] {
         if features::enabled(feature, key)? {
-            return Ok(Some(reason));
+            return Ok(Some(reason.to_owned()));
         }
     }
     Ok(None)

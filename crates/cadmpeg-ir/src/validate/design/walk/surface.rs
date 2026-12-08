@@ -501,8 +501,8 @@ impl Walk for MeshKind {
                 Ok(())
             }
             Self::Smooth { smoothness } => smoothness.walk(into),
-            Self::Section { sketch: _ }
-            | Self::Repair
+            Self::Section { sketch } => sketch.walk(into),
+            Self::Repair
             | Self::Remove
             | Self::ReverseNormals
             | Self::Convert { method: _ }

@@ -14,11 +14,11 @@ use std::f64::consts::{PI, TAU};
 use super::{
     distance, Arrangement, Bounds, Curve, Projected, EPS_RING_GAP_MM, EPS_USE_END_MM, UNREAD_CURVE,
 };
+use crate::design::ids::SketchEntityId;
 use crate::design::options::ProfileRef;
 use crate::design::selection::{BoundaryUse, Fragment, PickTarget, Picked, Picks, SketchRegion};
 use crate::math::portable::Portable;
 use crate::math::Point2;
-use crate::sketches::SketchEntityId;
 
 /// Most pieces of one sketch that its faces are made from. The face work of
 /// one sketch, done once per document, is at most the square of this number.
@@ -661,6 +661,19 @@ impl Arrangement {
             .get_or_init(|| self.find_faces())
             .as_ref()
             .map_err(|reason| *reason)
+    }
+
+    /// The edge of each piece of `entity`, in piece order: pieces that run
+    /// along each other have one edge, and a piece that bounds no face of
+    /// the curves that are read has none.
+    ///
+    /// # Errors
+    ///
+    /// The entity is no curve that is read, or the sketch has no faces, as
+    /// [`Self::faces`] says.
+    pub fn borders(&self, entity: &SketchEntityId) -> Projected<&[Option<usize>]> {
+        let curve = self.slot(entity)?;
+        Ok(&self.faces()?.pieces[curve])
     }
 
     /// Whether the curves that are not read bound no face: each is open and

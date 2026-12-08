@@ -1,13 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Primitive solids and the plane patch as their properties store them.
-//!
-//! `arena` is the feature-arena copy. The design statement matches the record.
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FeatureRigidPlacement;
-use cadmpeg_ir::features::primitives::{PrimitiveSolid, PrimitiveSolidKind};
-use cadmpeg_ir::features::FeatureOperation;
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
 
 use super::operand::{Links, ReadBoolean};
@@ -118,113 +113,6 @@ pub(crate) struct ReadPrimitive {
     /// `FirstAngle` and `SecondAngle`, between the height and the axis of a
     /// cylinder or prism, where one is not zero. `None` is a value not read.
     pub(super) skew: Option<[Option<Angle>; 2]>,
-    /// The frame that the feature arena states.
-    pub(super) arena_frame: Option<FeatureRigidPlacement>,
-}
-
-impl ReadPrimitive {
-    /// The feature-arena copy. `None` where the arena refuses a dimension.
-    pub(super) fn arena(&self) -> Option<FeatureOperation> {
-        use PrimitiveSolidKind as Kind;
-        let solid = match &self.solid {
-            ReadSolid::Box {
-                length,
-                width,
-                height,
-            } => Kind::Box {
-                length: *length,
-                width: *width,
-                height: *height,
-            },
-            ReadSolid::Cylinder {
-                radius,
-                height,
-                angle,
-            } => Kind::Cylinder {
-                radius: *radius,
-                height: *height,
-                angle: *angle,
-            },
-            ReadSolid::Cone {
-                radius1,
-                radius2,
-                height,
-                angle,
-            } => Kind::Cone {
-                radius1: *radius1,
-                radius2: *radius2,
-                height: *height,
-                angle: *angle,
-            },
-            ReadSolid::Sphere {
-                radius,
-                angles: [latitude1, latitude2, longitude],
-            } => Kind::Sphere {
-                radius: *radius,
-                latitude1: *latitude1,
-                latitude2: *latitude2,
-                longitude: *longitude,
-            },
-            ReadSolid::Ellipsoid {
-                radius1,
-                radius2,
-                radius3,
-                angles: [latitude1, latitude2, longitude],
-            } => Kind::Ellipsoid {
-                x_radius: *radius2,
-                y_radius: if radius3.get() == 0.0 {
-                    *radius2
-                } else {
-                    *radius3
-                },
-                z_radius: *radius1,
-                latitude1: *latitude1,
-                latitude2: *latitude2,
-                longitude: *longitude,
-            },
-            ReadSolid::Torus {
-                radius1,
-                radius2,
-                angles: [latitude1, latitude2, longitude],
-            } => Kind::Torus {
-                major_radius: *radius1,
-                minor_radius: *radius2,
-                latitude1: *latitude1,
-                latitude2: *latitude2,
-                longitude: *longitude,
-            },
-            ReadSolid::Prism {
-                sides,
-                circumradius,
-                height,
-            } => Kind::Prism {
-                sides: *sides,
-                circumradius: *circumradius,
-                height: *height,
-            },
-            ReadSolid::Wedge {
-                y: [ymin, ymax],
-                base: [xmin, xmax, zmin, zmax],
-                top: [x2min, x2max, z2min, z2max],
-            } => Kind::Wedge {
-                xmin: *xmin,
-                ymin: *ymin,
-                zmin: *zmin,
-                x2min: *x2min,
-                z2min: *z2min,
-                xmax: *xmax,
-                ymax: *ymax,
-                zmax: *zmax,
-                x2max: *x2max,
-                z2max: *z2max,
-            },
-        };
-        Some(FeatureOperation::Primitive {
-            solid: PrimitiveSolid::new(solid).ok()?,
-            placement: self.arena_frame,
-            op: self.boolean.arena(),
-        })
-    }
 }
 
 /// A `Part::Plane`: a rectangle in its frame's xy plane.
@@ -234,17 +122,7 @@ pub(crate) struct ReadPlane {
     pub(super) width: PositiveLength,
 }
 
-impl ReadPlane {
-    /// The feature-arena copy.
-    pub(super) fn arena(&self) -> FeatureOperation {
-        FeatureOperation::PlanarPatch {
-            length: self.length,
-            width: self.width,
-        }
-    }
-}
-
-/// The solid of class `kind`, with no feature-arena frame.
+/// The solid of class `kind`.
 pub(super) fn read(
     ctx: &DecodeContext<'_>,
     kind: &str,
@@ -355,7 +233,6 @@ pub(super) fn read(
         solid,
         boolean,
         skew,
-        arena_frame: None,
     }))
 }
 

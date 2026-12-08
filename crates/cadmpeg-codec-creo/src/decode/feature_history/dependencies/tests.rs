@@ -5,9 +5,8 @@ use crate::container::ContainerScan;
 use crate::decode::feature_record::FeatureRecord;
 use crate::decode::operation::{Chamfer, Faces, Operand, Operation, Round, Thicken};
 use crate::decode::source_carriers::SourceUnitCarriers;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
-use cadmpeg_ir::report::loss::LossNote;
 use std::collections::BTreeMap;
 
 fn feature_id(id: &str) -> IrFeatureId {
@@ -25,8 +24,6 @@ fn merge(id: &str) -> FeatureRecord {
 
 struct Reconciled {
     carriers: SourceUnitCarriers,
-    ir: CadIr,
-    losses: Vec<LossNote>,
 }
 
 impl Reconciled {
@@ -39,13 +36,6 @@ impl Reconciled {
             .expect("admitted feature")
             .dependencies
     }
-
-    fn regeneration_parent(&self, id: &str) -> Option<&str> {
-        self.ir
-            .model
-            .feature_regeneration_parent(&feature_id(id))
-            .map(IrFeatureId::as_str)
-    }
 }
 
 fn reconciled(
@@ -57,24 +47,17 @@ fn reconciled(
     for feature in features {
         carriers.admit_feature(feature).expect("feature admission");
     }
-    let mut ir = CadIr::empty();
-    let mut losses = Vec::new();
     crate::decode::with_service_context(|ctx| {
         super::reconcile_feature_links(
             ctx,
             scan,
-            &mut ir,
+            &CadIr::empty(),
             &mut carriers,
             prototype_dependencies,
-            &mut losses,
         )
     })
     .expect("feature link reconciliation");
-    Reconciled {
-        carriers,
-        ir,
-        losses,
-    }
+    Reconciled { carriers }
 }
 
 const CHILD: &str = "creo:model:feature#10";
@@ -182,15 +165,6 @@ fn generated_face_dependencies_follow_the_producer_feature() {
     assert_eq!(thicken.producers(), vec![&producer]);
 }
 
-#[test]
-fn feature_order_preserves_parent_before_child() {
-    let scan = crate::test_support::empty_container_scan();
-    let reconciled = reconciled(&scan, [merge(PARENT), merge(CHILD)], &BTreeMap::new());
-    let features = &reconciled.ir.model.features;
-    assert_eq!(features[0].ordinal, 0);
-    assert_eq!(features[1].ordinal, 1);
-}
-
 fn regeneration_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
     scan.features
@@ -219,42 +193,31 @@ fn regeneration_fixture_preserves_parent_relation() {
         [merge(PARENT), merge(CHILD)],
         &BTreeMap::new(),
     );
-    assert_eq!(reconciled.regeneration_parent(CHILD), Some(PARENT));
+    assert_eq!(reconciled.dependencies(CHILD), [feature_id(PARENT)]);
+    let child = reconciled
+        .carriers
+        .features()
+        .iter()
+        .find(|feature| feature.id.as_str() == CHILD)
+        .unwrap();
+    assert_eq!(child.recipe_parent.as_ref(), Some(&feature_id(PARENT)));
 }
 
 #[test]
-fn recipe_parent_stored_after_its_child_keeps_its_edge_after_ordering() {
+fn recipe_parent_stored_after_its_child_is_a_dependency() {
     let reconciled = reconciled(
         &regeneration_scan(),
         [merge(CHILD), merge(PARENT)],
         &BTreeMap::new(),
     );
-    assert_eq!(reconciled.ir.model.features.len(), 2);
-    assert_eq!(reconciled.regeneration_parent(CHILD), Some(PARENT));
-    assert!(reconciled.losses.is_empty());
-}
-
-#[test]
-fn recipe_parent_that_depends_on_its_child_drops_that_edge() {
-    let mut parent = merge(PARENT);
-    parent.dependencies = vec![feature_id(CHILD)];
-    let reconciled = reconciled(
-        &regeneration_scan(),
-        [merge(CHILD), parent],
-        &BTreeMap::new(),
-    );
-    assert_eq!(reconciled.ir.model.features.len(), 2);
-    assert_eq!(reconciled.regeneration_parent(CHILD), None);
-    assert_eq!(reconciled.losses.len(), 1);
-    assert_eq!(
-        reconciled.losses[0].code,
-        crate::loss::CreoLossCode::FeatureRegenerationParentDropped
-            .note(String::new())
-            .code
-    );
-    assert!(reconciled.losses[0].message.starts_with(
-        "feature creo:model:feature#10 keeps no regeneration parent creo:model:feature#3: "
-    ));
+    assert_eq!(reconciled.dependencies(CHILD), [feature_id(PARENT)]);
+    let child = reconciled
+        .carriers
+        .features()
+        .iter()
+        .find(|feature| feature.id.as_str() == CHILD)
+        .unwrap();
+    assert_eq!(child.recipe_parent.as_ref(), Some(&feature_id(PARENT)));
 }
 
 #[test]
@@ -301,29 +264,11 @@ fn generated_edge_dependencies_follow_the_producer_feature() {
 }
 
 #[test]
-fn recipe_parent_naming_its_own_feature_is_charged() {
+fn recipe_parent_naming_its_own_feature_is_no_dependency() {
     let mut scan = regeneration_scan();
     if let Some(depdb) = scan.features.operations[0].depdb.as_mut() {
         depdb.parent = 10;
     }
     let reconciled = reconciled(&scan, [merge(PARENT), merge(CHILD)], &BTreeMap::new());
-    assert_eq!(reconciled.regeneration_parent(CHILD), None);
-    assert_eq!(reconciled.losses.len(), 1);
-    assert_eq!(
-        reconciled.losses[0].message,
-        "feature creo:model:feature#10 names itself as its recipe parent"
-    );
-}
-
-#[test]
-fn recipe_parent_in_a_cycle_stored_first_keeps_its_edge() {
-    let mut parent = merge(PARENT);
-    parent.dependencies = vec![feature_id(CHILD)];
-    let reconciled = reconciled(
-        &regeneration_scan(),
-        [parent, merge(CHILD)],
-        &BTreeMap::new(),
-    );
-    assert_eq!(reconciled.regeneration_parent(CHILD), Some(PARENT));
-    assert!(reconciled.losses.is_empty());
+    assert_eq!(reconciled.dependencies(CHILD), []);
 }

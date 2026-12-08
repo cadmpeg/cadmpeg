@@ -113,7 +113,7 @@ fn unreadable_optional_payload_retains_stored_bytes_and_checked_geometry() {
     )
     .expect("native validation")
     .is_empty());
-    assert!(cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+    assert!(cadmpeg_ir::validate_neutral(decoded.ir())
         .expect("neutral validation")
         .is_ok());
     let admitted = decoded

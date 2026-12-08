@@ -40,8 +40,7 @@ const ASPECTS: &str = "#1=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.))
 
 fn decode(records: &str) -> DecodeResult {
     let result = decode_inline(&format!("{ASPECTS}{records}"));
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).expect("checks");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("checks");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     result
 }
@@ -244,7 +243,7 @@ fn qualifiers_state_the_limit_the_places_and_the_principle() {
     assert!(!opaque(&result, 52));
     let diameter = dimension(&result, 61);
     assert_eq!(diameter.tolerance, None);
-    let average = DimensionModifier::Other(cadmpeg_core::nonblank_literal!("average"));
+    let average = DimensionModifier::Native(crate::pmi_words::native("average").expect("a name"));
     assert_eq!(
         diameter.modifiers,
         [DimensionModifier::Independency, average].into()

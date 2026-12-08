@@ -14,18 +14,21 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
     let result = F3dCodec
         .decode(&mut Cursor::new(&bytes[..]), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
-    let ir = cadmpeg_test_support::wire::in_memory_json(result.ir());
-    let joints = ir["model"]["assembly_joints"]
-        .as_array()
-        .expect("assembly joints");
-    assert_eq!(joints.len(), 1, "{joints:#?}");
-    let connectors = joints[0]["operands"]["value"]["connectors"]
-        .as_array()
-        .expect("joint connectors");
-    assert_eq!(connectors.len(), 2, "{connectors:#?}");
+    let joints = result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| {
+            matches!(
+                feature.definition.operation,
+                cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+            )
+        })
+        .count();
+    assert_eq!(joints, 1);
 
     // The associated references name the scope and its second connector's
     // construction.
@@ -51,17 +54,38 @@ fn an_assemble_scope_with_associated_tail_references_projects_its_joint() {
         [scope.record_index, operand_frames[1].reference_record_index]
     );
 
-    // The version-6 joint record's motion is not read; the joint takes the
-    // fixed fallback and the report says so.
+    // The version-6 joint record states its motion in one lane: a revolute
+    // joint with limits -30 to 60 degrees.
     assert!(
         result
             .report()
             .losses
             .iter()
-            .any(|loss| loss.code == crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
+            .all(|loss| loss.code != crate::loss::F3dLossCode::AssemblyJointMotionUndecoded.kind()),
         "{:#?}",
         result.report().losses
     );
+    let joints = super::fusion_joint_record_lanes::joint_motions(result.ir());
+    let [(
+        cadmpeg_ir::design::ops::shared::JointMotion::Revolute {
+            axis: cadmpeg_ir::design::construction::FrameAxis::Z,
+        },
+        limits,
+    )] = joints.as_slice()
+    else {
+        panic!("one revolute joint: {joints:?}")
+    };
+    let [cadmpeg_ir::design::ops::shared::AxisLimits::Rotation {
+        limits: Some(bounds),
+        ..
+    }] = limits.as_slice()
+    else {
+        panic!("rotation limits: {limits:?}")
+    };
+    let (minimum, maximum) =
+        super::fusion_joint_record_lanes::literal_bounds(bounds, cadmpeg_ir::scalar::Angle::get);
+    assert!((minimum + 30f64.to_radians()).abs() < 1e-12, "{limits:?}");
+    assert!((maximum - 60f64.to_radians()).abs() < 1e-12, "{limits:?}");
 }
 
 #[test]
@@ -76,7 +100,6 @@ fn geometry_depth_charges_omitted_joints() {
             },
         )
         .unwrap();
-    assert!(result.ir().model.assembly_joints.is_empty());
     assert!(result.ir().design.features.is_empty());
     assert!(result
         .report()

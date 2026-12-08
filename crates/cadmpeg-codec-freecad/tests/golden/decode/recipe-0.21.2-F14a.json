@@ -16,6 +16,7 @@
                 "value": "fcstd:design:feature#AdditiveBox"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "end"
             }
@@ -1438,7 +1439,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

@@ -69,6 +69,8 @@ pub(crate) mod assembly;
 
 pub(crate) mod axes;
 
+pub(crate) mod base_flanges;
+
 pub(crate) mod bindings;
 
 pub(crate) mod classes;
@@ -86,12 +88,15 @@ pub(crate) mod dimensions;
 pub(crate) mod extrusion_start;
 
 pub(crate) mod direct_edits;
+pub(crate) mod wrap;
 
 pub(crate) mod drafts;
 
+pub(crate) mod edge_flanges;
+
 mod endpoints;
 
-mod helix;
+pub(crate) mod helix;
 
 pub(crate) mod hole_profile;
 pub(crate) mod holes;
@@ -99,6 +104,8 @@ pub(crate) mod holes;
 pub(crate) mod hops;
 
 pub(crate) mod lane_cache;
+
+pub(crate) mod lofts;
 
 pub(crate) mod markers;
 
@@ -113,7 +120,6 @@ pub(crate) mod parameter_classes;
 pub(crate) mod parameters;
 
 pub(crate) mod patterns;
-pub(crate) mod profile_data;
 pub(crate) mod profiles;
 
 pub(crate) mod projections;
@@ -148,6 +154,8 @@ pub(crate) mod stream_readings;
 
 pub(crate) mod sketch_write;
 
+pub(crate) mod template_dimensions;
+
 pub(crate) mod terminations;
 
 pub(crate) mod walked_patterns;
@@ -164,3 +172,7 @@ pub(crate) mod typed_relations;
 pub(crate) mod validate;
 
 pub(crate) mod write_prepare;
+
+pub(crate) mod split_body;
+
+pub(crate) mod walked_profiles;

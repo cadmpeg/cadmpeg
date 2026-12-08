@@ -131,7 +131,7 @@ fn positions_are_distinct_per_scope_and_owner() {
 
 #[test]
 fn a_cell_parameter_states_no_position() {
-    use crate::spreadsheets::{CellAddress, SpreadsheetCell};
+    use crate::design::spreadsheet::{CellAddress, SpreadsheetCell};
     let mut ir = with_width();
     let mut sheet = unresolved(
         "sheet",
@@ -373,7 +373,6 @@ fn driven_parameters_are_bound() {
             .any(|finding| finding.message.contains("bound by no dimension")),
         "{findings:#?}"
     );
-    assert_finding(&ir, "a positive real dimension is `negated`");
     assert_finding(&ir, "binds test:design:parameter#measured, whose kind is");
 }
 
@@ -423,7 +422,10 @@ fn a_feature_dimension_binds_a_parameter_of_its_value_type() {
     ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
         Dimension::Negated(id("parameter", "width")),
     ));
-    assert_finding(&ir, "a positive length dimension is `negated`");
+    assert_warning(
+        &ir,
+        "a positive length dimension binds test:design:parameter#width, whose cached value",
+    );
     let mut ir = with_width();
     ir.design.parameters[0].definition = expression("-2[mm]", &[]);
     ir.design.parameters[0].value = Some(number(-2.0));
@@ -433,6 +435,23 @@ fn a_feature_dimension_binds_a_parameter_of_its_value_type() {
     assert_warning(
         &ir,
         "a positive length dimension binds test:design:parameter#width, whose cached value",
+    );
+}
+
+#[test]
+fn a_positive_dimension_binds_a_negative_parameter_through_negated() {
+    let mut ir = with_width();
+    ir.design.parameters[0].definition = expression("-2[mm]", &[]);
+    ir.design.parameters[0].value = Some(number(-2.0));
+    ir.design.features[0].definition.fuzzy_tolerance = Some(FuzzyTolerance::Explicit(
+        Dimension::Negated(id("parameter", "width")),
+    ));
+    let findings = design_findings(&ir);
+    assert!(
+        !findings
+            .iter()
+            .any(|finding| finding.message.contains("width")),
+        "{findings:#?}"
     );
 }
 
@@ -593,7 +612,6 @@ fn assigning(mut ir: CadIr, key: &str, target: ParameterRef) -> CadIr {
             target,
             value: neutral("1[mm]", &[]),
         }]),
-        native_ref: None,
     });
     ir
 }
@@ -826,6 +844,41 @@ fn a_through_path_resolves_from_the_referencing_scope() {
     assert_finding(&through("nested"), FRAGMENT);
 }
 
+/// §5.12: a parameter that states no kind states its source's number, and no
+/// neutral tree or unit, and no tree reads it.
+#[test]
+fn a_parameter_of_no_kind_states_a_number_and_a_source_expression() {
+    let mut ir = with_width();
+    let width = &mut ir.design.parameters[0];
+    width.kind = None;
+    width.definition = ParameterDefinition::Expression(Expression::Source {
+        dialect: ExpressionDialect::Creo,
+        tokens: vec![ExpressionToken::Text("2 + a".into())],
+        unplaced: Vec::new(),
+    });
+    assert_no_design_finding(&ir);
+
+    ir.design.parameters[0].value = Some(ParameterValue::Text("2".into()));
+    assert_finding(&ir, "does not follow its kind None");
+    ir.design.parameters[0].value = Some(number(2.0));
+
+    ir.design.parameters[0].unit = Some(Unit(vec![UnitFactor {
+        symbol: UnitSymbol::Mm,
+        power: std::num::NonZeroI8::new(1).unwrap(),
+    }]));
+    assert_finding(&ir, "states a unit but its kind is no quantity");
+    ir.design.parameters[0].unit = None;
+
+    let mut reader = parameter("reader", LENGTH);
+    reader.definition = expression("$0", &[reference("width")]);
+    ir.design.parameters.insert(0, reader);
+    assert_finding(&ir, "states no kind");
+    ir.design.parameters.remove(0);
+
+    ir.design.parameters[0].definition = expression("2", &[]);
+    assert_finding(&ir, "parameter has no kind, so its expression is `source`");
+}
+
 /// The fixture with an `External` definition `lib`, and a reference to its
 /// parameter `size`.
 fn with_library() -> (CadIr, ParameterRef) {
@@ -873,7 +926,7 @@ fn parameters_naming_one_external_parameter_have_one_kind() {
     assert!(design_findings(&ir)
         .iter()
         .all(|finding| !finding.message.contains(FRAGMENT)));
-    ir.design.parameters[0].kind = ValueKind::Quantity(Quantity::ANGLE);
+    ir.design.parameters[0].kind = Some(ValueKind::Quantity(Quantity::ANGLE));
     assert_finding(&ir, FRAGMENT);
 }
 

@@ -24,6 +24,7 @@
                 "value": "fcstd:design:feature#AdditiveCylinder"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "end"
             }
@@ -1508,7 +1509,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },

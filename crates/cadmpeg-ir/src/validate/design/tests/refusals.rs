@@ -83,6 +83,8 @@ fn rolled_back(pick: &Value) -> CadIr {
             "rollback": {"kind": "end"}
         }
     })));
+    ir.model.product_definitions.push(super::part());
+    crate::examples::add_document_root(&mut ir);
     ir.design.scopes.push(DesignScope {
         definition: id("product_definition", "part"),
         roots: vec![id("container", "timeline")],

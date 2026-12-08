@@ -55,12 +55,6 @@ fn kind_replacement_preserves_admitted_namespace_and_key() {
 }
 
 #[test]
-fn three_component_ids_are_valid() {
-    assert!(is_valid_identity("step:file:signature#0"));
-    assert!(IdentityNamespace::new("step", "file", "signature").is_ok());
-}
-
-#[test]
 fn the_format_component_is_a_codec_id() {
     for (format, valid) in [
         ("step", true),
@@ -213,21 +207,17 @@ fn arena_identity_types_enforce_the_entity_identity_grammar() {
         }};
     }
 
-    check!(crate::features::FeatureId, "f3d:model:feature#fillet");
+    check!(crate::design::ids::FeatureId, "f3d:model:feature#fillet");
     check!(
-        crate::features::ConfigurationId,
+        crate::design::ids::ConfigurationId,
         "sldprt:model:configuration#0"
     );
-    check!(crate::features::ParameterId, "f3d:model:parameter#width");
+    check!(crate::design::ids::ParameterId, "f3d:model:parameter#width");
     check!(crate::assets::AssetId, "f3d:model:asset#preview");
     check!(crate::products::JointId, "f3d:model:joint#root");
     check!(
-        crate::spreadsheets::SpreadsheetId,
+        crate::design::ids::SpreadsheetId,
         "fcstd:design:spreadsheet#Sheet"
-    );
-    check!(
-        crate::semantic_annotations::SemanticAnnotationId,
-        "rhino:dimension:annotation#4"
     );
     check!(crate::drawings::DrawingId, "fcstd:drawing:page#Page");
 }

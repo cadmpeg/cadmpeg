@@ -100,7 +100,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -532,7 +531,6 @@
       "transferred_consolidated_revolution_count": 0,
       "transferred_definition_chain_parameter_count": 0,
       "transferred_feature_count": 0,
-      "transferred_feature_parent_count": 0,
       "transferred_formula_design_record_count": 0,
       "transferred_legacy_formula_count": 0,
       "transferred_legacy_parameter_count": 0,
@@ -616,7 +614,7 @@
       }
     ],
     "notes": [
-      "outer V5_CFV2 container: directory offset 359 + length 0 = 359 (file size 359); variant: nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform carrier decode supported",
+      "outer V5_CFV2 container: directory offset 359 + length 0 = 359 (file size 359); document kind: CATPart; variant: nested V5_CFV2 with no BREP-body directory (contiguous inner body): freeform carrier decode supported",
       "nested V5_CFV2 at file offset 16 with a CATIA_V5 CB0001 directory of 2 stream(s)",
       "container-level enumeration; `decode` applies the identified storage family's standard, freeform, E5, zero-entity, or metadata-fallback route"
     ],
@@ -639,18 +637,7 @@
           "kind": "entity"
         }
       },
-      "provenance": {
-        "catia:a8:surf#0": {
-          "offset": 32,
-          "stream": "catia:object_stream_a8_03",
-          "tag": "b2_03_28:frame_offset:0000000032"
-        },
-        "catia:payload:unknown#freeform": {
-          "offset": 0,
-          "stream": "catia:CATPart",
-          "tag": "catia:inner-no-directory"
-        }
-      }
+      "provenance": {}
     },
     "codec_digests": {},
     "content_digest": "<elided: digest over tolerantly compared geometry>",
@@ -663,7 +650,7 @@
           "kind": "inline"
         },
         "offset": 0,
-        "stream": "catia:CATPart",
+        "stream": "",
         "untyped": []
       }
     },

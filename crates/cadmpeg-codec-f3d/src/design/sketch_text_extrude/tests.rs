@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{bind_sketch_text_extrude_profiles, SketchTextExtrudeCandidate, SketchTextPick};
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_geometry::SketchText;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#12";
@@ -33,10 +32,7 @@ fn entity(sketch_name: &str, text: &SketchText) -> SketchEntity {
     SketchEntity::new(
         SketchEntityId::mint(format!("synthetic:test:id#f3d:text:{}", text.record_index)).unwrap(),
         sketch(sketch_name),
-        SketchGeometry::try_from(SketchGeometryDefinition::Point {
-            position: Point2::new(0.0, 0.0),
-        })
-        .unwrap(),
+        SketchGeometry::point(Point2::new(0.0, 0.0)).unwrap(),
     )
     .with_native_ref(Some(text.id.clone()))
 }

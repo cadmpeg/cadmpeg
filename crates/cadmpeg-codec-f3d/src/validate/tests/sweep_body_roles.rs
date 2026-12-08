@@ -28,6 +28,7 @@ fn sweep_body_roles_preserve_group_frames_and_operation_contracts() {
                                     .to_vec(),
                                 record_indexes: vec![211, 223, 227, 229, 233, 239],
                                 value_offsets: vec![311, 323, 327, 329, 333, 339],
+                                orientation: None,
                             }),
                             sweep_profile: None,
                         }));

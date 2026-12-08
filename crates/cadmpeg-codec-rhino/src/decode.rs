@@ -6,7 +6,6 @@ use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_ir::codec::{DecodeBody, Decoded};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::draft::{DraftAccounting, ModelCheckpoint, ModelDraft};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::NurbsCurve;
 use cadmpeg_ir::geometry::pcurve::{
     Pcurve, PcurveGeometry, PcurveNurbs, PcurveNurbsPoles, WeightedPole2,
@@ -27,6 +26,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Color, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{FinitePoint2, OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::unknown::part::{Cause, GivenUpPart};
 use cadmpeg_ir::unknown::UnknownRecord;
@@ -47,6 +47,7 @@ use crate::history::v11::{NativeObject, PendingNative};
 use crate::loss::RhinoLossCode;
 use crate::objects::{ObjectDescriptor, ObjectRecord, UserdataDescriptor};
 use crate::settings::MillimeterScale;
+use crate::views::layouts::Layouts;
 
 /// Maximum bytes retained for one Rhino object record.
 pub(crate) const RETAINED_RECORD_CAP: usize = 16 * 1024 * 1024;
@@ -69,15 +70,6 @@ impl From<String> for CandidateError {
 impl From<cadmpeg_core::CodecError> for CandidateError {
     fn from(error: cadmpeg_core::CodecError) -> Self {
         Self::Codec(error)
-    }
-}
-
-impl From<crate::history::ProjectionError> for CandidateError {
-    fn from(error: crate::history::ProjectionError) -> Self {
-        match error {
-            crate::history::ProjectionError::Admission(message) => Self::Admission(message),
-            crate::history::ProjectionError::Codec(error) => Self::Codec(error),
-        }
     }
 }
 
@@ -358,6 +350,7 @@ struct InstanceDisplay {
     visible: bool,
 }
 
+mod annotations;
 mod object_presentation;
 
 /// Mutable decode state shared by metadata and geometry phases.
@@ -393,6 +386,9 @@ pub(crate) struct DecodeContext<'a> {
     history: &'a [crate::history::HistoryRecord],
     /// The native features the decoded objects state in the design.
     pending_natives: Vec<PendingNative>,
+    views: crate::views::ViewTables,
+    layouts: Layouts,
+    pending_details: Vec<annotations::PendingDetail>,
 }
 
 /// A mesh object's own display name, colour, and visibility flag.
@@ -426,6 +422,8 @@ impl<'a> DecodeContext<'a> {
         }
         let report = ReportBuckets::default();
         let ir = build_ir(scan);
+        let views = crate::views::read(session, scan)?;
+        let layouts = Layouts::read(&views, scan.metadata.settings.page_scale())?;
         let mut context = Self {
             scan,
             expand,
@@ -449,6 +447,9 @@ impl<'a> DecodeContext<'a> {
             object_presentations: HashMap::new(),
             history: &[],
             pending_natives: Vec::new(),
+            views,
+            layouts,
+            pending_details: Vec::new(),
         };
         context.retain_object_records()?;
         context.retain_opaque_records()?;
@@ -684,7 +685,7 @@ impl<'a> DecodeContext<'a> {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("valid identity"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
                     .expect("a finite position is a point"),
                 None,
             ));
@@ -693,7 +694,7 @@ impl<'a> DecodeContext<'a> {
                 "rhino:test:point#duplicate"
                     .try_into()
                     .expect("valid identity"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(0.0, 0.0, 0.0))
                     .expect("a finite position is a point"),
                 None,
             );
@@ -990,141 +991,6 @@ impl<'a> DecodeContext<'a> {
         Ok(())
     }
 
-    /// Decode semantic dimensions independently of shape carriers.
-    fn decode_dimensions(&mut self) -> Result<(), cadmpeg_core::CodecError> {
-        if !self.archive().is_chunked() {
-            return Ok(());
-        }
-        for source_order in 0..self.scan.objects.len() {
-            let Some(object) = self.scan.objects[source_order].framed() else {
-                continue;
-            };
-            if !crate::dimensions::supported_class(object.class_uuid) {
-                continue;
-            }
-            if self.is_definition_member(object) {
-                self.scan_warning(source_order, format_args!("definition-member dimension retained because annotation instance expansion is unsupported"));
-                continue;
-            }
-            let Some(scale) = self.neutral_scale() else {
-                self.scan_unbound_unit_warning(source_order, "dimension");
-                continue;
-            };
-            let identity = &object.identity;
-            let Some(key) = self.checked_object_key(identity, source_order) else {
-                continue;
-            };
-            match crate::dimensions::decode(
-                self.expand.ctx(),
-                self.scan.data,
-                object.class_uuid,
-                object.class_data_range.clone(),
-                scale,
-                self.archive(),
-            ) {
-                Ok(mut dimension) => {
-                    if matches!(
-                        object.class_uuid,
-                        crate::dimensions::V5_LINEAR
-                            | crate::dimensions::V5_ANGULAR
-                            | crate::dimensions::V5_RADIAL
-                            | crate::dimensions::V5_ORDINATE
-                    ) {
-                        for (class, label) in [
-                            (crate::dimensions::V5_DIM_EXTRA, "dimension"),
-                            (crate::dimensions::V5_ANGULAR_EXTRA, "angular dimension"),
-                        ] {
-                            let count = duplicate_userdata_count(&object.userdata, class);
-                            if count > 1 {
-                                self.report.typed_losses.push(RhinoLossCode::DuplicateRecordResolved.note(format_args!(
-                                    "{label} object at offset {} has {count} matching userdata records; first serialized record wins",
-                                    object.range.start
-                                )));
-                            }
-                        }
-                        if let Err(error) = crate::dimensions::apply_userdata(
-                            self.scan.data,
-                            &object.userdata,
-                            self.archive(),
-                            scale,
-                            &mut dimension,
-                        ) {
-                            self.scan_warning(
-                                source_order,
-                                format_args!("dimension extension retained: {error}"),
-                            );
-                            continue;
-                        }
-                    }
-                    let model_space = match &object.attributes {
-                        crate::objects::AttributeState::Missing => true,
-                        crate::objects::AttributeState::Degraded => false,
-                        crate::objects::AttributeState::Parsed(attributes) => {
-                            attributes.model_space
-                        }
-                    };
-                    let object = self.session.unknowns()[source_order].id().as_str();
-                    let (annotation, unresolved) = match crate::dimensions::project(
-                        &dimension,
-                        key.as_str(),
-                        (!identity.name.is_empty()).then_some(identity.name.as_str()),
-                        object,
-                        model_space,
-                    ) {
-                        Ok(value) => value,
-                        Err(error @ cadmpeg_core::CodecError::ResourceLimit(_)) => {
-                            return Err(error)
-                        }
-                        Err(error) => {
-                            self.scan_warning(source_order, format_args!("{error}"));
-                            continue;
-                        }
-                    };
-                    if dimension.override_present {
-                        self.report.typed_losses.push(
-                            RhinoLossCode::DimensionOverrideDropped.note(format_args!(
-                                "dimension object at offset {} has an unapplied style override",
-                                dimension.source_range.start
-                            )),
-                        );
-                    }
-                    let links = [annotation.id.as_str().to_owned()];
-                    let result = self.validate_candidate(|candidate, _annotations| {
-                        candidate.model.semantic_annotations.push(annotation);
-                    });
-                    match result {
-                        Ok(()) => {
-                            self.append_links(source_order, &links)?;
-                            self.mark_decoded(source_order);
-                            for code in unresolved {
-                                self.report.typed_losses.push(code.note(format_args!(
-                                    "dimension record {source_order} reference is not resolved to a \
-                                     decoded record"
-                                )));
-                            }
-                        }
-                        Err(CandidateError::Codec(error)) => return Err(error),
-                        Err(error) => self.scan_warning(
-                            source_order,
-                            format_args!("dimension candidate rejected: {error}"),
-                        ),
-                    }
-                }
-                Err(crate::chunks::FramingError::Resource(limit)) => {
-                    return Err(cadmpeg_core::CodecError::ResourceLimit(limit));
-                }
-                Err(error) => {
-                    self.mark_failed(
-                        source_order,
-                        error.cause(),
-                        format_args!("dimension retained: {error}"),
-                    );
-                }
-            }
-        }
-        Ok(())
-    }
-
     fn decode_hatch(
         &mut self,
         source_order: usize,
@@ -1308,80 +1174,6 @@ impl<'a> DecodeContext<'a> {
         }
         self.pending_natives.push(native);
         self.mark_native_retained(source_order, RhinoLossCode::PolyedgeReferencesNotResolved);
-        Ok(())
-    }
-
-    fn decode_detail(
-        &mut self,
-        source_order: usize,
-        object: &ObjectDescriptor,
-    ) -> Result<(), cadmpeg_core::CodecError> {
-        let identity = &object.identity;
-        let detail = match crate::detail::decode(
-            self.scan.data,
-            object.class_data_range.clone(),
-            self.archive(),
-        ) {
-            Ok(detail) => detail,
-            Err(crate::curves::GeometryError::Codec(error)) => return Err(error),
-            Err(error @ crate::curves::GeometryError::UnsupportedVersion { .. }) => {
-                self.scan_warning(source_order, format_args!("detail retained: {error}"));
-                return Ok(());
-            }
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    error.cause(),
-                    format_args!("detail failed: {error}"),
-                );
-                return Ok(());
-            }
-        };
-        let Some(key) = self.checked_object_key(identity, source_order) else {
-            return Ok(());
-        };
-        let association = self.source_association(identity)?;
-        let curve_id = format!("rhino:object:curve#{key}.detail-boundary");
-        let native = self
-            .native_object(source_order, identity, key.clone())
-            .detail(
-                detail.page_per_model_ratio.map(f64::from),
-                &carrier_name(&curve_id),
-            );
-        let Some(native) = self.built_native(source_order, "detail", native)? else {
-            return Ok(());
-        };
-        let session = self.expand.ctx();
-        let result = self.validate_candidate_fallible(|candidate, candidate_annotations| {
-            commit_curve_tree(
-                session,
-                candidate,
-                candidate_annotations,
-                detail.boundary,
-                CurveCommitSource {
-                    key: key.as_str(),
-                    association: &association,
-                    path: "detail-boundary",
-                },
-            )?;
-            Ok::<(), CandidateError>(())
-        });
-        match result {
-            Ok(()) => {
-                self.append_link(source_order, &curve_id)?;
-                self.pending_natives.push(native);
-                self.geometry_transferred = true;
-                self.mark_native_retained(source_order, RhinoLossCode::DetailViewNotTransferred);
-            }
-            Err(CandidateError::Codec(error)) => return Err(error),
-            Err(error) => {
-                self.mark_failed(
-                    source_order,
-                    Cause::Undecoded,
-                    format_args!("detail candidate rejected: {error}"),
-                );
-            }
-        }
         Ok(())
     }
 
@@ -1854,6 +1646,40 @@ impl<'a> DecodeContext<'a> {
         Ok(false)
     }
 
+    /// Removes the links this expansion added to source records that point at entities the
+    /// expansion omitted again. A link to an omitted entity cannot resolve, and the dangling
+    /// link made IR admission reject the whole instance.
+    fn drop_expansion_links(
+        &mut self,
+        omitted: &std::collections::HashSet<String>,
+    ) -> Result<(), cadmpeg_core::CodecError> {
+        let Some(undo) = &mut self.expansion_undo else {
+            return Ok(());
+        };
+        let mut dropped = Vec::new();
+        undo.links.retain(|(record, link)| {
+            let omit = omitted.contains(link);
+            if omit {
+                dropped.push((*record, link.clone()));
+            }
+            !omit
+        });
+        dropped.sort_unstable();
+        for group in dropped.chunk_by(|left, right| left.0 == right.0) {
+            let Some((record, _)) = group.first() else {
+                continue;
+            };
+            if let Some((_, target)) = self.session.unknown_links_mut(*record)? {
+                target.retain(|link| {
+                    group
+                        .binary_search_by(|(_, omitted)| omitted.as_str().cmp(link))
+                        .is_err()
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// Removes the links and outcomes a rejected expansion added. Links were
     /// only inserted, each once, into sorted lists, so removing them restores
     /// every touched record exactly.
@@ -2093,6 +1919,20 @@ impl<'a> DecodeContext<'a> {
 
             derived_ids.push(cadmpeg_ir::annotations::AnnotationKey::from(&curve.id));
         }
+        let procedural_owners: Vec<(cadmpeg_ir::ids::SurfaceId, String)> = ir.geometry.surfaces
+            [before.arena_len::<Surface>()..]
+            .iter()
+            .filter_map(|surface| {
+                Some((
+                    surface.id.clone(),
+                    surface
+                        .geometry
+                        .procedural_construction()?
+                        .as_str()
+                        .to_owned(),
+                ))
+            })
+            .collect();
         for surface in before
             .added_mut::<Surface>(ir)
             .ok_or_else(|| "instance decode removed existing surfaces".to_string())?
@@ -2192,12 +2032,37 @@ impl<'a> DecodeContext<'a> {
         if ir.geometry.procedural_curves.len() > procedural_curve_start
             || ir.geometry.procedural_surfaces.len() > procedural_surface_start
         {
+            // A rigid placement keeps revolution and sum surfaces what they are: move their
+            // axis or base point and re-attach them. Other constructions are not re-derived;
+            // their exact solved carrier is retained instead.
+            let kept = if transform.is_proper_rigid() {
+                let mut kept = Vec::new();
+                for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
+                    let Some((owner, _)) = procedural_owners
+                        .iter()
+                        .find(|(_, id)| id == procedure.id.as_str())
+                    else {
+                        continue;
+                    };
+                    if let Some(moved) = place_procedural_surface(procedure, transform) {
+                        kept.push((owner.clone(), moved));
+                    }
+                }
+                kept
+            } else {
+                Vec::new()
+            };
             let mut annotations = AnnotationBuilder::resume(std::mem::take(&mut self.annotations));
+            let mut omitted = std::collections::HashSet::new();
             for procedure in &ir.geometry.procedural_curves[procedural_curve_start..] {
                 annotations.remove_entity(procedure.id.as_str());
+                omitted.insert(procedure.id.as_str().to_owned());
             }
             for procedure in &ir.geometry.procedural_surfaces[procedural_surface_start..] {
-                annotations.remove_entity(procedure.id.as_str());
+                if !kept.iter().any(|(_, moved)| moved.id == procedure.id) {
+                    annotations.remove_entity(procedure.id.as_str());
+                    omitted.insert(procedure.id.as_str().to_owned());
+                }
             }
             self.annotations = annotations.build();
             ir.geometry
@@ -2206,7 +2071,21 @@ impl<'a> DecodeContext<'a> {
             ir.geometry
                 .procedural_surfaces
                 .truncate(procedural_surface_start);
-            self.report.phase_warnings.push(format_args!("instance: transformed procedural definition omitted; exact solved carrier retained"));
+            let mut admission =
+                cadmpeg_ir::document::procedural::ProceduralAdmission::new(&ir.geometry);
+            for (owner, moved) in kept {
+                let id = moved.id.as_str().to_owned();
+                if admission
+                    .add_surface(&mut ir.geometry, &owner, moved)?
+                    .is_err()
+                {
+                    omitted.insert(id);
+                }
+            }
+            if !omitted.is_empty() {
+                self.report.phase_warnings.push(format_args!("instance: transformed procedural definition omitted; exact solved carrier retained"));
+                self.drop_expansion_links(&omitted)?;
+            }
         }
         for id in derived_ids {
             annotate_derived(&mut self.annotations, id);
@@ -2441,6 +2320,7 @@ impl<'a> DecodeContext<'a> {
 
     /// Commits the transaction and produces canonical IR and report state.
     pub(crate) fn commit(mut self) -> Result<Decoded, cadmpeg_core::CodecError> {
+        self.state_layouts()?;
         for (source_order, failure) in std::mem::take(&mut self.failed_members) {
             self.transition(source_order, GeometryOutcome::Failed(failure));
         }
@@ -2448,9 +2328,7 @@ impl<'a> DecodeContext<'a> {
         for loss in &self.scan.metadata.losses {
             self.report.phase_losses.push(loss.clone());
         }
-        let (annotation_losses, mut given_up) =
-            crate::annotations::install(ctx, self.scan, self.session.document_mut()?)?;
-        self.report.typed_losses.extend(annotation_losses);
+        let mut given_up = self.state_annotations()?;
         let document_data =
             crate::document_data::install(ctx, self.scan, self.session.document_mut()?)?;
         self.report.typed_losses.extend(document_data.losses);
@@ -2469,7 +2347,7 @@ impl<'a> DecodeContext<'a> {
             self.scan,
             self.session.document_mut()?,
         )?);
-        let views = crate::views::install(ctx, self.scan, self.session.document_mut()?)?;
+        let views = std::mem::take(&mut self.views.installed);
         self.report.typed_losses.extend(views.losses);
         given_up.extend(views.given_up);
         for source in views.opaque_records {
@@ -2687,15 +2565,14 @@ impl<'a> DecodeContext<'a> {
         )?);
         Ok(Decoded {
             ir,
-            body: DecodeBody {
-                transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+            body: {
+                let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
                     cadmpeg_core::decode::DecodeDepth::Design,
                     self.geometry_transferred,
-                ),
-                coverage: cadmpeg_ir::report::decode::Coverage::default(),
-                losses,
-                notes,
-                transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+                ));
+                body.losses = losses;
+                body.notes = notes;
+                body
             },
             source_fidelity,
         })
@@ -3081,10 +2958,7 @@ impl<'a> DecodeContext<'a> {
                 if vertices.is_empty() {
                     self.scan_warning(
                         source_order,
-                        format_args!(
-                            "{}",
-                            cadmpeg_ir::features::selections::BodySelectionError::Empty
-                        ),
+                        format_args!("{}", cadmpeg_ir::members::BodySelectionError::Empty),
                     );
                     return Ok(false);
                 }
@@ -3976,8 +3850,8 @@ fn stage_extrusion_caps(
             "extrusion cap staging: PlaneSurface.normal/u_axis must form an orthonormal frame"
                 .to_string()
         })?;
-        let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(extrusion.cap_origins[cap])
-            .ok_or_else(|| {
+        let origin =
+            cadmpeg_ir::units::FinitePoint3::new(extrusion.cap_origins[cap]).ok_or_else(|| {
                 "extrusion cap staging: PlaneSurface.origin must be finite".to_string()
             })?;
         ir.geometry.surfaces.push(Surface {
@@ -4986,7 +4860,7 @@ fn stage_brep(input: BrepTransferInput<'_>) -> Result<BrepDraft, crate::curves::
         };
         if shell_faces.is_empty() && shell_free_vertices.is_empty() {
             return Err(crate::curves::GeometryError::unpositioned(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
+                cadmpeg_ir::members::BodySelectionError::Empty.to_string(),
             ));
         }
         staged.draft.geometry_mut().shells.push(Shell::with_members(
@@ -6066,6 +5940,43 @@ fn transform_curve(
     Ok(())
 }
 
+/// Moves a revolution or sum surface by a proper rigid transform: the directrix and base
+/// curves are copies the instance already moved, so only the axis or base point is left.
+fn place_procedural_surface(
+    procedure: &ProceduralSurface,
+    transform: Transform,
+) -> Option<ProceduralSurface> {
+    use ProceduralSurfaceDefinition as Definition;
+    let mut definition = procedure.definition().clone();
+    match &mut definition {
+        Definition::Revolution(revolution) => {
+            revolution.set_axis_origin(transform.apply_point(revolution.axis_origin().get())?);
+            revolution
+                .set_axis_direction(transform.apply_unit_normal(revolution.axis_direction())?);
+        }
+        Definition::AxisRevolution(revolution) => {
+            revolution.set_axis_origin(transform.apply_point(revolution.axis_origin().get())?);
+            revolution
+                .set_axis_direction(transform.apply_unit_normal(revolution.axis_direction())?);
+        }
+        Definition::Sum(sum) => {
+            let base = sum.basepoint().get();
+            let moved = transform
+                .apply_point(Point3::new(base.x, base.y, base.z))?
+                .get();
+            sum.set_basepoint(cadmpeg_ir::units::FiniteVector3::new(
+                cadmpeg_ir::math::Vector3::new(moved.x, moved.y, moved.z),
+            )?);
+        }
+        _ => return None,
+    }
+    Some(ProceduralSurface::new(
+        procedure.id.clone(),
+        definition,
+        procedure.record_bounds(),
+    ))
+}
+
 fn transform_surface(surface: &mut Surface, transform: Transform) -> Result<(), ReferenceFailure> {
     let geometry = std::mem::replace(
         &mut surface.geometry,
@@ -6224,11 +6135,11 @@ pub(crate) fn decode(
 ) -> Result<Decoded, cadmpeg_core::CodecError> {
     let mut context = DecodeContext::new(scan, expand)?;
     context.decode_geometry()?;
+    context.state_layouts()?;
     context.decode_dimensions()?;
     context.retain_unbound_history_geometry()?;
-    let dependencies = context.validate_candidate_fallible(|candidate, _annotations| {
-        crate::history::project(expand.ctx(), &scan.history, candidate)
-    });
+    let dependencies =
+        crate::history::project(expand.ctx(), &scan.history, context.session.document_mut()?);
     match dependencies {
         Ok(dropped) => {
             context.history = &scan.history;
@@ -6241,10 +6152,10 @@ pub(crate) fn decode(
                 )));
             }
         }
-        Err(CandidateError::Codec(error)) => return Err(error),
-        Err(error) => context.scan_warnings_for_class(
+        Err(crate::history::ProjectionError::Codec(error)) => return Err(error),
+        Err(crate::history::ProjectionError::Admission(error)) => context.scan_warnings_for_class(
             "history",
-            format_args!("history projection rejected atomically by IR validation: {error}"),
+            format_args!("history projection rejected atomically: {error}"),
         ),
     }
     context.commit()

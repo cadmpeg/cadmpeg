@@ -336,7 +336,7 @@ fn site_marks<'s>(
     };
     let count = crate::archive::resolved_count(resolved);
     let map = match count {
-        Some(count) => crate::archive::class_index_map(config, count, ctx)?,
+        Some(count) => crate::archive::class_index_map(config, count, resolved, ctx)?,
         None => None,
     };
     let (index, inferred) = match mark_class_index(map.as_ref(), count, resolved, chain) {

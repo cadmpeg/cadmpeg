@@ -17,6 +17,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureOperation, Link, OperationFamily, StoredOrigin};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::{DeleteFaces, Pattern, PatternInstances, PatternSeeds};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
@@ -38,12 +39,11 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
 use cadmpeg_ir::transform::Transform;
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::FinitePoint3;
+use cadmpeg_ir::units::{Tolerances, UnitVector3};
 
 use crate::native::expression_parameter_id;
 use crate::native::operation::{
@@ -95,13 +95,14 @@ impl Stated {
 }
 
 /// The design operation of `operation`. `lengths` are the parameters that
-/// state a length.
+/// state a length, and `tolerances` those of the document.
 pub(super) fn state(
     operation: &Operation,
     lengths: &BTreeSet<&ParameterId>,
+    tolerances: &Tolerances,
 ) -> Result<Stated, CodecError> {
     Ok(match &operation.definition {
-        Definition::Block(value) => block(value, operation, lengths),
+        Definition::Block(value) => block(value, operation, lengths, tolerances),
         Definition::Sphere(value) => Stated::read(sphere(*value)),
         Definition::UnreadSphere { mode } => primitive(
             PrimitiveShape::Sphere {
@@ -243,6 +244,9 @@ pub(super) fn state(
                 nearest: None,
             }))
         }
+        Definition::AssociativeLine => {
+            Stated::input_unread(curve(CurveDefinition::Constructed(unread_construction())))
+        }
         Definition::IntersectionCurve => {
             Stated::input_unread(curve(CurveDefinition::Intersection {
                 first: unread(),
@@ -321,6 +325,21 @@ pub(super) fn state(
                 source_settings: NativeOptions::new(),
             })))
         }
+        Definition::MirrorFeature => {
+            Stated::input_unread(FeatureOperation::Pattern(Box::new(Pattern {
+                seeds: PatternSeeds::Features {
+                    features: unread(),
+                    method: None,
+                },
+                layout: PatternLayout::Mirror(MirrorLayout {
+                    plane: unread_construction(),
+                    stitch_tolerance: None,
+                }),
+                instances: PatternInstances::Implicit(Vec::new()),
+                native_options: NativeOptions::new(),
+                source_settings: NativeOptions::new(),
+            })))
+        }
         Definition::Subdivision => unresolved(OperationFamily::Form),
         Definition::Rib => Stated::partly_read(FeatureOperation::Rib(Box::new(Rib {
             profile: unread(),
@@ -369,6 +388,8 @@ pub(super) fn state(
             source_settings: NativeOptions::new(),
         }))),
         Definition::Pattern => unresolved(OperationFamily::Pattern),
+        Definition::Revolve => unresolved(OperationFamily::Revolve),
+        Definition::Sweep => unresolved(OperationFamily::Sweep),
         Definition::Hole(value) => Stated::partly_read(hole::state(value)),
         Definition::HistoryNode | Definition::TopologyOptimization | Definition::Native { .. } => {
             Stated::read(native(&operation.label)?)
@@ -521,7 +542,12 @@ fn primitive(shape: PrimitiveShape, mode: Option<PrimitiveMode>) -> Stated {
     })))
 }
 
-fn block(value: &Block, operation: &Operation, lengths: &BTreeSet<&ParameterId>) -> Stated {
+fn block(
+    value: &Block,
+    operation: &Operation,
+    lengths: &BTreeSet<&ParameterId>,
+    tolerances: &Tolerances,
+) -> Stated {
     let mut bound = BTreeSet::new();
     let size = match &value.size {
         None => [None, None, None],
@@ -548,6 +574,7 @@ fn block(value: &Block, operation: &Operation, lengths: &BTreeSet<&ParameterId>)
     let placement = value
         .placement
         .and_then(frame)
+        .filter(|frame| frame.is_orthonormal(tolerances))
         .map(|frame| resolved_construction(Some(frame)));
     let operands = if value.size.is_none() || placement.is_none() || !value.new_body {
         Operands::PartlyRead

@@ -109,16 +109,21 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         model
             .occurrences
             .iter()
-            .filter(|item| item.native_ref.as_deref() == Some("fcstd:native:object#PinArray"))
+            .filter(|item| item
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#PinArray"))
             .count(),
         3
     );
     for index in 0..3 {
         let element = format!("fcstd:native:object#PinArray_i{index}");
-        assert!(!model
-            .occurrences
-            .iter()
-            .any(|item| item.native_ref.as_deref() == Some(element.as_str())));
+        assert!(!model.occurrences.iter().any(|item| item
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
+            == Some(element.as_str())));
     }
     for (index, (x, y, scale)) in [(0.0, 0.0, 1.0), (1.0, 10.0, 1.25), (2.0, 20.0, 1.5)]
         .into_iter()
@@ -164,13 +169,12 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         )
     );
     assert!((external.transform.unwrap().affine_rows()[0][3] - 40.0).abs() < LENGTH_TOLERANCE);
-    assert!(model.assembly_joints.is_empty());
     let feature = decoded
         .ir()
         .design
         .features
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("RevoluteJoint"))
+        .find(|feature| crate::test_support::of_object(feature, "RevoluteJoint"))
         .expect("revolute joint");
     assert_eq!(feature.suppressed, Some(Dimension::Literal(false)));
     let FeatureOperation::Joint(joint) = &feature.definition.operation else {
@@ -212,7 +216,7 @@ fn authored_assembly_keeps_prototypes_occurrences_and_joints() {
         .design
         .features
         .iter()
-        .all(|feature| feature.name.as_deref() != Some("GroundBracket")));
+        .all(|feature| !crate::test_support::of_object(feature, "GroundBracket")));
     assert_eq!(
         decoded.ir().design.scopes[0]
             .occurrences
