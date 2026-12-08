@@ -778,3 +778,98 @@ fn terminated_declared_body_with_another_field_name_is_refused() {
         });
     }
 }
+
+mod child_lists {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use crate::topology::primary_edges::{child_parts, BodyLinks, RegionLinks};
+
+    const NULL: u32 = 1;
+
+    /// A parent BODY 2 whose `child` list is 12, 447, 446, each the owner of
+    /// one REGION of BODY 2 with that region's SHELL.
+    fn chain() -> (BTreeMap<u32, BodyLinks>, BTreeMap<u32, RegionLinks>) {
+        let body = |owner, child, next, previous, region, shell| BodyLinks {
+            owner: Some(owner),
+            child: Some(child),
+            next: Some(next),
+            previous: Some(previous),
+            region: Some(region),
+            shell: Some(shell),
+        };
+        let bodies = BTreeMap::from([
+            (2, body(NULL, 12, NULL, NULL, 9, 5)),
+            (12, body(2, NULL, 447, NULL, 9, 5)),
+            (447, body(2, NULL, 446, 12, 24, 426)),
+            (446, body(2, NULL, NULL, 447, 445, 436)),
+        ]);
+        let regions = BTreeMap::from([
+            (9, [Some(12), Some(2), Some(5)]),
+            (24, [Some(447), Some(2), Some(426)]),
+            (445, [Some(446), Some(2), Some(436)]),
+        ]);
+        (bodies, regions)
+    }
+
+    fn parts(
+        bodies: &BTreeMap<u32, BodyLinks>,
+        regions: &BTreeMap<u32, RegionLinks>,
+    ) -> BTreeMap<u32, Vec<u32>> {
+        child_parts(bodies, regions, &BTreeSet::from([2]))
+    }
+
+    #[test]
+    fn a_child_list_of_region_owners_reads_as_the_parts_of_its_body() {
+        let (bodies, regions) = chain();
+        assert_eq!(
+            parts(&bodies, &regions),
+            BTreeMap::from([(2, vec![12, 447, 446])])
+        );
+        assert!(child_parts(&bodies, &regions, &BTreeSet::new()).is_empty());
+    }
+
+    #[test]
+    fn a_child_list_is_refused_whole_when_one_member_breaks_a_link() {
+        let breaks: [(
+            &str,
+            fn(&mut BTreeMap<u32, BodyLinks>, &mut BTreeMap<u32, RegionLinks>),
+        ); 8] = [
+            ("another owner", |bodies, _| {
+                bodies.get_mut(&447).unwrap().owner = Some(3)
+            }),
+            ("another previous", |bodies, _| {
+                bodies.get_mut(&446).unwrap().previous = Some(12)
+            }),
+            ("a head with a previous", |bodies, _| {
+                bodies.get_mut(&12).unwrap().previous = Some(446)
+            }),
+            ("a region of another owner", |_, regions| {
+                regions.get_mut(&24).unwrap()[0] = Some(446)
+            }),
+            ("a region of another body", |_, regions| {
+                regions.get_mut(&24).unwrap()[1] = Some(3)
+            }),
+            ("another shell", |bodies, _| {
+                bodies.get_mut(&447).unwrap().shell = Some(999)
+            }),
+            ("a cycle", |bodies, _| {
+                bodies.get_mut(&446).unwrap().next = Some(12)
+            }),
+            ("no next field", |bodies, _| {
+                bodies.get_mut(&446).unwrap().next = None
+            }),
+        ];
+        for (name, break_link) in breaks {
+            let (mut bodies, mut regions) = chain();
+            break_link(&mut bodies, &mut regions);
+            assert!(parts(&bodies, &regions).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_body_with_a_null_child_has_no_parts() {
+        let (mut bodies, regions) = chain();
+        bodies.get_mut(&2).unwrap().child = Some(NULL);
+        assert!(parts(&bodies, &regions).is_empty());
+    }
+}
