@@ -54,6 +54,9 @@ pub(crate) struct BaseFlange {
     pub(crate) template: Option<String>,
     /// The side of the thickness, where the flag words state one.
     pub(crate) side: Option<Side>,
+    /// The first tail flag word is `1` beside the side word `1`: the side is
+    /// stated, and the first word, whose role is open (EV-23), is unread.
+    pub(crate) first_flag_unread: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -61,6 +64,7 @@ struct Reading {
     profile: Option<String>,
     template: Option<String>,
     side: Option<Side>,
+    first_flag_unread: bool,
 }
 
 /// The base flanges of `histories`, with what each lane of `lanes` that holds
@@ -92,6 +96,7 @@ pub(crate) fn read(histories: &[FeatureHistory], lanes: &[FeatureInputLane]) -> 
                 profile: reading.profile,
                 template: reading.template,
                 side: reading.side,
+                first_flag_unread: reading.first_flag_unread,
             });
         }
     }
@@ -142,7 +147,9 @@ fn lane_reading(
         None => lane.native_payload.len(),
     };
     let window = lane.native_payload.get(usize::try_from(start).ok()?..end)?;
-    let side = tail_words(window).and_then(side_of);
+    let words = tail_words(window);
+    let side = words.and_then(side_of);
+    let first_flag_unread = side.is_some() && matches!(words, Some((1, 1)));
     let mut profile = None;
     let mut template = None;
     for &(_, id) in order[..at].iter().rev() {
@@ -156,6 +163,7 @@ fn lane_reading(
                     profile: None,
                     template: None,
                     side,
+                    first_flag_unread,
                 });
             }
             Some(GAUGE_TABLE_CLASS) => {}
@@ -171,6 +179,7 @@ fn lane_reading(
         profile,
         template,
         side,
+        first_flag_unread,
     })
 }
 
@@ -347,9 +356,21 @@ mod tests {
                     profile: Some("profile".into()),
                     template: Some("template".into()),
                     side: Some(side),
+                    first_flag_unread: words == (1, 1),
                 }]
             );
         }
+    }
+
+    #[test]
+    fn only_the_pair_one_one_leaves_the_first_flag_unread() {
+        for (words, unread) in [((1, 1), true), ((0, 1), false), ((0, 0), false)] {
+            let flanges = read(&[sheet()], &[stream(words)]);
+            assert_eq!(flanges[0].first_flag_unread, unread, "{words:?}");
+        }
+        let refused = read(&[sheet()], &[stream((1, 0))]);
+        assert_eq!(refused[0].side, None);
+        assert!(!refused[0].first_flag_unread);
     }
 
     #[test]
@@ -393,6 +414,7 @@ mod tests {
                 profile: None,
                 template: None,
                 side: None,
+                first_flag_unread: false,
             }]
         );
     }

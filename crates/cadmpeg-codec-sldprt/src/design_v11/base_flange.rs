@@ -32,6 +32,8 @@ pub(super) struct BaseFlanges {
     pub(super) bound: HashMap<ParameterId, Quantity>,
     /// The base flanges left native, with the reason.
     pub(super) unprojected: Vec<(FeatureId, &'static str)>,
+    /// The typed walls whose first tail flag word is unread.
+    pub(super) first_flag_unread: Vec<FeatureId>,
 }
 
 /// Type each native base flange of `features` that starts a sheet.
@@ -67,6 +69,9 @@ pub(super) fn project(
                     }));
                 if let Some(parameter) = parameter {
                     out.bound.insert(parameter, Quantity::LENGTH);
+                }
+                if flange.first_flag_unread {
+                    out.first_flag_unread.push(features[at].id.clone());
                 }
             }
             Err(reason) => out.unprojected.push((features[at].id.clone(), reason)),
@@ -173,6 +178,29 @@ pub(super) fn note(unprojected: &[(FeatureId, &'static str)]) -> Option<LossNote
     )))
 }
 
+/// The note naming the typed base flanges whose first tail flag word is
+/// unread.
+pub(super) fn first_flag_note(unread: &[FeatureId]) -> Option<LossNote> {
+    if unread.is_empty() {
+        return None;
+    }
+    let shown = unread
+        .iter()
+        .take(NAMED_INSTANCES_PER_NOTE)
+        .map(FeatureId::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match unread.len().checked_sub(NAMED_INSTANCES_PER_NOTE) {
+        Some(rest) if rest > 0 => format!(", and {rest} more"),
+        _ => String::new(),
+    };
+    Some(SldprtLossCode::DesignSheetWallFirstFlagUnread.note(format!(
+        "{} sheet-metal base flanges are typed from their side word alone; the first tail flag \
+         word is unread (EV-23): {shown}{more}",
+        unread.len()
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,5 +212,15 @@ mod tests {
         let text = note(&[(first, "no template")]).unwrap().message;
         assert!(text.contains("1 sheet-metal base flanges"));
         assert!(text.contains("first (no template)"));
+    }
+
+    #[test]
+    fn the_first_flag_note_names_each_flange() {
+        let first = FeatureId::mint("sldprt:model:feature#first").unwrap();
+        assert!(first_flag_note(&[]).is_none());
+        let text = first_flag_note(&[first]).unwrap().message;
+        assert!(text.contains("1 sheet-metal base flanges"));
+        assert!(text.contains("first tail flag word is unread (EV-23)"));
+        assert!(text.contains("first"));
     }
 }

@@ -541,6 +541,9 @@ pub(crate) enum SldprtLossCode {
     DesignSheetAllowanceUnread,
     /// A sheet-metal base flange stays native.
     DesignSheetWallUnread,
+    /// A sheet-metal base flange is typed from its side word alone: its first
+    /// tail flag word is unread (EV-23).
+    DesignSheetWallFirstFlagUnread,
     /// A sheet-metal edge flange stays native.
     DesignSheetFlangeUnread,
     /// A display folder spans the folded and flat histories.
@@ -941,6 +944,7 @@ impl SldprtLossCode {
             Self::DesignFlatPatternFixedUnread => "design.flat-pattern-fixed-unread",
             Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
             Self::DesignSheetWallUnread => "design.sheet-wall-unread",
+            Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
             Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
@@ -1241,6 +1245,7 @@ impl SldprtLossCode {
             | Self::DesignFlatPatternFixedUnread
             | Self::DesignSheetAllowanceUnread
             | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
@@ -1344,6 +1349,7 @@ impl SldprtLossCode {
             | Self::DesignFlatPatternFixedUnread
             | Self::DesignSheetAllowanceUnread
             | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
             | Self::DesignSheetFlangeUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
@@ -1894,6 +1900,7 @@ mod tests {
                 "design.flat-pattern-fixed-unread",
                 "design.sheet-allowance-unread",
                 "design.sheet-wall-unread",
+                "design.sheet-wall-first-flag-unread",
                 "design.sheet-flange-unread",
                 "design.flat-pattern-folder-split",
                 "design.datum-unresolved",

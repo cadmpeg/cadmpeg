@@ -57,6 +57,8 @@ pub(super) fn project(
     let mut out = Typed::default();
     out.bound.extend(walls.bound);
     out.notes.extend(base_flange::note(&walls.unprojected));
+    out.notes
+        .extend(base_flange::first_flag_note(&walls.first_flag_unread));
     out
 }
 
