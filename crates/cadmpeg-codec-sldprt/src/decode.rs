@@ -3440,10 +3440,12 @@ fn source_meta(
     header: Option<&StreamHeader>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     if let Some(site) = container::select_active_parasolid_site(scan) {
         attributes.insert(
             cadmpeg_core::nonblank_literal!("active_parasolid_block"),
@@ -3788,10 +3790,12 @@ fn unprojected_source_meta(
     unknowns: &mut Vec<UnknownRecord>,
 ) -> Result<SourceMeta, CodecError> {
     let mut attributes = BTreeMap::new();
-    attributes.insert(
-        cadmpeg_core::nonblank_literal!("outer_version"),
-        format!("0x{:08x}", scan.version),
-    );
+    if let Some(version) = scan.version {
+        attributes.insert(
+            cadmpeg_core::nonblank_literal!("outer_version"),
+            format!("0x{version:08x}"),
+        );
+    }
     add_solidworks_xml_metadata(scan, &mut attributes)?;
 
     if let Some(site) = container::select_active_parasolid_site(scan) {

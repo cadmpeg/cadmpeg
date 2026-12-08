@@ -229,13 +229,11 @@ image in field data can therefore be classified as a new stream.
 
 ### CM-15. Outer version word
 
-**Question.** Which values can the outer header version word take?
+**Question.** Which values can the outer header version word take, and does another value change the block grammar?
 
-**Known.** `sldprt.md` §1.1 records the word (u32 big-endian at offset 4) with observed value `0x00000004`. In `dialect.rs`, `scan` stores `0` on the compound-file branch and stores the read value in the `outer_version` attribute; admission ignores the value.
+**Known.** `sldprt.md` §1.1 records the word (u32 big-endian at offset 4). All 20 native files in `corpus/sldprt/` store `0x00000004`. `container.rs` records no word for a compound-file part. `dialect.rs` decodes every value and charges `source.dialect-unverified` for a value other than `0x00000004`.
 
-**Need.** Observed values from native files settle whether the word is fixed.
-
-**Conflict.** The specification records a fixed value; the decoder admits every value.
+**Need.** Native files with another value settle whether the word selects a block grammar.
 
 ### CM-16. Signature tokens, member time/date words and `internal_attrs`
 
