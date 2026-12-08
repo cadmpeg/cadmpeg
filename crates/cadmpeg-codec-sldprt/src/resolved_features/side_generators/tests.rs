@@ -529,15 +529,17 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
 fn object_links_join_a_polygon_in_creation_order() {
     let lines = square();
     let records = [
-        record(0, 1, Some(lines[0])),
-        record(0, 4, Some(lines[2])),
-        record(0, 3, Some(lines[1])),
+        record(0, 4, Some(lines[0])),
+        record(0, 3, Some(lines[2])),
+        record(0, 2, Some(lines[1])),
         record(0, 0, Some(lines[3])),
     ];
     let links = [(1, 2), (2, 3), (3, 4), (4, 0)];
+    // Side identifier 1 is never a stored side word (a +84 value of 1 is the
+    // direct-form selector); the first record takes it as the one left over.
     assert_eq!(
         super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &links),
-        Some(vec![Some(2), Some(1), Some(4), Some(3)])
+        Some(vec![Some(1), Some(4), Some(3), Some(2)])
     );
     let mut broken = links;
     broken[1].1 = 4;

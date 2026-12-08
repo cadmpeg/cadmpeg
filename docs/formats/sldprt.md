@@ -3219,10 +3219,11 @@ lines in creation order. Each line's identity word names the next line's
 object index; the terminal line has a zero identity word and the zero-tail
 profile-curve form. The object indices are distinct and nonzero. The lines
 form one closed polygon, with one continuation at each corner. For this list,
-the side word names the next record's side face, including side identifier 1.
-Every record has zero line state. The terminal side word is zero, and the
-first record takes the one remaining side identifier. All side identifiers
-must resolve exactly once.
+the side word names the next record's side face. Side identifier 1 is never
+stored as a side word, because a +84 value of 1 with a nonzero +88 is the
+direct-form selector. Every record has zero line state. The terminal side word
+is zero, and the first record takes the one remaining side identifier, 1. All
+side identifiers must resolve exactly once.
 
 A component path of an edge selection lists the two faces beside the edge, then
 the faces at the edge's two ends. Each entry carries an instance cell and a
