@@ -152,6 +152,9 @@ cadmpeg_ir::loss_codes! {
     /// A solid was written as unjoined trimmed surfaces for a version that
     /// defines no manifold solid B-rep.
     WriterSolidUnjoined => "writer.solid-unjoined",
+    /// The faces of a sheet shell that no shared edge or vertex joins were
+    /// written as one shell for each joined group.
+    WriterShellSplit => "writer.shell-split",
     /// An open edge with no stated range was written over one of several
     /// ranges its vertices bound, or between its vertices' feet on its curve.
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
@@ -239,6 +242,7 @@ impl IgesLossCode {
             | Self::WriterLoopClassificationOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterShellSplit
             | Self::ProjectionInvalid => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
         }
@@ -252,6 +256,7 @@ impl IgesLossCode {
             | Self::WriterBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterShellSplit
             | Self::WriterLoopClassificationOmitted
             | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
@@ -434,6 +439,7 @@ mod tests {
                 "writer.body-omitted",
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
+                "writer.shell-split",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
                 "writer.unowned-topology-omitted",
