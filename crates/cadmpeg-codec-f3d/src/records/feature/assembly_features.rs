@@ -116,6 +116,19 @@ pub(crate) struct DesignComponentInsertMatrix {
 }
 
 impl DesignComponentInsertConstruction {
+    /// Whether the occurrence moved after the insertion: the scope keeps its
+    /// insertion matrix while the attributed carrier it names keeps another,
+    /// current one (a joint or move placed the occurrence later). The carrier
+    /// then holds the occurrence's pose and the scope matrix is history.
+    #[must_use]
+    pub(crate) fn carrier_moved(&self) -> bool {
+        self.occurrence_key.is_some()
+            && self
+                .placement
+                .as_ref()
+                .is_some_and(|matrix| matrix.carrier_offset.is_none())
+    }
+
     #[must_use]
     pub(crate) fn transform(&self) -> &SketchPlacementMatrix {
         self.placement
@@ -959,6 +972,16 @@ impl DesignComponentOccurrence {
     /// Whether the stored body frame needs an independent current pose.
     pub(crate) fn needs_object_pose_proof(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if !frame.property_names.is_empty() && frame.guid_marker.is_none())
+    }
+
+    /// Whether this occurrence was read from an untyped attributed frame that
+    /// stores the path terminator in place of the attribute run.
+    pub(crate) fn lacks_attribute_run(&self) -> bool {
+        matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame)
+        if frame.component_guid_offset.checked_sub(self.byte_offset)
+            == Some(cadmpeg_core::decode::u64_from_index(
+                crate::layout::local_component_occurrence_unmarked_prefix::CARRIER_GUID + 4,
+            )))
     }
 
     /// Whether the stored frame has the one-byte ordinal prefix value `1`

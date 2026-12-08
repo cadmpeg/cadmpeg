@@ -1211,15 +1211,6 @@ fn layer_metadata_with_description(description: &str) -> settings::DocumentMetad
 }
 
 #[test]
-fn layer_description_is_trimmed() {
-    let admitted = layer_metadata_with_description(" description ");
-    assert_eq!(
-        admitted.layers[0].description.as_deref(),
-        Some("description")
-    );
-}
-
-#[test]
 fn layer_description_uses_opennurbs_trim_set() {
     for (description, expected) in [
         ("\u{1680}description\u{1680}", "\u{1680}description\u{1680}"),

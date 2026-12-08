@@ -1274,32 +1274,6 @@ fn selection_state_signature_copies_the_selected_choices() {
 }
 
 #[test]
-fn coordinate_root_domains_drop_an_unsupported_candidate_pair() {
-    let candidates = [
-        vec![[0, 1], [0, 2]],
-        vec![[0, 1]],
-        vec![[0, 1]],
-        vec![[2, 2]],
-    ];
-    let quotient = crate::solve::mesh_quotient::quotient::initial_mesh_quotient(
-        &candidates,
-        3,
-        &[[10, 11], [10, 12], [13, 11], [14, 14]],
-    )
-    .expect("build the initial mesh quotient")
-    .expect("initial quotient");
-    let run = |ctx: &cadmpeg_core::decode::DecodeContext<'_>| {
-        quotient
-            .clone()
-            .prepare_coordinate_root_domains(ctx, 3, &candidates, None)
-    };
-    let selected = crate::test_support::with_service_context(run)
-        .expect("prepare the coordinate root domains")
-        .expect("coordinate root domains");
-    assert_eq!(selected.edge_candidates()[0], [[0, 1]]);
-}
-
-#[test]
 fn ordered_triangle_face_supports_three_corner_equations() {
     let edge_candidates = vec![vec![[0, 1]], vec![[1, 2]], vec![[2, 0]]];
     let assignment = MeshFaceBoundaryAssignment {

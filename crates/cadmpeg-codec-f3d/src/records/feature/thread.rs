@@ -24,8 +24,7 @@ cadmpeg_core::named_optional_field!(deserialize_extended, DesignThreadExtended, 
 cadmpeg_core::named_optional_field!(deserialize_full_length, bool, "full_length");
 cadmpeg_core::named_optional_field!(deserialize_right_handed, bool, "right_handed");
 
-/// Fields that the extended Thread prefix and the extended standard
-/// construction marker state.
+/// Fields that the extended Thread prefix and its construction state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignThreadExtended {
@@ -40,7 +39,7 @@ pub(crate) struct DesignThreadExtended {
         deserialize_with = "deserialize_full_length"
     )]
     pub(crate) full_length: Option<bool>,
-    /// Whether an extended standard thread is right-handed.
+    /// Whether the thread is right-handed.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

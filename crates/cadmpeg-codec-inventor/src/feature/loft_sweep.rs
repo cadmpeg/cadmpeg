@@ -58,6 +58,33 @@ pub(crate) fn retained_control_losses(
     losses
 }
 
+/// The loss for sweeps whose path stays a native reference: the selected
+/// wire needs a complete directed sketch curve or input body edge join.
+pub(crate) fn native_path_losses<'a>(
+    operations: impl IntoIterator<Item = &'a super::operation::Operation>,
+) -> Vec<cadmpeg_ir::report::loss::LossNote> {
+    use super::operation::{Operation, PathRead};
+
+    let native_paths = operations
+        .into_iter()
+        .filter(|operation| {
+            matches!(
+                operation,
+                Operation::Sweep {
+                    path: PathRead::Native(_),
+                    ..
+                }
+            )
+        })
+        .count();
+    if native_paths == 0 {
+        return Vec::new();
+    }
+    vec![crate::loss::InventorLossCode::FeatureSweepPathNative.note(format!(
+        "Retained {native_paths} native Inventor sweep path(s): the selected wire requires a complete directed sketch curve or input body edge join (DE-06)."
+    ))]
+}
+
 pub(super) const SECTION_LIST_TYPE: [u8; 16] = [
     0x50, 0x9e, 0x2f, 0x31, 0xd1, 0x11, 0x03, 0x44, 0x00, 0x08, 0x81, 0xba, 0x32, 0xa3, 0xdc, 0x09,
 ];
