@@ -13,10 +13,10 @@
 
 use crate::design::construction::FrameValue;
 use crate::design::container::Container;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::topology::Body;
 use crate::transform::Transform;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 use super::records::{DesignRecords, MemberKey};
 
@@ -47,7 +47,8 @@ pub(super) fn held_by<'b>(bodies: impl IntoIterator<Item = &'b Body>) -> Option<
 /// The map from the frame that `feature` states its values in into its
 /// definition's frame (§5.2). `configuration` names the configuration whose
 /// value is read; `None` is `resolved`. `None` where the placement holds no
-/// value for the configuration, or its value is not rigid.
+/// value for the configuration, its value is not rigid, or a container above
+/// the feature does not state whether it has one.
 pub(super) fn values_frame(
     records: &DesignRecords<'_>,
     feature: &str,
@@ -67,6 +68,7 @@ pub(super) fn values_frame(
                 placement = Some(held.as_deref());
                 break;
             }
+            Container::Unstated { .. } => return None,
             Container::Unordered { .. } => {
                 above = records
                     .parents

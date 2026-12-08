@@ -132,13 +132,11 @@ fn malformed_auxiliary_owner_blocks_semantic_writes() {
     );
     let records = crate::source_records(decoded.ir(), decoded.source_fidelity()).unwrap();
     let mut output = Vec::new();
-    let result = crate::writer::write_semantic_with_records(
+    let result = crate::test_support::write_records(
         decoded.ir(),
-        &decoded.source_fidelity().annotations,
-        &decoded.source_fidelity().codec_digests,
+        decoded.source_fidelity(),
         &records,
-        &[],
-        &[],
+        &cadmpeg_core::decode::test_support::service_decode_context(),
         &mut output,
     );
     assert!(

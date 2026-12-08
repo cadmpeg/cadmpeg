@@ -43,7 +43,6 @@ fn direct_surface_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Curve {
             parameter_range: None,
@@ -59,7 +58,6 @@ fn direct_surface_fixture(
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
     ];
     ir.geometry.surfaces.push(Surface {
@@ -69,7 +67,6 @@ fn direct_surface_fixture(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_surfaces.push(procedural_surface! {
         id: construction_id,
@@ -109,7 +106,7 @@ fn cacheless_ruled_surface_interpolates_profiles_and_partials() {
             0.25,
             0.5
         )
-        .map(crate::features::geometry::FinitePoint3::get),
+        .map(crate::units::FinitePoint3::get),
         Ok(point)
     );
     let partials = model_surface_second_partials_by_id(
@@ -136,7 +133,7 @@ fn cacheless_sum_surface_adds_independent_curve_parameters() {
                 CurveId::mint("test:model:entity#first").expect("valid identity"),
                 CurveId::mint("test:model:entity#second").expect("valid identity"),
                 Vector3::new(0.5, 1.0, 2.0),
-                crate::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .expect("valid sum"),
         ),
@@ -179,13 +176,11 @@ fn a_ruled_surface_whose_point_overflows_reports_the_point_it_reached() {
         "ruled",
     );
     let index = crate::index::ModelIndex::build(&ir);
-    let reached = |point: Result<
-        crate::features::geometry::FinitePoint3,
-        crate::eval::EvaluationFailure<Point3>,
-    >| {
-        matches!(point, Err(crate::eval::EvaluationFailure::NonFinite(point))
+    let reached =
+        |point: Result<crate::units::FinitePoint3, crate::eval::EvaluationFailure<Point3>>| {
+            matches!(point, Err(crate::eval::EvaluationFailure::NonFinite(point))
             if point.x.is_nan() && point.y.is_nan() && point.z.is_nan())
-    };
+        };
     assert!(reached(model_surface_point_by_id(
         crate::eval::admission::EvaluationAdmission::Standard,
         &index,
@@ -210,7 +205,7 @@ fn a_sum_surface_whose_point_overflows_reports_the_point_it_reached() {
                 CurveId::mint("test:model:entity#first").expect("valid identity"),
                 CurveId::mint("test:model:entity#second").expect("valid identity"),
                 Vector3::new(0.5, 1.0, 2.0),
-                crate::geometry::legacy_cache::CacheContract::from_form(None),
+                None,
             )
             .expect("valid sum"),
         ),

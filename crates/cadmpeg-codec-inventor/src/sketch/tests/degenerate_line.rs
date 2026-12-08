@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lines whose endpoints share one position.
 
-use super::{closed_square_inventory, hinted_relation, real};
+use super::{block_inventory, closed_square_inventory, hinted_relation, real};
 use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::{
-    degenerate_line, degenerate_line_loss, project, PmDcSketchEntityKind, SketchInventory,
-    SketchProjection, SKETCH_TYPE,
+    degenerate_line, degenerate_line_loss, PmDcSketchEntityKind, SketchInventory, SKETCH_TYPE,
 };
+use crate::sketch::{project, SketchProjection as Projected};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Native reference of the first square side.
@@ -54,7 +54,7 @@ fn add_relation(inventory: &mut SketchInventory) {
     );
 }
 
-fn projection(inventory: &SketchInventory) -> SketchProjection {
+fn projection(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
@@ -66,18 +66,19 @@ fn a_zero_length_line_stays_native_and_the_sketch_closes() {
     let (mut inventory, _) = closed_square_inventory();
     collapse_first_side(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.native_degenerate_lines, 1);
     assert_eq!(projected.native_carrier_conflicts, 0);
     assert_eq!(projected.unresolved_entities, 1);
     // Four points and three sides; the collapsed line has no neutral geometry.
-    assert_eq!(projected.entities.len(), 7);
+    assert_eq!(projected.reads.entities.len(), 7);
     assert!(projected
+        .reads
         .entities
         .iter()
         .all(|entity| entity.native_ref.as_deref() != Some(FIRST_SIDE)));
     // Three sides close no profile.
-    assert!(projected.sketches[0].profiles.is_empty());
+    assert!(projected.reads.sketches[0].profiles.is_empty());
 }
 
 #[test]
@@ -86,8 +87,8 @@ fn a_relation_on_a_zero_length_line_stays_native() {
     collapse_first_side(&mut inventory);
     add_relation(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert!(projected.constraints.is_empty());
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert!(projected.reads.constraints.is_empty());
     assert_eq!(projected.unresolved_constraints, 1);
 }
 
@@ -96,10 +97,10 @@ fn a_line_with_distinct_endpoints_projects_as_before() {
     let (mut inventory, _) = closed_square_inventory();
     add_relation(&mut inventory);
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
     assert_eq!(projected.native_degenerate_lines, 0);
-    assert_eq!(projected.entities.len(), 8);
-    assert_eq!(projected.constraints.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 8);
+    assert_eq!(projected.reads.constraints.len(), 1);
 }
 
 #[test]
@@ -174,4 +175,33 @@ fn endpoints_that_differ_by_rounding_are_one_position() {
             real(0.0),
         ])
     }));
+}
+
+#[test]
+fn a_block_line_whose_endpoints_differ_by_rounding_stays_native() {
+    let mut inventory = block_inventory();
+    let end = inventory
+        .entities
+        .iter_mut()
+        .find(|entity| entity.identity.record_ordinal == 23)
+        .expect("line end point");
+    crate::test_support::sketch_curves::edit_entity(end, |payload| {
+        let PmDcSketchEntityKind::Point { position, .. } = &mut payload.kind else {
+            unreachable!("generated point")
+        };
+        *position = [real(1.0 + f64::EPSILON), real(0.0)];
+    });
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("projection context");
+    let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
+    let holds = |ordinal: u32| {
+        projected.reads.entities.iter().any(|entity| {
+            entity.id.as_str() == format!("inventor:design:sketch-entity#segment-9-{ordinal}")
+        })
+    };
+    assert!(holds(21));
+    assert!(!holds(24));
+    assert_eq!(projected.native_degenerate_lines, 1);
+    assert_eq!(projected.native_rounded_lines, 1);
 }

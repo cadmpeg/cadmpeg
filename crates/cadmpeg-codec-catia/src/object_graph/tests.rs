@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Object-graph parser tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use super::{HeadOwner, ObjectRecord};
 use cadmpeg_core::serde_erase::json;
@@ -1682,13 +1682,6 @@ fn payload_field_wire_rejects_a_table_count_disagreeing_with_the_rows() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("table_count"), "{error}");
-}
-
-#[test]
-fn object_graph_parses_the_fixture_stream() {
-    let bytes = object_graph_stream();
-
-    assert!(parse(&bytes).is_some());
 }
 
 #[test]

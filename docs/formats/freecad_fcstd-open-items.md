@@ -42,16 +42,6 @@ Center-line records contain branch geometry and the `HShift`, `VShift`, `Rotate`
 **Need.** Nonempty arc and center-line records whose sweep and adjustment values are set
 independently.
 
-## TD-04. Sketch profile chaining under the endpoint work cap
-
-**Question.** What endpoint-matching rule chains sketch entities into profiles when candidate pairs reach the decoder work cap?
-
-**Known.** `freecad_fcstd.md` §8 "Sketch persistence has separate ordered" states that the format covers sketch storage without a profile chain, profile seed entity, endpoint-junction tolerance, or junction tie-break rule. The decoder builds profiles with a work budget of 16,777,216 endpoint candidates per sketch. When matching exhausts the budget, the decoder emits `SketchProfileMatchingBounded` and retains the sketch entities and constraints with profiles unbuilt.
-
-**Need.** A source rule or a specimen with dense endpoint candidates near the cap must settle the chaining order, the junction tolerance, and the tie-break rule. Until then the neutral profile set is an implementation-capped selection.
-
-**Note.** QA sweep location: `crates/cadmpeg-codec-freecad/src/design.rs:1909-1918`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
-
 ## TD-05. Mesh placement expansion under the work allowance
 
 **Question.** How many mesh placements does a native reader expand, and in which order, when occurrence uses exceed the placement work allowance?
@@ -71,24 +61,6 @@ independently.
 **Need.** A source rule or a specimen with deep location chains near either cap must settle the reduction order and the truncation point. Until then the neutral occurrence set is an implementation-capped selection.
 
 **Note.** QA sweep locations: `crates/cadmpeg-codec-freecad/src/brep/location_identity.rs:57-90` and `crates/cadmpeg-codec-freecad/src/topology_transfer.rs:136-148`. This is the FreeCAD analogue of the unrecorded selection threshold in ASM GC-34.
-
-## GUI-01. Tree expansion recorded twice
-
-**Question.** When the `Expand` element of `GuiDocument.xml` and a `ViewProvider` `expanded`
-attribute disagree for one object, which one holds?
-
-**Known.** `freecad_fcstd.md` §2 gives both carriers. The decoder reads every object that `Expand`
-names, at any nesting depth, as expanded, and reads a provider's own attribute for the other
-objects. When a provider stores `expanded` false for an object that `Expand` names, the decoder
-reads the object as expanded and charges `source.gui-metadata-unresolved`. When an `Expand`
-element is present and a provider stores `expanded` true for an object that it does not name, the
-decoder keeps the provider's value and charges the same loss. An `Expand` name with no view provider
-of an object, and an `Expand` item without a name, charge the same loss and set no flag; the named
-children of an unnamed item are read. The neutral flag is per object and comes from any tree path;
-the native GUI document record keeps the tree, and no neutral presentation state carries it.
-
-**Need.** A FreeCAD restore source, or a saved document in which the two carriers disagree,
-together with the tree FreeCAD shows after it opens that document.
 
 ## REV-01. Midplane with a nonzero revolution Type
 

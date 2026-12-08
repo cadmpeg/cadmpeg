@@ -9,12 +9,8 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::sketch::SketchPlane;
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
+use cadmpeg_ir::design::parameter::{ParameterOwner, ParameterValue};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{
-    ExtrudeDirection as DecodedDirection, ExtrudeExtent, LinearTermination,
-};
-use cadmpeg_ir::features::parameters::ParameterValue;
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation as DecodedOperation};
 use cadmpeg_ir::scalar::Length;
 
 use super::super::sketch::{frame, sketch_id};
@@ -50,39 +46,34 @@ fn reverse(ir: &mut CadIr) {
     });
 }
 
-/// The decoded extrude's direction and one-sided blind length.
-fn travel(decoded: &CadIr) -> (DecodedDirection, f64) {
-    let FeatureDefinition::Operation(DecodedOperation::Extrude {
-        direction, extent, ..
-    }) = decoded_extrude(decoded).evaluation.definition()
-    else {
-        panic!("an Extrude");
+/// The one-sided blind length of the decoded extrude, which travels against
+/// the profile normal.
+fn travel(decoded: &CadIr) -> f64 {
+    let FeatureOperation::Extrude(extrude) = &decoded_extrude(decoded).definition.operation else {
+        unreachable!()
     };
-    let ExtrudeExtent::OneSided { side } = extent else {
-        panic!("one side: {extent:?}");
-    };
-    let LinearTermination::Blind { length } = &side.termination else {
-        panic!("blind: {side:?}");
-    };
-    (direction.clone(), length.get())
+    assert!(matches!(
+        extrude.direction,
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: Some(Dimension::Literal(true))
+        })
+    ));
+    super::decoded_depth(decoded)
 }
 
 /// The expression and length in mm of the decoded extrude's owned length
 /// parameter.
 fn owned_length(decoded: &CadIr) -> (String, f64) {
     let extrude = decoded_extrude(decoded).id.clone();
-    let lengths = decoded
-        .model
-        .parameters
-        .iter()
-        .filter(|parameter| parameter.owner.as_ref() == Some(&extrude))
-        .filter_map(|parameter| match &parameter.value {
-            Some(ParameterValue::Length(length)) => {
-                Some((parameter.expression.clone(), length.get()))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let native = super::super::f3d_native(decoded);
+    let lengths = decoded.design.parameters.iter()
+        .filter(|parameter| matches!(&parameter.owner, Some(ParameterOwner::Feature(owner)) if *owner == extrude))
+        .filter_map(|parameter| {
+            let Some(ParameterValue::Number(value)) = &parameter.value else { return None };
+            let record = native.design_parameters.iter().find(|record| parameter.native_ref.as_ref().is_some_and(|id| id.as_str() == record.id))?;
+            let unit = record.unit()?;
+            (unit.value.as_str() == "mm" || unit.value.as_str() == "cm").then(|| (record.expression().to_owned(), value.get()))
+        }).collect::<Vec<_>>();
     let [length] = lengths.as_slice() else {
         panic!("one owned length: {lengths:?}");
     };
@@ -104,19 +95,18 @@ fn a_prism_against_its_sketch_normal_is_a_reversed_extrude() {
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let (expression, along) = owned_length(&decoded);
     assert_eq!(expression, "-D1");
     assert!((along + SIDE).abs() <= TOLERANCE, "{along}");
     let (_, depth) = decoded_parameter(&decoded, "D1").expect("D1 decodes");
     assert!((depth - SIDE).abs() <= TOLERANCE, "{depth}");
-    assert!(decoded
-        .model
-        .parameters
-        .iter()
-        .any(|parameter| parameter.name == "D1" && parameter.owner.is_none()));
+    assert!(decoded.design.parameters.iter().any(|parameter| parameter
+        .name
+        .as_ref()
+        .is_some_and(|name| name.as_str() == "D1")
+        && parameter.owner.is_none()));
     // The walk starts on c3, the curve written last, as for travel along
     // the normal, and then runs clockwise.
     sides_follow_curves(
@@ -155,8 +145,7 @@ fn a_literal_depth_against_the_normal_is_a_negative_distance() {
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let (expression, along) = owned_length(&decoded);
     assert_eq!(expression, "-10 mm");
@@ -257,8 +246,7 @@ fn a_slot_against_its_sketch_normal_is_a_reversed_extrude_with_the_residual_note
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     assert_eq!(owned_length(&decoded).0, "-D1");
     let residual = loss(&report, "export/record.residual-unavailable").join("\n");
@@ -303,8 +291,7 @@ fn a_square_with_a_hole_against_its_sketch_normal_is_a_reversed_extrude_with_the
         "{:#?}",
         report.losses
     );
-    let (direction, length) = travel(&decoded);
-    assert_eq!(direction, DecodedDirection::ReversedProfileNormal {});
+    let length = travel(&decoded);
     assert!((length - SIDE).abs() <= TOLERANCE, "{length}");
     let residual = loss(&report, "export/record.residual-unavailable").join("\n");
     assert!(

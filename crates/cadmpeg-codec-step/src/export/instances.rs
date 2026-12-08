@@ -13,6 +13,7 @@ use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::CadIr;
 
 /// The product definitions and occurrences to emit.
+#[derive(Clone)]
 pub(super) struct ProductGraph<'a> {
     /// The document's definitions, then the definitions of split instances.
     pub(super) definitions: Vec<Cow<'a, ProductDefinition>>,
@@ -23,7 +24,7 @@ pub(super) struct ProductGraph<'a> {
     /// product it defines.
     pub(super) shared_products: HashMap<ProductDefinitionId, ProductDefinitionId>,
     /// The paths of the split instances, from their owning definitions.
-    pub(super) split: Vec<String>,
+    pub(super) split: Vec<(ProductDefinitionId, String)>,
     /// The instance paths that name no occurrence of the document.
     pub(super) unresolved: Vec<String>,
     /// The document definitions that every instance of which was split, so
@@ -31,6 +32,9 @@ pub(super) struct ProductGraph<'a> {
     /// definition shows. Neither the definitions nor the occurrences they own
     /// are in the graph.
     pub(super) omitted: Vec<(ProductDefinitionId, Vec<BodyId>)>,
+    pub(super) suppressed: Vec<OccurrenceId>,
+    pub(super) suppressed_definitions: HashSet<ProductDefinitionId>,
+    pub(super) metadata: Vec<String>,
 }
 
 /// What the definition that owns a path states for the instance at it.
@@ -38,6 +42,8 @@ pub(super) struct ProductGraph<'a> {
 struct Instance {
     bodies: Option<Vec<BodyId>>,
     placement: Option<Transform>,
+    suppressed: Option<bool>,
+    visible: Option<bool>,
     nested: BTreeMap<OccurrenceId, Instance>,
 }
 
@@ -65,6 +71,9 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
         split: Vec::new(),
         unresolved: Vec::new(),
         omitted: Vec::new(),
+        suppressed: Vec::new(),
+        suppressed_definitions: HashSet::new(),
+        metadata: Vec::new(),
     };
     let mut lowering = Lowering {
         definition_index: index(&graph.definitions, |definition| &definition.id),
@@ -95,14 +104,24 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             .filter_map(|id| document.occurrences.get(id).copied())
         {
             for nested in &occurrence.overrides {
-                let Some(transform) = nested.transform else {
+                if nested.transform.is_none()
+                    && nested.suppressed.is_none()
+                    && nested.visible.is_none()
+                {
                     continue;
-                };
+                }
                 match document.resolve(&occurrence.prototype, &nested.path) {
                     Some(path) => {
-                        root.at(std::slice::from_ref(&occurrence.id))
-                            .at(&path)
-                            .placement = Some(transform);
+                        let instance = root.at(std::slice::from_ref(&occurrence.id)).at(&path);
+                        if let Some(value) = nested.transform {
+                            instance.placement = Some(value);
+                        }
+                        if let Some(value) = nested.suppressed {
+                            instance.suppressed = Some(value);
+                        }
+                        if let Some(value) = nested.visible {
+                            instance.visible = Some(value);
+                        }
                     }
                     None => lowering
                         .graph
@@ -118,8 +137,76 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
             lowering.apply(owner, &occurrence, instance, definition.id.as_str());
         }
     }
+    let origins: HashMap<_, _> = lowering
+        .graph
+        .occurrences
+        .iter()
+        .zip(&lowering.origins)
+        .map(|(occurrence, origin)| (occurrence.id.clone(), origin.clone()))
+        .collect();
     let mut graph = lowering.graph;
+    let mut without_suppression = graph.clone();
+    prune(ir, &mut without_suppression);
+    let kept_without_suppression: HashSet<_> = without_suppression
+        .definitions
+        .iter()
+        .map(|definition| definition.id.clone())
+        .collect();
+    let inactive: HashSet<_> = graph
+        .definitions
+        .iter()
+        .filter(|definition| definition.active == Some(false))
+        .map(|definition| &definition.id)
+        .collect();
+    let suppressed: HashSet<_> = graph
+        .occurrences
+        .iter()
+        .filter(|occurrence| {
+            occurrence.suppressed == Some(true) || inactive.contains(&occurrence.prototype)
+        })
+        .map(|occurrence| occurrence.id.clone())
+        .collect();
+    let removed = graph
+        .definitions
+        .iter()
+        .flat_map(|definition| {
+            definition.occurrences.iter().filter_map(|id| {
+                suppressed
+                    .contains(id)
+                    .then_some((definition.id.clone(), id.clone()))
+            })
+        })
+        .collect::<Vec<_>>();
+    for definition in &mut graph.definitions {
+        definition
+            .to_mut()
+            .occurrences
+            .retain(|id| !suppressed.contains(id));
+    }
+    graph
+        .occurrences
+        .retain(|occurrence| !suppressed.contains(&occurrence.id));
     prune(ir, &mut graph);
+    let kept: HashSet<_> = graph
+        .definitions
+        .iter()
+        .map(|definition| &definition.id)
+        .collect();
+    graph
+        .split
+        .retain(|(definition, _)| kept.contains(definition));
+    graph.suppressed = removed
+        .into_iter()
+        .filter_map(|(owner, id)| {
+            kept.contains(&owner)
+                .then(|| origins.get(&id).cloned().unwrap_or(id))
+        })
+        .collect();
+    graph.suppressed_definitions = graph
+        .omitted
+        .iter()
+        .filter_map(|(id, _)| kept_without_suppression.contains(id).then_some(id.clone()))
+        .collect();
     graph
 }
 
@@ -127,12 +214,13 @@ pub(super) fn lower(ir: &CadIr) -> ProductGraph<'_> {
 /// the occurrences they own, so that no definition the source places once
 /// is written beside its split instance as a root of its own.
 fn prune(ir: &CadIr, graph: &mut ProductGraph<'_>) {
-    let placed = ir
+    let mut placed = ir
         .model
         .occurrences
         .iter()
         .map(|occurrence| &occurrence.prototype)
         .collect::<HashSet<_>>();
+    placed.extend(graph.shared_products.keys());
     let mut owners = HashMap::<&OccurrenceId, &ProductDefinitionId>::new();
     for definition in &graph.definitions {
         for occurrence in &definition.occurrences {
@@ -219,27 +307,74 @@ impl Lowering<'_> {
             self.graph.unresolved.push(path);
             return;
         };
-        let variant = if instance.bodies.is_none() && instance.nested.is_empty() {
-            None
-        } else {
-            let prototype = self.graph.occurrences[target].prototype.clone();
+        let prototype = self.graph.occurrences[target].prototype.clone();
+        let variant = if self.needs_variant(&prototype, &instance) {
             let Some(variant) = self.split(&prototype, instance.bodies) else {
                 self.graph.unresolved.push(path);
                 return;
             };
             Some(variant)
+        } else {
+            None
         };
         if let Some(transform) = instance.placement {
             self.graph.occurrences[target].to_mut().transform = Some(transform);
         }
+        if let Some(suppressed) = instance.suppressed {
+            self.graph.occurrences[target].to_mut().suppressed = Some(suppressed);
+        }
+        if let Some(visible) = instance.visible {
+            self.graph.occurrences[target].to_mut().visible = Some(visible);
+        }
         let Some(variant) = variant else {
+            for (nested, value) in &instance.nested {
+                self.note_metadata(nested, value, &path);
+            }
             return;
         };
         let variant_id = self.graph.definitions[variant].id.clone();
-        self.graph.occurrences[target].to_mut().prototype = variant_id;
-        self.graph.split.push(path.clone());
+        self.graph.occurrences[target].to_mut().prototype = variant_id.clone();
+        self.graph.split.push((variant_id, path.clone()));
         for (nested, instance) in instance.nested {
             self.apply(variant, &nested, instance, &path);
+        }
+    }
+
+    fn needs_variant(&self, prototype: &ProductDefinitionId, instance: &Instance) -> bool {
+        let Some(&position) = self.definition_index.get(prototype) else {
+            return !instance.nested.is_empty() || instance.bodies.is_some();
+        };
+        let definition = &self.graph.definitions[position];
+        if instance.bodies.is_some() {
+            return true;
+        }
+        instance.nested.iter().any(|(id, nested)| {
+            let Some(occurrence) = definition
+                .occurrences
+                .iter()
+                .filter_map(|id| self.occurrence_index.get(id).copied())
+                .find(|&index| self.origins[index] == *id)
+                .map(|index| &self.graph.occurrences[index])
+            else {
+                return true;
+            };
+            nested
+                .placement
+                .is_some_and(|value| value != occurrence.transform.unwrap_or_default())
+                || nested
+                    .suppressed
+                    .is_some_and(|value| value != occurrence.suppressed.unwrap_or(false))
+                || self.needs_variant(&occurrence.prototype, nested)
+        })
+    }
+
+    fn note_metadata(&mut self, id: &OccurrenceId, instance: &Instance, prefix: &str) {
+        let path = format!("{prefix}/{}", id.as_str());
+        if instance.visible == Some(false) {
+            self.graph.metadata.push(path.clone());
+        }
+        for (child, nested) in &instance.nested {
+            self.note_metadata(child, nested, &path);
         }
     }
 
@@ -383,6 +518,9 @@ impl<'a> Document<'a> {
         path.0
             .iter()
             .map(|step| {
+                if step.configuration.is_some() {
+                    return None;
+                }
                 let StepRef::Occurrence(id) = &step.occurrence else {
                     return None;
                 };

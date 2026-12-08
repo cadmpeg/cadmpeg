@@ -44,7 +44,6 @@ fn curve(id: &str, geometry: SolvedCurveGeometry) -> Curve {
         id: CurveId::mint(id).expect("identity grammar"),
         geometry: CurveGeometry::Solved(geometry),
         source_object: None,
-        native_ref: None,
     }
 }
 

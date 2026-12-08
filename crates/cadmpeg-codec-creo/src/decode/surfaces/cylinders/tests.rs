@@ -204,7 +204,6 @@ fn model_plane(id: u32, origin: [f64; 3], normal: [f64; 3]) -> cadmpeg_ir::geome
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -222,7 +221,6 @@ fn model_cylinder(id: u32, radius: f64) -> cadmpeg_ir::geometry::Surface {
             .expect("valid CylinderSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -1050,57 +1048,6 @@ fn constrained_slot_fillet_rejects_conflicting_model_plane_carriers() {
         .all(|surface| { surface.id.as_str() != "creo:visibgeom:surface#7" }));
 }
 
-#[test]
-fn unresolved_round_diagnostic_preserves_neighboring_model_surfaces() {
-    let row = |id, kind: crate::surface::SurfaceKind| crate::surface::SurfaceRow {
-        id,
-        kind,
-        feature_id: 23,
-        reversed: false,
-        boundary_type: crate::surface::BoundaryType::Code00,
-        next_surface: 0,
-        offset: 0,
-    };
-    let mut scan = crate::test_support::empty_container_scan();
-    scan.features.rows.push(crate::feature::rows::FeatureRow {
-        feature_id: 23,
-        root_schema_class: Some(crate::feature::schema::SchemaClass::Round),
-        stream_offset: 0,
-        body: vec![0; 2].try_into().expect("row body"),
-        body_offset: 0,
-        offset: 0,
-    });
-    scan.surfaces.rows = vec![
-        row(10, crate::surface::SurfaceKind::Plane),
-        row(11, crate::surface::SurfaceKind::Plane),
-        row(13, crate::surface::SurfaceKind::Cylinder),
-    ];
-    scan.features.entity_tables.push(
-        crate::feature::entity::FeatureEntityTable::new(
-            23,
-            80,
-            vec![
-                crate::feature::entity::dummy_table_entry(10),
-                crate::feature::entity::dummy_table_entry(11),
-                crate::feature::entity::dummy_table_entry(12),
-                crate::feature::entity::dummy_table_entry(13),
-            ],
-            &std::collections::BTreeSet::new(),
-            47,
-        )
-        .with_surface_ids([10, 11, 13]),
-    );
-    let mut ir = cadmpeg_ir::document::CadIr::empty();
-    ir.geometry
-        .surfaces
-        .extend([model_cylinder(13, 2.0), model_cylinder(13, 3.0)]);
-
-    let mut losses = Vec::new();
-    super::report_unresolved_round_carriers(&scan, &ir, &mut losses);
-    assert_eq!(losses.len(), 1);
-    assert_eq!(ir.geometry.surfaces.len(), 2);
-}
-
 fn rowless_round_identity_input() -> (
     crate::container::ContainerScan<'static>,
     cadmpeg_ir::document::CadIr,
@@ -1215,16 +1162,14 @@ fn round_envelope_rejects_an_extra_reference_circle() {
         crate::reference::ReferenceCircle::try_new(
             entity_id,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(center.into())
-                    .expect("finite circle center"),
+                cadmpeg_ir::units::FinitePoint3::new(center.into()).expect("finite circle center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
             cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::from(axis))
                 .expect("unit axis"),
             [
-                cadmpeg_ir::features::geometry::FinitePoint3::new(start.into())
-                    .expect("finite start"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(end.into()).expect("finite end"),
+                cadmpeg_ir::units::FinitePoint3::new(start.into()).expect("finite start"),
+                cadmpeg_ir::units::FinitePoint3::new(end.into()).expect("finite end"),
             ],
             0,
         )

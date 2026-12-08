@@ -385,7 +385,50 @@
                         "alibre:topology-signature:#0"
                       ],
                       "picks": {
-                        "kind": "unread"
+                        "kind": "named",
+                        "value": [
+                          {
+                            "native": {
+                              "codec": "alibre",
+                              "value": {
+                                "kind": "text",
+                                "value": "#0"
+                              }
+                            },
+                            "target": {
+                              "kind": "entity",
+                              "value": {
+                                "kind": "bounded",
+                                "value": {
+                                  "ends": [],
+                                  "faces": [
+                                    {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:step:feature#164",
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "end"
+                                        }
+                                      }
+                                    },
+                                    {
+                                      "kind": "generated",
+                                      "value": {
+                                        "feature": "alibre:step:feature#164",
+                                        "index": 1,
+                                        "kind": "face",
+                                        "role": {
+                                          "kind": "side"
+                                        }
+                                      }
+                                    }
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "hold": [
@@ -412,7 +455,84 @@
           "name": "F1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#12"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "kind": "face",
+                "role": {
+                  "kind": "end"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#2"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#20"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "kind": "face",
+                "role": {
+                  "kind": "start"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#1"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#7"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#164",
+                "index": 1,
+                "kind": "face",
+                "role": {
+                  "kind": "side"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#0"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -585,7 +705,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#134",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#163",
           "plane": {
@@ -1935,7 +2054,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -1946,7 +2064,6 @@
           "id": "alibre:model:product-definition#root",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -1954,10 +2071,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "alibre": {
@@ -2090,7 +2205,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2190,7 +2305,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -2221,18 +2336,6 @@
         "code": {
           "kind": "namespaced",
           "value": {
-            "code": "history.edge-selection-unresolved",
-            "kind": "feature_history_retained",
-            "namespace": "alibre"
-          }
-        },
-        "message": "state F1 selects its edges by topology signature, which names no edge of the body",
-        "severity": "warning"
-      },
-      {
-        "code": {
-          "kind": "namespaced",
-          "value": {
             "code": "history.direction-flag-assumed",
             "kind": "feature_history_retained",
             "namespace": "alibre"
@@ -2257,7 +2360,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -2613,7 +2716,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "4bcfdf124fedced0fc187d1c3b0ccd037979daf1c4918a74fe7a5cd0fd256785",
+    "content_digest": "e512831af6e6a0a297e4c2047830c2b23d3b10667454db15eb0172b791bfb7db",
     "decode_digest": "a2d5b839460a8e33cd680fe58d5c48a436e6d3964538a51edb591f83bb6725ee",
     "file_digests": {},
     "retained_records": {},

@@ -1,5 +1,7 @@
 //! Release-mode scaling benchmark for the STEP pipeline.
 
+#![allow(clippy::expect_used)]
+
 use std::fmt::Write as _;
 use std::hint::black_box;
 use std::io::Cursor;
@@ -43,12 +45,8 @@ fn ir() -> CadIr {
     ir.geometry.points.extend((0..ENTITY_COUNT).map(|index| {
         Point::new(
             PointId::mint(format!("test:bench:point#{index}")).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                f64::from(index),
-                2.0,
-                3.0,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(f64::from(index), 2.0, 3.0))
+                .expect("a finite position is a point"),
             None,
         )
     }));

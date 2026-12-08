@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::pmi::modifiers::ToleranceModifier;
 use cadmpeg_ir::pmi::{
     GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude, PmiQuantity, PmiTarget,
     PmiValue,
@@ -15,8 +16,9 @@ use crate::export::write_step;
 use crate::loss::StepLossCode;
 use crate::{StepCodec, StepSchema, StepWriteOptions};
 
-fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnnotation {
+fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<ToleranceModifier>) -> PmiAnnotation {
     PmiAnnotation {
+        unstated: None,
         id: PmiId::mint(format!("test:scope:pmi#{id}")).expect("fixture identity"),
         name: Some(id.into()),
         visible: None,
@@ -25,8 +27,7 @@ fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnno
             tolerance: GeometricToleranceKind::SurfaceProfile,
             magnitude: PmiMagnitude::new(
                 PmiValue::new(0.5, PmiQuantity::Length).expect("finite fixture length"),
-            )
-            .expect("nonnegative fixture magnitude"),
+            ),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
@@ -34,6 +35,7 @@ fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnno
             modifiers,
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -44,10 +46,10 @@ fn profile(id: &str, targets: Vec<PmiTarget>, modifiers: Vec<String>) -> PmiAnno
 
 #[test]
 fn all_around_scope_round_trips_components_without_sibling_leakage() {
-    for ordinary in [None, Some("free_state")] {
+    for ordinary in [None, Some(ToleranceModifier::FreeState)] {
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("cube");
-        let mut modifiers = vec!["all_around".into()];
-        modifiers.extend(ordinary.map(str::to_owned));
+        let mut modifiers = vec![ToleranceModifier::AllAround];
+        modifiers.extend(ordinary.clone());
         ir.model.pmi = vec![
             profile(
                 "around",
@@ -121,11 +123,11 @@ fn all_around_scope_round_trips_components_without_sibling_leakage() {
                 panic!("geometric tolerance")
             };
             assert_eq!(
-                actual.iter().any(|modifier| modifier == "all_around"),
+                actual.contains(&ToleranceModifier::AllAround),
                 name == "around"
             );
             assert_eq!(
-                actual.iter().any(|modifier| modifier == "free_state"),
+                actual.contains(&ToleranceModifier::FreeState),
                 name == "around" && ordinary.is_some()
             );
             annotation
@@ -153,7 +155,7 @@ fn all_around_scope_reports_an_insufficient_component_graph() {
         vec![PmiTarget::Face {
             face: ir.geometry.faces[0].id.clone(),
         }],
-        vec!["all_around".into()],
+        vec![ToleranceModifier::AllAround],
     )];
     let mut output = Vec::new();
     let report = write_step(
@@ -182,6 +184,7 @@ fn independent_size_dimensions_keep_disjoint_geometric_targets() {
         .into_iter()
         .enumerate()
         .map(|(index, name)| PmiAnnotation {
+            unstated: None,
             id: PmiId::mint(format!("test:dimension:pmi#{name}")).unwrap(),
             name: Some(name.into()),
             visible: None,

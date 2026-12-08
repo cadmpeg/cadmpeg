@@ -511,10 +511,7 @@ fn recovers_objects_dynamic_properties_links_and_side_entries() {
         match result.ir().geometry.procedural_surfaces[2].definition() {
             cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition::Offset(
                 matched_payload,
-            ) => matches!(
-                (matched_payload.u_sense(), matched_payload.v_sense(),),
-                (None, None,)
-            ),
+            ) => matched_payload.asm().is_none(),
             _ => false,
         }
     );

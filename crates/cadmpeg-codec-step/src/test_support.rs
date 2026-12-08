@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared STEP Part 21 byte-fixture helpers for `#[cfg(test)]` suites.
 
-#![allow(clippy::unwrap_used)]
-
 pub(crate) mod box_brep;
 pub(crate) mod curve_bounded;
 pub(crate) mod exchange;
@@ -18,7 +16,7 @@ pub(crate) fn write_context() -> &'static DecodeContext<'static> {
     Box::leak(Box::new(DecodeContext::new(
         arena,
         &DecodePolicy::default(),
-        DecodeDepth::Full,
+        DecodeDepth::Design,
     )))
 }
 

@@ -24,6 +24,22 @@ fn a_zero_value_or_denominator_makes_every_ratio_product_zero() {
 }
 
 #[test]
+fn a_ratio_that_rounds_up_to_the_least_normal_keeps_its_products_exact() {
+    let real = |value| FiniteReal::new(value).expect("finite test value");
+    // The exact quotient is `2^-1022 - 2^-1075`: its double is representable,
+    // and the quotient itself is a tie that rounds to the even `2^-1022`.
+    assert_eq!(
+        super::scaled_ratio_products(
+            real(4.556_951_262_222_748e-305),
+            real(2048.0),
+            [real(1.0), real(2.0)]
+        )
+        .map(|products| products.map(|product| product.get().to_bits())),
+        Some([1 << 52, (1 << 53) - 1])
+    );
+}
+
+#[test]
 fn scaled_value_retains_a_finite_result_with_a_large_frame_shift() {
     let high = scaled_finite(f64::MAX).expect("finite value");
     let frame = scaled_finite(0.5).expect("finite frame").exponent;

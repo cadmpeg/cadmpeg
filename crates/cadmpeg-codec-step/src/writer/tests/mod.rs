@@ -6,9 +6,12 @@ mod approximations;
 mod cages;
 mod collapsed_edges;
 mod cones;
+mod drawings;
 mod helix;
+mod item_names;
 mod layers;
 mod orientation;
+mod pmi;
 mod products;
 mod reports;
 pub(crate) mod round_trips;
@@ -18,4 +21,5 @@ mod surface_sets;
 mod targets;
 mod unwritable;
 
+mod offsets;
 mod ownership;
