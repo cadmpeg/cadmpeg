@@ -33,7 +33,6 @@ use cadmpeg_ir::unknown::UnknownRecord;
 use cadmpeg_ir::SourceFidelity;
 
 use crate::decode::geometry_admission::Note;
-use crate::design::components::HistoryPairOwner;
 use crate::history::stored_states::{Blob, Read, Sink, StateRecords, Want};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::DesignScopeTailFlags;
@@ -41,13 +40,16 @@ use crate::test_support::zip_fixture::f3d_with_smbh;
 
 use super::steps::{step, Stepper, Versions};
 use super::{
-    attach_bound, bind, held, history_owners, inherited_bodies, mark_current, marked, omitted,
-    placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
+    attach_bound, bind, contest, held, history_owners, inherited_bodies, mark_current, marked,
+    omitted, placed, plan, poses_assumed, project, resolve, role, stopped, tails_assumed, targets,
     unresolved, unstated, unstated_starts, wants, Chain, Consumed, Entry, History, Kind, Marks,
     Plan, Planned, Reader, Role, Rule, Scope, Tail, Tails, Walk,
 };
 
+mod consumed_owners;
 mod gaps_and_stops;
+mod helix_axes;
+mod hidden_bodies;
 mod native_carry;
 
 fn point(name: &str, x: f64) -> Point {
@@ -240,10 +242,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
     let scope_histories = std::collections::HashMap::new();
     let history_owners = std::collections::HashMap::new();
-    let sources = super::super::Sources {
-        records: &super::super::records::Records::default(),
-        sketches: &crate::design::sketches::Sketches::default(),
-        parameters: &[],
+    let walk = super::super::Walk {
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -253,7 +252,8 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let carried = project(
         &ctx,
         &mut design.ir,
-        &sources,
+        &super::super::records::Records::default(),
+        &walk,
         &design.scope,
         tails,
         &mut losses,
@@ -454,6 +454,7 @@ fn walk<'d>(
         .collect::<Vec<_>>();
     let histories = histories(stored);
     let heads = heads(&histories);
+    contest(&mut entries, &histories);
     let inferred = resolve(&mut entries, &heads, &histories);
     let Position::After(at) = &design.scope.at else {
         panic!("a position after a member");
@@ -489,23 +490,35 @@ fn read(
     records: Topology,
     states: Vec<(Want, Result<StateRecords, String>)>,
 ) -> HistoryRead {
+    let head_unread = states.iter().find_map(|(found, records)| {
+        records
+            .as_ref()
+            .err()
+            .filter(|_| *found == want(head, &[]))
+            .cloned()
+    });
     HistoryRead {
         read: Read {
             head,
             head_consumed: BTreeMap::new(),
             head_unnamed: BTreeSet::new(),
+            head_unread,
         },
         head_records: records,
         states,
     }
 }
 
-/// The walks of `reads` along the targets of `wants`.
+/// The walks of `reads` along the targets of `wants`, whose states keep
+/// the unnamed bodies of the head of each history with one of `owners` and
+/// the bodies of the keys of `consumed` that no item consumes.
 fn walks(
     reads: &[Result<HistoryRead, String>],
     histories: &[History<'_>],
     wants: &[Vec<Option<Want>>],
     heads: &[Option<i64>],
+    owners: &[Option<ProductDefinitionId>],
+    consumed: &[Consumed],
     current: &cadmpeg_ir::design::edit::state_view::ResolvedState,
 ) -> Vec<Result<Walk, String>> {
     let names = current
@@ -519,8 +532,10 @@ fn walks(
         .map(|(at, read)| {
             let fixture = read.as_ref().map_err(Clone::clone)?;
             let head = heads[at].map(|state| want(state, &[]));
+            let projected = owners[at].is_some() || !consumed[at].unconsumed().is_empty();
             let mut stepper = Stepper::new(
-                targets(head, wants, at),
+                targets(head, wants, at, projected),
+                projected,
                 current.records(),
                 &names,
                 &histories[at].space,
@@ -534,6 +549,7 @@ fn walks(
                         records: records.records.clone(),
                         unknowns: records.unknowns.clone(),
                         notes: records.notes.clone(),
+                        helix_axes_assumed: records.helix_axes_assumed,
                         sequence: 0,
                         dirty: None,
                     });
@@ -544,6 +560,7 @@ fn walks(
                     head: fixture.read.head,
                     head_consumed: fixture.read.head_consumed.clone(),
                     head_unnamed: fixture.read.head_unnamed.clone(),
+                    head_unread: fixture.read.head_unread.clone(),
                 },
                 steps: stepper.finish(),
             })
@@ -563,6 +580,7 @@ fn records(records: Topology) -> StateRecords {
         records,
         unknowns: Vec::new(),
         notes: Vec::new(),
+        helix_axes_assumed: 0,
         sequence: 0,
         dirty: None,
     }
@@ -621,7 +639,7 @@ fn run_under(
     let definition = &design.scope.definition;
     let mut losses = unstated(definition, &entries)
         .into_iter()
-        .chain(unresolved(definition, &entries))
+        .chain(unresolved(definition, &entries, &histories))
         .chain(
             gaps.iter()
                 .chain(&stop)
@@ -639,7 +657,9 @@ fn run_under(
         .expect("the current state");
     let held = vec![design.scope.bodies.clone(); histories.len()];
     let owners = history_owners(&held, &current);
-    let walks = walks(reads, &histories, &wants, &heads, &current);
+    let walks = walks(
+        reads, &histories, &wants, &heads, &owners, consumed, &current,
+    );
     let chain = Chain {
         entries: &entries,
         planned: &planned,
@@ -773,7 +793,7 @@ fn the_state_before_a_combine_holds_its_tool_body() {
         ..Topology::default()
     };
     let consumed = Consumed {
-        placed: BTreeMap::from([(77, 1)]),
+        placed: BTreeMap::from([(77, Some(1))]),
         ..Consumed::default()
     };
     let outcome = run(
@@ -825,7 +845,8 @@ fn the_state_before_a_combine_holds_its_tool_body() {
 }
 
 #[test]
-fn only_the_states_before_the_first_consumer_of_a_body_want_it() {
+fn the_states_before_the_first_consumer_of_a_body_want_it_and_the_read_keeps_a_body_that_no_item_consumes(
+) {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let stored = [Stored {
         name: "BREP.x",
@@ -844,10 +865,10 @@ fn only_the_states_before_the_first_consumer_of_a_body_want_it() {
     let Plan { planned, stop, .. } = plan_of(&entries, &stored);
     assert_eq!(stop, None);
     let consumed = Consumed {
-        placed: BTreeMap::from([(5, 1), (6, 2)]),
-        unplaced: BTreeSet::from([7]),
+        placed: BTreeMap::from([(5, Some(1)), (6, Some(2)), (7, None)]),
         ..Consumed::default()
     };
+    assert_eq!(consumed.unconsumed(), BTreeSet::from([7]));
     assert_eq!(
         wants(&entries, &planned, &[consumed]),
         [
@@ -859,29 +880,37 @@ fn only_the_states_before_the_first_consumer_of_a_body_want_it() {
 }
 
 #[test]
-fn a_body_of_the_head_that_no_item_consumes_charges_a_loss() {
+fn a_body_of_the_head_with_an_owner_that_no_item_consumes_charges_no_omission() {
     let definition =
         ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
     let consumed = Consumed {
-        placed: BTreeMap::from([(5, 1)]),
-        unplaced: BTreeSet::from([7, 8]),
+        placed: BTreeMap::from([(5, Some(1)), (7, None)]),
+        unowned: BTreeSet::from([8]),
         ..Consumed::default()
     };
     let mut head = read(3, Topology::default(), Vec::new());
-    head.read.head_consumed =
-        BTreeMap::from([(5, body("consumed", None).id), (7, body("hidden", None).id)]);
-    let [loss] = omitted(&definition, "BREP.x", &consumed, &head.read)
-        .try_into()
-        .expect("one loss");
+    head.read.head_consumed = BTreeMap::from([
+        (5, body("consumed", None).id),
+        (7, body("hidden", None).id),
+        (8, body("unowned", None).id),
+    ]);
+    let [loss] = omitted(
+        &definition,
+        "BREP.x",
+        &consumed,
+        &head.read,
+        Some(&definition),
+    )
+    .try_into()
+    .expect("one loss");
     assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
     assert!(
-        loss.message.contains("f3d:brep:entity#hidden")
+        loss.message.contains("f3d:brep:entity#unowned")
+            && !loss.message.contains("f3d:brep:entity#hidden")
             && !loss.message.contains("f3d:brep:entity#consumed"),
         "{}",
         loss.message
     );
-    head.read.head_consumed.remove(&7);
-    assert!(omitted(&definition, "BREP.x", &consumed, &head.read).is_empty());
 }
 
 #[test]
@@ -973,6 +1002,51 @@ fn a_body_before_the_first_item_of_a_history_is_charged() {
 }
 
 #[test]
+fn a_first_item_whose_preceding_state_is_its_state_charges_no_body_before_it() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let stored = [
+        Stored {
+            name: "BREP.x.smbh",
+            states: &[1, 2],
+        },
+        Stored {
+            name: "BREP.y.smbh",
+            states: &[4, 5],
+        },
+    ];
+    let (entries, _) = walk(
+        &design,
+        vec![
+            bound(0, 1, Some(1)),
+            bound(1, 5, Some(4)),
+            bound(0, 2, Some(1)),
+        ],
+        &stored,
+    );
+    let held = ["f3d:asm:state#1", "f3d:asm:state#4"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    let [loss] = unstated_starts(
+        &design.scope.definition,
+        &entries,
+        &histories(&stored),
+        &held,
+    )
+    .try_into()
+    .expect("one loss");
+    assert_eq!(loss.code, F3dLossCode::HistoryStateUnread.kind());
+    assert!(
+        loss.message.contains(&format!(
+            "the state before feature {} is not stated: state 4 of BREP.y.smbh holds a body",
+            feature_id("b")
+        )),
+        "{}",
+        loss.message
+    );
+}
+
+#[test]
 fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
     let histories = histories(&[
         Stored {
@@ -1004,6 +1078,7 @@ fn a_state_that_several_histories_store_lies_in_the_history_its_scope_binds() {
             state: 5,
             stored: vec![0, 1],
             previous: Some(3),
+            contested: None,
         }
     );
     assert_eq!(bind(&histories, &tail(None), 2), bound(0, 2, Some(1)));
@@ -1308,7 +1383,10 @@ fn two_items_with_no_scope_tail_in_one_gap_keep_the_states_around_it() {
         }]
     );
     assert!(gaps.iter().all(|gap| gap.features.is_empty()));
-    assert_eq!(unresolved(&design.scope.definition, &entries).len(), 2);
+    assert_eq!(
+        unresolved(&design.scope.definition, &entries, &histories(&stored)).len(),
+        2
+    );
 }
 
 #[test]
@@ -1472,6 +1550,7 @@ fn surface_state(bytes: Vec<u8>) -> (Design, Vec<Result<HistoryRead, String>>, U
                 },
                 unknowns: vec![unknown.clone(), unreferenced],
                 notes: Vec::new(),
+                helix_axes_assumed: 0,
                 sequence: 0,
                 dirty: None,
             }),
@@ -1663,197 +1742,6 @@ fn the_walk_of_each_history_starts_at_the_state_after_its_last_item() {
     assert_eq!(content(a).1.removed, [RecordRef::Point(point("y", 0.0).id)]);
 }
 
-/// The owner of a history-only pair placed with the current bodies
-/// `peers`, in the naming space of `definition`.
-fn pair(peers: &[&str], definition: Option<&ProductDefinitionId>) -> HistoryPairOwner {
-    HistoryPairOwner {
-        peers: peers.iter().map(|name| body(name, None).id).collect(),
-        definition: definition.cloned(),
-    }
-}
-
-#[test]
-fn a_consumed_body_takes_the_owner_of_its_peers_and_one_with_no_known_owner_is_omitted() {
-    let mut design = design(
-        &["a", "combine", "c"],
-        "c",
-        vec![body("1", None), body("2", None)],
-    );
-    let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
-    let mut definition = ProductDefinition::new(part.clone(), Storage::Embedded);
-    definition.bodies = vec![body("2", None).id];
-    design.ir.model.product_definitions.push(definition);
-    let current = design
-        .ir
-        .resolved_current_state(&design.scope.definition, &design.scope.at)
-        .expect("the current state");
-    let [history] = history_owners(&[design.scope.bodies.clone()], &current)
-        .try_into()
-        .expect("one history");
-    assert_eq!(history, None);
-    let mut consumed = Consumed {
-        placed: BTreeMap::from([(77, 1), (78, 1)]),
-        ..Consumed::default()
-    };
-    consumed.own(
-        &BTreeMap::from([(77, pair(&["2"], None)), (78, pair(&["1", "2"], None))]),
-        &BTreeSet::from([&part]),
-        history.as_ref(),
-        &current,
-    );
-    assert_eq!(consumed.placed, BTreeMap::from([(77, 1)]));
-    assert_eq!(
-        consumed.owners,
-        BTreeMap::from([(77, (part.clone(), Rule::Cluster))])
-    );
-    assert_eq!(consumed.unowned, BTreeSet::from([78]));
-    let head = Topology {
-        bodies: vec![body("1", None), body("2", None)],
-        ..Topology::default()
-    };
-    let mut stored = read(
-        3,
-        head.clone(),
-        vec![
-            (want(2, &[]), Ok(records(head.clone()))),
-            (
-                want(1, &[77]),
-                Ok(records(Topology {
-                    bodies: vec![body("1", None), body("2", None), body("tool", None)],
-                    ..Topology::default()
-                })),
-            ),
-        ],
-    );
-    stored.read.head_consumed =
-        BTreeMap::from([(77, body("tool", None).id), (78, body("other", None).id)]);
-    let [loss] = omitted(&design.scope.definition, "BREP.x", &consumed, &stored.read)
-        .try_into()
-        .expect("one loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyOmitted.kind());
-    assert!(
-        loss.message.contains("f3d:brep:entity#other")
-            && !loss.message.contains("f3d:brep:entity#tool"),
-        "{}",
-        loss.message
-    );
-    let outcome = run(
-        &design,
-        vec![
-            bound(0, 1, None),
-            bound(0, 2, Some(1)),
-            bound(0, 3, Some(2)),
-        ],
-        &[Stored {
-            name: "BREP.x",
-            states: &[1, 2, 3],
-        }],
-        &[Ok(stored)],
-        &[consumed],
-        &no_fidelity(),
-    );
-    let [combine, a] = outcome.evaluations.as_slice() else {
-        panic!("two evaluations: {:#?}", outcome.evaluations);
-    };
-    assert_eq!(combine.of, after("combine"));
-    assert_eq!(a.of, after("a"));
-    let delta = content(a).1;
-    assert_eq!(delta.records.bodies, [body("tool", None)]);
-    assert_eq!(
-        delta.owners,
-        BTreeMap::from([(body("tool", None).id, Some(part.clone()))])
-    );
-    let [loss] = outcome.losses.as_slice() else {
-        panic!("one loss: {:#?}", outcome.losses);
-    };
-    assert_eq!(loss.code, F3dLossCode::ComponentBodyOwnerFallback.kind());
-    assert!(
-        loss.message.contains("f3d:brep:entity#tool") && loss.message.contains(part.as_str()),
-        "{}",
-        loss.message
-    );
-}
-
-#[test]
-fn a_consumed_body_with_no_current_peer_takes_its_cluster_definition_else_the_history_owner() {
-    let mut design = design(&["a", "combine", "c"], "c", vec![body("1", None)]);
-    let part = ProductDefinitionId::mint("test:design:definition#part").expect("identity grammar");
-    let other =
-        ProductDefinitionId::mint("test:design:definition#other").expect("identity grammar");
-    let mut definition = ProductDefinition::new(part.clone(), Storage::Embedded);
-    definition.bodies = vec![body("1", None).id];
-    design.ir.model.product_definitions.push(definition);
-    let current = design
-        .ir
-        .resolved_current_state(&design.scope.definition, &design.scope.at)
-        .expect("the current state");
-    let [history] = history_owners(&[design.scope.bodies.clone()], &current)
-        .try_into()
-        .expect("one history");
-    assert_eq!(history.as_ref(), Some(&part));
-    let mut consumed = Consumed {
-        placed: BTreeMap::from([(76, 1), (77, 1), (78, 1)]),
-        ..Consumed::default()
-    };
-    consumed.own(
-        &BTreeMap::from([
-            (76, pair(&["gone"], Some(&other))),
-            (77, pair(&[], Some(&part))),
-        ]),
-        &BTreeSet::from([&other]),
-        history.as_ref(),
-        &current,
-    );
-    assert_eq!(
-        consumed.owners,
-        BTreeMap::from([
-            (76, (other.clone(), Rule::Cluster)),
-            (77, (part.clone(), Rule::Assumed)),
-            (78, (part.clone(), Rule::Assumed)),
-        ])
-    );
-    let mut alone = Consumed {
-        placed: BTreeMap::from([(79, 1)]),
-        ..Consumed::default()
-    };
-    alone.own(&BTreeMap::new(), &BTreeSet::new(), None, &current);
-    assert!(alone.placed.is_empty() && alone.owners.is_empty());
-    assert_eq!(alone.unowned, BTreeSet::from([79]));
-}
-
-#[test]
-fn head_bodies_and_body_map_pairs_that_no_state_joins_charge_losses() {
-    let definition =
-        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
-    let consumed = Consumed {
-        placed: BTreeMap::from([(5, 1), (6, 1)]),
-        pairs: BTreeMap::from([
-            (5, BTreeSet::from(["f3d:design:pair#5".to_owned()])),
-            (6, BTreeSet::from(["f3d:design:pair#6".to_owned()])),
-        ]),
-        ..Consumed::default()
-    };
-    let mut head = read(3, Topology::default(), Vec::new());
-    head.read.head_consumed = BTreeMap::from([(5, body("consumed", None).id)]);
-    head.read.head_unnamed = BTreeSet::from([body("loose", None).id]);
-    let [unnamed, unselected] = omitted(&definition, "BREP.x", &consumed, &head.read)
-        .try_into()
-        .expect("two losses");
-    assert_eq!(unnamed.code, F3dLossCode::HistoryStateBodyOmitted.kind());
-    assert!(
-        unnamed.message.contains("f3d:brep:entity#loose"),
-        "{}",
-        unnamed.message
-    );
-    assert_eq!(unselected.code, F3dLossCode::HistoryStateBodyOmitted.kind());
-    assert!(
-        unselected.message.contains("f3d:design:pair#6")
-            && !unselected.message.contains("f3d:design:pair#5"),
-        "{}",
-        unselected.message
-    );
-}
-
 #[test]
 fn an_admission_note_of_a_record_that_a_state_states_charges_a_loss_keyed_by_its_evaluation() {
     let design = design(&["a", "b", "c"], "c", Vec::new());
@@ -1935,25 +1823,4 @@ fn a_current_body_in_no_history_stays_in_each_earlier_state() {
     assert!(!delta.records.bodies.iter().any(|body| body.id == mesh.id));
 }
 
-#[test]
-fn a_current_body_in_no_history_is_inherited_by_every_state_with_a_loss() {
-    let definition =
-        ProductDefinitionId::mint("test:design:definition#root").expect("identity grammar");
-    let bodies = [
-        body("kept", None).id,
-        BodyId::mint("f3d:mesh:entity#imported").expect("identity grammar"),
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    let (held, inherited) = held(&bodies, &["f3d:brep:"]);
-    assert_eq!(held, vec![BTreeSet::from([body("kept", None).id])]);
-    let loss = inherited_bodies(&definition, &inherited).expect("a loss");
-    assert_eq!(loss.code, F3dLossCode::HistoryStateBodyInherited.kind());
-    assert!(
-        loss.message.contains("f3d:mesh:entity#imported")
-            && !loss.message.contains("f3d:brep:entity#kept"),
-        "{}",
-        loss.message
-    );
-    assert!(inherited_bodies(&definition, &BTreeSet::new()).is_none());
-}
+mod current_body;

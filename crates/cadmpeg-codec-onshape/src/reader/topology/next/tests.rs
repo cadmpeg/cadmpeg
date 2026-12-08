@@ -187,8 +187,8 @@ mod circular_profile {
     use crate::reader::selection::{Profile, RingUse, TrimmedRegion};
     use crate::reader::sketch::{SketchFrame, SolvedEntity, SolvedGeometry, SolvedSketch};
     use cadmpeg_core::json;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use cadmpeg_ir::math::Point2;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
     fn entity(name: &str, geometry: SolvedGeometry) -> SolvedEntity {
         SolvedEntity {

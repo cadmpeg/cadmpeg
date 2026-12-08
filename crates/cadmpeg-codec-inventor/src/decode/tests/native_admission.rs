@@ -131,6 +131,7 @@ fn selected_active_carrier_projects_its_native_record() {
 #[test]
 fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
     let inventory = AssemblyInventory {
+        instances: Vec::new(),
         occurrences: vec![AssemblyOccurrence {
             segment_token: "segment".into(),
             record_ordinal: 1,
@@ -172,6 +173,7 @@ fn assembly_occurrence_native_record_refuses_entity_limit_before_creation() {
 fn assembly_placement_native_record_refuses_entity_limit_before_creation() {
     let suffix = [1_u8];
     let inventory = AssemblyInventory {
+        instances: Vec::new(),
         occurrences: Vec::new(),
         placements: vec![AssemblyPlacement {
             segment_token: "segment".into(),

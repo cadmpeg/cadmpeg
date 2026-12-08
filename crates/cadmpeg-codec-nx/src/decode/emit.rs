@@ -353,6 +353,31 @@ pub(super) fn emit_topology(
             scope.id_from_display(&cadmpeg_ir::identity_component!("body"), body_xmt)?;
         if let Some(node) = graph.get(NodeKind::Body, body_xmt) {
             annotate_node(annotations, &id, source_stream, node, "BODY");
+            let unprojected = graph.body_unprojected_fields(body_xmt);
+            if !unprojected.is_empty() {
+                let fields = unprojected.join(", ");
+                topology_losses.push(crate::loss::NxLossCode::TopologyBodyFieldsUnprojected.note(
+                    format!(
+                        "parasolid#{stream_index} BODY {body_xmt} stores {fields} with no \
+                         projected role; the values are not transferred."
+                    ),
+                ));
+            }
+            let parts = graph.body_child_parts(body_xmt);
+            if !parts.is_empty() {
+                let members = parts
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                topology_losses.push(crate::loss::NxLossCode::TopologyBodyChildPartsAssumed.note(
+                    format!(
+                        "parasolid#{stream_index} BODY {body_xmt} lists child BODY {members}; \
+                         the decoder reads each as the part of BODY {body_xmt} in the REGION \
+                         that names it as owner and projects no child body."
+                    ),
+                ));
+            }
         } else {
             annotations.note(
                 &id,

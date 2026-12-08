@@ -39,6 +39,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::walls::exact_extrude_walls;
 use super::extrude::{exact_extrude_prologue, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
@@ -57,6 +58,7 @@ use super::replace_face::exact_replace_face_operation;
 use super::sheet_metal::bind_hem_operation_from_parameters;
 use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
+use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
 use super::surfaces::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
@@ -316,6 +318,17 @@ pub(crate) fn decode_parameter_scopes_for(
                     &mut losses,
                 )?;
                 if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
+                    *slot = operation;
+                }
+            }
+            if matches!(
+                scope.kind(),
+                scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
+            ) {
+                let operation = super::rib::decode(bytes, &scope, &stream_types);
+                if let scope::DesignScopePayloadMut::Rib(slot)
+                | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
+                {
                     *slot = operation;
                 }
             }
@@ -835,6 +848,19 @@ pub(crate) fn decode_parameter_scopes_for(
                     &scope,
                     parameter_owners,
                 )?;
+                if let Some(stored) = &construction {
+                    let linked = records
+                        .frames(stored.axis_record_index)
+                        .any(|(start, end)| {
+                            end.checked_sub(start)
+                                == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        });
+                    if linked {
+                        losses.push(crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
+                            format!("scope {} retains auxiliary axis selection links in its native bytes", scope.id),
+                        ));
+                    }
+                }
                 if let scope::DesignScopePayloadMut::CPattern(slot)
                 | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
                 {
@@ -999,6 +1025,25 @@ pub(crate) fn decode_parameter_scopes_for(
                 }
             }
 
+            if scope.kind() == scope::DesignFeatureKind::GeometricRelationship {
+                let relationship = super::geometric_relationship::read(
+                    stream_view,
+                    &records,
+                    &scope,
+                    &stream_types,
+                );
+                if let Some(relationship) = &relationship {
+                    losses.extend(super::geometric_relationship::assumption_losses(
+                        relationship,
+                    ));
+                }
+                if let scope::DesignScopePayloadMut::GeometricRelationship(slot) =
+                    scope.payload_mut()
+                {
+                    *slot = relationship;
+                }
+            }
+
             if scope.kind() == scope::DesignFeatureKind::MotionLink {
                 let link = super::motion_link::read(stream_view, &records, &scope, &stream_types);
                 if let scope::DesignScopePayloadMut::MotionLink(slot) = scope.payload_mut() {
@@ -1150,7 +1195,9 @@ pub(crate) fn design_primary_frame_offsets(
 /// index. An envelope is history-bound when it resolves to one ASM state pair
 /// through the history header links. Binding output is not read, so selection
 /// does not depend on whether history binding ran. Exactly one history-bound
-/// envelope is authoritative. Otherwise, with none history-bound, the later
+/// envelope is authoritative. Several envelopes bound to one ASM state pair,
+/// with no primary-indexed envelope, are selected as unbound envelopes.
+/// Otherwise, with none history-bound, the later
 /// envelope is authoritative when the envelopes are equivalent or differ only
 /// in their tail state bytes or Thread companion suppression flags; else the
 /// primary-indexed envelope; else the later envelope when the envelopes differ
@@ -1182,8 +1229,7 @@ pub(crate) fn admit_history_bound_scope_variants(
         if following.is_empty() {
             continue;
         }
-        let mut history_bound = None;
-        let mut multiple_history_bounds = false;
+        let mut bound = Vec::new();
         for index in indices {
             let scope = &scopes[*index];
             let Some(state_id) = scope.history_state_id() else {
@@ -1202,12 +1248,31 @@ pub(crate) fn admit_history_bound_scope_variants(
                 previous_state_id,
             )
             .is_some()
-                && history_bound.replace(*index).is_some()
             {
-                multiple_history_bounds = true;
-                break;
+                bound.push((*index, (state_id, previous_state_id)));
             }
         }
+        // Without a history binding, the envelope that the stream's primary
+        // record index names is the live one when it is unique in the group.
+        let mut primary = indices.iter().copied().filter(|index| {
+            let scope = &scopes[*index];
+            native_stream(&scope.id).is_some_and(|stream| {
+                primary_frames.contains(&(stream.to_owned(), scope.byte_offset()))
+            })
+        });
+        let primary_indexed = match (primary.next(), primary.next()) {
+            (Some(index), None) => Some(index),
+            _ => None,
+        };
+        let one_transition = bound.windows(2).all(|pair| pair[0].1 == pair[1].1);
+        let (history_bound, multiple_history_bounds) = match bound.as_slice() {
+            [] => (None, false),
+            [(index, _)] => (Some(*index), false),
+            // Envelopes bound to the same ASM transition are copies of one
+            // record state, so the binding does not choose between them.
+            _ if one_transition && primary_indexed.is_none() => (None, false),
+            [(index, _), ..] => (Some(*index), true),
+        };
         let mut comparison = EnvelopeComparison::Different;
         if history_bound.is_none() && !multiple_history_bounds {
             comparison = EnvelopeComparison::Equivalent;
@@ -1231,18 +1296,6 @@ pub(crate) fn admit_history_bound_scope_variants(
         });
         let count_overflow =
             || CodecError::Malformed("Design scope envelope count overflows".into());
-        // Without a history binding, the envelope that the stream's primary
-        // record index names is the live one when it is unique in the group.
-        let mut primary = indices.iter().copied().filter(|index| {
-            let scope = &scopes[*index];
-            native_stream(&scope.id).is_some_and(|stream| {
-                primary_frames.contains(&(stream.to_owned(), scope.byte_offset()))
-            })
-        });
-        let primary_indexed = match (primary.next(), primary.next()) {
-            (Some(index), None) => Some(index),
-            _ => None,
-        };
         let keep = match (
             history_bound,
             multiple_history_bounds,
@@ -1793,7 +1846,6 @@ pub(super) const FIXED_TAIL_SECOND_REFERENCE: usize = 30;
 pub(crate) fn parameter_scope_previous_history_offset(
     kind: impl AsRef<str>,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
     if kind.as_ref() == "Thread"
@@ -1802,12 +1854,7 @@ pub(crate) fn parameter_scope_previous_history_offset(
     {
         return Some(thread_companion_tail::PREVIOUS_HISTORY_STATE);
     }
-    fixed_tail_previous_history_offset(
-        kind.as_ref(),
-        tail_length,
-        rigid_group,
-        second_tail_reference,
-    )
+    fixed_tail_previous_history_offset(kind.as_ref(), tail_length, second_tail_reference)
 }
 
 pub(crate) fn named_reciprocal_hole_previous_history_offset(
@@ -1846,33 +1893,31 @@ fn unparsed_rigid_group_frame(
     let paired =
         records.first_at_or_after(start.checked_add(ordinary::ZERO_RUN_8)?, record_index)?;
     let stride = ordinary::SECOND_LOCATOR_REFERENCE - ordinary::FIRST_LOCATOR_REFERENCE;
-    let known_tail = [
-        crate::layout::ordinary_rigid_group_tail_76::LEN,
-        crate::layout::ordinary_rigid_group_tail_77::LEN,
-        crate::layout::ordinary_rigid_group_tail_87::LEN,
-        crate::layout::ordinary_rigid_group_tail_88::LEN,
-        crate::layout::assembly_typed_rigid_group_scope::LEN
-            - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL,
-    ]
-    .into_iter()
-    .find_map(|tail_length| {
-        let kind_end = paired.checked_sub(tail_length)?;
-        let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
-        let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
-        if table < start.checked_add(ordinary::ZERO_RUN_8)? || View::u32_le_at(bytes, table)? != 0 {
-            return None;
-        }
-        let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
-        if kind != "As-built" || end != kind_end {
-            return None;
-        }
-        let guid_at = kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
-        let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
-        let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
-        (guid_end.checked_add(padding)? == table
-            && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
-        .then_some(tail_length)
-    });
+    let typed_tail = crate::layout::assembly_typed_rigid_group_scope::LEN
+        - crate::layout::assembly_typed_rigid_group_scope::SCOPE_TAIL;
+    let known_tail = crate::design::assembly::OrdinaryRigidGroupTail::lengths()
+        .chain([typed_tail])
+        .find_map(|tail_length| {
+            let kind_end = paired.checked_sub(tail_length)?;
+            let kind_at = kind_end.checked_sub(ordinary::SCOPE_TAIL - ordinary::KIND)?;
+            let table = kind_at.checked_sub(ordinary::KIND - ordinary::REFERENCE_COUNT)?;
+            if table < start.checked_add(ordinary::ZERO_RUN_8)?
+                || View::u32_le_at(bytes, table)? != 0
+            {
+                return None;
+            }
+            let (kind, end) = lp_utf16_bounded(bytes.get(..paired)?, kind_at, 8..=8)?;
+            if kind != "As-built" || end != kind_end {
+                return None;
+            }
+            let guid_at =
+                kind_at.checked_sub(ordinary::KIND - ordinary::JOINT_REFERENCE - stride)?;
+            let guid_end = crate::design::decode::text::fixed_guid_end(bytes, guid_at)?;
+            let padding = ordinary::REFERENCE_COUNT - ordinary::ZERO_RUN_150;
+            (guid_end.checked_add(padding)? == table
+                && bytes.get(guid_end..table)?.iter().all(|byte| *byte == 0))
+            .then_some(tail_length)
+        });
     if let Some(tail_length) = known_tail {
         return Some((tail_length, paired));
     }
@@ -1962,11 +2007,11 @@ fn unparsed_rigid_group_frame(
 
 /// The tail offsets of the timeline state of a feature item tail.
 #[derive(Debug, Clone, Copy)]
-struct TailStateAt {
+pub(super) struct TailStateAt {
     /// Tail offset of the three state bytes.
-    state: usize,
+    pub(super) state: usize,
     /// Tail offset of the no-result flag; the rolled-back flag follows it.
-    flags: usize,
+    pub(super) flags: usize,
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
@@ -2023,13 +2068,8 @@ pub(crate) fn typed_scope_previous_history_offset(kind: &str, tail_length: usize
 fn fixed_tail_previous_history_offset(
     kind: &str,
     tail_length: usize,
-    rigid_group: bool,
     second_tail_reference: bool,
 ) -> Option<usize> {
-    if rigid_group && kind == "As-built" {
-        return crate::design::assembly::OrdinaryRigidGroupTail::for_length(tail_length)
-            .map(|tail| tail.previous_history);
-    }
     if kind == "Assemble" {
         if let Some((associated, _)) = assemble_extended_tail(tail_length) {
             return associated.checked_mul(11)?.checked_add(41);
@@ -2401,10 +2441,16 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     )?
                     .checked_add(label_bytes)
                 }
+                ScopeTailForm::Fixed
+                    if kind == scope::DesignFeatureKind::AsBuilt
+                        && reference_members.is_empty() =>
+                {
+                    crate::design::assembly::OrdinaryRigidGroupTail::read(tail)
+                        .map(|tail| tail.previous_history)
+                }
                 ScopeTailForm::Fixed => fixed_tail_previous_history_offset(
                     kind.as_str(),
                     tail_length,
-                    kind == scope::DesignFeatureKind::AsBuilt && reference_members.is_empty(),
                     tail.get(FIXED_TAIL_SECOND_REFERENCE) == Some(&1),
                 ),
             })
@@ -2419,9 +2465,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 tail_form == ScopeTailForm::TypedExtended,
                 label_units,
             ),
-            ScopeTailForm::Fixed => {
-                plain_scope_tail(bytes, kind_end, paired_at).map(|plain| plain.state)
-            }
+            ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
+                .map(|plain| plain.state)
+                .or_else(|| {
+                    end_anchored_scope_tail(
+                        bytes,
+                        kind_end,
+                        paired_at,
+                        matches!(class_tag.as_str(), "441" | "391" | "369" | "413" | "440")
+                            || kind == scope::DesignFeatureKind::Mirror,
+                    )
+                }),
         }
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
@@ -2538,6 +2592,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         } else {
             None
         };
+        let extrude_walls = extrude_prologue
+            .as_ref()
+            .filter(|_| !typed_references)
+            .and_then(|prologue| {
+                exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
+            });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -2559,31 +2619,23 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 extent: coil_discriminators
                     .as_ref()
                     .and_then(|fields| fields.extent),
-                section: coil_discriminators
-                    .as_ref()
-                    .map(|fields| match fields.section_offset {
+                section: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section?;
+                    Some(match fields.section_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => {
-                            crate::records::identity::MaybeRecordedValue::Unlocated(fields.section)
-                        }
-                    }),
-                section_placement: coil_discriminators.as_ref().map(|fields| {
-                    match fields.section_placement_offset {
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
+                }),
+                section_placement: coil_discriminators.as_ref().and_then(|fields| {
+                    let value = fields.section_placement?;
+                    Some(match fields.section_placement_offset {
                         Some(offset) => crate::records::identity::MaybeRecordedValue::Located(
-                            crate::records::identity::RecordedValue {
-                                value: fields.section_placement,
-                                offset,
-                            },
+                            crate::records::identity::RecordedValue { value, offset },
                         ),
-                        None => crate::records::identity::MaybeRecordedValue::Unlocated(
-                            fields.section_placement,
-                        ),
-                    }
+                        None => crate::records::identity::MaybeRecordedValue::Unlocated(value),
+                    })
                 }),
                 clockwise: coil_discriminators.as_ref().map(|fields| {
                     match fields.clockwise_offset {
@@ -2677,10 +2729,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 },
             });
         }
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::Face | scope::DesignFeatureKind::BaseFlange
+        ) {
+            scope.flange_side = flange_side(bytes, start, paired_at);
+        }
         if let Some(prologue) = extrude_prologue {
             {
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
+                    extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
                 if let scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {
@@ -3046,6 +3105,57 @@ fn plain_scope_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> Option<P
             flags: no_result_at.checked_sub(kind_end)?,
         },
     })
+}
+
+pub(super) fn end_anchored_scope_tail(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    mirror_operands: bool,
+) -> Option<TailStateAt> {
+    use crate::layout::end_anchored_scope_tail_suffix as suffix;
+    const MARKED_REFERENCE_LEN: usize = 13;
+    let bytes = bytes.get(..paired_at)?;
+    let tail = bytes.get(kind_end..)?;
+    if let Some(references) = tail
+        .len()
+        .checked_sub(2 * MARKED_REFERENCE_LEN)
+        .and_then(|at| tail.get(at..))
+    {
+        if mirror_operands
+            && references.len() == 2 * MARKED_REFERENCE_LEN
+            && references
+                .chunks_exact(MARKED_REFERENCE_LEN)
+                .all(|reference| {
+                    super::shared_frames::marked_record_reference(reference, 0).is_some()
+                        && reference.get(11..) == Some(&[0, 0][..])
+                })
+        {
+            return None;
+        }
+    }
+    let no_result_at = paired_at.checked_sub(suffix::LEN)?;
+    let state_at = kind_end.checked_add(named_tail::STATE_BYTES)?;
+    let state = bytes.get(state_at..state_at.checked_add(3)?)?;
+    if no_result_at < state_at.checked_add(3)?
+        || View::u32_le_at(bytes, kind_end)? == 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::ZERO_WORD)?)? != 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::ASSOCIATED_COUNT)?)? != 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? != 0
+    {
+        return None;
+    }
+    let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
+    let mut cursor = no_result_at.checked_add(suffix::TIMESTAMP_REFERENCE)?;
+    named_scope_reference(bytes, &mut cursor)?.into_local()?;
+    (flag(no_result_at)
+        && flag(no_result_at + suffix::ROLLED_BACK)
+        && bytes.get(cursor..)? == [0; 2]
+        && (bytes.get(no_result_at) == Some(&1) || state == [0; 3]))
+        .then(|| TailStateAt {
+            state: named_tail::STATE_BYTES,
+            flags: no_result_at - kind_end,
+        })
 }
 
 /// Type a scope from its class type GUID when that GUID is listed. A
