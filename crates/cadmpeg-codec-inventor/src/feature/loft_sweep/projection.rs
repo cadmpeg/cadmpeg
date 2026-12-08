@@ -23,9 +23,10 @@ pub(in crate::feature) fn project<'a>(
     type_at: impl Fn(u32) -> Option<&'a str>,
     losses: &mut Vec<cadmpeg_ir::report::loss::LossNote>,
 ) -> Option<Result<FeatureResult, CodecError>> {
+    let mut pending_loss = None;
     match family {
         FeatureFamily::Sweep => match super::sweep::project(source, label, index) {
-            Ok(()) => {}
+            Ok(law_loss) => pending_loss = law_loss,
             Err(reason) => {
                 losses.push(reason.note());
                 return None;
@@ -49,7 +50,11 @@ pub(in crate::feature) fn project<'a>(
         },
         _ => return None,
     }
-    result(ctx, source, index, family, losses)
+    let projected = result(ctx, source, index, family, losses);
+    if matches!(projected, Some(Ok(_))) {
+        losses.extend(pending_loss);
+    }
+    projected
 }
 
 /// Whether an earlier feature names the result wrapper of a surface loft. The

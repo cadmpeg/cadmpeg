@@ -15,7 +15,8 @@ pub(crate) enum IronCadLossCode {
     RecordHeaderUnrecognized,
     KernelUnrecognized,
     KernelPrologueUnreadable,
-    KernelUnverified,
+    KernelDialectUnverified,
+    DialectLayerCollision,
     ParasolidBodyPartial,
     BodyRecordsRetained,
     BodyExtensionsRetained,
@@ -23,6 +24,7 @@ pub(crate) enum IronCadLossCode {
     FeatureShapeRetained,
     FaceBoundaryUnstated,
     SurfaceUntyped,
+    HelixAxisAssumed,
     PlacementBoundByOrder,
     PlacementBoundByIdentity,
     PlacementUnbound,
@@ -58,7 +60,14 @@ impl IronCadLossCode {
                 "record.prologue-unreadable",
                 LossTaxonomy::SourceDialectUnverified,
             ),
-            Self::KernelUnverified => ("kernel.unverified", LossTaxonomy::SourceDialectUnverified),
+            Self::KernelDialectUnverified => (
+                "source.kernel-dialect-unverified",
+                LossTaxonomy::SourceDialectUnverified,
+            ),
+            Self::DialectLayerCollision => (
+                "source.dialect-layer-collision",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::ParasolidBodyPartial => (
                 "body.parasolid-partial",
                 LossTaxonomy::GeometryNotTransferred,
@@ -81,6 +90,10 @@ impl IronCadLossCode {
                 LossTaxonomy::TopologyNotTransferred,
             ),
             Self::SurfaceUntyped => ("surface.untyped", LossTaxonomy::GeometryNotTransferred),
+            Self::HelixAxisAssumed => (
+                "geometry.helix-axis-assumed",
+                LossTaxonomy::DecodeDiagnostic,
+            ),
             Self::PlacementBoundByOrder => {
                 ("placement.bound-by-order", LossTaxonomy::DecodeDiagnostic)
             }

@@ -1147,6 +1147,59 @@ struct SurfaceCandidate<'a> {
     /// Whether `inverse` is the identity.
     identity_inverse: bool,
     trim: Option<AnalyticTrim>,
+    /// Pole-patch boxes of a NURBS support, which refuse a point no patch of
+    /// the surface can come within the fit tolerance of.
+    patch_boxes: Option<NurbsPatchBoxes>,
+}
+
+/// The pole-patch boxes of a NURBS surface, with the placement that maps a
+/// body-frame point into the surface frame when the surface is placed.
+struct NurbsPatchBoxes {
+    inverse: Option<cadmpeg_ir::transform::Transform>,
+    boxes: crate::pole_hull::SurfaceBoxes,
+}
+
+impl NurbsPatchBoxes {
+    /// The boxes of a direct NURBS surface, or of one placed by a proper
+    /// rigid transform, as [`surface_measure_with`] reaches its inversion.
+    fn of(surface: &SolvedSurfaceGeometry) -> Option<Self> {
+        match surface {
+            SolvedSurfaceGeometry::Nurbs(nurbs) => Some(Self {
+                inverse: None,
+                boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+            }),
+            SolvedSurfaceGeometry::Transformed(placed) => {
+                let SolvedSurfaceGeometry::Nurbs(nurbs) = placed.basis() else {
+                    return None;
+                };
+                let transform = placed.transform();
+                if !transform.is_proper_rigid() {
+                    return None;
+                }
+                Some(Self {
+                    inverse: Some(transform.try_inverse_affine().ok()?),
+                    boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether [`surface_measure_with`] finds no measure within `tolerance`
+    /// of `point` because the surface lies farther from it. A point the
+    /// placement does not map is not refused here.
+    fn excludes(&self, point: Point3, tolerance: f64) -> bool {
+        let local = match &self.inverse {
+            Some(inverse) => {
+                let Some(local) = inverse.apply_point(point) else {
+                    return false;
+                };
+                local.get()
+            }
+            None => point,
+        };
+        self.boxes.excludes(local, tolerance)
+    }
 }
 
 impl SurfaceCandidate<'_> {
@@ -1327,10 +1380,12 @@ fn assign_unique_surface_owners_within(
                 inverse,
                 identity_inverse: inverse == cadmpeg_ir::transform::Transform::identity(),
                 trim: None,
+                patch_boxes: None,
             })
         })();
         if let Some(mut candidate) = candidate {
             candidate.trim = analytic_trim(face, candidate.surface, &topology, &work);
+            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
             candidates.push(candidate);
         }
     }
@@ -1376,6 +1431,14 @@ fn assign_unique_surface_owners_within(
                     fits = false;
                     break;
                 };
+                if candidate
+                    .patch_boxes
+                    .as_ref()
+                    .is_some_and(|boxes| boxes.excludes(local, tolerance))
+                {
+                    fits = false;
+                    break;
+                }
                 let measure = || surface_residual(ctx, surface, local, tolerance);
                 let residual = if contains_nurbs_surface(surface) {
                     solves.surface_residual(ctx, surface, local, tolerance, measure)?
