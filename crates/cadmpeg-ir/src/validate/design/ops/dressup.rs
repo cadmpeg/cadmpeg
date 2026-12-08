@@ -416,7 +416,12 @@ pub(super) fn check_shell(site: Site<'_, '_>, shell: &ShellFeature, findings: &m
     }
 }
 
-pub(super) fn check_draft(site: Site<'_, '_>, draft: &Draft, findings: &mut Vec<Finding>) {
+pub(super) fn check_draft(
+    index: &DesignRecords<'_>,
+    site: Site<'_, '_>,
+    draft: &Draft,
+    findings: &mut Vec<Finding>,
+) {
     if draft.sets.is_empty() {
         error(
             findings,
@@ -454,7 +459,11 @@ pub(super) fn check_draft(site: Site<'_, '_>, draft: &Draft, findings: &mut Vec<
             check_stations(site, stations, findings);
         }
     }
-    if !anchored && draft.sets.iter().all(|set| set.fixed.is_none()) {
+    let partly_read = index
+        .features
+        .get(site.feature)
+        .is_some_and(|feature| feature.unstated.is_some());
+    if !anchored && !partly_read && draft.sets.iter().all(|set| set.fixed.is_none()) {
         warning(
             findings,
             site.entity,

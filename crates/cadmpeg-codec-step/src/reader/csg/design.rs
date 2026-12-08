@@ -12,6 +12,7 @@ use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, StoredOrigin};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::body::Combine;
 use cadmpeg_ir::design::ops::shared::{Limit, RadialDimension, Span, ToolDisposition};
@@ -25,13 +26,12 @@ use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, Members, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::frame::Frame;
@@ -112,7 +112,8 @@ pub(in crate::reader) fn attach(
                 },
                 placement: swept_placement(item),
                 component: None,
-                native_ref: Some(format!("#{member}")),
+                driven_by: None,
+                native_ref: None,
             });
             container_members.insert(Member::Feature(feature.clone()));
             if let Some(body) = csg.bodies.get(&member) {
@@ -149,6 +150,8 @@ pub(in crate::reader) fn attach(
                         bodies: Some(others.clone()),
                         tessellations: Vec::new(),
                         origin: StoredOrigin::Base {},
+                        native_options: NativeOptions::new(),
+                        source_settings: NativeOptions::new(),
                     },
                     assembly: None,
                     refine: None,
@@ -156,12 +159,14 @@ pub(in crate::reader) fn attach(
                 },
                 placement: None,
                 component: None,
+                driven_by: None,
                 native_ref: None,
             });
             container_members.insert(Member::Feature(stored.clone()));
             current.push(state(Member::Feature(stored), others));
         }
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id: container.clone(),
             kind: UnorderedKind::Group,
             members: container_members,

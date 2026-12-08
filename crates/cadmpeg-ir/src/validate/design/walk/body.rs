@@ -5,9 +5,10 @@ use cadmpeg_core::CodecError;
 
 use crate::design::ops::body::{
     BodyMate, Combine, DeleteBodies, DeleteFaces, Extract, Flex, FlexKind, Graft, Heal,
-    InstanceChange, InstanceOverride, Kept, MoveFaces, Pattern, PatternInstances, PatternSeeds,
-    ReplaceFaces, ScaleFactors, Split, SplitMethod, SplitMode, SplitTool, TemplateInput,
-    TemplateInstance, TransformBodies, TransformMode, TransformStep, Transformation,
+    InstanceChange, InstanceOverride, Kept, MoveFaces, NewComponent, Pattern, PatternInstances,
+    PatternMember, PatternSeeds, ReplaceFaces, ScaleFactors, Split, SplitMethod, SplitMode,
+    SplitTool, TemplateInput, TemplateInstance, TemplateParameter, TransformBodies, TransformMode,
+    TransformStep, Transformation,
 };
 
 use super::{Collect, Walk};
@@ -32,10 +33,11 @@ impl Walk for Combine {
             tools,
             op: _,
             tools_after: _,
-            new_component: _,
+            new_component,
             native_options,
             source_settings,
         } = self;
+        new_component.walk(into)?;
         target.walk(into)?;
         tools.walk(into)?;
         native_options.walk(into)?;
@@ -162,6 +164,7 @@ impl Walk for InstanceChange {
         match self {
             Self::Varied { parameters } => {
                 for (parameter, expression) in parameters {
+                    parameter.walk(into)?;
                     into.push_expression(
                         super::ExpressionPlace::Seed(parameter.as_str()),
                         expression,
@@ -234,7 +237,7 @@ impl Walk for PatternInstances {
     fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
         match self {
             Self::Implicit(f0) => f0.walk(into),
-            Self::Members(_) => Ok(()),
+            Self::Members(f0) => f0.walk(into),
         }
     }
 }
@@ -352,11 +355,13 @@ impl Walk for TemplateInstance {
         let Self {
             template: _,
             inputs,
-            parameters: _,
-            members: _,
+            parameters,
+            members,
             native_options,
             source_settings,
         } = self;
+        parameters.walk(into)?;
+        members.walk(into)?;
         inputs.walk(into)?;
         native_options.walk(into)?;
         source_settings.walk(into)?;
@@ -441,5 +446,26 @@ impl Walk for Transformation {
         let Self { steps, resolved: _ } = self;
         steps.walk(into)?;
         Ok(())
+    }
+}
+
+impl Walk for NewComponent {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        let Self { occurrence } = self;
+        occurrence.walk(into)
+    }
+}
+
+impl Walk for PatternMember {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        let Self { index: _, features } = self;
+        features.walk(into)
+    }
+}
+
+impl Walk for TemplateParameter {
+    fn walk<'a>(&'a self, into: &mut Collect<'a, '_>) -> Result<(), CodecError> {
+        let Self { role: _, parameter } = self;
+        parameter.walk(into)
     }
 }

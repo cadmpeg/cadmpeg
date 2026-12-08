@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -91,7 +93,6 @@
         {
           "id": "pvz:model:occurrence#0",
           "name": "1",
-          "native_ref": "definition 0 occurrence 0",
           "overrides": [],
           "prototype": "pvz:model:definition#1",
           "transform": [
@@ -130,7 +131,6 @@
           "id": "pvz:model:definition#0",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "definition 0",
           "occurrences": [
             "pvz:model:occurrence#0"
           ],
@@ -146,7 +146,6 @@
           "id": "pvz:model:definition#1",
           "instance_bodies": [],
           "kind": "part",
-          "native_ref": "definition 1",
           "occurrences": [],
           "source_name": "BRACKET.PRT",
           "storage": {
@@ -155,7 +154,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": [
         {
@@ -235,9 +233,23 @@
       ]
     },
     "native": {},
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -352,7 +364,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -149,7 +149,7 @@ pub(super) fn check_revolve(
 ) {
     options::check_profile(site, "Revolve.profile", &revolve.profile, findings);
     if let Some(span) = &revolve.span {
-        options::check_angle_span(site, "Revolve.span", span, findings);
+        options::check_angle_span(index, site, "Revolve.span", span, findings);
     }
     if let Some(fit) = &revolve.fit {
         check_fit(site, fit, findings);

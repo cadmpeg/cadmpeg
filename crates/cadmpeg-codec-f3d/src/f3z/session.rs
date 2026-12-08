@@ -10,6 +10,7 @@ use cadmpeg_ir::codec::{DecodeFailure, DecodeResult, Decoded, FormatId};
 
 use super::archive::{self, ClassifiedMember};
 use crate::container::{ContainerScan, F3dContainerKind};
+use crate::records::feature::scope_joint::ScopeJoint;
 
 /// The role of one archive entry in a multi-document session.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,12 +69,32 @@ pub struct F3zDecodedMember {
     pub(super) decoded: Option<Result<Decoded, CodecError>>,
     operation_poses: OperationPoses,
     scene_sources: crate::scene::Sources,
+    joints: Vec<ScopeJoint>,
+    walk: RootWalk,
     trace: DecodeTrace,
+}
+
+/// What the decode of the root member keeps for the walk of its stored
+/// states. Another member keeps none.
+#[derive(Debug, Default)]
+pub(super) struct RootWalk {
+    /// The ASM history of each parameter scope that binds one, by scope id.
+    pub(super) scope_histories: std::collections::HashMap<String, String>,
+    /// The owner that the component-ownership rule gives each history-only
+    /// body-map pair, by pair id.
+    pub(super) history_owners:
+        std::collections::HashMap<String, crate::design::components::HistoryPairOwner>,
 }
 
 /// Definition-local operation poses collected from one member document.
 pub(super) type OperationPoses = BTreeMap<String, crate::xref::operation_pose::OperationPose>;
-type MemberDecoded = (Decoded, OperationPoses, crate::scene::Sources);
+type MemberDecoded = (
+    Decoded,
+    OperationPoses,
+    crate::scene::Sources,
+    Vec<ScopeJoint>,
+    RootWalk,
+);
 
 impl F3zDecodedMember {
     /// The stable archive member path.
@@ -264,9 +285,13 @@ impl<'a> F3zSession<'a> {
         let ctx = self.checkpoint.resume(&arena);
         let mut operation_poses = OperationPoses::new();
         let mut scene_sources = crate::scene::Sources::new();
+        let mut joints = Vec::new();
+        let mut walk = RootWalk::default();
         let decoded = match self.archive.members.get(id) {
             Some(ClassifiedMember::Scanned { .. }) => Some(self.decode_in_context(&ctx, id).map(
-                |(decoded, poses, sources)| {
+                |(decoded, poses, sources, scope_joints, root_walk)| {
+                    joints = scope_joints;
+                    walk = root_walk;
                     scene_sources = sources;
                     operation_poses = poses;
                     decoded
@@ -280,6 +305,8 @@ impl<'a> F3zSession<'a> {
             decoded,
             operation_poses,
             scene_sources,
+            joints,
+            walk,
             trace: ctx.take_trace(),
         })
     }
@@ -351,8 +378,15 @@ impl<'a> F3zSession<'a> {
                     }
                     rebinding::rebind_member(&mut decoded, spaces)
                 }) {
-                    return decoded
-                        .map(|decoded| (decoded, result.operation_poses, result.scene_sources));
+                    return decoded.map(|decoded| {
+                        (
+                            decoded,
+                            result.operation_poses,
+                            result.scene_sources,
+                            result.joints,
+                            result.walk,
+                        )
+                    });
                 }
             }
         }
@@ -417,7 +451,16 @@ impl<'a> F3zSession<'a> {
                 }
                 let poses = std::mem::take(&mut decoded.operation_poses);
                 let sources = std::mem::take(&mut decoded.scene_sources);
-                Ok((decoded.into_decoded(), poses, sources))
+                let joints = std::mem::take(&mut decoded.joints);
+                let walk = if id == self.model_root {
+                    RootWalk {
+                        scope_histories: std::mem::take(&mut decoded.scope_histories),
+                        history_owners: std::mem::take(&mut decoded.history_owners),
+                    }
+                } else {
+                    RootWalk::default()
+                };
+                Ok((decoded.into_decoded(), poses, sources, joints, walk))
             })
         })
     }

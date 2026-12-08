@@ -30,11 +30,7 @@ pub(super) fn canonical_form(
     ir: &CadIr,
 ) -> Result<Option<(CadIr, Vec<LossNote>)>, CodecError> {
     let breach = holds_out_of_scope(ir);
-    if !breach
-        && ir.ids_in_order()
-        && !holds_unowned_constructions(ir)
-        && unwritten_links(ir).is_empty()
-    {
+    if !breach && ir.ids_in_order() && !holds_unowned_constructions(ir) {
         return Ok(None);
     }
     let mut written = ir.clone();
@@ -43,18 +39,6 @@ pub(super) fn canonical_form(
         losses.extend(out_of_scope(ctx, &mut written)?);
     }
     losses.extend(without_unowned_constructions(ctx, &mut written)?);
-    let unwritten = unwritten_links(&written);
-    if !unwritten.is_empty() {
-        let released = written.native.release_links(&unwritten)?;
-        losses.extend(value_unwritable(
-            CadirEncoder::FORMAT.as_str(),
-            "writes each native record without its link to a record of an arena the CADIR \
-             wire omits",
-            released
-                .into_iter()
-                .map(|(record, link)| format!("{record} -> {link}")),
-        ));
-    }
     Ok(Some((written, losses)))
 }
 
@@ -64,26 +48,6 @@ fn holds_out_of_scope(ir: &CadIr) -> bool {
     ir.scope_violations()
         .iter()
         .any(|violation| !matches!(violation, ScopeViolation::Unmet { .. }))
-}
-
-/// Each id that a native-record link of `ir` names, that a record of an
-/// arena the CADIR wire omits has, and that no written record has.
-fn unwritten_links(ir: &CadIr) -> BTreeSet<String> {
-    let omitted = ir.model.omitted_record_ids();
-    if omitted.is_empty() {
-        return BTreeSet::new();
-    }
-    let linked = ir.native.linked_among(&omitted);
-    if linked.is_empty() {
-        return BTreeSet::new();
-    }
-    let written = ir.arenas().written_among(&linked);
-    let native = ir.native.held_among(&linked);
-    linked
-        .into_iter()
-        .filter(|id| !written.contains(id) && !native.contains(id))
-        .map(str::to_owned)
-        .collect()
 }
 
 /// Keeps the first copy in arena order of each id an arena states more than
@@ -160,13 +124,16 @@ fn holds_unowned_constructions(ir: &CadIr) -> bool {
         .any(|geometry| !unowned_constructions(geometry).is_empty())
 }
 
-/// The evaluation whose id is `id`.
-fn stored_state(id: &str) -> Seed {
+/// The stored state of `field`, `evaluations` of the design or `states` of
+/// the process, whose id is `id`.
+fn stored_state(field: &'static str, id: &str) -> Seed {
+    let home = if field == "evaluations" {
+        "design"
+    } else {
+        "process"
+    };
     Seed {
-        arena: Arena::Home {
-            home: "design",
-            field: "evaluations",
-        },
+        arena: Arena::Home { home, field },
         id: id.to_owned(),
     }
 }
@@ -175,19 +142,31 @@ fn stored_state(id: &str) -> Seed {
 fn stored_deltas(ir: &CadIr) -> Vec<(Seed, &StateDelta)> {
     let evaluations = ir.design.evaluations.iter().filter_map(|evaluation| {
         let content = evaluation.content.as_ref()?;
-        Some((stored_state(evaluation.id.as_str()), &content.delta))
+        Some((
+            stored_state("evaluations", evaluation.id.as_str()),
+            &content.delta,
+        ))
     });
-    evaluations.collect()
+    let states = ir.process.states.iter().filter_map(|stored| {
+        let content = stored.content.as_ref()?;
+        Some((stored_state("states", stored.id.as_str()), &content.delta))
+    });
+    evaluations.chain(states).collect()
 }
 
 /// The records of the delta of each stored state of `ir`, with the state.
 fn stored_deltas_mut(ir: &mut CadIr) -> Vec<(Seed, &mut Topology)> {
     let evaluations = ir.design.evaluations.iter_mut().filter_map(|evaluation| {
-        let state = stored_state(evaluation.id.as_str());
+        let state = stored_state("evaluations", evaluation.id.as_str());
         let content = evaluation.content.as_mut()?;
         Some((state, &mut content.delta.records))
     });
-    evaluations.collect()
+    let states = ir.process.states.iter_mut().filter_map(|stored| {
+        let state = stored_state("states", stored.id.as_str());
+        let content = stored.content.as_mut()?;
+        Some((state, &mut content.delta.records))
+    });
+    evaluations.chain(states).collect()
 }
 
 /// Copies into the delta of each stored state, for each procedural
@@ -205,7 +184,11 @@ fn adopt_base_owners(ir: &mut CadIr) {
         if unowned.is_empty() {
             continue;
         }
-        let base = ir.evaluation_base_records(&state.id);
+        let base = if matches!(state.arena, Arena::Home { home: "design", .. }) {
+            ir.evaluation_base_records(&state.id)
+        } else {
+            ir.process_base_records(&state.id)
+        };
         let Some(base) = base else {
             continue;
         };

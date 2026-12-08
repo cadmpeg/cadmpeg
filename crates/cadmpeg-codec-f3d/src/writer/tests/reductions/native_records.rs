@@ -1073,7 +1073,6 @@ fn tolerant_coedge_cube(record_range: [f64; 2]) -> (CadIr, String) {
         id: curve.clone(),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.coedges[0].use_curve = Some(cadmpeg_ir::topology::CoedgeUseCurve {
         curve,
@@ -1452,7 +1451,6 @@ fn rewritten(ir: &CadIr) -> (ExportReport, CadIr) {
 fn the_parameters_of_a_cadir_read_without_its_sidecar_are_written() {
     let ir = sketched();
     let saved = CadIr::from_json(&ir.to_canonical_json().expect("CADIR JSON")).expect("read back");
-    assert!(!saved.model.omitted_arenas_held());
     let (report, decoded) = write_with_report(&saved);
     assert_no_whole_drop(&report);
     assert_eq!(
@@ -1464,11 +1462,10 @@ fn the_parameters_of_a_cadir_read_without_its_sidecar_are_written() {
 }
 
 #[test]
-fn a_native_parameter_record_no_written_parameter_restates_is_dropped() {
+fn a_driven_parameter_keeps_its_native_parameter_record() {
     let mut ir = sketched();
     let record = f3d_native(&ir).design_parameters[0].clone();
     let parameter = crate::ids::neutral_parameter_id(&record);
-    // The native record stays. A driven design parameter does not remove it.
     if let Some(row) = ir
         .design
         .parameters
@@ -1478,16 +1475,16 @@ fn a_native_parameter_record_no_written_parameter_restates_is_dropped() {
         row.definition = cadmpeg_ir::design::parameter::ParameterDefinition::Driven;
     }
 
-    let (report, _) = write_with_report(&ir);
+    let (report, decoded) = write_with_report(&ir);
     assert_no_whole_drop(&report);
-    let messages = omitted(&report);
+    let written = f3d_native(&decoded);
     assert!(
-        messages.iter().all(|message| {
-            !(message
-                .contains("because no written parameter record restates their neutral parameters")
-                && message.contains(&record.id))
-        }),
-        "{messages:#?}"
+        written
+            .design_parameters
+            .iter()
+            .any(|written| crate::ids::neutral_parameter_id(written) == parameter),
+        "{:?}",
+        written.design_parameters
     );
 }
 

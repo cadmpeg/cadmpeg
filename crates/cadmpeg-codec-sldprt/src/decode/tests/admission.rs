@@ -306,7 +306,10 @@ fn decode_keeps_container_stream_and_model_entity_admission_additive() {
     };
     let previous_undercount = (container_entities + stream_entities).max(model_entities);
     let error = refusal(previous_undercount);
-    assert!(refused_at(&error, "admit SLDPRT entities"), "{error:?}");
+    assert!(
+        matches!(error, cadmpeg_ir::DecodeFailure::Codec(cadmpeg_core::CodecError::ResourceLimit(ref limit)) if limit.dimension == ResourceDimension::Entities),
+        "{error:?}"
+    );
     let error =
         refusal(container_entities + stream_entities + model_entities + design_entities - 1);
     assert!(
@@ -344,7 +347,7 @@ fn a_container_decode_states_no_model_record() {
         let full = SldprtCodec
             .decode(&mut Cursor::new(&fixture), &DecodeOptions::default())
             .expect("full decode");
-        assert!(full.ir().model.features.len() + full.ir().model.attributes.len() > 0);
+        assert!(full.ir().entity_count() > 0);
         let container = SldprtCodec
             .decode(
                 &mut Cursor::new(&fixture),

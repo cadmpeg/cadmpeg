@@ -805,7 +805,9 @@ fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     assert!(edit::replace(&mut context, |previous| {
         let sides = previous.sides().clone();
         let mut range = previous.parameter_range().endpoints();
-        let discontinuities = crate::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+        let discontinuities = crate::scalar::FiniteReal::raw_lanes(
+            previous.discontinuities().expect("stated discontinuities"),
+        );
         {
             let range: &mut [f64; 2] = &mut range;
             *range = [1.0, 1.0];
@@ -821,7 +823,9 @@ fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     assert!(edit::replace(&mut context, |previous| {
         let sides = previous.sides().clone();
         let range = previous.parameter_range().endpoints();
-        let mut discontinuities = crate::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+        let mut discontinuities = crate::scalar::FiniteReal::raw_lanes(
+            previous.discontinuities().expect("stated discontinuities"),
+        );
         {
             let discontinuities: &mut [Vec<f64>; 3] = &mut discontinuities;
 
@@ -845,7 +849,9 @@ fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     edit::replace(&mut context, |previous| {
         let mut sides = previous.sides().clone();
         let mut range = previous.parameter_range().endpoints();
-        let discontinuities = crate::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+        let discontinuities = crate::scalar::FiniteReal::raw_lanes(
+            previous.discontinuities().expect("stated discontinuities"),
+        );
         {
             let sides: &mut [crate::geometry::intersection_curves::IntcurveSupportSide; 2] =
                 &mut sides;
@@ -865,7 +871,9 @@ fn support_context_admission_preserves_mapping_and_numeric_invariants() {
     assert!(edit::replace(&mut context, |previous| {
         let mut sides = previous.sides().clone();
         let range = previous.parameter_range().endpoints();
-        let discontinuities = crate::scalar::FiniteReal::raw_lanes(previous.discontinuities());
+        let discontinuities = crate::scalar::FiniteReal::raw_lanes(
+            previous.discontinuities().expect("stated discontinuities"),
+        );
         {
             let sides: &mut [crate::geometry::intersection_curves::IntcurveSupportSide; 2] =
                 &mut sides;

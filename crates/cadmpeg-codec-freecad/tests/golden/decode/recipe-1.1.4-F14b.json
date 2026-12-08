@@ -20,6 +20,7 @@
                 "value": "fcstd:design:feature#Sketch"
               }
             ],
+            "name": "Body",
             "rollback": {
               "kind": "before",
               "value": {
@@ -50,32 +51,46 @@
                   }
                 },
                 "placement": {
-                  "after": [
+                  "after": [],
+                  "inputs": [
                     {
-                      "kind": "fixed",
-                      "value": [
-                        [
-                          1.0,
-                          0.0,
-                          0.0,
-                          5.0
-                        ],
-                        [
-                          0.0,
-                          1.0,
-                          0.0,
-                          -7.0
-                        ],
-                        [
-                          0.0,
-                          0.0,
-                          1.0,
-                          0.0
-                        ]
-                      ]
+                      "reference": {
+                        "kind": "picks",
+                        "value": {
+                          "at": {
+                            "kind": "input"
+                          },
+                          "picks": {
+                            "kind": "named",
+                            "value": [
+                              {
+                                "native": {
+                                  "codec": "fcstd",
+                                  "value": {
+                                    "kind": "text",
+                                    "value": "Sketch.Vertex1"
+                                  }
+                                },
+                                "target": {
+                                  "kind": "native",
+                                  "value": {}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
                     }
                   ],
-                  "inputs": [],
+                  "mode": {
+                    "codec": "fcstd",
+                    "method": {
+                      "kind": "text",
+                      "value": "Translate"
+                    },
+                    "native_options": {},
+                    "source_settings": {}
+                  },
                   "resolved": {
                     "origin": {
                       "x": 5.0,
@@ -332,6 +347,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1810,7 +1827,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -2589,9 +2605,23 @@
       },
       "__elided": "attachment and product-node records are pinned directly; remaining native arena values are omitted and pinned by a digest over their canonical JSON"
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -2648,7 +2678,20 @@
       },
       "kind": "classified"
     },
-    "losses": [],
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "feature.operand-not-transferred",
+            "kind": "feature_history_retained",
+            "namespace": "fcstd"
+          }
+        },
+        "message": "feature fcstd:design:feature#AdditiveBox is attached to an object that no design pick restates in a state the feature reads; its support is the native pick of each reference",
+        "severity": "warning"
+      }
+    ],
     "notes": [
       "SchemaVersion=4",
       "FileVersion=1",
@@ -2660,7 +2703,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

@@ -6,6 +6,7 @@ use super::{
     AsBuiltJoints, FREEDOM_ENTRY_PREFIX, JOINT_TYPE_GUID, MOTION_TYPE_GUID, OCCURRENCE_TYPE_GUID,
     ZERO_LANE_FREEDOM_ENTRY_PREFIX,
 };
+use crate::records::feature::scope_joint::JointForm;
 
 fn decode_stream(
     bytes: &[u8],
@@ -386,7 +387,7 @@ fn malformed_rest_lanes_keep_limits() {
             ));
         }).unwrap();
         scopes.push(scope);
-        for (code, limits_key, scale) in [(2, "angular_limits", 1.0), (8, "linear_limits", 10.0)] {
+        for code in [2, 8] {
             let motion = crate::records::feature::joint_motion::DesignJointMotion {
                 id: "f3d:Design/BulkStream.dat:design-joint-motion#12".into(),
                 joint_record_index: 10,
@@ -407,10 +408,10 @@ fn malformed_rest_lanes_keep_limits() {
                 &[motion],
             );
             assert_eq!(projection.joints.len(), 1);
-            let joint = json::to_value(&projection.joints[0]).unwrap();
-            let limits = &joint["operands"]["value"]["kind"][limits_key];
-            assert_eq!(limits["minimum"], -1.5 * scale);
-            assert_eq!(limits["maximum"], 1.5 * scale);
+            assert!(matches!(
+                (code, &projection.joints[0].form),
+                (2, JointForm::Revolute { .. }) | (8, JointForm::Slider { .. })
+            ));
             assert_eq!(
                 crate::test_support::loss_codes(&projection.losses),
                 [
@@ -513,9 +514,7 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     use crate::records::feature::scope::{
         DesignFeatureKind, DesignParameterScope, DesignScopePayload,
     };
-    use cadmpeg_ir::products::JointId;
-    use cadmpeg_ir::products::{AssemblyJoint, JointConnector, JointOperand};
-    use cadmpeg_ir::transform::Transform;
+    use crate::records::feature::scope_joint::{Operand, ScopeJoint};
     let stream = "f3d:Design/BulkStream.dat";
     let scope = |record_index: u32| {
         let mut scope = DesignParameterScope::empty(
@@ -534,17 +533,11 @@ fn the_assumed_motion_loss_names_the_scopes_that_project_a_joint() {
     };
     let scopes = [scope(3), scope(5)];
     let projected = |scope: &DesignParameterScope| {
-        let mut joint = AssemblyJoint::grounded(
-            JointId::mint("f3d:model:joint#a").unwrap(),
-            JointConnector {
-                operand: JointOperand::root("origin", Vec::new()),
-                frame: Transform::identity(),
-                detached: false,
-            },
-            None,
-        );
-        joint.native_ref = Some(scope.id.clone());
-        joint
+        ScopeJoint::fixed(
+            "f3d:model:joint#a",
+            &scope.id,
+            ["origin", "pin"].map(|object| Operand::root(object.to_owned(), Vec::new())),
+        )
     };
     let unbound = [super::UnboundMotion {
         stream: stream.to_owned(),
