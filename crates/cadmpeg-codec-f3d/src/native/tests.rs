@@ -129,7 +129,8 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
         .iter()
         .map(|row| row.arena)
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(crate::native::F3D_FAMILIES.len(), 89);
+    assert_eq!(crate::native::F3D_FAMILIES.len(), 97);
+    assert!(catalogue_names.contains("cam_tool_documents"));
     assert!(catalogue_names.contains("asm_face_boundaries"));
     assert!(catalogue_names.contains("display_poses"));
     assert!(catalogue_names.contains("design_intent_failures"));
@@ -185,6 +186,10 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
             .map(cadmpeg_core::text::NonBlankString::as_str)
             .collect::<Vec<_>>(),
         crate::native::F3D_ARENA_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("cam_"))
+            .collect::<Vec<_>>()
     );
     for records in round_trip.arenas().values() {
         for record in records {
@@ -195,14 +200,22 @@ fn native_arenas_have_pinned_shape_and_typed_round_trip() {
     }
 }
 
-/// `store` emits one arena for every pinned name, empty families included.
-/// This is the registry-to-emitter agreement: a family added to
-/// `F3D_FAMILIES` without its name in `F3D_ARENA_NAMES`, or the reverse,
-/// fails here.
 #[test]
 fn store_emits_every_pinned_arena_name() {
     let mut namespace = cadmpeg_ir::NativeNamespace::default();
-    crate::native::F3dNative::default()
+    let mut native = crate::native::F3dNative::default();
+    native
+        .cam_tool_documents
+        .push(crate::records::cam::CamToolDocument {
+            id: crate::ids::native_scoped_id(
+                "Toolpath[Active]/Iron.Document/theIronDoc.irondoc",
+                "cam-tool-document",
+                0,
+            ),
+            stream: "Toolpath[Active]/Iron.Document/theIronDoc.irondoc".into(),
+            bytes: cadmpeg_ir::native::bytes::NativeBytes::new(b"<tool-table/>".to_vec()),
+        });
+    native
         .store(
             &cadmpeg_core::decode::test_support::service_decode_context(),
             &mut namespace,
@@ -215,6 +228,10 @@ fn store_emits_every_pinned_arena_name() {
             .map(cadmpeg_core::text::NonBlankString::as_str)
             .collect::<Vec<_>>(),
         crate::native::F3D_ARENA_NAMES
+            .iter()
+            .copied()
+            .filter(|name| !name.starts_with("cam_") || *name == "cam_tool_documents")
+            .collect::<Vec<_>>()
     );
 }
 

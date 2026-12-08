@@ -96,6 +96,9 @@ pub(super) fn thicken(
     }))
 }
 
+/// The thickness of `stored`. A one-sided thickness whose parameter holds the
+/// signed value binds that parameter negated, which only a signed offset can:
+/// the wall is then the offset on its side and zero on the other.
 fn thickness(stored: &DesignThickenOperation, source: &Source<'_>) -> Option<Thickness> {
     let signed = stored.signed_thickness?.get() * MM_PER_CM;
     let size = signed.abs();
@@ -107,14 +110,32 @@ fn thickness(stored: &DesignThickenOperation, source: &Source<'_>) -> Option<Thi
             inside: Some(side),
         });
     }
-    Some(Thickness::OneSide {
-        value: Some(source.owned(PositiveLength::new(size)?, size, Quantity::LENGTH, record)),
-        side: Some(if signed > 0.0 {
-            WallSide::Outside
-        } else {
-            WallSide::Inside
+    let outside = signed > 0.0;
+    match source.owned(PositiveLength::new(size)?, size, Quantity::LENGTH, record) {
+        Dimension::Negated(parameter) => {
+            let wall = Some(Dimension::Negated(parameter));
+            let none = Some(Dimension::Literal(Length::new(0.0)?));
+            Some(if outside {
+                Thickness::Offsets {
+                    outside: wall,
+                    inside: none,
+                }
+            } else {
+                Thickness::Offsets {
+                    outside: none,
+                    inside: wall,
+                }
+            })
+        }
+        value => Some(Thickness::OneSide {
+            value: Some(value),
+            side: Some(if outside {
+                WallSide::Outside
+            } else {
+                WallSide::Inside
+            }),
         }),
-    })
+    }
 }
 
 /// The bodies that the one body group of the scope selects.
@@ -549,10 +570,6 @@ pub(super) fn replace_faces(
     let mut native_options = NativeOptions::new();
     match stored {
         Some(stored) => {
-            source.assume(
-                F3dLossCode::ReplaceFaceTangentChainAssumed,
-                "the prefix Boolean is read as the tangent chain of the replaced faces (DR-810)",
-            );
             if let Some(word) = stored.flagged_prefix_word {
                 source.assume(
                     F3dLossCode::ReplaceFaceFlaggedPrefixWordAssumed,

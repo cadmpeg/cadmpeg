@@ -40,6 +40,7 @@ pub(crate) mod evaluation;
 mod fit;
 mod index;
 mod intersection;
+pub(crate) mod inverse_cache;
 mod mesh;
 mod offset;
 pub(crate) mod replay_solves;
