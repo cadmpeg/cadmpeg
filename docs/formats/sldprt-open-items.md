@@ -1908,6 +1908,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save an extrusion with a sketch picture and a selected contour. Change the profile sketch and then the contour selection separately. Compare the extrusion archive pointers, compact selections, and sketch object references.
 
+### EV-160. Extrusion termination without a decoded end spec
+
+**Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
+
+**Known.** An extrusion without an `EndCondition` property, an owned `Depth` or `D1` scalar, or a decoded compact end spec retains an unread end limit (§2). Compact end specs carry a class identity, direction count, reversal flag and termination codes. A face or vertex end also requires a reference child. The decoder reports this limit with `design.extrude-termination-unread` and retains the independent profile, direction and Boolean operation.
+
+**Need.** Save a cut extrusion with each end condition in turn. Compare its archive object references, end-spec children and compact selection vectors. For face and vertex ends, compare the selected topology identity with the referenced feature result.
+
 ### EV-180. Construction order outside the resolved object roster
 
 **Question.** Which record gives construction order for Keywords features with no unique object-name record in the active configuration’s ResolvedFeatures?
