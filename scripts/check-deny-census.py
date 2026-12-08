@@ -58,6 +58,7 @@ DOCUMENT_PROJECTION = (
 
 ABSENT_KEY_PROJECTIONS = {
     "crates/cadmpeg/src/query/mod.rs:ReportProbe": COMMAND_REPORT_PROJECTION,
+    "crates/cadmpeg/src/query/mod.rs:LoadReportProbe": COMMAND_REPORT_PROJECTION,
     "crates/cadmpeg/src/query/mod.rs:RefusalProbe": COMMAND_REPORT_PROJECTION,
     "crates/cadmpeg/src/query/mod.rs:ContainerSummaryProbe":
         COMMAND_REPORT_PROJECTION,

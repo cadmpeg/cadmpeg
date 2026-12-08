@@ -1,6 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::unknown::part::Cause;
+
+fn sketch_frame(model: &Model) -> Value {
+    let id = crate::reader::id("sketch", "Base sketch");
+    let sketch = model
+        .ir
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id.as_str() == id)
+        .unwrap();
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("a placed sketch");
+    };
+    json::to_value(plane.resolved.as_ref().unwrap()).unwrap()
+}
+
+fn assert_frame(model: &Model, expected: &Value) {
+    let frame = sketch_frame(model);
+    for key in ["origin", "z_axis", "x_axis"] {
+        assert_eq!(frame[key], expected[key], "frame {key}");
+    }
+}
 
 fn offset_bundle(flipped: bool, kind: &str) -> Vec<u8> {
     changed(&fixture("unsupported"), |path, value| {
@@ -33,26 +56,36 @@ fn offset_datum_and_attached_sketch_have_resolved_frames() {
     let height = 7.0;
     let (model, report) = read(&offset_bundle(false, "OFFSET")).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["datum_offset_plane", "sketch", "extrude"],
+        design_kinds(&model),
+        ["datum", "sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    let expected = json!({"origin":{"x":0.0,"y":0.0,"z":height},
-        "normal":{"x":0.0,"y":0.0,"z":1.0}, "u_axis":{"x":1.0,"y":0.0,"z":0.0}});
+    let datum = review::design_operation(&model.ir, "raised-datum");
+    assert_eq!(datum["kind"], "datum");
     assert_eq!(
-        wire["model"]["features"][0]["definition"]["value"]["value"]["distance"],
+        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
         height
     );
-    assert_eq!(
-        wire["model"]["features"][0]["definition"]["value"]["value"]["reference"]["kind"],
-        "resolved_plane"
+    assert_frame(
+        &model,
+        &json!({"origin":{"x":0.0,"y":0.0,"z":height},
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
     );
-    assert_eq!(wire["model"]["sketches"][0]["placement"]["frame"], expected);
+    let sketch = model
+        .ir
+        .design
+        .sketches
+        .iter()
+        .find(|sketch| sketch.id.as_str() == crate::reader::id("sketch", "Base sketch"))
+        .unwrap();
+    let cadmpeg_ir::design::ops::sketch::SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("a placed sketch")
+    };
+    let support = json::to_value(&plane.inputs).unwrap();
     assert_eq!(
-        wire["model"]["features"][1]["dependencies"],
-        json!(["onshape:model:feature#raised-datum"])
+        support[0]["reference"]["value"]["picks"]["value"][0]["target"],
+        json!({"kind":"feature","value":"onshape:model:feature#raised-datum"})
     );
     assert!(
         report
@@ -67,21 +100,33 @@ fn offset_datum_and_attached_sketch_have_resolved_frames() {
 }
 
 #[test]
-fn flipped_offset_plane_keeps_native_with_named_loss() {
-    let (model, report) = read(&offset_bundle(true, "OFFSET")).unwrap();
-    assert_eq!(kinds(&model)[0], "native");
-    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
-        == Some("onshape/plane.not-supported")
-        && loss.detail.contains("flipped offset plane")));
+fn flipped_offset_plane_has_negative_distance() {
+    let (model, _) = read(&offset_bundle(true, "OFFSET")).unwrap();
+    let datum = review::design_operation(&model.ir, "raised-datum");
+    assert_eq!(datum["kind"], "datum");
+    assert_eq!(
+        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
+        -7.0
+    );
+    assert_frame(
+        &model,
+        &json!({"origin":{"x":0.0,"y":0.0,"z":-7.0},
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
+    );
 }
 
 #[test]
 fn unsupported_plane_type_keeps_native_with_named_loss() {
-    let (model, report) = read(&offset_bundle(false, "THREE_POINT")).unwrap();
-    assert_eq!(kinds(&model)[0], "native");
-    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
-        == Some("onshape/plane.not-supported")
-        && loss.detail.contains("cplaneType")));
+    for kind in ["LINE_ANGLE", "TANGENT_PLANE", "SYNTHETIC_UNKNOWN"] {
+        let (model, report) = read(&offset_bundle(false, kind)).unwrap();
+        let datum = review::design_operation(&model.ir, "raised-datum");
+        assert_eq!(datum["kind"], "unresolved");
+        assert_eq!(datum["value"]["family"], "datum");
+        assert!(report.losses().iter().any(|loss| loss.code.as_deref()
+            == Some("onshape/plane.not-supported")
+            && loss.detail.contains(kind)
+            && loss.detail.contains("oriented in-plane frame")));
+    }
 }
 
 #[test]
@@ -107,12 +152,10 @@ fn offset_from_planar_face_requires_attachment_orientation_proof() {
             }
         });
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model), ["sketch", "extrude", "native", "native"]);
-        assert_eq!(model.ir.model.sketches.len(), 1);
-        let wire = timeline(&model);
-        let frame = &wire["model"]["sketches"][0]["placement"]["frame"];
-        assert_eq!(frame["normal"], json!({"x":0.0,"y":0.0,"z":1.0}));
-        assert_eq!(frame["u_axis"], json!({"x":1.0,"y":0.0,"z":0.0}));
+        assert_eq!(model.ir.design.sketches.len(), 1);
+        let frame = sketch_frame(&model);
+        assert_eq!(frame["z_axis"], json!({"x":0.0,"y":0.0,"z":1.0}));
+        assert_eq!(frame["x_axis"], json!({"x":1.0,"y":0.0,"z":0.0}));
         assert!(report.losses().iter().any(|loss| loss.code.as_deref()
             == Some("onshape/plane.not-supported")
             && loss.detail.contains("ONSHAPE-009")));
@@ -136,19 +179,18 @@ fn compressed_created_plane_query_retains_stored_sketch_attachment() {
     });
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["datum_offset_plane", "sketch", "extrude"],
+        design_kinds(&model),
+        ["datum", "sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    assert_eq!(
-        wire["model"]["sketches"][0]["placement"]["frame"],
-        json!({
+    assert_frame(
+        &model,
+        &json!({
             "origin":{"x":2.0,"y":0.0,"z":7.0},
-            "normal":{"x":0.0,"y":0.0,"z":1.0},
-            "u_axis":{"x":0.0,"y":1.0,"z":0.0}
-        })
+            "z_axis":{"x":0.0,"y":0.0,"z":1.0},
+            "x_axis":{"x":0.0,"y":1.0,"z":0.0}
+        }),
     );
     assert!(
         report.losses().iter().all(|loss| !loss
@@ -179,30 +221,25 @@ fn sketch_response_matrix_places_sketch_on_created_datum() {
     ]));
     let (model, report) = read(&bytes).unwrap();
     assert_eq!(
-        kinds(&model),
-        ["datum_offset_plane", "sketch", "extrude"],
+        design_kinds(&model),
+        ["datum", "sketch", "extrude"],
         "{:?}",
         report.losses()
     );
-    let wire = timeline(&model);
-    assert_eq!(
-        wire["model"]["sketches"][0]["placement"]["frame"],
-        json!({
+    assert_frame(
+        &model,
+        &json!({
         "origin":{"x":2.0,"y":3.0,"z":7.0},
-        "normal":{"x":0.0,"y":0.0,"z":1.0},
-        "u_axis":{"x":0.0,"y":1.0,"z":0.0}})
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0},
+        "x_axis":{"x":0.0,"y":1.0,"z":0.0}}),
     );
 }
 
 #[test]
 fn malformed_optional_matrix_retains_the_support_frame_with_named_assumption() {
     let (model, report) = read(&matrix_bundle(&json!([1.0, 0.0, 0.0]))).unwrap();
-    assert_eq!(kinds(&model), ["datum_offset_plane", "sketch", "extrude"]);
-    let wire = timeline(&model);
-    assert_eq!(
-        wire["model"]["sketches"][0]["placement"]["frame"]["origin"]["z"],
-        7.0
-    );
+    assert_eq!(design_kinds(&model), ["datum", "sketch", "extrude"]);
+    assert_eq!(sketch_frame(&model)["origin"]["z"], 7.0);
     assert!(report
         .losses()
         .iter()
@@ -222,13 +259,12 @@ fn top_sketch_ignores_contradictory_optional_matrix() {
         },
     );
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model), ["datum_offset_plane", "sketch", "extrude"]);
-    let wire = timeline(&model);
-    assert_eq!(
-        wire["model"]["sketches"][0]["placement"]["frame"],
-        json!({
+    assert_eq!(design_kinds(&model), ["datum", "sketch", "extrude"]);
+    assert_frame(
+        &model,
+        &json!({
         "origin":{"x":0.0,"y":0.0,"z":0.0},
-        "normal":{"x":0.0,"y":0.0,"z":1.0}, "u_axis":{"x":1.0,"y":0.0,"z":0.0}})
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
     );
     assert!(!report
         .losses()
@@ -244,13 +280,12 @@ fn refused_matrices_keep_created_plane_support_and_charge_assumption() {
         json!([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.009, 0.0, 0.0, 0.0, 1.0]),
     ] {
         let (model, report) = read(&matrix_bundle(&matrix)).unwrap();
-        assert_eq!(kinds(&model), ["datum_offset_plane", "sketch", "extrude"]);
-        let wire = timeline(&model);
-        assert_eq!(
-            wire["model"]["sketches"][0]["placement"]["frame"],
-            json!({
+        assert_eq!(design_kinds(&model), ["datum", "sketch", "extrude"]);
+        assert_frame(
+            &model,
+            &json!({
             "origin":{"x":0.0,"y":0.0,"z":7.0},
-            "normal":{"x":0.0,"y":0.0,"z":1.0},"u_axis":{"x":1.0,"y":0.0,"z":0.0}})
+            "z_axis":{"x":0.0,"y":0.0,"z":1.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
         );
         assert!(report
             .losses()
@@ -270,8 +305,7 @@ fn plane_flags_require_native_construction() {
                     .push(json!({"parameterId":flag,"value":true}));
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model)[0], "native");
+        let (_, report) = read(&bytes).unwrap();
         assert!(report.losses().iter().any(|loss| loss.code.as_deref()
             == Some("onshape/plane.not-supported")
             && loss.detail.contains(flag)));
@@ -292,8 +326,7 @@ fn unresolved_plane_operands_charge_history_loss() {
                 }
             }
         });
-        let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model)[0], "native");
+        let (_, report) = read(&bytes).unwrap();
         assert!(report
             .losses()
             .iter()
@@ -312,8 +345,7 @@ fn native_sketch_clears_plane_assumption() {
             value["features"][1]["entities"] = Value::Null;
         }
     });
-    let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model)[1], "native");
+    let (_, report) = read(&bytes).unwrap();
     assert!(!report
         .losses()
         .iter()
@@ -346,7 +378,7 @@ fn unreadable_and_stale_sketch_responses_are_given_up_and_duplicates_kept() {
         zip.write_all(&data).unwrap();
         let bytes = zip.finish().unwrap().into_inner();
         let (model, report) = read(&bytes).unwrap();
-        assert_eq!(kinds(&model), ["datum_offset_plane", "sketch", "extrude"]);
+        assert_eq!(design_kinds(&model), ["datum", "sketch", "extrude"]);
         let decoded = crate::test_support::review::decode(&bytes);
         let asset = decoded.ir().model.assets.iter().find(|asset| {
             asset
@@ -395,16 +427,15 @@ fn unreadable_and_stale_sketch_responses_are_given_up_and_duplicates_kept() {
 /// The support plane's frame that an unusable stored matrix leaves in place.
 fn assert_support_frame_kept(model: &Model, case: &str) {
     assert_eq!(
-        kinds(model),
-        ["datum_offset_plane", "sketch", "extrude"],
+        design_kinds(model),
+        ["datum", "sketch", "extrude"],
         "{case}"
     );
-    assert_eq!(
-        timeline(model)["model"]["sketches"][0]["placement"]["frame"],
-        json!({
+    assert_frame(
+        model,
+        &json!({
         "origin":{"x":0.0,"y":0.0,"z":7.0},
-        "normal":{"x":0.0,"y":0.0,"z":1.0},"u_axis":{"x":1.0,"y":0.0,"z":0.0}}),
-        "{case}"
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0},"x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
     );
 }
 
@@ -571,7 +602,10 @@ fn accounting_reports_only_the_unused_datum_control() {
         }
     });
     let (model, report) = read(&bytes).unwrap();
-    assert_eq!(kinds(&model)[0], "datum_offset_plane");
+    assert_eq!(
+        review::design_operation(&model.ir, "raised-datum")["kind"],
+        "datum"
+    );
     let losses: Vec<_> = report
         .losses()
         .iter()
@@ -585,4 +619,69 @@ fn accounting_reports_only_the_unused_datum_control() {
         losses,
         ["parameter futureFlag has no projected design field; subject: Raised datum"]
     );
+}
+
+#[test]
+fn construction_plane_constraints_resolve_stored_entity_kinds() {
+    for (kind, ids, relations) in [
+        (
+            "PLANE_POINT",
+            vec!["plane-a", "point-a"],
+            vec!["parallel", "coincident"],
+        ),
+        (
+            "LINE_POINT",
+            vec!["line-a", "point-a"],
+            vec!["perpendicular", "coincident"],
+        ),
+        (
+            "CURVE_POINT",
+            vec!["line-a", "point-a"],
+            vec!["perpendicular", "coincident"],
+        ),
+        (
+            "THREE_POINT",
+            vec!["point-a", "point-b", "point-c"],
+            vec!["coincident", "coincident", "coincident"],
+        ),
+        ("MID_PLANE", vec!["plane-a", "plane-b"], vec!["midway"]),
+    ] {
+        let bytes = changed(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("bodydetails/2.json") {
+                value["bodies"][0]["faces"] = json!([
+                    {"id":"plane-a","orientation":true,"loops":[],
+                     "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}}},
+                    {"id":"plane-b","orientation":true,"loops":[],
+                     "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.01},"normal":{"x":0.0,"y":0.0,"z":1.0}}}
+                ]);
+                value["bodies"][0]["vertices"] = json!([
+                    {"id":"point-a"}, {"id":"point-b"}, {"id":"point-c"}
+                ]);
+                value["bodies"][0]["edges"] = json!([
+                    {"id":"line-a","vertices":["point-a","point-b"],
+                     "curve":{"type":"LINE","origin":{"x":0.0,"y":0.0,"z":0.0},"direction":{"x":1.0,"y":0.0,"z":0.0}}},
+                    {"id":"line-b","vertices":["point-b","point-c"],
+                     "curve":{"type":"LINE","origin":{"x":0.0,"y":0.0,"z":0.0},"direction":{"x":0.0,"y":1.0,"z":0.0}}}
+                ]);
+            }
+            if path.ends_with("features.json") {
+                value["features"][2] = json!({"btType":"BTMFeature-134","featureId":"constructed-plane",
+                    "featureType":"cPlane","parameters":[
+                    {"parameterId":"cplaneType","value":kind},
+                    {"parameterId":"entities","queries":[{"deterministicIds":ids}]}]});
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        let operation = review::design_operation(&model.ir, "constructed-plane");
+        assert_eq!(operation["kind"], "datum", "{kind}: {:?}", report.losses());
+        let plane = &operation["value"]["element"]["value"];
+        let inputs = plane["inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), relations.len());
+        for (input, relation) in inputs.iter().zip(relations) {
+            assert_eq!(input["role"]["relation"]["kind"], relation);
+            assert_eq!(input["reference"]["kind"], "picks");
+        }
+        assert!(plane.get("resolved").is_none());
+        crate::test_support::review::validate(crate::test_support::review::decode(&bytes));
+    }
 }

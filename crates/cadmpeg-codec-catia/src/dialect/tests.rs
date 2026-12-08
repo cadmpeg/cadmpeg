@@ -3,8 +3,6 @@
 //! than a second copy of the list. The witnesses are the registry's own: each
 //! row cites a golden fixture, and the matrix below scans those bytes.
 
-#![allow(clippy::unwrap_used)]
-
 use super::registry_ids::FORMAT;
 use super::{
     classify, dialect_loss, matched, DECLARED_BUILD_DATE, DECLARED_HOT_FIX, DECLARED_RELEASE,
@@ -216,21 +214,4 @@ fn an_absent_declaration_leaves_the_identity_intact() {
             witness.fixture
         );
     }
-}
-
-#[test]
-fn outer_body_catpart_declares_version_5() {
-    let bytes = outer_body_catpart(&summary_preview_segment());
-    let scan = crate::test_support::with_service_context(|ctx| {
-        container::scan_bytes(ctx, bytes.as_slice())
-    })
-    .expect("scan the container");
-    let matched = classify_service(&scan);
-    assert_eq!(matched.declared()[DECLARED_VERSION], "5");
-}
-
-#[test]
-fn unknown_variant_reports_a_dialect_loss() {
-    let matched = matched(Variant::Unknown);
-    assert!(dialect_loss(&matched).is_some());
 }

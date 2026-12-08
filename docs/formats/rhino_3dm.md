@@ -745,19 +745,302 @@ The object-evaluation chunk contains `i32 evaluation_type`, an
 `ON_Interval` values. Path items are ordered from the selected instance
 reference through nested definitions to the referenced definition geometry.
 
-In the v11 design layer each history record is a `Native` feature of kind
-`rhino:<command_id>`. Its `source_settings` are empty. Its `native_options`
-hold these keys, all case (a), whose meaning is not established. A record key
-is the record's UUID, or `offset-<n>` with the record's byte offset where the
-UUID is nil or an earlier record holds it.
+The design states each history record as a feature. Section 7.1.1 gives its
+keys.
 
-| Key                              | Option                                                                                   |
-| -------------------------------- | ---------------------------------------------------------------------------------------- |
-| `rhino:value_<id>`               | the boolean, integer, `f64`, string, or UUID of the record's single-element value `<id>` |
-| `rhino:value_<id>.<i>`           | element `<i>` of a value `<id>` with several elements                                    |
-| `rhino:value_<id>_<n>`           | the same, for the `<n>`-th repeat of value id `<id>` in the record                       |
-| `rhino:antecedents`              | a selection of the antecedents no other record produces, anchored `Current`              |
-| `rhino:antecedents.<record_key>` | a selection of the antecedents the record `<record_key>` produces, anchored after it     |
+#### 7.1.1 Native feature options
+
+The design states these records as `Native` features:
+
+| Record                       | Kind                       | Group                         |
+| ---------------------------- | -------------------------- | ----------------------------- |
+| history record               | `rhino:<command_id>`       | `rhino:history:group#records` |
+| NURBS cage (18.4)            | `rhino:nurbs_cage`         | `rhino:objects:group#native`  |
+| morph control (18.5)         | `rhino:morph_control`      | `rhino:objects:group#native`  |
+| hatch (18.2)                 | `rhino:hatch`              | `rhino:objects:group#native`  |
+| persistent polyedge (18.6)   | `rhino:polyedge_reference` | `rhino:objects:group#native`  |
+| curve on surface (12.7)      | `rhino:curve_on_surface`   | `rhino:objects:group#native`  |
+
+Both groups are unordered. A feature of `rhino:objects:group#native` carries
+the name of its object. Each insert of such an object states a feature of its
+own, and its positions are placed by the insert.
+
+Every option key has the prefix `rhino:`. The tables below omit it. One key
+holds one stored value, or one list of stored values in stored order. A key is
+in the map that its case of Rule N selects:
+
+- `native_options`, case (a): the key has a role in the construction, and the
+  command or the object class defines what it does there. Every key of a
+  history record is in this map, except the three settings below. Every key of
+  a feature of `rhino:objects:group#native` is in this map.
+- `source_settings`, case (b): the key has no design meaning. The three
+  settings of a history record are in this map. A feature of
+  `rhino:objects:group#native` has none.
+
+These rules hold for every key:
+
+- A position is a `Point`. A length is a `Length`. Both are in millimetres. A
+  domain, knot, curve parameter, weight, or ratio is a `Real` and has no unit.
+- The `f64` `-1.23432101234321e308` and its negation are unset. An unset
+  scalar, interval end, position, vector, or transform has no key. As an
+  element of a list it is an empty `List`, so that each element keeps its
+  place.
+- A field that the stored version does not hold has no key.
+- A `f64` that is not finite is `Text`.
+- Text of white space only, or empty text, is `Blank`.
+- A transform is a row-major 4×4 matrix on column vectors. A rigid,
+  right-handed, orthonormal one is a `Frame`. Another one is a `List` of its
+  sixteen reals in row order. The matrix maps millimetres to millimetres: with
+  `s` millimetres for each file unit, the entries 3, 7, and 11 are multiplied
+  by `s` and the entries 12, 13, and 14 are divided by `s`.
+- Where the document binds no length unit, or the converted value is out of
+  range, `<key>.file_units` holds the stored reals in place of `<key>`. This
+  applies to the positions, lengths, and transforms of a history record.
+- A pick of an object is a `Selection` whose member names the object by its
+  UUID. A record produces each object it lists among its descendants. The pick
+  resolves to the bodies of the object where one record or no record produces
+  it. Where several records produce it, the pick has no `resolved`; where it is
+  an antecedent, it also charges `history.dependency-dropped`. A nil UUID has
+  no key. In a history record, a pick of an object that one other record
+  produces is anchored after that record. Every other pick is anchored
+  `Current`.
+- A pick of a carrier is a `Selection` anchored `Current` whose member names
+  one curve or surface of this document by its identity key: the curve
+  `rhino:object:curve#<name>` or the surface `rhino:object:surface#<name>`.
+- A `.count` is an `Integer`, and an element number is zero-based and in
+  stored order.
+
+A feature is marked `unstated` where a stored value has no key. Each such value
+has a loss.
+
+A history record states these settings in `source_settings`, case (b):
+
+| Key               | Option                                                             |
+| ----------------- | ------------------------------------------------------------------ |
+| `record_version`  | `Integer`, the stored record version                               |
+| `record_type`     | `Text`, `history_parameters` or `feature_parameters`; minor 1 or later |
+| `copy_on_replace` | `Bool`; minor 2 or later                                           |
+
+A record key is the record's UUID, or `offset-<n>` with the record's byte
+offset where the UUID is nil or an earlier record holds it. The
+`native_options` of a history record, case (a), are:
+
+| Key                        | Option                                                                             |
+| -------------------------- | ---------------------------------------------------------------------------------- |
+| `antecedents.<record_key>` | pick of the antecedents that the record `<record_key>` produces, anchored after it |
+| `antecedents`              | pick of every other antecedent, anchored `Current`                                 |
+| `<value>.type`             | `Integer`, the stored value type                                                   |
+
+`<value>` is `value_<id>` for the first value that has the value id `<id>`, and
+`value_<id>_<n>` for its `<n>`-th repeat. The stored type selects the other
+keys of a value. An array always is a list: one element is a list of one, and
+no element is an empty list.
+
+| Type | Key             | Option                                                                        |
+| ---- | --------------- | ----------------------------------------------------------------------------- |
+| 0    | none            | the value has no content                                                      |
+| 1    | `<value>`       | `List` of `Bool`                                                              |
+| 2    | `<value>`       | `List` of `Integer`                                                           |
+| 3    | `<value>`       | `List` of `Real`                                                              |
+| 4    | `<value>`       | `List` of colors, each a `List` of the integers red, green, blue, alpha; alpha 0 is opaque |
+| 5    | `<value>`       | `List` of `Point`                                                             |
+| 6    | `<value>`       | `List` of `Vector`, as stored and not scaled                                  |
+| 7    | `<value>`       | `List` of transforms                                                          |
+| 8    | `<value>`       | `List` of `Text` or `Blank`                                                   |
+| 9    | `<value>.count` | `<value>.<i>` is an object reference                                          |
+| 10   | `<value>.count` | `<value>.<i>` is an embedded geometry                                         |
+| 11   | `<value>`       | `List` of `Text`, each a UUID                                                 |
+| 13   | `<value>.count` | `<value>.<i>` is a polyedge                                                   |
+| 14   | `<value>.count` | `<value>.<i>` is a SubD edge chain                                            |
+
+A value of another type states its `.type` only, marks the feature `unstated`,
+and charges `history.value-not-transferred`.
+
+The keys of an object reference `<r>` are:
+
+| Key                              | Option                                                          |
+| -------------------------------- | --------------------------------------------------------------- |
+| `<r>.object`                     | pick of the object                                              |
+| `<r>.component_type`             | `Integer`, the component type                                   |
+| `<r>.component_index`            | `Integer`, the component index                                  |
+| `<r>.geometry_type`              | `Integer`, the object-type filter bits                          |
+| `<r>.point`                      | `Point`, the selection point                                    |
+| `<r>.evaluation.<e>`             | the evaluation of the selection                                 |
+| `<r>.osnap_mode`                 | `Integer`, the object snap mode; minor 3 or later               |
+| `<r>.path.count`                 | the number of steps of the instance path, outermost first       |
+| `<r>.path.<j>.reference_id`      | `Text`, the UUID of the instance reference                      |
+| `<r>.path.<j>.definition_id`     | `Text`, the UUID of the instance definition                     |
+| `<r>.path.<j>.transform`         | transform, the instance transform                               |
+| `<r>.path.<j>.geometry_index`    | `Integer`, the index of the geometry in the definition          |
+| `<r>.path.<j>.component_type`    | `Integer`; where the step stores an evaluation                  |
+| `<r>.path.<j>.component_index`   | `Integer`; where the step stores an evaluation                  |
+| `<r>.path.<j>.evaluation.<e>`    | the evaluation of the step; where the step stores one           |
+
+The keys `<e>` of an evaluation are:
+
+| Key                                         | Option                                    |
+| ------------------------------------------- | ----------------------------------------- |
+| `type`                                      | `Integer`, the stored evaluation type     |
+| `component_type`, `component_index`         | `Integer`                                 |
+| `parameter.<n>`                             | `Real`; `<n>` is 0 to 3                   |
+| `interval.<n>.start`, `interval.<n>.end`    | `Real`; `<n>` is 0 to 2                   |
+
+The keys of a polyedge `<p>` are:
+
+| Key                              | Option                                                              |
+| -------------------------------- | ------------------------------------------------------------------- |
+| `<p>.parameters`                 | `List` of `Real`, the segment parameters                            |
+| `<p>.evaluation_mode`            | `Integer`                                                           |
+| `<p>.segment.count`              | the number of segments                                              |
+| `<p>.segment.<k>.curve.<r>`      | the keys `<r>` of the object reference of the segment's curve       |
+| `<p>.segment.<k>.reversed`       | `Bool`, the proxy reversal                                          |
+| `<p>.segment.<k>.domain.start`, `.end`       | `Real`, the segment's domain in the polyedge            |
+| `<p>.segment.<k>.sub_domain.start`, `.end`   | `Real`, the used part of the real curve's domain        |
+| `<p>.segment.<k>.proxy_domain.start`, `.end` | `Real`, the proxy curve's domain                        |
+| `<p>.segment.<k>.edge_domain.start`, `.end`  | `Real`, the Brep edge subdomain; minor 1 or later       |
+| `<p>.segment.<k>.trim_domain.start`, `.end`  | `Real`, the Brep trim subdomain; minor 1 or later       |
+
+The keys of a SubD edge chain `<c>` are:
+
+| Key                     | Option                               |
+| ----------------------- | ------------------------------------ |
+| `<c>.subd`              | pick of the SubD                     |
+| `<c>.edge.count`        | the number of edges                  |
+| `<c>.edge.<k>.id`       | `Integer`, the persistent edge id    |
+| `<c>.edge.<k>.reversed` | `Bool`                               |
+
+Where the stored counts of the chain disagree, the chain has no edge key and
+the feature is `unstated`.
+
+An embedded geometry `<g>` states `<g>.class`, the `Text` of its class UUID. A
+null object has no key. A point, point cloud, curve, or surface states `<g>.form`
+and the keys of that form. The first column is the value of `form`:
+
+| Form               | Key                                        | Option                                           |
+| ------------------ | ------------------------------------------ | ------------------------------------------------ |
+| each form          | `form`                                     | `Text`                                           |
+| `point`            | `point`                                    | `Point`                                          |
+| `point_cloud`      | `points`                                   | `List` of `Point`                                |
+| `nurbs` curve      | `degree`                                   | `Integer`                                        |
+|                    | `knots`                                    | `List` of `Real`                                 |
+|                    | `periodic`                                 | `Bool`                                           |
+|                    | `control_points`                           | `List` of positions; a nonrational curve         |
+|                    | `weighted_control_points`                  | `List` of weighted positions; a rational curve   |
+| `circle`           | `center`                                   | position                                         |
+|                    | `axis`, `reference`                        | `Vector`                                         |
+|                    | `radius`                                   | `Length`                                         |
+| `compound`         | `piece.count`                              | the number of pieces                             |
+|                    | `piece.<k>.start_parameter`                | `Real`                                           |
+|                    | `piece.<k>.<key>`                          | the keys of the curve of the piece               |
+|                    | `end_parameter`                            | `Real`                                           |
+| `nurbs` surface    | `u_degree`, `v_degree`                     | `Integer`                                        |
+|                    | `u_knots`, `v_knots`                       | `List` of `Real`                                 |
+|                    | `u_periodic`, `v_periodic`                 | `Bool`                                           |
+|                    | `control_points`                           | `List` of rows; a nonrational surface            |
+|                    | `weighted_control_points`                  | `List` of rows; a rational surface               |
+| `plane`            | `origin`                                   | `Point`                                          |
+|                    | `normal`, `reference`                      | `Vector`                                         |
+|                    | `u_domain.start`, `u_domain.end`           | `Real`                                           |
+|                    | `u_extent.start`, `u_extent.end`           | `Length`                                         |
+|                    | `v_domain.start`, `v_domain.end`           | `Real`                                           |
+|                    | `v_extent.start`, `v_extent.end`           | `Length`                                         |
+| `curve_on_surface` | `parameter_curve.<key>`                    | the keys of a curve                              |
+|                    | `model_curve.<key>`                        | the keys of a curve; where the object stores one |
+|                    | `support_surface.<key>`                    | the keys of a surface                            |
+
+A weighted position is a `List` of the Euclidean position and its `Real`
+weight. The rows of a surface are along `u`, and each is a `List` along `v`. A
+knot list has the knots the file stores: `control points + degree - 1` of them.
+A line has the two ends of its domain, and a polyline has its stored
+parameters. A position in the parameter space of a surface is a `List` of the
+`Real`s `u` and `v`, and a radius there is a `Real`.
+
+A geometry of another class, and a geometry in a document that binds no length
+unit, has `<g>.class` only and charges `history.geometry-not-transferred`. So
+does a geometry that its keys state in part: a point cloud that stores normals,
+colors, or values has its points only, a clipping plane its plane only, and a
+surface of revolution or a sum surface its solved NURBS surface only. A geometry
+whose payload does not decode charges `history.embedded-geometry-dropped`. Each
+marks its feature `unstated`.
+
+A NURBS cage states:
+
+| Key                                           | Option                                                                        |
+| --------------------------------------------- | ----------------------------------------------------------------------------- |
+| `dimension`                                   | `Integer`                                                                     |
+| `orders`                                      | `List` of three `Integer`s, in U, V, W                                        |
+| `counts`                                      | `List` of three `Integer`s, the control counts in U, V, W                     |
+| `u_knots`, `v_knots`, `w_knots`               | `List` of `Real`, as stored                                                   |
+| `control_points`                              | `List` in stored order: U outermost, W innermost; a nonrational cage          |
+| `weighted_control_points`                     | `List` of `List`s of the Euclidean position and the `Real` weight; a rational cage |
+
+A position is a `Point` in a cage of dimension 3, and a `List` of `Length` in
+another one. A cage of another dimension has no control-point key in an insert.
+The feature is `unstated` and charges `reference.native-values-not-stated`.
+
+A morph control states:
+
+| Key                                                 | Option                                                                            |
+| --------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `variant`                                           | `Text`, `curve`, `surface`, or `cage`                                             |
+| `quick_preview`, `preserve_structure`               | `Bool`; version 2 minor 1 or later                                                |
+| `tolerance`                                         | `Length`; version 2 minor 1 or later                                              |
+| `captives`                                          | pick of the captive objects, without an order                                     |
+| `start.<key>`, `end.<key>`                          | the keys of the `nurbs` curve form; variant `curve`                               |
+| `start.<key>`, `end.<key>`                          | the keys of the `nurbs` surface form; variant `surface`                           |
+| `start_transform`                                   | transform; variant `cage`                                                         |
+| `end.<key>`                                         | the keys of a cage; variant `cage`                                                |
+| `localizer.count`                                   | the number of localizers                                                          |
+| `localizer.<i>.type`                                | `Integer`, the localizer type of section 18.5, as stored                          |
+| `localizer.<i>.point`                               | `Point`                                                                           |
+| `localizer.<i>.vector`                              | `Vector`                                                                          |
+| `localizer.<i>.interval.start`, `.end`              | `Length`                                                                          |
+| `localizer.<i>.curve.<key>`                         | the keys of the `nurbs` curve form; where the localizer stores a curve            |
+| `localizer.<i>.surface.<key>`                       | the keys of the `nurbs` surface form; where the localizer stores a surface        |
+
+An insert of a morph control states `variant`, the two flags, and `captives`.
+It is `unstated` and charges `reference.native-values-not-stated`.
+
+A hatch states:
+
+| Key                                  | Option                                                                             |
+| ------------------------------------ | ---------------------------------------------------------------------------------- |
+| `pattern_index`                      | `Integer`, the archive index of the pattern                                        |
+| `pattern_scale`                      | `Real`                                                                             |
+| `pattern_rotation`                   | `Angle`                                                                            |
+| `plane`                              | transform from the hatch plane's coordinates to the model                          |
+| `basepoint.x`, `basepoint.y`         | `Length`, in the hatch plane's coordinates; where the file stores a base point     |
+| `gradient.type`                      | `Integer`, the stored gradient type                                                |
+| `gradient.start`, `gradient.end`     | `Point`                                                                            |
+| `gradient.repeat`                    | `Real`                                                                             |
+| `gradient.stop.count`                | the number of color stops                                                          |
+| `gradient.stop.<i>.color`            | `List` of the integers red, green, blue, alpha; alpha 0 is opaque                  |
+| `gradient.stop.<i>.position`         | `Real`                                                                             |
+| `loop.count`                         | the number of loops                                                                |
+| `loop.<i>.role`                      | `Text`, `outer` or `inner`                                                         |
+| `loop.<i>.curve`                     | pick of the loop's curve carrier                                                   |
+
+A persistent polyedge states:
+
+| Key                                                              | Option                                         |
+| ---------------------------------------------------------------- | ---------------------------------------------- |
+| `parameters`                                                     | `List` of `Real`, the segment parameters       |
+| `segment.count`                                                  | the number of segments                         |
+| `segment.<k>.object`                                             | pick of the object the segment refers to       |
+| `segment.<k>.component_type`, `segment.<k>.component_index`      | `Integer`                                      |
+| `segment.<k>.reversed`                                           | `Bool`                                         |
+| `segment.<k>.domain.start`, `.end`                               | `Real`, the segment's domain in the polyedge   |
+| `segment.<k>.proxy_domain.start`, `.end`                         | `Real`, the referenced curve's domain          |
+| `segment.<k>.edge_domain.start`, `.end`                          | `Real`, the Brep edge subdomain                |
+| `segment.<k>.trim_domain.start`, `.end`                          | `Real`, the Brep trim subdomain                |
+
+A curve on surface states:
+
+| Key               | Option                                                           |
+| ----------------- | ---------------------------------------------------------------- |
+| `parameter_curve` | carrier pick of the parameter curve                              |
+| `support_surface` | carrier pick of the support surface                              |
+| `model_curve`     | carrier pick of the model curve; where the object stores one     |
 
 ### 7.2 Class userdata
 
@@ -1259,8 +1542,8 @@ for this UUID.
 The formula itself is not userdata bytes. In the legacy common annotation
 chunk, the minor-2 field in section 18.3 is the direct UTF-16 text formula.
 Reading and writing that field updates the runtime userdata through
-`SetTextFormula`; CADIR uses the existing annotation text mapping and creates
-no separate userdata record.
+`SetTextFormula`; CADIR states it as the annotation's text (section 18.1) and
+creates no separate userdata record.
 
 #### 7.2.12 `ON_DisplacementUserData`
 
@@ -3097,6 +3380,12 @@ retain the construction relationship independently.
 The containing class-data reader skips bytes after the three known child
 objects and their presence field before its bounded end.
 
+CADIR creates the parameter curve, the optional model curve, and the support
+surface, and one native `curve_on_surface` feature that picks each under its
+role (section 7.1.1). It does not synthesize a pcurve-on-face binding, and it
+emits `curve-on-surface.binding-not-transferred`. The source object remains
+retained for native fidelity.
+
 ## 13. NURBS curves and surfaces
 
 ### 13.1 NURBS curve
@@ -4311,6 +4600,63 @@ fields and remain in the retained source record. When duplicate records for an
 attached built-in dimension extension occur, the first serialized matching
 record owns the extension state.
 
+#### 18.1.1 Dimension annotations
+
+CADIR states a dimension object as two PMI annotations: the dimension
+`rhino:dimension:pmi#<key>` and its presentation `rhino:presentation:pmi#<key>`.
+The dimension has the object's name and the presentation its visibility. A
+center mark is one presentation with the form `CenterMark` and its radius. A
+dimension that is a member of an instance definition is retained.
+
+The dimension is `Linear`, `Angular`, `Diameter`, `Radius`, or `Ordinate`. The
+objects that a dimension measures are not stored as references, so it has no
+targets. A model-space dimension measures the model, and a page-space dimension
+that names a detail view measures that view. A page-space dimension that names
+none measures the sheet of its page, where its plane is parallel to the page;
+the direction of a skew one has no member and a `drawing.fact-unstated` loss. A
+linear dimension is measured along its plane's x axis, and an ordinate along the
+plane axis it selects: as a model direction in model space, as the sheet's x or
+y axis on a page, and as the model direction that the page direction has in the
+measured detail view where it is neither.
+
+The nominal is the measured value of section 18.1, a derived field, except the
+angle of a legacy angular dimension, which is stored. A length is stated in
+model space, on a page whose unit is the model unit, and on a page where the
+dimension names no detail view and its distance scale is one. openNURBS does
+not settle which of the two units another page length has after its distance
+scale, so it is named in `drawing.fact-unstated`.
+
+A model-space presentation lies in the dimension's plane, with two-dimensional
+members in plane coordinates. A page-space presentation lies on its sheet
+(section 18.3), with them in sheet millimetres; the plane is parallel to the
+page, and `rotation` is the sheet angle of its x axis, where its z axis points
+to the reader. A page that the document has no sheet for, and a plane that is not
+parallel to the page, give no placement and a `drawing.fact-unstated` loss. `at`
+is the text point where the dimension stores one that it uses. A text's `anchor` is its stored
+alignment: horizontal left, center, or right, and vertical top (0), bottom of top, which is the
+baseline of the first line (2), middle (3), or bottom of the bounding box (6). Bottom (5), and the
+bottom of a V5 justification, is the baseline of the last line, which is an anchor in a text of one
+line that is not wrapped. A V5 justification with neither bit of a direction is left or bottom. Any
+other alignment, an archive version 2 to 4 text, and a dimension state no anchor. A dot's anchor is
+its centre. `line_at` is the
+dimension-line point, and of an ordinate the leader point. The anchors of a
+linear dimension are the plane origin and the definition point; of a radial
+dimension the point on the circle; of an ordinate the definition point. An
+angular dimension has none. Text height is the stored one of a legacy dimension.
+
+The user text is the presentation's text where it replaces the number. A user
+text that is blank or `<>` shows the number. A text around `<>`, or with a field
+`%<...>%`, is the option `rhino:user_text`; a field also has a
+`drawing.fact-unstated` loss. The shown text is the option `rhino:rich_text`
+where it differs. RTF text is stated without its markup, and a stacked fraction
+`[[a/b]]` as `a/b`. The other stored facts are options: on the dimension
+`rhino:annotation_type`, `rhino:distance_scale` where it is not one, and
+`rhino:detail_measured` where the detail view is not one the document states; on
+the presentation the style reference, arrow flips and position, text scaling,
+horizontal direction, justification, text display mode, angular directions and
+extension offsets, ordinate kink offsets, the V2 points and radius, and, on a
+page, `rhino:plane_origin`.
+
 ### 18.2 Hatches
 
 `ON_Hatch` uses packed version 1.1 before archive 60 and packed version 1.2 in
@@ -4362,17 +4708,17 @@ when the minor-1 hatch has a valid nonzero base point. Archive versions below
 the base point in the inline minor-2 hatch field instead. The obsolete hatch
 extension is consumed after reading: each valid matching record applies its
 base point in serialized order, so the last valid record owns the hatch base
-point, and no such extension remains attached to the hatch. CADIR maps the
-consumed base point to the hatch basepoint and retains no separate userdata
-field.
+point, and no such extension remains attached to the hatch. The decoder
+applies the consumed base point to the hatch record it reads and retains no
+separate userdata field.
 
-For archive versions below 50, a nonzero base point has no serialized carrier;
-the CADIR basepoint is therefore `[0,0]`. For every accepted hatch object,
-CADIR creates one native hatch feature and one linked neutral curve for each
-ordered loop. The feature retains the pattern archive index, pattern scale,
-pattern rotation, and converted basepoint as native parameters. The hatch
-pattern is not converted into a neutral filled region; the source object record
-remains retained for native fidelity and this boundary emits the
+For archive versions below 50, a nonzero base point has no serialized carrier.
+For every accepted hatch object, CADIR creates one linked neutral curve for
+each ordered loop and one native `hatch` feature (section 7.1.1), which holds
+the pattern index, scale, and rotation, the hatch plane, the base point where
+the file stores one, and the role and curve of each loop. The hatch pattern is
+not converted into a neutral filled region; the source object record remains
+retained for native fidelity and this boundary emits the
 `hatch.fill-not-transferred` warning.
 
 Archive version 60 and later may attach `ON_GradientColorData` class userdata
@@ -4410,18 +4756,15 @@ closes the gradient-data chunk at its own boundary. Gradient start and end
 coordinates use document length conversion. Repeat and stop positions are
 unitless.
 
-The CADIR decision is to expose a recognized gradient userdata item as the
-hatch feature's native `gradient` parameter. Its JSON value contains the
-gradient type name and numeric value, scaled start and end points, repeat, and
-ordered RGBA stops. The hatch fill is still not rendered as neutral fill
-geometry; the source object record remains retained for native fidelity.
+A recognized gradient userdata item is stated in the `gradient` keys of the
+hatch feature. The hatch fill is not rendered as neutral fill geometry; the
+source object record remains retained for native fidelity.
 
 If a registered gradient userdata item has an unsupported outer anonymous
 major or fails its bounded field grammar, the hatch class data and loop curves
-remain typed. The `gradient` parameter is omitted, the codec emits the existing
-`hatch userdata extension failed` diagnostic, and the complete containing
-`TCODE_OBJECT_RECORD` remains retained. No field from the failed gradient
-payload enters typed native data.
+remain typed. The codec emits the existing `hatch userdata extension failed`
+diagnostic, and the complete containing `TCODE_OBJECT_RECORD` remains retained.
+No field from the failed gradient payload enters the hatch feature.
 
 ### 18.3 Detail views
 
@@ -4447,20 +4790,43 @@ geometry. Each child reader consumes its known prefix and skips remaining bytes
 before that child's bounded end. The boundary uses the ordinary NURBS curve
 layout without a class wrapper. OpenNURBS writes and reads the member's
 positive source dimension and its corresponding control-point coordinates. The
-page-layout coordinates are the x and y control-point coordinates in
-millimeters, and are not multiplied by the model document scale. CADIR
-decision: typed detail admission accepts dimensions 2 and 3; a dimension-2
-pole receives a zero z coordinate in CADIR, and a dimension-3 pole retains its
-z coordinate. The page-per-model ratio is finite, nonnegative, and
-dimensionless; detail minor 0 defaults it to zero.
+page coordinates are the x and y control-point coordinates in the page unit
+(section 20.4). CADIR decision: typed detail admission accepts dimensions 2 and
+3; a dimension-2 pole receives a zero z coordinate in CADIR, and a dimension-3
+pole retains its z coordinate. The page-per-model ratio is finite, nonnegative,
+and dimensionless; detail minor 0 defaults it to zero.
 
-CADIR creates one native `detail_view` feature and one linked neutral curve for
-each accepted detail object. The feature retains the page-per-model ratio and
-the boundary link. It retains the bounded `ON_3dmView` payload as `view_bytes`
-and `view_sha256` native properties; the view state is not decoded into the
-neutral `views` arena. This is a CADIR transfer boundary and emits
-`detail.view-not-transferred`; the source detail object remains retained for
-native fidelity.
+#### 18.3.1 Layouts
+
+A page is a view of the active-view list whose view-attributes type is 1
+(page). An object whose active space is page (2 in version-2 attributes, 1 in
+version-1 attributes) lies on the page whose viewport has the UUID that the
+object states: item 20 of version-2 attributes, and in version-1 attributes the
+first UUID of the explicit display-material pair whose second is
+`9BBB37E9-2131-4FB8-B9C6-5524859B98B8`. The coordinates of such an object are
+page coordinates: x to the right and y up from the lower-left corner of the
+page, in the page unit.
+
+CADIR states a page as the sheet `rhino:layout:drawing#active-<index>` with the
+view's name, the page-settings width and height, or the view-attributes page
+width and height where the settings' are not positive, and the page number as
+the option `rhino:page_number`.
+
+A detail object is a view `rhino:detail:drawing#<key>` that the sheet of its
+page lists. Its position on the sheet is the center of the box of the boundary's
+poles, and the boundary is a linked neutral curve. The view's `origin` is the
+model point at the center of the frustum, on the near plane for a perspective
+projection; `direction` is the camera's z axis and `x_direction` its x axis.
+`perspective` is the near distance, stated where the frustum is centered on the
+camera axis. The scale is the page-per-model ratio of a parallel projection
+where it is positive, and otherwise the ratio of the box to the frustum window
+where the two axes agree, a derived field. A view whose three view-scale values
+are not one states no scale. A ratio that the view does not state is the option
+`rhino:page_per_model_ratio`. The name is the object's, and otherwise the view's.
+The view state is a `native.rhino.views` record, `rhino:document:view#detail-<n>`.
+A detail that names no page of the document, and a missing camera, eye, or
+scale, are named in `drawing.fact-unstated`. A detail that is a member of an
+instance definition is retained.
 
 ### 18.4 NURBS cages
 
@@ -4494,12 +4860,8 @@ When a cage is nested in a morph-control end chunk, the cage's anonymous
 chunk is its own boundary. A cage suffix ends at that child boundary and does
 not consume the enclosing morph-control fields.
 
-CADIR creates one native `nurbs_cage` feature for each accepted cage. Its
-parameters retain dimension, rational form, orders, and control counts; its
-native properties retain the three knot vectors, converted control points, and
-rational weights. Knot values and weights remain unscaled. The cage is not
-converted into a neutral lattice, so the source object remains retained for
-native fidelity and this boundary emits `cage.lattice-not-transferred`.
+CADIR creates one native `nurbs_cage` feature for each accepted cage (section
+7.1.1). The cage is not converted into a neutral lattice.
 
 ### 18.5 Morph controls
 
@@ -4558,32 +4920,21 @@ Legacy morph-control major version 1 is the cage variant. Its field order is a
 complete NURBS cage, captive UUID list, and start `ON_Xform`. It has no
 localizers and defaults tolerance and both option flags to zero or false.
 
-CADIR creates one native `morph_control` feature. Its parameters retain the
-variant, sorted captive UUIDs, tolerance, quick-preview flag, preserve-
-structure flag, and any resolved captive-object links. Variant 1 retains the
-start and end NURBS curves; variant 2 retains the start and end NURBS surfaces;
-variant 3 retains the start transform and end cage. Each localizer retains its
-type, point, vector, distance interval, and optional curve or surface. The
+CADIR creates one native `morph_control` feature (section 7.1.1). The
 deformation is not applied to captive objects: the source morph object remains
 retained for native fidelity and emits `morph.deformation-not-applied`.
 
 ### 18.6 Persistent polyedge references
 
 CADIR does not create neutral geometry for an `ON_PolyEdgeCurve`. It creates
-one native `polyedge_reference` feature. Its `construction` property retains
-the polycurve parameter array and, in segment order, each referenced object
-UUID, component type and index, edge and trim domains, proxy-reversal byte,
-polyedge segment domain, and referenced-curve domain. A uniquely resolved
-segment UUID becomes `segment_N_object` in the feature parameters and links
-the feature to that source object record. A missing or ambiguous UUID leaves
-that parameter absent and emits the corresponding reference loss.
-
-CADIR retains the polyedge source record and emits
+one native `polyedge_reference` feature (section 7.1.1), which picks each
+segment's object. A missing or ambiguous segment UUID emits the corresponding
+reference loss. CADIR retains the polyedge source record and emits
 `polyedge.references-not-resolved` because the construction is not a neutral
-binding, even when every segment UUID resolves to a source record. The
-polyedge parameter array and all segment domains remain numeric construction
-values; CADIR does not apply document-length scaling to them. Referenced
-carrier geometry is scaled by its own geometry rule.
+binding, even when every segment UUID resolves to a source record. The polyedge
+parameter array and all segment domains remain numeric construction values;
+CADIR does not apply document-length scaling to them. Referenced carrier
+geometry is scaled by its own geometry rule.
 
 ## 19. Exact gates and invariants
 
@@ -5463,8 +5814,9 @@ payload has no modern height, secondary-text, font, or display fields, those
 fields use neutral values: height `0`, empty secondary text and font, and
 false display flags. V2 annotation arrows enter
 `native.rhino.annotation_arrows` with their scaled tail and head points and
-source links. CADIR does not create a neutral curve or semantic annotation
-for an arrow because the V2 class carries only its display endpoints.
+source links. CADIR does not create a neutral curve or a presentation for an
+arrow: it is a leader in space with no plane, and a presentation's leader path
+lies in a plane.
 
 The remaining V2 annotation classes use these class UUIDs:
 
@@ -5549,22 +5901,19 @@ dimensions and text objects have no source point-count gate. A failed minimum
 gate clears the converted point array. These conversion gates are separate
 from the CADIR admission decision below.
 
-CADIR decision: V2 linear, radial, and angular dimensions enter the semantic
-annotation arena. Linear and radial admission requires the points needed for
+CADIR decision: V2 linear, radial, and angular dimensions are dimension
+annotations (section 18.1.1). Linear and radial admission requires the points needed for
 the roles above; angular admission requires two direction points. A record
 that does not provide those roles remains retained and does not receive a
-typed semantic definition. The semantic measurement for linear and radial
-families is the source numeric distance after document-unit conversion. The
-semantic angular measurement is the stored angle in radians. Its degree
-conversion is retained as `v2_numeric_value_degrees`; this is the
-stored V2 value, not the possibly recomputed angle from the V2-to-V5
-conversion path.
-`v2_points`, `v2_default_text`, and the angular `v2_angle_radians` and
-`v2_radius` parameters preserve the V2 fields that have no common neutral
-field. CADIR uses the explicit stored angular values for its neutral
+typed definition. The nominal of linear and radial families is the source
+numeric distance after document-unit conversion. The angular nominal is the
+stored angle in radians; this is the stored V2 value, not the possibly
+recomputed angle from the V2-to-V5 conversion path. The options `rhino:points`,
+`rhino:radius`, and `rhino:default_text` preserve the V2 fields that have no
+member. CADIR uses the explicit stored angular values for its neutral
 dimension-line point and retains the source direction vectors unchanged; the
 source conversion may recompute an angular plane, angle, and radius from valid
-direction vectors. Linear text uses the default semantic text location
+direction vectors. Linear text uses the default text location
 because the V2-to-V5 conversion does not enable user positioning for that
 family. Radial and angular text use their optional points only when the
 serialized flag is true.
@@ -5578,8 +5927,8 @@ type 6 or 7 receives the native `leader` or `text` kind; all other base types,
 including recognized dimension types, use native kind `annotation` and retain
 the numeric `annotation_type`. An unrecognized type also remains a native
 `annotation` record with its raw signed `i32` value; CADIR does not apply the
-source reader's fallback to `dtNothing`. No V2 text or leader is fabricated as
-a modern dimension or curve.
+source reader's fallback to `dtNothing`. Each record is also a presentation
+(section 20.3.1), a direct base annotation of another kind one without a form.
 
 Group and light records use packed major-1 versions. The group class UUID is
 `721D9F97-3645-44C4-8BE6-B2CF697D25CE`. A group table record is:
@@ -6128,7 +6477,7 @@ CADIR maps the class data to one `native.rhino.text_dots` record. Center
 coordinates are model-space lengths and are converted to millimeters using the
 document unit scale. Height in points, both UTF-16 strings, font face, and the
 four display flags are not scaled. The record links to its object record and
-does not create a neutral model point or other geometry carrier.
+creates no geometry carrier; the dot is a presentation.
 
 In archive versions 2 through 4, the V5 text and leader class-data payload has
 no outer anonymous chunk. It begins with packed version 1.0 and stores the
@@ -6183,6 +6532,26 @@ record under `controls.font_characteristics`, represented by its source offset,
 byte length, and SHA-256. CADIR does not create a second text-style identity
 for this embedded resource. The child uses the font grammar above, and its
 complete source record remains available through native-record fidelity.
+
+#### 20.3.1 Text, leader, and dot annotations
+
+CADIR states each text, leader, and text-dot object, and each V2 annotation that
+is no dimension, as the presentation `rhino:presentation:pmi#<key>` with the
+object's name and visibility; the native record keeps every stored field. A text
+and a dot are a `Note`, a leader is a `Leader` with its points as the path, and
+a V2 annotation of another kind states no form. A text or a leader lies in its
+plane at the plane origin, or on its sheet, as a dimension does (section
+18.1.1). The rotation of a modern text's content is the placement's `rotation`,
+on a sheet added to the angle of the plane's x axis. openNURBS turns no leader
+and no dimension by it. A dot lies at its model point, or at its point on the sheet. The text
+is the user text of a V4 or V5 annotation where it is not blank, and otherwise,
+or where the user text has a field that the rich text shows evaluated, the rich
+text, without RTF markup and with a stacked fraction `[[a/b]]` as `a/b`.
+A dot's text has no markup. A text with a field `%<...>%`, RTF that does not read, and a placement that
+cannot be stated have a `drawing.fact-unstated` loss. The text style is the
+stored height of a legacy annotation and the font face of a V2 text or a dot. A
+dot's secondary text is the option `rhino:secondary_text`. An annotation that is
+a member of an instance definition is retained.
 
 ### 20.4 Views and document presentation
 
@@ -6906,7 +7275,9 @@ parent. Linetype source values are 0 layer, 1 object, and 3 parent. The
 parent values fall back to the layer when no parent exists.
 
 The page-units anonymous child is a boundary wrapper; its body starts with the
-ordinary `i32` units structure version from §8.2. The earth-anchor body is:
+ordinary `i32` units structure version from §8.2. The page unit is the length
+unit of page coordinates; a file that stores none has its pages in the model
+unit. The earth-anchor body is:
 
 ```text
 i32 anonymous major = 1

@@ -80,7 +80,7 @@ pub(super) fn point_at(
                 return Ok(None);
             }
             super::evaluation::nurbs_curve_point(ctx, curve, parameter)?
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         }
         _ => None,
     })
@@ -397,6 +397,8 @@ mod tests {
     use cadmpeg_ir::geometry::SolvedCurveGeometry;
     use cadmpeg_ir::math::Point3;
 
+    const EPS_COORD: f64 = 1.0e-12;
+
     fn scan(
         ctx: &DecodeContext<'_>,
         bytes: &[u8],
@@ -652,7 +654,7 @@ mod tests {
         )
         .expect("evaluate the point")
         .expect("valid NURBS parameter");
-        assert!((point.x - 20.0 / 3.0).abs() < 1.0e-12);
+        assert!((point.x - 20.0 / 3.0).abs() < EPS_COORD);
     }
 
     #[test]

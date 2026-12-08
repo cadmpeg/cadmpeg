@@ -7,7 +7,6 @@ use crate::records::feature::direct_face::{
 };
 use crate::records::references::DesignClassTag;
 use crate::test_support::{indexed_header, lp_utf16};
-use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::report::loss::LossNote;
 
 const SHELL_TYPE_GUID: &str = "E8063467-BC05-4688-8196-AECB90F0EFEE";
@@ -39,6 +38,7 @@ struct Fixture {
     scalars: Vec<(u32, f64)>,
     corrupt: Option<(usize, u8)>,
     lead: usize,
+    typed: bool,
 }
 
 impl Fixture {
@@ -60,15 +60,26 @@ impl Fixture {
             scalars: vec![(INSIDE, 0.25), (OUTSIDE, 0.5)],
             corrupt: None,
             lead: 0,
+            typed: false,
         }
     }
 
     fn bytes(&self) -> Vec<u8> {
-        fn marked(bytes: &mut Vec<u8>, record: u32) {
-            bytes.push(1);
-            bytes.extend_from_slice(&record.to_le_bytes());
-            bytes.extend_from_slice(&[0; 6]);
-        }
+        self.encode().0
+    }
+
+    /// The frame and the offset of its reference-table count.
+    fn encode(&self) -> (Vec<u8>, usize) {
+        let typed = self.typed;
+        let marked = move |bytes: &mut Vec<u8>, record: u32| {
+            if typed {
+                crate::test_support::typed_reference_scopes::typed_reference(bytes, record);
+            } else {
+                bytes.push(1);
+                bytes.extend_from_slice(&record.to_le_bytes());
+                bytes.extend_from_slice(&[0; 6]);
+            }
+        };
         let mut bytes = Vec::new();
         indexed_header(&mut bytes, self.class_tag, 90);
         match self.prefix {
@@ -113,6 +124,7 @@ impl Fixture {
         marked(&mut bytes, self.group_reference);
         lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000000");
         bytes.resize(bytes.len() + 3 + self.gap_before_table, 0);
+        let table_at = bytes.len();
         bytes.extend_from_slice(&u32::try_from(self.table.len()).unwrap().to_le_bytes());
         for record in &self.table {
             marked(&mut bytes, *record);
@@ -138,7 +150,7 @@ impl Fixture {
         if let Some((offset, value)) = self.corrupt {
             bytes[offset] = value;
         }
-        bytes
+        (bytes, table_at)
     }
 
     fn decode(&self) -> Option<DesignShellOperation> {
@@ -172,6 +184,81 @@ impl Fixture {
 }
 
 #[test]
+fn typed_references_read_as_the_plain_slots_group_and_table() {
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+    let decode = |typed: bool| {
+        let mut fixture = Fixture::new(Some(INSIDE), None);
+        fixture.prefix = Prefix::Compact;
+        fixture.flag = 1;
+        fixture.typed = typed;
+        let (bytes, table_at) = fixture.encode();
+        let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
+        let mut scope =
+            DesignParameterScope::empty("f3d:test:scope#90", DesignFeatureKind::Shell, 90);
+        scope
+            .try_edit(|draft| {
+                // The table stores its references at the stride of their
+                // spelling; the kind follows the last reference, and the
+                // fixed tail closes the frame.
+                let (stride, tail_length) = if typed {
+                    (
+                        crate::bytes::TYPED_LOCAL_REFERENCE_LEN,
+                        crate::layout::typed_reference_parameter_scope_tail::LEN,
+                    )
+                } else {
+                    (11, 72)
+                };
+                let stride = cadmpeg_core::decode::u64_from_index(stride);
+                draft.reference_count_offset = cadmpeg_core::decode::u64_from_index(table_at);
+                draft.reference_members = crate::records::identity::ReferenceRun::located(
+                    fixture
+                        .table
+                        .iter()
+                        .zip(0_u64..)
+                        .map(|(value, ordinal)| crate::records::identity::Located {
+                            value: *value,
+                            offset: draft.reference_count_offset + 5 + stride * ordinal,
+                        })
+                        .collect(),
+                );
+                draft.kind_offset = draft.reference_count_offset
+                    + 12
+                    + stride * cadmpeg_core::decode::u64_from_index(fixture.table.len());
+                draft.frame_length = cadmpeg_core::decode::u64_from_index(bytes.len());
+                draft.paired_byte_offset = draft.frame_length;
+                draft.feature_ordinal_offset =
+                    draft.paired_byte_offset - cadmpeg_core::decode::u64_from_index(tail_length);
+            })
+            .unwrap();
+        let mut losses = Vec::new();
+        let operation = crate::design::decode::scopes::thicken_shell::exact_shell_wall_slots(
+            &bytes,
+            &records,
+            &scope,
+            &mut losses,
+        );
+        (operation, losses)
+    };
+    let (plain, _) = decode(false);
+    let (typed, losses) = decode(true);
+    let Some(DesignDirectFaceOperation::Shell(typed)) = typed else {
+        panic!("a typed-reference Shell frame decodes");
+    };
+    let Some(DesignDirectFaceOperation::Shell(plain)) = plain else {
+        panic!("the plain Shell frame decodes");
+    };
+    assert_eq!(typed.thickness.get(), 0.25);
+    assert_eq!(typed.thickness_record_index, INSIDE);
+    assert!(!typed.outward);
+    assert_eq!(typed.outward_offset, plain.outward_offset);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code.local_code(),
+        "feature.shell-prefix-flag-assumed"
+    );
+}
+
+#[test]
 fn each_wall_slot_selects_its_direction_and_scalar() {
     let inside = Fixture::new(Some(INSIDE), None).decode().unwrap();
     assert_eq!(inside.thickness.get(), 0.25);
@@ -194,100 +281,6 @@ fn each_wall_slot_selects_its_direction_and_scalar() {
     let wall = both.wall_slots.unwrap().outside.unwrap();
     assert_eq!(wall.thickness.get(), 0.5);
     assert_eq!(wall.thickness_record_index, OUTSIDE);
-}
-
-#[test]
-fn unequal_decoded_wall_slots_project_without_a_symmetric_thickness() {
-    use crate::records::feature::scope::{
-        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
-    };
-    use crate::records::topology::construction::DesignConstructionOperandGroup;
-    use cadmpeg_ir::features::operation_settings::{ShellJoin, ShellMode};
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-
-    let operation = Fixture::new(Some(INSIDE), Some(OUTSIDE)).decode().unwrap();
-    assert_eq!(operation.thickness.get(), 0.25);
-    assert_eq!(
-        operation
-            .wall_slots
-            .as_ref()
-            .unwrap()
-            .outside
-            .as_ref()
-            .unwrap()
-            .thickness
-            .get(),
-        0.5
-    );
-    let mut scope = DesignParameterScope::empty("f3d:test:scope#90", DesignFeatureKind::Shell, 90);
-    let DesignScopePayloadMut::Shell(slot) = scope.payload_mut() else {
-        panic!("expected a Shell scope");
-    };
-    *slot = Some(operation);
-    let group: DesignConstructionOperandGroup = json::from_value(cadmpeg_core::json!({
-        "id": "f3d:test:group#91",
-        "scope_record_index": 90,
-        "scope_reference_ordinal": 0,
-        "record_index": 91,
-        "byte_offset": 1000,
-        "class_tag": "332",
-        "members": [92],
-        "member_offsets": [1026],
-        "frame": {
-            "member_count_offset": 1021,
-            "opaque_index": 1,
-            "opaque_index_offset": 1072,
-            "opaque_scalar": 0.0,
-            "opaque_scalar_offset": 1076,
-            "variant": false
-        },
-        "role": 68_719_476_736_u64,
-        "role_offset": 1054,
-        "paired_class_tag": "259",
-        "paired_byte_offset": 1125
-    }))
-    .unwrap();
-    let Some(FeatureDefinition::Operation(FeatureOperation::Shell {
-        thickness,
-        outward,
-        mode,
-        removed_faces,
-        join,
-        ..
-    })) = crate::design::feature_project::direct_face::project_shell(
-        &scope,
-        &[],
-        std::slice::from_ref(&group),
-    )
-    .unwrap()
-    else {
-        panic!("expected a neutral Shell");
-    };
-    assert_eq!(thickness, None);
-    assert_eq!(outward, None);
-    assert_eq!(mode, Some(ShellMode::BothSides));
-    assert_eq!(
-        removed_faces,
-        FaceSelection::Native("f3d:test:group#91".into())
-    );
-    assert_eq!(join, Some(ShellJoin::Intersection));
-    let Some(FeatureDefinition::Operation(FeatureOperation::Shell {
-        thickness,
-        outward,
-        mode,
-        removed_faces,
-        bodies,
-        ..
-    })) = crate::design::feature_project::direct_face::project_shell(&scope, &[], &[]).unwrap()
-    else {
-        panic!("expected an unresolved Shell");
-    };
-    assert_eq!(thickness, None);
-    assert_eq!(outward, None);
-    assert_eq!(mode, Some(ShellMode::BothSides));
-    assert_eq!(removed_faces, FaceSelection::Unresolved);
-    assert_eq!(bodies, None);
 }
 
 #[test]

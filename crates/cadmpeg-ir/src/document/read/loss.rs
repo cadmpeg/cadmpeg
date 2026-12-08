@@ -41,8 +41,9 @@ impl ReadLossCode {
     }
 
     pub(crate) fn kind(self) -> LossKind {
+        let floor = (self != Self::MemberIgnored).then_some(Severity::Info);
         NamespacedLossKind::new(NAMESPACE, self.code(), LossTaxonomy::DecodeDiagnostic)
-            .with_strict_floor(Some(Severity::Info))
+            .with_strict_floor(floor)
             .into()
     }
 

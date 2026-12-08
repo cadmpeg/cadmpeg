@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::topology::Sense;
@@ -227,7 +226,7 @@ fn reversed_nurbs_edge(gap: f64) -> CadIr {
         if moved.contains(&point.id) {
             let p = point.position().get();
             let off = cadmpeg_ir::math::Point3::new(p.x + 0.6 * gap, p.y, p.z + 0.8 * gap);
-            point.set_position(cadmpeg_ir::features::geometry::FinitePoint3::new(off).unwrap());
+            point.set_position(cadmpeg_ir::units::FinitePoint3::new(off).unwrap());
         }
     }
     ir
@@ -248,7 +247,7 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
         .find(|edge| edge.curve().is_some())
         .unwrap();
     assert!(reversed_edges(&ir).unwrap().edges.contains(&edge.id));
-    let source = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let source = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(
         !format!("{:?}", source.findings).contains("runs against its curve"),
         "{:?}",
@@ -286,7 +285,7 @@ fn a_nurbs_edge_against_its_coedges_reads_back_along_its_curve() {
         "{} edges, curves {kinds:#?}",
         decoded.geometry.edges.len()
     );
-    let report = cadmpeg_ir::validate_neutral(&decoded, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(&decoded).unwrap();
     let findings = format!("{:?}", report.findings);
     assert!(!findings.contains("runs against its curve"), "{findings}");
 }

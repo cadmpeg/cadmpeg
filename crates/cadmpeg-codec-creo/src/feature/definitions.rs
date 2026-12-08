@@ -1483,7 +1483,8 @@ impl SourcePosition {
     }
 }
 
-/// Definition naming before and after a join selects the owner as its identity.
+/// A definition is named by its stored identifier, or by the owner that a
+/// replay binding or an exact owner join selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DefinitionIdentity {
     /// A recorded or inherited identifier, with ownership independent of its name.
@@ -2782,20 +2783,21 @@ fn trim_entity_table(payload: &[u8], start: usize, end: usize) -> Option<Feature
     let table = find_bytes(payload, b"ent_tab\0", start, end)?;
     let header = trim_table_header(payload, b"ent_tab\0", start, end);
     let prototype = find_bytes(payload, b"entry_ptr(entity_entry)", table, end)?;
-    let mut cursor = header
-        .and_then(|header| {
+    let mut cursor = find_bytes(payload, &[0xf2, psb::token::ENTITY_REF], prototype, end)
+        .and_then(|close| {
+            psb::reference_id(payload, close + 2)
+                .ok()
+                .map(|(_, next)| next)
+        })
+        .or_else(|| {
+            let header = header?;
             (prototype..end).find_map(|offset| {
                 (payload.get(offset..offset + 3) == Some(&[0xf4, 0x04, psb::token::ENTITY_REF]))
                     .then_some(())?;
-                let (class, after_reference) = psb::reference_id(payload, offset + 3).ok()?;
-                (class == header.classes.table && payload.get(after_reference) == Some(&0xe2))
-                    .then_some(after_reference + 1)
+                let (class, next) = psb::reference_id(payload, offset + 3).ok()?;
+                (class == header.classes.table && payload.get(next) == Some(&0xe2))
+                    .then_some(next + 1)
             })
-        })
-        .or_else(|| {
-            let close = find_bytes(payload, &[0xf2, psb::token::ENTITY_REF], prototype, end)?;
-            let (_, after_reference) = psb::reference_id(payload, close + 2).ok()?;
-            Some(after_reference)
         })?;
     if payload.get(cursor) == Some(&0xe3) {
         cursor += 1;
@@ -3449,6 +3451,31 @@ fn trim_vertex_table(
     cursor = first_marker;
 
     let mut rows = Vec::new();
+    if let Some(header) = header {
+        if named_trim_vertex_prototype_complete(
+            payload,
+            table,
+            first_marker + marker_len,
+            header.classes,
+        ) {
+            let label = find_bytes(payload, b"ent_ids\0", table, first_marker)?;
+            let array = label + b"ent_ids\0".len();
+            let (count, mut position) = psb::compact_int(payload, array + 1);
+            let mut entities = Vec::new();
+            for _ in 0..count {
+                entities.push(next_segment_int(payload, &mut position)?);
+            }
+            let label = find_bytes(payload, b"vertex_id\0", position, first_marker)?;
+            let mut position = label + b"vertex_id\0".len();
+            let vertex_id = next_segment_int(payload, &mut position)?;
+            rows.push(FeatureTrimVertex {
+                section_coordinates: trim_vertex_intersection(&entities, segments, variables),
+                vertex_id,
+                entities,
+                offset: array,
+            });
+        }
+    }
     while cursor < region_end {
         if is_block_marker(cursor) {
             cursor += marker_len;
@@ -3754,8 +3781,8 @@ fn trim_line_line_intersection(
         second_end[1] - second_start[1],
         0.0,
     );
-    let first_unit = cadmpeg_ir::features::geometry::FiniteVector3::new(first)?.unit_nonzero()?;
-    let second_unit = cadmpeg_ir::features::geometry::FiniteVector3::new(second)?.unit_nonzero()?;
+    let first_unit = cadmpeg_ir::units::FiniteVector3::new(first)?.unit_nonzero()?;
+    let second_unit = cadmpeg_ir::units::FiniteVector3::new(second)?.unit_nonzero()?;
     if first_unit.cross(second_unit).z.abs() <= TRIM_INTERSECTION_EPS {
         return None;
     }
@@ -6957,10 +6984,25 @@ fn definitions_in_ranges(
                 )
                 .unwrap_or(end);
                 let body = payload[body_start..body_end].to_vec();
+                let owner = parameter_frame_owner(payload, field_offset, body_end);
+                let decoded_values = if kind == FeatureParameterFrameKind::LocalSystem
+                    && owner == FeatureParameterFrameOwner::SectionLocation
+                    && scalar::decode_compact_plane_rotation(&body, &cache)
+                        .and_then(Result::ok)
+                        .is_some_and(|frame| {
+                            frame.get()
+                                == [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
+                        }) {
+                    cadmpeg_ir::units::FiniteVector::new([
+                        1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0,
+                    ])
+                } else {
+                    scalar::decode_feature_local_system_slots(&body, &cache)
+                };
                 parameter_frames.push(FeatureParameterFrame {
                     kind,
-                    owner: parameter_frame_owner(payload, field_offset, body_end),
-                    decoded_values: scalar::decode_feature_local_system_slots(&body, &cache),
+                    owner,
+                    decoded_values,
                     body,
                     offset: field_offset,
                 });
@@ -7773,6 +7815,44 @@ pub(crate) fn bind_section_owners(
             },
         };
         definition.identity = identity;
+    }
+    definitions
+}
+
+/// Name each definition that stores no identifier by its owner, as a bound
+/// owner, when no other definition has that number as its identity or its
+/// owner. Otherwise the definition keeps identity zero and an offset-qualified
+/// name, so that one number never names two definitions.
+pub(crate) fn name_definitions_by_owner(
+    mut definitions: Vec<FeatureDefinition>,
+) -> Vec<FeatureDefinition> {
+    let unnamed_owner = |identity: DefinitionIdentity| match identity {
+        DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id,
+        } => owner_feature_id,
+        DefinitionIdentity::Parsed { .. } | DefinitionIdentity::BoundOwner { .. } => None,
+    };
+    let mut uses = BTreeMap::new();
+    for definition in &definitions {
+        let identity = definition.identity;
+        for number in [Some(identity.id()), identity.owner_feature_id()]
+            .into_iter()
+            .flatten()
+        {
+            *uses.entry(number).or_insert(0usize) += 1;
+        }
+    }
+    for definition in &mut definitions {
+        let Some(owner) = unnamed_owner(definition.identity) else {
+            continue;
+        };
+        if uses.get(&owner) == Some(&1) {
+            definition.identity = DefinitionIdentity::BoundOwner {
+                schema_id: None,
+                owner_feature_id: owner,
+            };
+        }
     }
     definitions
 }

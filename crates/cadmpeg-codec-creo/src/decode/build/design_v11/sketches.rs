@@ -7,8 +7,8 @@
 //! with a `Center` role. The decoder reads no section's support references,
 //! so a sketch's plane states the stored frame where the decoder reads one,
 //! and otherwise one input with no role and an `Unread` selection of the
-//! support (§5.9). A relation whose v10 reading has no v11 relation of
-//! the same meaning keeps its operands and values as a `Native` relation.
+//! support (§5.9). A relation row that states no relation of the vocabulary
+//! keeps its operands and values as a `Native` relation.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,31 +20,37 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, Contact, DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole,
     Operand, Planar, PlanarCurve, RadialMeasure, Sketch, SketchConstraint, SketchEntity,
     SketchPlane, SketchRelation, SketchSolve,
 };
-use cadmpeg_ir::design::projection::sketch::planar_curve;
-use cadmpeg_ir::design::selection::{Anchor, Picks, PrincipalEntity, Selection};
+use cadmpeg_ir::design::options::NativeOptions;
+use cadmpeg_ir::design::selection::{Anchor, Picks, Selection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    FeatureDefinition as LegacyDefinition, FeatureId, FeatureOperation as LegacyOperation,
-    ParameterId, SketchFeatureBinding,
-};
 use cadmpeg_ir::ids::IdentityNamespace;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::{Point2, Vector3};
-use cadmpeg_ir::scalar::Angle;
-use cadmpeg_ir::sketches::{
-    Sketch as LegacySketch, SketchAxis, SketchConstraintDefinitionInput as Input,
-    SketchCoordinateAxis, SketchEntity as LegacyEntity, SketchEntityId,
-    SketchGeometryDefinition as Geometry, SketchId, SketchLocus,
-};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::native::native_record_id;
+use cadmpeg_ir::scalar::{Angle, Length};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2, UnitVector3};
 
+use super::names::Names;
+use super::options;
 use crate::container::ContainerScan;
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::operation::{Extrude, FillBoundary, Operation, Profile, Revolve};
+use crate::decode::section::relation::{SectionLocus, SectionRelationKind};
+use crate::decode::section::{Section, SectionCurve, SectionGeometry};
+use crate::decode::sketch::axis::SectionAxis;
+use crate::decode::sketch_ids::{
+    feature_definition_has_sketch_design, model_sketch_id, section_owner_feature_id,
+    sketch_feature_id,
+};
+use crate::decode::uniqueness::exactly_one;
 
 const SKETCH_POINT: IdentityNamespace =
     cadmpeg_ir::identity_namespace!("creo", "model", "sketch_point");
@@ -55,111 +61,265 @@ const SKETCH_CENTER: IdentityNamespace =
 /// distance, in millimetres.
 const END_AGREEMENT: f64 = 1e-6;
 
-/// States every sketch whose owning feature the decoder reads, and returns
-/// the sketches a sketch feature of their own owns.
+/// Which feature owns each section the decoder reads (§6.1): the sketch
+/// feature whose row holds it, else the feature whose operation names it as
+/// its profile, else the feature its definition record names. A section no
+/// feature of the timeline holds is outside the timeline, in a sketch feature
+/// of its own (§5.2).
+pub(super) struct Owners<'a> {
+    sketches: BTreeMap<&'a SketchId, FeatureId>,
+    /// The section each feature's operation names.
+    profiles: BTreeMap<&'a FeatureId, &'a SketchId>,
+    /// The sketch of each listed sketch feature.
+    listed: BTreeMap<FeatureId, &'a SketchId>,
+    /// The section each feature owns whose role in its operation is not read.
+    held: BTreeMap<FeatureId, &'a SketchId>,
+    outside: Vec<&'a Section>,
+    /// The owner of each section that no row holds, by the sketch feature
+    /// identity its parameters state.
+    unlisted: BTreeMap<FeatureId, FeatureId>,
+}
+
+impl<'a> Owners<'a> {
+    pub(super) fn new(
+        scan: &ContainerScan,
+        timeline: &[&'a FeatureRecord],
+        sections: &'a [Section],
+    ) -> Result<Self, CodecError> {
+        let mut owners = Self {
+            sketches: BTreeMap::new(),
+            profiles: BTreeMap::new(),
+            listed: BTreeMap::new(),
+            held: BTreeMap::new(),
+            outside: Vec::new(),
+            unlisted: BTreeMap::new(),
+        };
+        for record in timeline {
+            if let Some(section) = profile(&record.operation, sections) {
+                owners.profiles.insert(&record.id, &section.id);
+            }
+        }
+        let joins = joins(scan)?;
+        for section in sections {
+            let join = joins.get(&section.id);
+            let holder = timeline
+                .iter()
+                .find(|record| {
+                    join.is_some_and(|join| join.row == record.id)
+                        && match &record.operation {
+                            Operation::Sketch(Some(sketch)) => *sketch == section.id,
+                            Operation::Sketch(None) => {
+                                joins.values().filter(|join| join.row == record.id).count() == 1
+                            }
+                            _ => false,
+                        }
+                })
+                .map(|record| &record.id);
+            if let Some(holder) = holder {
+                owners.listed.insert(holder.clone(), &section.id);
+                owners.sketches.insert(&section.id, holder.clone());
+                continue;
+            }
+            let unlisted = sketch_feature_id(&section.id)
+                .ok_or_else(|| CodecError::malformed("Creo section identity is malformed"))?;
+            let consumers = owners
+                .profiles
+                .iter()
+                .filter(|(_, sketch)| **sketch == &section.id);
+            let consumer = exactly_one(consumers).map(|(consumer, _)| (*consumer).clone());
+            let holder = join
+                .and_then(|join| join.definition.as_ref())
+                .filter(|holder| {
+                    !owners.profiles.contains_key(holder)
+                        && joins
+                            .values()
+                            .filter(|join| join.definition.as_ref() == Some(*holder))
+                            .count()
+                            == 1
+                        && timeline.iter().any(|record| {
+                            record.id == **holder
+                                && !matches!(record.operation, Operation::Sketch(_))
+                        })
+                });
+            let owner = match (consumer, holder) {
+                (Some(consumer), _) => consumer,
+                (None, Some(holder)) => {
+                    owners.held.insert(holder.clone(), &section.id);
+                    holder.clone()
+                }
+                (None, None) => {
+                    owners.outside.push(section);
+                    unlisted.clone()
+                }
+            };
+            owners.unlisted.insert(unlisted, owner.clone());
+            owners.sketches.insert(&section.id, owner);
+        }
+        Ok(owners)
+    }
+
+    /// The feature that owns `sketch`.
+    pub(super) fn owner(&self, sketch: &SketchId) -> Option<&FeatureId> {
+        self.sketches.get(sketch)
+    }
+
+    /// The section the operation of `feature` names.
+    pub(super) fn profile(&self, feature: &FeatureId) -> Option<&'a SketchId> {
+        self.profiles.get(feature).copied()
+    }
+
+    /// The sketch of the sketch feature `feature` of the timeline.
+    pub(super) fn listed_sketch(&self, feature: &FeatureId) -> Option<&'a SketchId> {
+        self.listed.get(feature).copied()
+    }
+
+    /// The section `feature` owns whose role in its operation is not read.
+    pub(super) fn held(&self, feature: &FeatureId) -> Option<&'a SketchId> {
+        self.held.get(feature).copied()
+    }
+
+    /// The feature of the design that owns the parameters of `feature`.
+    pub(super) fn stated<'b>(&'b self, feature: &'b FeatureId) -> &'b FeatureId {
+        self.unlisted.get(feature).unwrap_or(feature)
+    }
+
+    /// The sections no feature of the timeline owns, each with its sketch
+    /// feature.
+    pub(super) fn outside(&self) -> impl Iterator<Item = (&'a Section, &FeatureId)> {
+        self.outside
+            .iter()
+            .filter_map(|section| Some((*section, self.owner(&section.id)?)))
+    }
+}
+
+/// The section an operation names as its profile.
+fn profile<'a>(operation: &Operation, sections: &'a [Section]) -> Option<&'a Section> {
+    let (sketch, native) = match operation {
+        Operation::Extrude(Extrude { profile, .. })
+        | Operation::Revolve(Revolve { profile, .. }) => match profile {
+            Profile::Sketch(sketch) => (Some(sketch), None),
+            Profile::Native(native) => (None, Some(native)),
+            Profile::Unread => return None,
+        },
+        Operation::Fill(FillBoundary::Sketch(sketch)) => (Some(sketch), None),
+        _ => return None,
+    };
+    exactly_one(sections.iter().filter(|section| match (sketch, native) {
+        (Some(sketch), _) => section.id == *sketch,
+        (None, native) => native.is_some() && section.native_ref.as_ref() == native,
+    }))
+}
+
+/// The features a section's definition record joins it to.
+struct Join {
+    /// The feature whose row holds the definition, or the sketch feature of a
+    /// section no row holds.
+    row: FeatureId,
+    /// The feature the definition names.
+    definition: Option<FeatureId>,
+}
+
+fn joins(scan: &ContainerScan) -> Result<BTreeMap<SketchId, Join>, CodecError> {
+    let mut joins = BTreeMap::new();
+    for definition in &scan.features.definitions {
+        if !feature_definition_has_sketch_design(definition) {
+            continue;
+        }
+        let Some(sketch) = model_sketch_id(scan, definition) else {
+            continue;
+        };
+        let Some(row) = section_owner_feature_id(scan, definition.identity.id(), &sketch) else {
+            continue;
+        };
+        let definition = definition
+            .identity
+            .owner_feature_id()
+            .map(|id| crate::identity::compose_checked(&crate::identity::MODEL_FEATURE, id))
+            .transpose()?;
+        joins.entry(sketch).or_insert(Join { row, definition });
+    }
+    Ok(joins)
+}
+
+/// States every section.
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
-    scan: &ContainerScan,
+    sections: &[Section],
+    timeline: &[&FeatureRecord],
+    owners: &Owners<'_>,
+    names: &Names,
     ir: &mut CadIr,
-) -> Result<BTreeSet<SketchId>, CodecError> {
-    let (owners, standalone) = owners(scan, ir);
+) -> Result<(), CodecError> {
     let kinds = ir
         .design
         .parameters
         .iter()
-        .map(|parameter| (parameter.id.clone(), parameter.kind.clone()))
+        .filter_map(|parameter| Some((parameter.id.clone(), parameter.kind.clone()?)))
         .collect::<BTreeMap<_, _>>();
-    let mut sketches = Vec::new();
-    let mut entities = Vec::new();
-    let mut constraints = Vec::new();
-    let mut roles = BTreeMap::new();
-    for sketch in &ir.model.sketches {
-        let Some(owner) = owners.get(&sketch.id) else {
+    for section in sections {
+        let Some(owner) = owners.owner(&section.id) else {
             continue;
         };
+        let listed = owners
+            .listed_sketch(owner)
+            .and_then(|_| timeline.iter().find(|record| record.id == *owner));
+        let options = match listed {
+            Some(record) => options::options(record, names, owners)?,
+            None => NativeOptions::new(),
+        };
+        let at = if names.lists(owner) {
+            Anchor::Input
+        } else {
+            Anchor::Current
+        };
         ctx.charge_entities(1, "project Creo v11 sketch")?;
-        sketches.push(project_sketch(sketch, owner));
-        let record = |native_ref: &Option<String>| record(sketch, native_ref.as_ref());
-        let mut points = Points::new(
-            sketch,
-            ir.model
-                .sketch_entities
-                .iter()
-                .filter(|entity| entity.sketch == sketch.id),
-        )?;
-        for entity in ir
-            .model
-            .sketch_entities
-            .iter()
-            .filter(|entity| entity.sketch == sketch.id)
-        {
-            ctx.charge_entities(1, "project Creo v11 sketch entity")?;
-            let mut projected = project_entity(entity)?;
-            projected.native_ref = record(&entity.native_ref);
-            entities.push(projected);
+        let mut sketch = project_sketch(section, owner, at, options);
+        if let Some(record) = listed {
+            sketch.source_settings = options::source_settings(record)?;
         }
-        for constraint in ir
-            .model
-            .sketch_constraints
-            .iter()
-            .filter(|constraint| constraint.sketch == sketch.id)
-        {
-            let Some(relation) = relation(constraint.definition.kind(), &mut points, &kinds)?
-            else {
-                continue;
-            };
+        ir.design.sketches.push(sketch);
+        let mut points = Points::new(section)?;
+        let first = ir.design.sketch_entities.len();
+        for curve in &section.curves {
+            ctx.charge_entities(1, "project Creo v11 sketch entity")?;
+            ir.design
+                .sketch_entities
+                .push(project_entity(section, curve)?);
+        }
+        for stated in &section.relations {
             ctx.charge_entities(1, "project Creo v11 sketch constraint")?;
-            constraints.push(SketchConstraint {
-                id: constraint.id.clone(),
-                sketch: sketch.id.clone(),
-                relation,
-                name: constraint.name.clone(),
-                active: constraint.active.map(Dimension::Literal),
+            ir.design.sketch_constraints.push(SketchConstraint {
+                id: stated.id.clone(),
+                sketch: section.id.clone(),
+                relation: relation(&stated.kind, &mut points, &kinds)?,
+                name: None,
+                active: stated.active.map(Dimension::Literal),
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: record(&constraint.native_ref),
+                native_ref: section.native_ref.clone().and_then(native_record_id),
             });
         }
         ctx.charge_entities(
             cadmpeg_core::decode::u64_from_index(points.minted.len()),
             "project Creo v11 sketch point",
         )?;
-        roles.append(&mut points.roles);
-        entities.extend(points.minted.into_values());
-    }
-    for entity in &mut entities {
-        if let Some(roles) = roles.remove(&entity.id) {
-            entity.roles = roles;
+        ir.design
+            .sketch_entities
+            .extend(points.minted.into_values());
+        for entity in &mut ir.design.sketch_entities[first..] {
+            if let Some(roles) = points.roles.remove(&entity.id) {
+                entity.roles = roles;
+            }
         }
     }
-    sketches.sort_by(|a, b| a.id.cmp(&b.id));
-    entities.sort_by(|a, b| a.id.cmp(&b.id));
-    constraints.sort_by(|a, b| a.id.cmp(&b.id));
-    ir.design.sketches.extend(sketches);
-    ir.design.sketch_entities.extend(entities);
-    ir.design.sketch_constraints.extend(constraints);
-    Ok(standalone
-        .into_iter()
-        .filter(|sketch| owners.contains_key(sketch))
-        .collect())
+    Ok(())
 }
 
-/// The planar sketch a v10 sketch feature names.
-pub(super) fn sketch_of(operation: &LegacyOperation) -> Option<&SketchId> {
-    match operation {
-        LegacyOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(Some(sketch)),
-            ..
-        } => Some(sketch),
-        _ => None,
-    }
-}
-
-/// The native record a sketch record names: a saved entity is a part of its
-/// sketch's record, which is the record a v11 record names.
-fn record(sketch: &LegacySketch, native_ref: Option<&String>) -> Option<String> {
+/// The native record an entity names: a saved entity is a part of its
+/// section's record, which is the record the document holds.
+fn record(section: &Section, native_ref: Option<&String>) -> Option<String> {
     let native_ref = native_ref?;
-    match &sketch.native_ref {
+    match &section.native_ref {
         Some(parent)
             if native_ref
                 .strip_prefix(parent.as_str())
@@ -171,70 +331,30 @@ fn record(sketch: &LegacySketch, native_ref: Option<&String>) -> Option<String> 
     }
 }
 
-/// The feature that owns each sketch: its own sketch feature, else the
-/// feature the decoder joins its section to. The second set holds the
-/// sketches a sketch feature owns.
-fn owners(scan: &ContainerScan, ir: &CadIr) -> (BTreeMap<SketchId, FeatureId>, BTreeSet<SketchId>) {
-    let mut owners = BTreeMap::new();
-    let mut standalone = BTreeSet::new();
-    for feature in &ir.model.features {
-        let (LegacyDefinition::Operation(operation)
-        | LegacyDefinition::PostProcess { operation, .. }) = feature.evaluation.definition();
-        if let Some(sketch) = sketch_of(operation) {
-            owners.insert(sketch.clone(), feature.id.clone());
-            standalone.insert(sketch.clone());
-        }
-    }
-    let features = ir
-        .model
-        .features
-        .iter()
-        .map(|feature| &feature.id)
-        .collect::<BTreeSet<_>>();
-    for definition in &scan.features.definitions {
-        if !crate::decode::sketch_ids::feature_definition_has_sketch_design(definition) {
-            continue;
-        }
-        let Some(sketch) = crate::decode::sketch_ids::model_sketch_id(scan, definition) else {
-            continue;
-        };
-        let Some(owner) = crate::decode::sketch_ids::section_owner_feature_id(
-            scan,
-            definition.identity.id(),
-            &sketch,
-        ) else {
-            continue;
-        };
-        if features.contains(&owner) {
-            owners.entry(sketch).or_insert(owner);
-        }
-    }
-    (owners, standalone)
-}
-
-fn project_sketch(sketch: &LegacySketch, owner: &FeatureId) -> Sketch {
-    let resolved = sketch
-        .placement
-        .resolved()
-        .and_then(|(origin, normal, u_axis)| {
-            let z_axis = UnitVector3::normalized(normal.get())?;
-            let x_axis = UnitVector3::normalized(u_axis.get())?;
-            let y_axis =
-                UnitVector3::normalized(Vector3::from(z_axis).cross(Vector3::from(x_axis)))?;
-            Some(FrameValue {
-                origin,
-                x_axis,
-                y_axis,
-                z_axis,
-            })
-        });
+fn project_sketch(
+    section: &Section,
+    owner: &FeatureId,
+    at: Anchor,
+    native_options: NativeOptions,
+) -> Sketch {
+    let resolved = section.frame.as_ref().and_then(|frame| {
+        let z_axis = UnitVector3::normalized(frame.normal.get())?;
+        let x_axis = UnitVector3::normalized(frame.u_axis.get())?;
+        let y_axis = UnitVector3::normalized(Vector3::from(z_axis).cross(Vector3::from(x_axis)))?;
+        Some(FrameValue {
+            origin: frame.origin,
+            x_axis,
+            y_axis,
+            z_axis,
+        })
+    });
     let inputs = if resolved.is_some() {
         Vec::new()
     } else {
         vec![ConstructionInput {
             role: None,
             reference: Some(InputReference::Picks(Selection {
-                at: Anchor::Input,
+                at,
                 picks: Picks::Unread,
                 native: None,
             })),
@@ -243,9 +363,9 @@ fn project_sketch(sketch: &LegacySketch, owner: &FeatureId) -> Sketch {
         }]
     };
     Sketch {
-        id: sketch.id.clone(),
+        id: section.id.clone(),
         owner: owner.clone(),
-        name: sketch.name.clone(),
+        name: None,
         plane: SketchPlane::Placed(Box::new(Construction::<kinds::Frame> {
             inputs,
             resolved,
@@ -258,9 +378,9 @@ fn project_sketch(sketch: &LegacySketch, owner: &FeatureId) -> Sketch {
             state: None,
             status: EvaluationStatus::Current,
         },
-        native_options: BTreeMap::new(),
+        native_options,
         source_settings: BTreeMap::new(),
-        native_ref: sketch.native_ref.clone(),
+        native_ref: section.native_ref.clone().and_then(native_record_id),
     }
 }
 
@@ -284,29 +404,76 @@ fn native_form(kind: &str) -> Result<EntityDefinition<Planar>, CodecError> {
     })
 }
 
-fn project_entity(entity: &LegacyEntity) -> Result<SketchEntity<Planar>, CodecError> {
-    let definition = match planar_curve(&entity.geometry) {
-        Some(curve) => EntityDefinition::Free(curve),
-        None => match entity.geometry.definition() {
-            Geometry::Hyperbola { .. } => native_form("hyperbola")?,
-            Geometry::Parabola { .. } => native_form("parabola")?,
-            Geometry::Text { .. } => native_form("text")?,
-            Geometry::ExternalReference { .. } => native_form("external_reference")?,
-            Geometry::Native { native_kind } => native_form(native_kind.as_str())?,
-            _ => native_form("curve")?,
+/// The curve a section entity states, `None` for a curve the decoder does not
+/// solve.
+fn planar_curve(geometry: &SectionGeometry) -> Option<PlanarCurve> {
+    Some(match geometry {
+        SectionGeometry::Point { position } => PlanarCurve::Point(*position),
+        SectionGeometry::Line { start, end } => PlanarCurve::Line {
+            start: *start,
+            end: *end,
         },
+        SectionGeometry::ReferenceLine { origin, direction } => {
+            let length = direction.u.portable_hypot(direction.v);
+            PlanarCurve::InfiniteLine {
+                through: *origin,
+                direction: UnitVector2::new([direction.u / length, direction.v / length])?,
+            }
+        }
+        SectionGeometry::Circle { center, radius } => PlanarCurve::Circle {
+            center: *center,
+            radius: *radius,
+        },
+        SectionGeometry::Arc {
+            center,
+            radius,
+            start_angle,
+            end_angle,
+        } => PlanarCurve::Arc {
+            center: *center,
+            radius: *radius,
+            start: *start_angle,
+            end: *end_angle,
+        },
+        SectionGeometry::Ellipse {
+            center,
+            major_angle,
+            radii,
+            bounds,
+        } => {
+            let (sin, cos) = major_angle.get().portable_sin_cos();
+            PlanarCurve::Ellipse {
+                center: *center,
+                major: UnitVector2::new([cos, sin])?,
+                radii: [radii.major(), radii.minor()],
+                range: *bounds,
+            }
+        }
+        SectionGeometry::Nurbs { curve } => PlanarCurve::Nurbs(curve.clone()),
+        SectionGeometry::Native { .. } => return None,
+    })
+}
+
+fn project_entity(
+    section: &Section,
+    curve: &SectionCurve,
+) -> Result<SketchEntity<Planar>, CodecError> {
+    let definition = match (planar_curve(&curve.millimetres), &curve.millimetres) {
+        (Some(curve), _) => EntityDefinition::Free(curve),
+        (None, SectionGeometry::Native { native_kind }) => native_form(native_kind.as_str())?,
+        (None, _) => native_form("curve")?,
     };
     Ok(SketchEntity {
-        id: entity.id().clone(),
-        sketch: entity.sketch.clone(),
+        id: curve.stored.id.clone(),
+        sketch: section.id.clone(),
         definition,
         roles: Vec::new(),
-        construction: Some(entity.construction),
+        construction: Some(curve.stored.construction),
         centerline: None,
         native: None,
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
-        native_ref: entity.native_ref.clone(),
+        native_ref: record(section, curve.stored.native_ref.as_ref()).and_then(native_record_id),
     })
 }
 
@@ -354,13 +521,10 @@ struct Points {
 }
 
 impl Points {
-    fn new<'a>(
-        sketch: &LegacySketch,
-        entities: impl Iterator<Item = &'a LegacyEntity> + Clone,
-    ) -> Result<Self, CodecError> {
+    fn new(section: &Section) -> Result<Self, CodecError> {
         let mut points = Self {
-            sketch: sketch.id.clone(),
-            native_ref: sketch.native_ref.clone(),
+            sketch: section.id.clone(),
+            native_ref: section.native_ref.clone(),
             unread_point: NonBlankString::new("creo:point")
                 .ok_or_else(|| CodecError::malformed("Creo v11 point kind is blank"))?,
             curves: BTreeMap::new(),
@@ -372,23 +536,25 @@ impl Points {
             roles: BTreeMap::new(),
         };
         let mut records = BTreeMap::new();
-        for entity in entities.clone() {
-            let geometry = planar_curve(&entity.geometry);
+        for curve in &section.curves {
+            let entity = &curve.stored;
+            let geometry = planar_curve(&curve.millimetres);
             if let (Some(PlanarCurve::Point(position)), [record]) =
                 (&geometry, entity.endpoint_refs.as_slice())
             {
-                records.insert(record.clone(), (entity.id().clone(), Some(*position)));
-                points.point_entities.insert(entity.id().clone());
+                records.insert(record.clone(), (entity.id.clone(), Some(*position)));
+                points.point_entities.insert(entity.id.clone());
             }
-            if let Geometry::Native { native_kind } = entity.geometry.definition() {
+            if let SectionGeometry::Native { native_kind } = &curve.millimetres {
                 points
                     .unread
-                    .insert(entity.id().clone(), native_kind.as_str().to_owned());
+                    .insert(entity.id.clone(), native_kind.as_str().to_owned());
             }
-            points.curves.insert(entity.id().clone(), geometry);
+            points.curves.insert(entity.id.clone(), geometry);
         }
-        for entity in entities {
-            let Some(geometry) = points.curves.get(entity.id()).cloned() else {
+        for curve in &section.curves {
+            let entity = &curve.stored;
+            let Some(geometry) = points.curves.get(&entity.id).cloned() else {
                 continue;
             };
             let [first, second] = entity.endpoint_refs.as_slice() else {
@@ -399,7 +565,7 @@ impl Points {
                     Some(positions) => Some(positions),
                     None => continue,
                 },
-                None if points.unread.contains_key(entity.id()) => None,
+                None if points.unread.contains_key(&entity.id) => None,
                 None => continue,
             };
             for (index, record) in [first, second].into_iter().enumerate() {
@@ -424,14 +590,14 @@ impl Points {
                 };
                 points.role(
                     &point,
-                    entity.id(),
+                    &entity.id,
                     if index == 0 {
                         DefiningRole::Start
                     } else {
                         DefiningRole::End
                     },
                 );
-                points.ends.insert((entity.id().clone(), index), point);
+                points.ends.insert((entity.id.clone(), index), point);
             }
         }
         Ok(points)
@@ -458,7 +624,7 @@ impl Points {
                 native: None,
                 native_options: BTreeMap::new(),
                 source_settings: BTreeMap::new(),
-                native_ref: self.native_ref.clone(),
+                native_ref: self.native_ref.clone().and_then(native_record_id),
             },
         );
     }
@@ -501,22 +667,22 @@ impl Points {
     }
 
     /// The point entity a locus names.
-    fn point(&mut self, locus: &SketchLocus) -> Option<SketchEntityId> {
+    fn point(&mut self, locus: &SectionLocus) -> Option<SketchEntityId> {
         match locus {
-            SketchLocus::Entity(entity) => {
+            SectionLocus::Entity(entity) => {
                 self.point_entities.contains(entity).then(|| entity.clone())
             }
-            SketchLocus::Start(entity) => self.ends.get(&(entity.clone(), 0)).cloned(),
-            SketchLocus::End(entity) => self.ends.get(&(entity.clone(), 1)).cloned(),
-            SketchLocus::Center(entity) => self.center(entity),
+            SectionLocus::Start(entity) => self.ends.get(&(entity.clone(), 0)).cloned(),
+            SectionLocus::End(entity) => self.ends.get(&(entity.clone(), 1)).cloned(),
+            SectionLocus::Center(entity) => self.center(entity),
         }
     }
 
     /// The operand a locus names: an entity, or the point entity of a curve's
     /// end or centre.
-    fn operand(&mut self, locus: &SketchLocus) -> Option<Operand<Planar>> {
+    fn operand(&mut self, locus: &SectionLocus) -> Option<Operand<Planar>> {
         match locus {
-            SketchLocus::Entity(entity) => self.entity(entity),
+            SectionLocus::Entity(entity) => self.entity(entity),
             _ => self.point(locus).map(Operand::Entity),
         }
     }
@@ -525,6 +691,16 @@ impl Points {
         self.curves
             .contains_key(entity)
             .then(|| Operand::Entity(entity.clone()))
+    }
+
+    /// The entity where it states a line, or where its curve is not read.
+    fn line(&self, entity: &SketchEntityId) -> Option<Operand<Planar>> {
+        match self.curves.get(entity)? {
+            None | Some(PlanarCurve::Line { .. } | PlanarCurve::InfiniteLine { .. }) => {
+                Some(Operand::Entity(entity.clone()))
+            }
+            Some(_) => None,
+        }
     }
 
     fn position(&self, point: &SketchEntityId) -> Option<FinitePoint2> {
@@ -567,23 +743,10 @@ fn value(kinds: &BTreeMap<ParameterId, ValueKind>, parameter: &ParameterId) -> S
     }
 }
 
-fn native(
-    kind: &str,
-    operands: Vec<Option<Operand<Planar>>>,
-    values: Vec<ScalarDimension>,
-) -> Result<SketchRelation<Planar>, CodecError> {
-    Ok(SketchRelation::Native {
-        kind: NonBlankString::new(creo_kind(kind))
-            .ok_or_else(|| CodecError::malformed("Creo v11 sketch relation kind is blank"))?,
-        operands: operands.into_iter().flatten().collect(),
-        values,
-    })
-}
-
 fn pair(
     points: &mut Points,
-    first: &SketchLocus,
-    second: &SketchLocus,
+    first: &SectionLocus,
+    second: &SectionLocus,
 ) -> Option<(Operand<Planar>, Operand<Planar>)> {
     Some((points.operand(first)?, points.operand(second)?))
 }
@@ -592,16 +755,16 @@ fn pair(
 /// stored magnitude requires.
 fn ordered_along(
     points: &mut Points,
-    first: &SketchLocus,
-    second: &SketchLocus,
-    axis: SketchCoordinateAxis,
+    first: &SectionLocus,
+    second: &SectionLocus,
+    axis: SectionAxis,
 ) -> Option<(Operand<Planar>, Operand<Planar>)> {
     let a = points.point(first)?;
     let b = points.point(second)?;
     let (pa, pb) = (points.position(&a)?, points.position(&b)?);
     let coordinate = |point: FinitePoint2| match axis {
-        SketchCoordinateAxis::U => point.get().u,
-        SketchCoordinateAxis::V => point.get().v,
+        SectionAxis::U => point.get().u,
+        SectionAxis::V => point.get().v,
     };
     Some(if coordinate(pb) >= coordinate(pa) {
         (Operand::Entity(a), Operand::Entity(b))
@@ -610,79 +773,72 @@ fn ordered_along(
     })
 }
 
-/// The v11 relation of one v10 constraint; `None` for a disabled slot.
+/// What a relation row states.
 fn relation(
-    input: &Input,
+    kind: &SectionRelationKind,
     points: &mut Points,
     kinds: &BTreeMap<ParameterId, ValueKind>,
-) -> Result<Option<SketchRelation<Planar>>, CodecError> {
-    if matches!(input, Input::Disabled {}) {
-        return Ok(None);
-    }
+) -> Result<SketchRelation<Planar>, CodecError> {
     if let Some(relation) =
-        geometric_relation(input, points).or_else(|| dimensional_relation(input, points, kinds))
+        geometric_relation(kind, points).or_else(|| dimensional_relation(kind, points, kinds))
     {
-        return Ok(Some(relation));
+        return Ok(relation);
     }
-    native_relation(input, points, kinds).map(Some)
+    native_relation(kind, points, kinds)
 }
 
-/// The v11 relation of a constraint that holds no value, where its operands
+/// The relation of a row that holds no value, where its operands
 /// resolve.
-fn geometric_relation(input: &Input, points: &mut Points) -> Option<SketchRelation<Planar>> {
+fn geometric_relation(
+    kind: &SectionRelationKind,
+    points: &mut Points,
+) -> Option<SketchRelation<Planar>> {
     let entity = |points: &Points, entity: &SketchEntityId| points.entity(entity);
-    match input {
-        Input::Coincident { entities } => match entities.as_slice() {
-            [a, b] => entity(points, a)
-                .zip(entity(points, b))
-                .map(|(a, b)| SketchRelation::Coincident { a, b }),
-            _ => None,
-        },
-        Input::CoincidentLoci { loci } => match loci.as_slice() {
-            [a, b] => pair(points, a, b).map(|(a, b)| SketchRelation::Coincident { a, b }),
-            _ => None,
-        },
-        Input::SameCoordinate { relation } => {
+    match kind {
+        SectionRelationKind::CoincidentLoci { loci: [a, b] } => {
+            pair(points, a, b).map(|(a, b)| SketchRelation::Coincident { a, b })
+        }
+        SectionRelationKind::SameCoordinate { relation } => {
             let (a, b) = (relation.first().clone(), relation.second().clone());
             points
                 .point(&a)
                 .zip(points.point(&b))
                 .map(|(a, b)| match relation.axis() {
-                    SketchCoordinateAxis::U => SketchRelation::Vertical {
+                    SectionAxis::U => SketchRelation::Vertical {
                         a: Operand::Entity(a),
                         b: Some(Operand::Entity(b)),
                     },
-                    SketchCoordinateAxis::V => SketchRelation::Horizontal {
+                    SectionAxis::V => SketchRelation::Horizontal {
                         a: Operand::Entity(a),
                         b: Some(Operand::Entity(b)),
                     },
                 })
         }
-        Input::PointOnObject { point, entity: of } => points
+        SectionRelationKind::PointOnObject { point, entity: of } => points
             .point(point)
             .zip(entity(points, of))
             .map(|(point, b)| SketchRelation::Coincident {
                 a: Operand::Entity(point),
                 b,
             }),
-        Input::Midpoint { point, entity: of } => points
+        SectionRelationKind::Midpoint { point, entity: of } => points
             .point(point)
             .zip(entity(points, of))
             .map(|(point, of)| SketchRelation::Midpoint { point, of }),
-        Input::Concentric { first, second } => entity(points, first)
+        SectionRelationKind::Concentric { first, second } => entity(points, first)
             .zip(entity(points, second))
             .map(|(a, b)| SketchRelation::Concentric { a, b }),
-        Input::Collinear { first, second } => entity(points, first)
+        SectionRelationKind::Collinear { first, second } => entity(points, first)
             .zip(entity(points, second))
             .map(|(a, b)| SketchRelation::Collinear { a, b }),
-        Input::Symmetric {
+        SectionRelationKind::Symmetric {
             first,
             second,
             axis,
         } => pair(points, first, second)
             .zip(entity(points, axis))
             .map(|((a, b), about)| SketchRelation::Symmetric { a, b, about }),
-        Input::PointSymmetric {
+        SectionRelationKind::PointSymmetric {
             first,
             second,
             center,
@@ -692,31 +848,29 @@ fn geometric_relation(input: &Input, points: &mut Points) -> Option<SketchRelati
                 .zip(about)
                 .map(|((a, b), about)| SketchRelation::Symmetric { a, b, about })
         }
-        Input::Horizontal { entity: of } => {
-            entity(points, of).map(|a| SketchRelation::Horizontal { a, b: None })
-        }
-        Input::Vertical { entity: of } => {
-            entity(points, of).map(|a| SketchRelation::Vertical { a, b: None })
-        }
-        Input::Parallel { first, second } => entity(points, first)
+        SectionRelationKind::Horizontal { entity: of } => points
+            .line(of)
+            .map(|a| SketchRelation::Horizontal { a, b: None }),
+        SectionRelationKind::Vertical { entity: of } => points
+            .line(of)
+            .map(|a| SketchRelation::Vertical { a, b: None }),
+        SectionRelationKind::Parallel { first, second } => entity(points, first)
             .zip(entity(points, second))
             .map(|(a, b)| SketchRelation::Parallel { a, b }),
-        Input::Perpendicular { first, second } => entity(points, first)
+        SectionRelationKind::Perpendicular { first, second } => entity(points, first)
             .zip(entity(points, second))
             .map(|(a, b)| SketchRelation::Perpendicular { a, b }),
-        Input::Tangent { first, second } => {
-            entity(points, first)
-                .zip(entity(points, second))
-                .map(|(a, b)| SketchRelation::Tangent {
-                    a,
-                    b,
-                    contact: None,
-                })
-        }
-        Input::TangentLoci { first, second } => match (first, second) {
+        SectionRelationKind::Tangent { first, second } => entity(points, first)
+            .zip(entity(points, second))
+            .map(|(a, b)| SketchRelation::Tangent {
+                a,
+                b,
+                contact: None,
+            }),
+        SectionRelationKind::TangentLoci { first, second } => match (first, second) {
             (
-                SketchLocus::Start(a) | SketchLocus::End(a),
-                SketchLocus::Start(b) | SketchLocus::End(b),
+                SectionLocus::Start(a) | SectionLocus::End(a),
+                SectionLocus::Start(b) | SectionLocus::End(b),
             ) => {
                 let ends = points.point(first).zip(points.point(second));
                 entity(points, a)
@@ -730,42 +884,35 @@ fn geometric_relation(input: &Input, points: &mut Points) -> Option<SketchRelati
             }
             _ => None,
         },
-        Input::Curvature { first, second } => entity(points, first)
+        SectionRelationKind::Equal { first, second } => entity(points, first)
             .zip(entity(points, second))
-            .map(|(a, b)| SketchRelation::Curvature {
-                a,
-                b,
-                contact: None,
+            .map(|(a, b)| SketchRelation::Equal {
+                members: vec![a, b],
             }),
-        Input::Equal { first, second } => {
-            entity(points, first)
-                .zip(entity(points, second))
-                .map(|(a, b)| SketchRelation::Equal {
-                    members: vec![a, b],
-                })
+        SectionRelationKind::Fixed { entity: of } => {
+            entity(points, of).map(|of| SketchRelation::Fixed { of })
         }
-        Input::Fixed { entity: of } => entity(points, of).map(|of| SketchRelation::Fixed { of }),
         _ => None,
     }
 }
 
-/// The v11 relation of a constraint that holds a value of the quantity the
+/// The relation of a row that holds a value of the quantity the
 /// relation measures, where its operands resolve.
 fn dimensional_relation(
-    input: &Input,
+    kind: &SectionRelationKind,
     points: &mut Points,
     kinds: &BTreeMap<ParameterId, ValueKind>,
 ) -> Option<SketchRelation<Planar>> {
     let entity = |points: &Points, entity: &SketchEntityId| points.entity(entity);
-    match input {
-        Input::ArcAngle { entity: of, angle } => entity(points, of).and_then(|_| {
+    match kind {
+        SectionRelationKind::ArcAngle { entity: of, angle } => entity(points, of).and_then(|_| {
             Some(SketchRelation::Angle {
                 between: AngleOperands::Sweep(of.clone()),
                 sector: None,
                 value: Dimension::Literal(Angle::new(angle.get())?),
             })
         }),
-        Input::DistanceLoci {
+        SectionRelationKind::DistanceLoci {
             first,
             second,
             parameter,
@@ -778,7 +925,7 @@ fn dimensional_relation(
                 value: Dimension::Parameter(parameter.clone()),
             })
         }
-        Input::DistanceLociValue {
+        SectionRelationKind::DistanceLociValue {
             first,
             second,
             distance,
@@ -797,12 +944,12 @@ fn dimensional_relation(
                     .map_or(Dimension::Literal(*distance), Dimension::Parameter),
             })
         }
-        Input::HorizontalDistance {
+        SectionRelationKind::HorizontalDistance {
             first,
             second,
             parameter,
         } if length(kinds, parameter) => {
-            ordered_along(points, first, second, SketchCoordinateAxis::U).map(|(a, b)| {
+            ordered_along(points, first, second, SectionAxis::U).map(|(a, b)| {
                 SketchRelation::Distance {
                     a,
                     b,
@@ -812,12 +959,12 @@ fn dimensional_relation(
                 }
             })
         }
-        Input::VerticalDistance {
+        SectionRelationKind::VerticalDistance {
             first,
             second,
             parameter,
         } if length(kinds, parameter) => {
-            ordered_along(points, first, second, SketchCoordinateAxis::V).map(|(a, b)| {
+            ordered_along(points, first, second, SectionAxis::V).map(|(a, b)| {
                 SketchRelation::Distance {
                     a,
                     b,
@@ -827,7 +974,7 @@ fn dimensional_relation(
                 }
             })
         }
-        Input::EqualDistance { first, second } => {
+        SectionRelationKind::EqualDistance { first, second } => {
             let first = pair(points, &first.first, &first.second);
             let second = pair(points, &second.first, &second.second);
             first
@@ -837,7 +984,7 @@ fn dimensional_relation(
                     second: [c, d],
                 })
         }
-        Input::Angle {
+        SectionRelationKind::Angle {
             first,
             second,
             parameter,
@@ -850,22 +997,7 @@ fn dimensional_relation(
                     value: Dimension::Parameter(parameter.clone()),
                 })
         }
-        Input::AngleToAxis {
-            entity: of,
-            axis,
-            parameter,
-        } if angle(kinds, parameter) => entity(points, of).map(|line| SketchRelation::Angle {
-            between: AngleOperands::Between([
-                Operand::Frame(match axis {
-                    SketchAxis::Horizontal => PrincipalEntity::XAxis,
-                    SketchAxis::Vertical => PrincipalEntity::YAxis,
-                }),
-                line,
-            ]),
-            sector: None,
-            value: Dimension::Parameter(parameter.clone()),
-        }),
-        Input::Radius {
+        SectionRelationKind::Radius {
             entity: of,
             parameter,
         } if length(kinds, parameter) && circular(points, of) => Some(SketchRelation::Radial {
@@ -873,7 +1005,7 @@ fn dimensional_relation(
             measure: RadialMeasure::Radius,
             value: Dimension::Parameter(parameter.clone()),
         }),
-        Input::Diameter {
+        SectionRelationKind::Diameter {
             entity: of,
             parameter,
         } if length(kinds, parameter) && circular(points, of) => Some(SketchRelation::Radial {
@@ -892,345 +1024,115 @@ fn circular(points: &Points, entity: &SketchEntityId) -> bool {
     )
 }
 
-/// A constraint that has no v11 relation of the same meaning, or whose
-/// operands do not all resolve, as a native relation of its v10 kind.
+/// A row that states no relation of the vocabulary, or whose operands do not
+/// all resolve, as a native relation of its own kind.
 fn native_relation(
-    input: &Input,
+    kind: &SectionRelationKind,
     points: &mut Points,
     kinds: &BTreeMap<ParameterId, ValueKind>,
 ) -> Result<SketchRelation<Planar>, CodecError> {
-    let entity = |points: &Points, entity: &SketchEntityId| points.entity(entity);
-    let mut values = Vec::new();
-    let (kind, operands) = match input {
-        Input::Native {
-            native_kind,
-            entities,
-            parameter,
-            ..
-        } => {
-            values.extend(parameter.iter().map(|parameter| value(kinds, parameter)));
-            return native(
-                native_kind.as_str(),
-                entities.iter().map(|e| entity(points, e)).collect(),
-                values,
-            );
-        }
-        Input::Coincident { entities } => (
-            "coincident",
-            entities
-                .iter()
-                .map(|e| entity(points, e))
-                .collect::<Vec<_>>(),
-        ),
-        Input::CoincidentLoci { loci } => (
-            "coincident_loci",
-            loci.iter().map(|locus| points.operand(locus)).collect(),
-        ),
-        Input::Distance {
-            entities,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            (
-                "distance",
-                entities.iter().map(|e| entity(points, e)).collect(),
-            )
-        }
-        Input::DistanceLoci {
-            first,
-            second,
-            parameter,
-        }
-        | Input::HorizontalDistance {
-            first,
-            second,
-            parameter,
-        }
-        | Input::VerticalDistance {
-            first,
-            second,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            (
-                input_kind(input),
-                vec![points.operand(first), points.operand(second)],
-            )
-        }
-        Input::DistanceLociValue {
-            first,
-            second,
+    let values = match kind {
+        SectionRelationKind::DistanceLociValue {
             distance,
             parameter,
-        } => {
-            values.push(match parameter {
-                Some(parameter) => value(kinds, parameter),
-                None => ScalarDimension::Length(Dimension::Literal(*distance)),
-            });
-            (
-                "distance_loci_value",
-                vec![points.operand(first), points.operand(second)],
-            )
-        }
-        Input::PolarDistance {
-            first,
-            second,
+            ..
+        } => vec![length_value(kinds, *distance, parameter.as_ref())],
+        SectionRelationKind::PolarDistance {
             distance,
             angle,
             distance_parameter,
-        } => {
-            values.push(match distance_parameter {
-                Some(parameter) => value(kinds, parameter),
-                None => ScalarDimension::Length(Dimension::Literal(*distance)),
-            });
-            values.extend(angle.map(|angle| ScalarDimension::Angle(Dimension::Literal(angle))));
-            (
-                "polar_distance",
-                vec![points.operand(first), points.operand(second)],
-            )
-        }
-        Input::PointCoordinateValues { point, values: uv } => {
-            values.extend(
-                uv.iter()
-                    .map(|value| ScalarDimension::Length(Dimension::Literal(*value))),
-            );
-            ("point_coordinate_values", vec![points.operand(point)])
-        }
-        Input::MidpointCoordinate {
-            first,
-            second,
-            value: mean,
             ..
-        } => {
-            values.push(ScalarDimension::Length(Dimension::Literal(*mean)));
-            (
-                input_kind(input),
-                vec![points.operand(first), points.operand(second)],
-            )
+        } => std::iter::once(length_value(kinds, *distance, distance_parameter.as_ref()))
+            .chain(angle.map(|angle| ScalarDimension::Angle(Dimension::Literal(angle))))
+            .collect(),
+        SectionRelationKind::PointCoordinateValues { values, .. } => values
+            .iter()
+            .map(|value| ScalarDimension::Length(Dimension::Literal(*value)))
+            .collect(),
+        SectionRelationKind::MidpointCoordinate { value, .. } => {
+            vec![ScalarDimension::Length(Dimension::Literal(*value))]
         }
-        Input::AtIntersection {
-            point,
-            first,
-            second,
-        } => (
-            "at_intersection",
-            vec![
-                points.operand(point),
-                entity(points, first),
-                entity(points, second),
-            ],
-        ),
-        Input::Coradial { first, second }
-        | Input::Concentric { first, second }
-        | Input::Collinear { first, second }
-        | Input::Parallel { first, second }
-        | Input::Perpendicular { first, second }
-        | Input::Tangent { first, second }
-        | Input::Curvature { first, second }
-        | Input::Equal { first, second } => (
-            input_kind(input),
-            vec![entity(points, first), entity(points, second)],
-        ),
-        Input::ProjectedCopy { source, result } => (
-            "projected_copy",
-            vec![entity(points, source), entity(points, result)],
-        ),
-        Input::Symmetric {
-            first,
-            second,
-            axis,
-        } => (
-            "symmetric",
-            vec![
-                points.operand(first),
-                points.operand(second),
-                entity(points, axis),
-            ],
-        ),
-        Input::PointSymmetric {
-            first,
-            second,
-            center,
-        } => (
-            "point_symmetric",
-            vec![
-                points.operand(first),
-                points.operand(second),
-                points.operand(center),
-            ],
-        ),
-        Input::TangentLoci { first, second } => (
-            "tangent_loci",
-            vec![points.operand(first), points.operand(second)],
-        ),
-        Input::SameCoordinate { relation } => (
-            "same_coordinate",
-            vec![
-                points.operand(relation.first()),
-                points.operand(relation.second()),
-            ],
-        ),
-        Input::PointOnObject { point, entity: of } | Input::Midpoint { point, entity: of } => (
-            input_kind(input),
-            vec![points.operand(point), entity(points, of)],
-        ),
-        Input::Horizontal { entity: of }
-        | Input::Vertical { entity: of }
-        | Input::Fixed { entity: of } => (input_kind(input), vec![entity(points, of)]),
-        Input::ArcAngle { entity: of, angle } | Input::EllipseAngle { entity: of, angle } => {
-            values.push(ScalarDimension::Angle(Dimension::Literal(
-                Angle::new(angle.get())
-                    .ok_or_else(|| CodecError::malformed("Creo sketch angle is not finite"))?,
-            )));
-            (input_kind(input), vec![entity(points, of)])
+        SectionRelationKind::ArcAngle { angle, .. } => Angle::new(angle.get())
+            .map(|angle| ScalarDimension::Angle(Dimension::Literal(angle)))
+            .into_iter()
+            .collect(),
+        SectionRelationKind::AngleDifference { value, .. } => {
+            vec![ScalarDimension::Angle(Dimension::Literal(*value))]
         }
-        Input::Angle {
-            first,
-            second,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            ("angle", vec![entity(points, first), entity(points, second)])
-        }
-        Input::AngleToAxis {
-            entity: of,
-            axis,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            (
-                "angle_to_axis",
-                vec![
-                    Some(Operand::Frame(match axis {
-                        SketchAxis::Horizontal => PrincipalEntity::XAxis,
-                        SketchAxis::Vertical => PrincipalEntity::YAxis,
-                    })),
-                    entity(points, of),
-                ],
-            )
-        }
-        Input::Radius {
-            entity: of,
-            parameter,
-        }
-        | Input::Diameter {
-            entity: of,
-            parameter,
-        }
-        | Input::Weight {
-            entity: of,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            (input_kind(input), vec![entity(points, of)])
-        }
-        Input::RepeatedLength {
-            entities,
-            parameter,
-        }
-        | Input::RepeatedRadius {
-            entities,
-            parameter,
-        }
-        | Input::RepeatedDiameter {
-            entities,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            (
-                input_kind(input),
-                entities.iter().map(|e| entity(points, e)).collect(),
-            )
-        }
-        Input::SnellsLaw {
-            incident,
-            refracted,
-            interface,
-            parameter,
-        } => {
-            values.push(value(kinds, parameter));
-            (
-                "snells_law",
-                vec![
-                    points.operand(incident),
-                    points.operand(refracted),
-                    entity(points, interface),
-                ],
-            )
-        }
-        Input::Group { elements } | Input::Text { elements, .. } => (
-            input_kind(input),
-            elements.iter().map(|locus| points.operand(locus)).collect(),
-        ),
-        Input::InternalAlignment { helper, parent, .. } => (
-            "internal_alignment",
-            vec![entity(points, helper), entity(points, parent)],
-        ),
-        _ => (input_kind(input), Vec::new()),
+        SectionRelationKind::Native { parameter, .. } => parameter
+            .iter()
+            .map(|parameter| value(kinds, parameter))
+            .collect(),
+        _ => kind
+            .required_parameter()
+            .map(|parameter| value(kinds, parameter))
+            .into_iter()
+            .collect(),
     };
-    native(kind, operands, values)
+    let operands = kind
+        .loci()
+        .into_iter()
+        .map(|locus| points.operand(locus))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .chain(kind.entities().into_iter().map(|of| points.entity(of)))
+        .flatten()
+        .collect();
+    Ok(SketchRelation::Native {
+        kind: NonBlankString::new(creo_kind(kind_name(kind)))
+            .ok_or_else(|| CodecError::malformed("Creo v11 sketch relation kind is blank"))?,
+        operands,
+        values,
+    })
 }
 
-/// The v10 wire name of a constraint kind.
-fn input_kind(input: &Input) -> &'static str {
-    match input {
-        Input::Disabled {} => "disabled",
-        Input::Coincident { .. } => "coincident",
-        Input::Polygon { .. } => "polygon",
-        Input::SplineGroup { .. } => "spline_group",
-        Input::RectangularPattern { .. } => "rectangular_pattern",
-        Input::CircularPattern { .. } => "circular_pattern",
-        Input::TextFrame { .. } => "text_frame",
-        Input::TextPath { .. } => "text_path",
-        Input::CoincidentLoci { .. } => "coincident_loci",
-        Input::SameCoordinate { .. } => "same_coordinate",
-        Input::PointOnObject { .. } => "point_on_object",
-        Input::Midpoint { .. } => "midpoint",
-        Input::PointCoordinateValues { .. } => "point_coordinate_values",
-        Input::MidpointCoordinate { .. } => "midpoint_coordinate",
-        Input::Offset { .. } => "offset",
-        Input::ProjectedCopy { .. } => "projected_copy",
-        Input::AtIntersection { .. } => "at_intersection",
-        Input::Concentric { .. } => "concentric",
-        Input::Coradial { .. } => "coradial",
-        Input::Collinear { .. } => "collinear",
-        Input::Symmetric { .. } => "symmetric",
-        Input::PointSymmetric { .. } => "point_symmetric",
-        Input::Horizontal { .. } => "horizontal",
-        Input::Vertical { .. } => "vertical",
-        Input::Parallel { .. } => "parallel",
-        Input::Perpendicular { .. } => "perpendicular",
-        Input::Tangent { .. } => "tangent",
-        Input::TangentLoci { .. } => "tangent_loci",
-        Input::Curvature { .. } => "curvature",
-        Input::Equal { .. } => "equal",
-        Input::Fixed { .. } => "fixed",
-        Input::ArcAngle { .. } => "arc_angle",
-        Input::EllipseAngle { .. } => "ellipse_angle",
-        Input::Distance { .. } => "distance",
-        Input::DistanceLoci { .. } => "distance_loci",
-        Input::DistanceLociValue { .. } => "distance_loci_value",
-        Input::PolarDistance { .. } => "polar_distance",
-        Input::AngleDifference { .. } => "angle_difference",
-        Input::ScalarEquality { .. } => "scalar_equality",
-        Input::EqualDistance { .. } => "equal_distance",
-        Input::HorizontalDistance { .. } => "horizontal_distance",
-        Input::VerticalDistance { .. } => "vertical_distance",
-        Input::RepeatedDistance { .. } => "repeated_distance",
-        Input::RepeatedLength { .. } => "repeated_length",
-        Input::ParallelLineSetDistance { .. } => "parallel_line_set_distance",
-        Input::Angle { .. } => "angle",
-        Input::AngleToAxis { .. } => "angle_to_axis",
-        Input::Radius { .. } => "radius",
-        Input::RepeatedRadius { .. } => "repeated_radius",
-        Input::Diameter { .. } => "diameter",
-        Input::RepeatedDiameter { .. } => "repeated_diameter",
-        Input::SnellsLaw { .. } => "snells_law",
-        Input::Weight { .. } => "weight",
-        Input::InternalAlignment { .. } => "internal_alignment",
-        Input::Group { .. } => "group",
-        Input::Text { .. } => "text",
-        Input::Native { .. } => "native",
+/// The parameter of a length, or the length where it has none.
+fn length_value(
+    kinds: &BTreeMap<ParameterId, ValueKind>,
+    stored: Length,
+    parameter: Option<&ParameterId>,
+) -> ScalarDimension {
+    parameter.map_or(
+        ScalarDimension::Length(Dimension::Literal(stored)),
+        |parameter| value(kinds, parameter),
+    )
+}
+
+fn kind_name(kind: &SectionRelationKind) -> &str {
+    match kind {
+        SectionRelationKind::CoincidentLoci { .. } => "coincident_loci",
+        SectionRelationKind::SameCoordinate { .. } => "same_coordinate",
+        SectionRelationKind::PointOnObject { .. } => "point_on_object",
+        SectionRelationKind::Midpoint { .. } => "midpoint",
+        SectionRelationKind::PointCoordinateValues { .. } => "point_coordinate_values",
+        SectionRelationKind::MidpointCoordinate { .. } => "midpoint_coordinate",
+        SectionRelationKind::ProjectedCopy { .. } => "projected_copy",
+        SectionRelationKind::Concentric { .. } => "concentric",
+        SectionRelationKind::Collinear { .. } => "collinear",
+        SectionRelationKind::Symmetric { .. } => "symmetric",
+        SectionRelationKind::PointSymmetric { .. } => "point_symmetric",
+        SectionRelationKind::Horizontal { .. } => "horizontal",
+        SectionRelationKind::Vertical { .. } => "vertical",
+        SectionRelationKind::Parallel { .. } => "parallel",
+        SectionRelationKind::Perpendicular { .. } => "perpendicular",
+        SectionRelationKind::Tangent { .. } => "tangent",
+        SectionRelationKind::TangentLoci { .. } => "tangent_loci",
+        SectionRelationKind::Equal { .. } => "equal",
+        SectionRelationKind::Fixed { .. } => "fixed",
+        SectionRelationKind::ArcAngle { .. } => "arc_angle",
+        SectionRelationKind::Distance { .. } => "distance",
+        SectionRelationKind::DistanceLoci { .. } => "distance_loci",
+        SectionRelationKind::DistanceLociValue { .. } => "distance_loci_value",
+        SectionRelationKind::PolarDistance { .. } => "polar_distance",
+        SectionRelationKind::AngleDifference { .. } => "angle_difference",
+        SectionRelationKind::ScalarEquality { .. } => "scalar_equality",
+        SectionRelationKind::EqualDistance { .. } => "equal_distance",
+        SectionRelationKind::HorizontalDistance { .. } => "horizontal_distance",
+        SectionRelationKind::VerticalDistance { .. } => "vertical_distance",
+        SectionRelationKind::Angle { .. } => "angle",
+        SectionRelationKind::Radius { .. } => "radius",
+        SectionRelationKind::Diameter { .. } => "diameter",
+        SectionRelationKind::Native { native_kind, .. } => native_kind.as_str(),
     }
 }
 

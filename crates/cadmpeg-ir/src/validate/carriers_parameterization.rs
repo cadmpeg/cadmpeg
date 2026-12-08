@@ -745,7 +745,7 @@ pub(super) fn check_carrier_reachability(
                     }
                 }
             }
-            ProceduralCurveDefinition::SurfaceCurve { family } => {
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
                 for side in family.context().sides() {
                     if let Some(surface) = &side.surface {
                         surfaces.insert_unique(surface.as_str(), ());

@@ -97,7 +97,8 @@ impl fmt::Display for Confidence {
     }
 }
 
-/// Options controlling source decoding.
+/// Options controlling source decoding. Build them with
+/// `..DecodeOptions::default()`: a release can add a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DecodeOptions {
     /// How much of the source to transfer.
@@ -122,6 +123,7 @@ pub struct DecodeResult {
     ir: CadIr,
     report: DecodeReport,
     source_fidelity: SourceFidelity,
+    rendering: Option<crate::hash::Rendering>,
 }
 
 /// A decode refused by the caller's [`Strictness`], bound to the loss in its
@@ -193,6 +195,7 @@ pub struct Decoded {
 
 /// A [`DecodeReport`] without its classification.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct DecodeBody {
     /// The depth the backend delivered and its geometry outcome. The sealed
     /// wrapper records this depth on the document.
@@ -266,6 +269,7 @@ impl DecodeResult {
     ///
     /// Intended for internal read-back validation that inspects only `ir()`
     /// and discards `source_fidelity().content_digest`.
+    #[doc(hidden)]
     pub fn from_decoded_without_digests(
         ctx: &DecodeContext<'_>,
         decoded: Decoded,
@@ -282,6 +286,7 @@ impl DecodeResult {
         strictness: &Strictness,
         record_digests: bool,
     ) -> Result<Self, DecodeFailure> {
+        crate::document::check_state_chain_limit(&decoded.ir, &ctx.policy().limits)?;
         let mut result = DecodeResult::new(decoded, format, ctx.depth(), ctx.policy())?;
         result.charge_unread_xml(ctx);
         result.name_dropped_records(ctx)?;
@@ -291,7 +296,6 @@ impl DecodeResult {
         }
         if record_digests {
             result.record_content_digest(ctx, format)?;
-            result.record_omitted_arenas_baseline(ctx.policy());
         }
         if result.report().format() != format.as_str() {
             return Err(CodecError::WrongFormat(format!(
@@ -311,6 +315,7 @@ impl DecodeResult {
             };
             return Err(DecodeFailure::StrictRejected { rejection });
         }
+        crate::one_zero::OneZero::one_zero(&mut result.ir);
         Ok(result)
     }
 
@@ -423,20 +428,8 @@ impl DecodeResult {
             ir,
             report: DecodeReport::from_body(classification, body),
             source_fidelity,
+            rendering: None,
         })
-    }
-
-    /// Records the digest of the arenas the CADIR wire omits as the
-    /// document returns, beside the content digest, which covers the wire
-    /// form alone. Where it cannot be taken, the content digest decides alone.
-    fn record_omitted_arenas_baseline(&mut self, policy: &DecodePolicy) {
-        let arena = DecodeArena::new();
-        let Ok((digest_ctx, _)) = DecodeContext::from_root_bytes(&[], &arena, policy) else {
-            return;
-        };
-        if let Ok(digest) = crate::hash::omitted_arenas_local_sha256(&digest_ctx, &self.ir) {
-            self.ir.model.record_omitted_arenas_baseline(digest);
-        }
     }
 
     /// States one copy of each id a decoder emitted more than once in one
@@ -479,7 +472,7 @@ impl DecodeResult {
                     copies.get(seed).copied().unwrap_or_default(),
                     seed.arena,
                     retained.stub,
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -534,10 +527,11 @@ impl DecodeResult {
                 ..ctx.policy().limits
             },
         };
+        let spool = ctx.spool();
         let walk = |ir: &CadIr| {
             let arena = DecodeArena::new();
             let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-            let (digest, mut measured) = crate::hash::measured_content_digest(&ctx, ir);
+            let (digest, mut measured) = crate::hash::measured_content_digest(&ctx, ir, spool);
             if matches!(
                 digest,
                 Err(crate::hash::DigestError::CanonicalJson(
@@ -587,7 +581,11 @@ impl DecodeResult {
                     fields.into_iter().collect::<Vec<_>>().join(", ")
                 )));
         }
-        self.source_fidelity.content_digest = Some(digest.map_err(CodecError::from)?);
+        let rendering = digest.map_err(CodecError::from)?;
+        self.source_fidelity.content_digest = Some(rendering.content_digest());
+        if spool.is_some() && measured.records.is_empty() && measured.outside.is_empty() {
+            self.rendering = Some(rendering);
+        }
         Ok(())
     }
 
@@ -665,7 +663,7 @@ impl DecodeResult {
                     seed.id,
                     seed.arena,
                     bounds.get(seed).map_or("", String::as_str),
-                    released.tail(&[&seed.id])
+                    released.tail(&seed.id)
                 ))
             },
         )?;
@@ -687,6 +685,14 @@ impl DecodeResult {
     /// Borrow the decode-time source fidelity.
     pub fn source_fidelity(&self) -> &SourceFidelity {
         &self.source_fidelity
+    }
+
+    /// The rendering of [`Self::ir`] that the decode left in the spool of
+    /// its context ([`DecodeContext::with_spool`]): `None` without a spool,
+    /// and where the document holds a record or value past a bound of §2.5,
+    /// which a CADIR write does not write as the decode rendered it.
+    pub fn rendering(&self) -> Option<&crate::hash::Rendering> {
+        self.rendering.as_ref()
     }
 
     /// Consume into IR, report, and source fidelity.
@@ -933,7 +939,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.inspect_impl(&ctx, root);
         ctx.finish_session()?;
         let result = result?;
@@ -956,7 +962,7 @@ impl<C: CodecBackend + ?Sized> Codec for C {
         let policy = DecodePolicy {
             limits: options.limits,
         };
-        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Full)?;
+        let (ctx, root) = DecodeContext::read_root(reader, &arena, &policy, DecodeDepth::Design)?;
         let result = self.classify_impl(&ctx, root);
         ctx.finish_session()?;
         result
@@ -993,9 +999,19 @@ pub mod write;
 #[cfg(test)]
 mod tests;
 
-/// The scope a decode records: the delivered scope, less each class the
-/// request excludes whose arenas the document leaves empty.
+/// The scope a decode records.
+///
+/// `process` is not a requested class. A decode that holds design holds it
+/// too, and the fold then drops it where the request excludes it and the
+/// process arenas are empty. A geometry-depth scope cannot hold it: process
+/// requires design.
 fn recorded_scope(ir: &CadIr, delivered: ContentScope, requested: ContentScope) -> ContentScope {
+    let with_process = delivered.with(ArenaClass::Process, true);
+    let delivered = if with_process.unmet_requirement().is_none() {
+        with_process
+    } else {
+        delivered
+    };
     ArenaClass::ALL
         .into_iter()
         .rev()

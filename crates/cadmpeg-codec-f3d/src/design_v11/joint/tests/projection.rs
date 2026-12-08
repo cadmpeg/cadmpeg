@@ -33,9 +33,9 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
             fixed(),
             [
                 connector(
-                    JointOperand::occurrence(
+                    Operand::occurrence(
                         occurrence("m"),
-                        root_object,
+                        root_object.to_owned(),
                         if root_object == "root-object" {
                             vec!["stored-key".into()]
                         } else {
@@ -47,46 +47,33 @@ fn a_member_root_connector_stays_in_the_member_when_the_legacy_pair_places_it() 
                 connector(on("b"), STORED),
             ],
         );
-        pair.native_ref = crate::ids::qualify(&scope(106), "member");
-        let roots = HashMap::from([(
-            pair.id.clone(),
-            MemberRoots {
-                definition: member.clone(),
-                connectors: [true, false],
-            },
-        )]);
-        let mut origin = legacy("member-origin", &pair);
-        let frame = cadmpeg_ir::features::geometry::FeatureCoordinateFrame::new(
-            Point3::new(1.0, 2.0, 3.0),
-            Vector3::new(1.0, 0.0, 0.0),
-            Vector3::new(0.0, 1.0, 0.0),
-            Vector3::new(0.0, 0.0, 1.0),
-        )
-        .unwrap();
-        origin
-            .evaluation
-            .set_definition(LegacyDefinition::Operation(
-                LegacyOperation::DatumCoordinateSystem { frame },
-            ));
-        let datum = crate::design_v11::datum::project(&origin, &mut Vec::new()).unwrap();
-        let mut datum_feature = design("member-origin", datum);
+        pair.scope = crate::ids::qualify(&scope(106), "member").unwrap();
+        pair.connectors[0].member_root = Some(member.clone());
+        let mut datum_feature = design(
+            "member-origin",
+            FeatureOperation::unresolved(OperationFamily::Joint),
+        );
         datum_feature.id = crate::ids::qualify(datum_feature.id.as_str(), "member")
             .and_then(|id| FeatureId::mint(id).ok())
             .unwrap();
-        let mut features = [datum_feature, unresolved("member-pair")];
-        let legacy = [legacy("member-pair", &pair)];
+        let mut features = [datum_feature, unresolved("member-pair", &pair)];
         let joints = [pair];
         let inputs = Inputs::new(
-            &legacy,
             &joints,
             HashMap::new(),
             Places::new(&definitions, &occurrences, OperandKeys::new(&[], &[], &[])),
-        )
-        .with_roots(&roots);
+        );
         let mut losses = Vec::new();
-        let written = project(&mut features, &member, &inputs, &mut losses);
+        let components = features
+            .iter()
+            .map(|feature| feature.component.clone())
+            .collect::<Vec<_>>();
+        project(&mut features, &member, &inputs, &mut losses);
         assert!(losses.is_empty(), "{losses:?}");
-        assert_eq!(written.len(), 1);
+        assert!(features
+            .iter()
+            .zip(&components)
+            .all(|(feature, component)| feature.component == *component));
         let [root, peer] = &the_joint(&features[1]).connectors;
         let root = construction(root);
         assert_eq!(
@@ -239,9 +226,9 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
     third.occurrence_guid = keys[3].to_owned().try_into().unwrap();
     let carriers = [carrier(), second, third];
     let mut model = Model::new();
-    model.occurrences[0].native_ref = Some(carriers[0].id.clone());
-    model.occurrences[1].native_ref = Some(carriers[1].id.clone());
-    model.occurrences[2].native_ref = Some(carriers[2].id.clone());
+    model.occurrences[0].native_ref = cadmpeg_ir::native::native_record_id(carriers[0].id.clone());
+    model.occurrences[1].native_ref = cadmpeg_ir::native::native_record_id(carriers[1].id.clone());
+    model.occurrences[2].native_ref = cadmpeg_ir::native::native_record_id(carriers[2].id.clone());
     model.definitions[0].occurrences.push(occurrence("c"));
     model.definitions[1].occurrences.clear();
     let scopes = [native];
@@ -274,10 +261,8 @@ fn a_group_keeps_the_decoded_locator_when_legacy_descent_refuses_its_residual_ke
         .losses
         .iter()
         .any(|loss| loss.code == F3dLossCode::AssemblyJointUnprojected.kind()));
-    let mut features = [unresolved("partial-group")];
-    let legacy = [legacy("partial-group", pair)];
+    let mut features = [unresolved("partial-group", pair)];
     let inputs = Inputs::new(
-        &legacy,
         &legacy_group.joints,
         HashMap::from([(
             scope_id.as_str(),

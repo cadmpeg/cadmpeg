@@ -124,15 +124,17 @@
                 "bodies": [
                   "fcstd:model:body#BracketPrototype:Shape:BracketPrototype.Shape.brp:34%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
           },
           "id": "fcstd:design:feature#BracketPrototype",
-          "name": "BracketPrototype",
+          "name": "Bracket",
           "native_ref": "fcstd:native:object#BracketPrototype"
         },
         {
@@ -262,15 +264,17 @@
                 "bodies": [
                   "fcstd:model:body#PinPrototype:Shape:PinPrototype.Shape.brp:13%40location1"
                 ],
+                "native_options": {},
                 "origin": {
                   "kind": "base"
                 },
+                "source_settings": {},
                 "tessellations": []
               }
             }
           },
           "id": "fcstd:design:feature#PinPrototype",
-          "name": "PinPrototype",
+          "name": "Pin",
           "native_ref": "fcstd:native:object#PinPrototype"
         },
         {
@@ -3533,7 +3537,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -3551,7 +3554,6 @@
             "fcstd:model:occurrence#PinOccurrence:instance",
             "fcstd:model:occurrence#OccurrenceGroup:container"
           ],
-          "representations": [],
           "source_name": "Assembly",
           "storage": {
             "kind": "embedded"
@@ -3568,7 +3570,6 @@
           "label": "BracketOccurrence",
           "native_ref": "fcstd:native:object#BracketOccurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "BracketOccurrence",
           "storage": {
             "kind": "embedded"
@@ -3588,7 +3589,6 @@
           "native_ref": "fcstd:native:object#BracketPrototype",
           "occurrences": [],
           "part_number": "CC0-BRACKET-01",
-          "representations": [],
           "source_name": "BracketPrototype",
           "storage": {
             "kind": "embedded"
@@ -3605,7 +3605,6 @@
           "label": "ExternalOccurrence",
           "native_ref": "fcstd:native:object#ExternalOccurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "ExternalOccurrence",
           "storage": {
             "kind": "embedded"
@@ -3622,7 +3621,6 @@
           "label": "NestedBracketOccurrence",
           "native_ref": "fcstd:native:object#NestedBracketOccurrence",
           "occurrences": [],
-          "representations": [],
           "source_name": "NestedBracketOccurrence",
           "storage": {
             "kind": "embedded"
@@ -3645,7 +3643,6 @@
             "fcstd:model:occurrence#PinArray:2",
             "fcstd:model:occurrence#ExternalOccurrence:instance"
           ],
-          "representations": [],
           "source_name": "OccurrenceGroup",
           "storage": {
             "kind": "embedded"
@@ -3662,7 +3659,6 @@
           "label": "PinArray",
           "native_ref": "fcstd:native:object#PinArray",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray",
           "storage": {
             "kind": "embedded"
@@ -3679,7 +3675,6 @@
           "label": "PinArray_i0",
           "native_ref": "fcstd:native:object#PinArray_i0",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray_i0",
           "storage": {
             "kind": "embedded"
@@ -3696,7 +3691,6 @@
           "label": "PinArray_i1",
           "native_ref": "fcstd:native:object#PinArray_i1",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray_i1",
           "storage": {
             "kind": "embedded"
@@ -3713,7 +3707,6 @@
           "label": "PinArray_i2",
           "native_ref": "fcstd:native:object#PinArray_i2",
           "occurrences": [],
-          "representations": [],
           "source_name": "PinArray_i2",
           "storage": {
             "kind": "embedded"
@@ -3733,7 +3726,6 @@
           "native_ref": "fcstd:native:object#PinPrototype",
           "occurrences": [],
           "part_number": "CC0-PIN-01",
-          "representations": [],
           "source_name": "PinPrototype",
           "storage": {
             "kind": "embedded"
@@ -3750,7 +3742,6 @@
           "label": "Reusable prototypes",
           "native_ref": "fcstd:native:object#PrototypeGroup",
           "occurrences": [],
-          "representations": [],
           "source_name": "PrototypeGroup",
           "storage": {
             "kind": "embedded"
@@ -3767,7 +3758,6 @@
             "fcstd:model:occurrence#PinPrototype:container",
             "fcstd:model:occurrence#PrototypeGroup:container"
           ],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -3779,7 +3769,6 @@
           "id": "fcstd:model:product_definition#external:%7B%22path%22%3A%22external_component.FCStd%22%2C%22object%22%3A%22ExternalPrototype%22%7D",
           "instance_bodies": [],
           "occurrences": [],
-          "representations": [],
           "source_name": "ExternalPrototype",
           "storage": {
             "kind": "external",
@@ -3789,10 +3778,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "__arena_counts": {
@@ -3802,7 +3789,6 @@
           "attachments": 21,
           "byte_coverage": 1,
           "carrier_census": 2,
-          "design_census": 2,
           "document": 1,
           "drawings": 0,
           "element_maps": 0,
@@ -3827,7 +3813,6 @@
           "applications": "d63921b0b06cb20563c2329b6db67ed64c6b4c9d7d7ac4fa62bb541089e40270",
           "byte_coverage": "4dcb2878738b6cf90ea1d82d393a9fdf905f4f0ee35ad44ee9faf414fbf8c2cd",
           "carrier_census": "147c6dc0f6c52fb287bc431cb8451c904e4a9e6834b24a996e86a6b776197264",
-          "design_census": "a7f1a87f62897a0cd530a881acb52e097f226fa6ae6716eeb15dd839768489cf",
           "document": "d27a09450e1f85f171efe00a3e8b3cc2e08a19a28dc61be032372c38722ab377",
           "drawings": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
           "element_maps": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -5772,7 +5757,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -5866,7 +5851,7 @@
     ],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

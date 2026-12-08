@@ -9,11 +9,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::num::NonZeroU32;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, View, WorkBudget};
-use cadmpeg_core::CodecError;
+use cadmpeg_core::{nonblank_literal, CodecError};
 use cadmpeg_ir::annotations::Annotations;
+use cadmpeg_ir::codec_id;
+use cadmpeg_ir::codec_name;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::ids::{EdgeId, FaceId, PmiId, VertexId};
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, DefinedAreaUnit, ToleranceModifier};
 use cadmpeg_ir::pmi::zones::{ToleranceZone, ToleranceZoneForm};
 use cadmpeg_ir::pmi::{
     DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiDimension,
@@ -21,7 +25,7 @@ use cadmpeg_ir::pmi::{
 };
 use cadmpeg_ir::references::InstanceTarget;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, NonNegativeReal, PositiveReal};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeReal, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{Body, Edge, Face, Vertex};
 use cadmpeg_ir::units::FiniteVector;
 
@@ -158,6 +162,21 @@ impl TopologyIdentityIndex {
             edges,
             vertices,
         } = topology;
+        let face_ids = AttributeIds::new(
+            faces.iter().map(|face| &face.id),
+            "sldprt:brep:face#",
+            FaceId::as_str,
+        );
+        let edge_ids = AttributeIds::new(
+            edges.iter().map(|edge| &edge.id),
+            "sldprt:brep:edge#",
+            EdgeId::as_str,
+        );
+        let vertex_ids = AttributeIds::new(
+            vertices.iter().map(|vertex| &vertex.id),
+            "sldprt:brep:vertex#",
+            VertexId::as_str,
+        );
         let mut index = Self::default();
         for body in bodies {
             index.insert_primary_id(
@@ -184,19 +203,22 @@ impl TopologyIdentityIndex {
             );
         }
         for &(sequence, attr) in face_bridge_sequences {
-            let target = face_id_for_attribute(faces, attr)
+            let target = face_ids
+                .get(attr)
                 .cloned()
                 .map(|face| PmiTarget::Face { face });
             index.insert_sequence_target(sequence, target);
         }
         for &(sequence, attr) in edge_use_sequences {
-            let target = edge_id_for_attribute(edges, attr)
+            let target = edge_ids
+                .get(attr)
                 .cloned()
                 .map(|edge| PmiTarget::Edge { edge });
             index.insert_sequence_target(sequence, target);
         }
         for &(sequence, attr) in vertex_use_sequences {
-            let target = vertex_id_for_attribute(vertices, attr)
+            let target = vertex_ids
+                .get(attr)
                 .cloned()
                 .map(|vertex| PmiTarget::Vertex { vertex });
             index.insert_sequence_target(sequence, target);
@@ -241,51 +263,63 @@ impl TopologyIdentityIndex {
     }
 }
 
-fn face_id_for_attribute(faces: &[Face], attr: u32) -> Option<&FaceId> {
-    let prefix = format!("sldprt:brep:face#{attr}");
-    unique_id_for_attribute(faces.iter().map(|face| &face.id), &prefix, FaceId::as_str)
+/// The ids of one arena, grouped by the attribute number they name.
+///
+/// An id names attribute `n` when it is `<prefix>n` (exact) or `<prefix>n@...`
+/// (alternate). One pass groups every id, so a lookup does not scan the arena.
+struct AttributeIds<'a, T> {
+    groups: BTreeMap<&'a str, AttributeCandidates<'a, T>>,
 }
 
-fn edge_id_for_attribute(edges: &[Edge], attr: u32) -> Option<&EdgeId> {
-    let prefix = format!("sldprt:brep:edge#{attr}");
-    unique_id_for_attribute(edges.iter().map(|edge| &edge.id), &prefix, EdgeId::as_str)
+/// The ids that name one attribute number.
+struct AttributeCandidates<'a, T> {
+    exact: Option<&'a T>,
+    alternate: Option<(&'a str, &'a T)>,
+    ambiguous: bool,
 }
 
-fn vertex_id_for_attribute(vertices: &[Vertex], attr: u32) -> Option<&VertexId> {
-    let prefix = format!("sldprt:brep:vertex#{attr}");
-    unique_id_for_attribute(
-        vertices.iter().map(|vertex| &vertex.id),
-        &prefix,
-        VertexId::as_str,
-    )
-}
-
-fn unique_id_for_attribute<'a, T: 'a>(
-    ids: impl IntoIterator<Item = &'a T>,
-    prefix: &str,
-    as_str: impl Fn(&T) -> &str,
-) -> Option<&'a T> {
-    let mut exact = None;
-    let mut alternate = None;
-    let mut ambiguous = false;
-    for id in ids {
-        let name = as_str(id);
-        if name == prefix {
-            exact = Some(id);
-        } else if name
-            .strip_prefix(prefix)
-            .is_some_and(|suffix| suffix.starts_with('@'))
-        {
-            match alternate {
-                Some((first_name, _)) if first_name != name => ambiguous = true,
-                _ => alternate = Some((name, id)),
+impl<'a, T> AttributeIds<'a, T> {
+    fn new(
+        ids: impl IntoIterator<Item = &'a T>,
+        prefix: &str,
+        as_str: impl Fn(&T) -> &str,
+    ) -> Self {
+        let mut groups: BTreeMap<&'a str, AttributeCandidates<'a, T>> = BTreeMap::new();
+        for id in ids {
+            let name = as_str(id);
+            let Some(rest) = name.strip_prefix(prefix) else {
+                continue;
+            };
+            let (number, alternate) = match rest.split_once('@') {
+                Some((number, _)) => (number, true),
+                None => (rest, false),
+            };
+            let group = groups.entry(number).or_insert(AttributeCandidates {
+                exact: None,
+                alternate: None,
+                ambiguous: false,
+            });
+            if alternate {
+                match group.alternate {
+                    Some((first_name, _)) if first_name != name => group.ambiguous = true,
+                    _ => group.alternate = Some((name, id)),
+                }
+            } else {
+                group.exact = Some(id);
             }
         }
+        Self { groups }
     }
-    if ambiguous {
-        exact
-    } else {
-        exact.or_else(|| alternate.map(|(_, id)| id))
+
+    /// The id that names `attr`: the exact id, or the alternate id when it is
+    /// the only alternate name and no exact id exists.
+    fn get(&self, attr: u32) -> Option<&'a T> {
+        let group = self.groups.get(attr.to_string().as_str())?;
+        if group.ambiguous {
+            group.exact
+        } else {
+            group.exact.or_else(|| group.alternate.map(|(_, id)| id))
+        }
     }
 }
 
@@ -400,6 +434,8 @@ impl WalkCaps {
 #[derive(Default)]
 struct WalkDepths<'a> {
     expanded: BTreeMap<&'a str, usize>,
+    /// Whether the walk met an expanded feature again.
+    shared: bool,
     /// Features met at `MAX_DEPTH`, where expansion stops.
     cut: Vec<&'a str>,
 }
@@ -412,6 +448,7 @@ impl<'a> WalkDepths<'a> {
             .get(id)
             .is_some_and(|expanded| *expanded <= depth)
         {
+            self.shared = true;
             return None;
         }
         let Some(child_depth) = swift_child_depth(depth) else {
@@ -1077,6 +1114,26 @@ impl AnnotationProjection {
                 )),
             );
         }
+        let unread_magnitudes = self
+            .annotations
+            .iter()
+            .filter(|annotation| {
+                matches!(
+                    annotation.definition,
+                    PmiDefinition::GeometricTolerance {
+                        magnitude: None,
+                        ..
+                    }
+                )
+            })
+            .count();
+        if unread_magnitudes > 0 {
+            losses.push(
+                crate::loss::SldprtLossCode::PmiSwiftToleranceMagnitudeUnread.note(format!(
+                    "{unread_magnitudes} SWIFT geometric tolerance(s) have no magnitude of at least 0; they were transferred without it."
+                )),
+            );
+        }
         if self.unresolved_position_targets > 0 {
             losses.push(
                 crate::loss::SldprtLossCode::PmiSwiftPositionTargetUnresolved.note(format!(
@@ -1113,51 +1170,16 @@ impl AnnotationProjection {
 enum AnnotationDisposition {
     Projected,
     Suppressed,
-    Malformed(&'static str),
     Unsupported,
-}
-
-fn missing_projection(entity: &Entity) -> AnnotationDisposition {
-    let class = short_class(&entity.class);
-    if class == "GdtDatum"
-        && entity
-            .strings
-            .get("DatumIdentifier")
-            .is_none_or(String::is_empty)
-    {
-        return AnnotationDisposition::Malformed("missing or empty DatumIdentifier");
-    }
-    if tolerance_kind(class).is_some()
-        && entity
-            .doubles
-            .get("Tolerance")
-            .copied()
-            .and_then(NonNegativeReal::new)
-            .is_none()
-    {
-        return AnnotationDisposition::Malformed(
-            "Tolerance must be present, finite and non-negative",
-        );
-    }
-    AnnotationDisposition::Unsupported
 }
 
 fn record_projection(
     unsupported: &mut BTreeMap<String, usize>,
-    reference: &Reference,
     entity: &Entity,
     disposition: AnnotationDisposition,
 ) -> Result<(), CodecError> {
     match disposition {
         AnnotationDisposition::Projected | AnnotationDisposition::Suppressed => Ok(()),
-        AnnotationDisposition::Malformed(reason) => {
-            let message = format!(
-                "SWIFT annotation {} ({}): {reason}",
-                reference.id,
-                short_class(&entity.class)
-            );
-            Err(CodecError::Malformed(message))
-        }
         AnnotationDisposition::Unsupported => {
             let class = short_class(&entity.class);
             if let Some(count) = unsupported.get_mut(class) {
@@ -1232,13 +1254,7 @@ fn project_with_feature_index_and_displays(
         .iter()
         .zip(&root.annotations.entities)
     {
-        if !(short_class(&entity.class) == "GdtDatum"
-            && !suppressed(entity)
-            && entity
-                .strings
-                .get("DatumIdentifier")
-                .is_some_and(|value| !value.is_empty()))
-        {
+        if short_class(&entity.class) != "GdtDatum" || suppressed(entity) {
             continue;
         }
         let Some(id) = pmi_id(&reference.id) else {
@@ -1270,9 +1286,9 @@ fn project_with_feature_index_and_displays(
             projected.push(annotation);
             AnnotationDisposition::Projected
         } else {
-            missing_projection(entity)
+            AnnotationDisposition::Unsupported
         };
-        record_projection(&mut unsupported, reference, entity, disposition)?;
+        record_projection(&mut unsupported, entity, disposition)?;
     }
     let counterbores = Counterbores::new(root, feature_index);
     let mut datum_systems = BTreeMap::<_, PmiId>::new();
@@ -1286,21 +1302,11 @@ fn project_with_feature_index_and_displays(
             continue;
         }
         if suppressed(entity) {
-            record_projection(
-                &mut unsupported,
-                reference,
-                entity,
-                AnnotationDisposition::Suppressed,
-            )?;
+            record_projection(&mut unsupported, entity, AnnotationDisposition::Suppressed)?;
             continue;
         }
         let Some(id) = pmi_id(&reference.id) else {
-            record_projection(
-                &mut unsupported,
-                reference,
-                entity,
-                AnnotationDisposition::Unsupported,
-            )?;
+            record_projection(&mut unsupported, entity, AnnotationDisposition::Unsupported)?;
             continue;
         };
         let mut unresolved_position_target = false;
@@ -1312,16 +1318,11 @@ fn project_with_feature_index_and_displays(
                 targets(ctx, entity, feature_index, topology)?.map(|targets| (targets, false))
             };
             let Some((targets, unresolved)) = target_selection else {
-                record_projection(
-                    &mut unsupported,
-                    reference,
-                    entity,
-                    AnnotationDisposition::Unsupported,
-                )?;
+                record_projection(&mut unsupported, entity, AnnotationDisposition::Unsupported)?;
                 continue;
             };
             unresolved_position_target = unresolved;
-            let datum_system = if tolerance.references.as_slice().is_empty() {
+            let datum_system = if tolerance.references.is_empty() {
                 None
             } else {
                 match datum_systems.entry(datum_system_key(&tolerance.references)) {
@@ -1333,6 +1334,7 @@ fn project_with_feature_index_and_displays(
                         entry.insert(system_id.clone());
                         let datum_system = system_id.clone();
                         projected.push(PmiAnnotation {
+                            unstated: None,
                             id: system_id,
                             name: None,
                             visible: None,
@@ -1348,8 +1350,14 @@ fn project_with_feature_index_and_displays(
                     }
                 }
             };
-            let (defined_unit, defined_area_unit, defined_area_second_unit) = defined_area(entity);
+            let mut native_options = NativeOptions::new();
+            let (defined_unit, defined_area_unit, defined_area_second_unit) =
+                defined_area(entity, &mut native_options);
+            let maximum_upper = maximum_tolerance(entity, tolerance.magnitude);
+            let modifiers =
+                tolerance_modifiers(entity, maximum_upper.is_some(), &mut native_options);
             projected.push(PmiAnnotation {
+                unstated: None,
                 id,
                 name: object_name(entity),
                 visible: None,
@@ -1361,13 +1369,14 @@ fn project_with_feature_index_and_displays(
                     defined_area_unit,
                     defined_area_second_unit,
                     datum_system,
-                    modifiers: tolerance_modifiers(entity),
+                    modifiers,
                     displacement: None,
-                    maximum_upper: None,
+                    maximum_upper,
+                    composite_of: None,
                     zones: tolerance_zones(short_class(&entity.class), entity),
                 },
                 native_ref: None,
-                native_options: NativeOptions::new(),
+                native_options,
                 source_settings: NativeOptions::new(),
             });
             if short_class(&entity.class) == "GdtCompositeSurfaceProfile" {
@@ -1411,9 +1420,9 @@ fn project_with_feature_index_and_displays(
             projected.push(annotation);
             AnnotationDisposition::Projected
         } else {
-            missing_projection(entity)
+            AnnotationDisposition::Unsupported
         };
-        record_projection(&mut unsupported, reference, entity, disposition)?;
+        record_projection(&mut unsupported, entity, disposition)?;
         if unresolved_position_target && matches!(disposition, AnnotationDisposition::Projected) {
             record_unresolved_position_target(&mut unresolved_position_targets)?;
         }
@@ -1448,21 +1457,18 @@ fn unresolved_implicit_diameter(entity: &Entity, annotation: &PmiAnnotation) -> 
         )
 }
 
-/// The equality of `references`, as an ordered key.
-fn datum_system_key(
-    references: &cadmpeg_ir::pmi::DatumReferences,
-) -> Vec<(PmiId, NonZeroU32, Option<u32>, Vec<String>)> {
+/// The equality of `references`, as an ordered key. The written form stands
+/// for a modifier, which holds a length and has no order.
+fn datum_system_key(references: &[DatumReference]) -> Vec<(PmiId, NonZeroU32, String)> {
     references
-        .as_slice()
         .iter()
         .map(|reference| {
             let DatumReference {
                 datum,
                 precedence,
-                common_group,
                 modifiers,
             } = reference;
-            (datum.clone(), *precedence, *common_group, modifiers.clone())
+            (datum.clone(), *precedence, format!("{modifiers:?}"))
         })
         .collect()
 }
@@ -1497,14 +1503,10 @@ fn project_datum(
     feature_index: &FeatureIndex<'_>,
     topology: Option<&TopologyIdentityIndex>,
 ) -> Result<Option<PmiAnnotation>, CodecError> {
-    let Some(identification) = entity
+    let identification = entity
         .strings
         .get("DatumIdentifier")
-        .filter(|value| !value.is_empty())
-    else {
-        return Ok(None);
-    };
-    let identification = identification.to_owned();
+        .and_then(|value| cadmpeg_core::text::NonBlankString::new(value.clone()));
     let Some(targets) = targets(ctx, entity, feature_index, topology)? else {
         return Ok(None);
     };
@@ -1514,6 +1516,7 @@ fn project_datum(
     let name = object_name(entity);
     Ok(
         (short_class(&entity.class) == "GdtDatum").then_some(PmiAnnotation {
+            unstated: None,
             id,
             name,
             visible: None,
@@ -1528,8 +1531,8 @@ fn project_datum(
 
 struct ProjectedTolerance {
     kind: GeometricToleranceKind,
-    magnitude: cadmpeg_ir::pmi::PmiMagnitude,
-    references: cadmpeg_ir::pmi::DatumReferences,
+    magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
+    references: Vec<DatumReference>,
 }
 
 /// The tolerance zones a tolerance record states: a `GdtPosition` whose
@@ -1551,22 +1554,24 @@ fn project_tolerance(
     let Some(kind) = tolerance_kind(short_class(&entity.class)) else {
         return Ok(None);
     };
-    let Some(magnitude) = entity
+    let magnitude = entity
         .doubles
         .get("Tolerance")
         .copied()
-        .and_then(NonNegativeReal::new)
-    else {
-        return Ok(None);
-    };
-    let Some(references) = datum_references(entity, datum_ids)?.try_into().ok() else {
+        .and_then(length_magnitude);
+    let Some(references) = datum_references(entity, datum_ids)? else {
         return Ok(None);
     };
     Ok(Some(ProjectedTolerance {
         kind,
-        magnitude: cadmpeg_ir::pmi::PmiMagnitude::from_parts(magnitude, PmiQuantity::Length),
+        magnitude,
         references,
     }))
+}
+
+fn length_magnitude(value: f64) -> Option<cadmpeg_ir::pmi::PmiMagnitude> {
+    NonNegativeReal::new(value)
+        .map(|value| cadmpeg_ir::pmi::PmiMagnitude::from_parts(value, PmiQuantity::Length))
 }
 
 fn project_lower_profile_tier(
@@ -1576,12 +1581,7 @@ fn project_lower_profile_tier(
     feature_index: &FeatureIndex<'_>,
     topology: Option<&TopologyIdentityIndex>,
 ) -> Result<Option<PmiAnnotation>, CodecError> {
-    let Some(magnitude) = entity
-        .doubles
-        .get("ToleranceLowerTier")
-        .copied()
-        .and_then(NonNegativeReal::new)
-    else {
+    let Some(magnitude) = entity.doubles.get("ToleranceLowerTier") else {
         return Ok(None);
     };
     let Some(id) = pmi_id(&reference.id) else {
@@ -1590,28 +1590,26 @@ fn project_lower_profile_tier(
     let Some(targets) = targets(ctx, entity, feature_index, topology)? else {
         return Ok(None);
     };
+    let upper = id.clone();
     let id = format!("{}:lower-tier", id.as_str());
     let id = PmiId::mint(id).map_err(|_| CodecError::malformed("invalid SWIFT lower-tier ID"))?;
-    let name = entity
-        .strings
-        .get("ObjectName")
-        .filter(|name| !name.is_empty())
-        .map(|name| format!("{name} lower tier"));
     Ok(Some(PmiAnnotation {
+        unstated: None,
         id,
-        name,
+        name: None,
         visible: None,
         targets: targets.into_iter().map(InstanceTarget::new).collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: GeometricToleranceKind::SurfaceProfile,
-            magnitude: cadmpeg_ir::pmi::PmiMagnitude::from_parts(magnitude, PmiQuantity::Length),
+            magnitude: length_magnitude(*magnitude),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
             datum_system: None,
-            modifiers: vec!["composite_lower_tier".into()],
+            modifiers: Vec::new(),
             displacement: None,
             maximum_upper: None,
+            composite_of: Some(upper),
             zones: Vec::new(),
         },
         native_ref: None,
@@ -1925,7 +1923,12 @@ fn project_dimension(
     let Some(id) = pmi_id(&reference.id) else {
         return Ok(None);
     };
-    let Some(mut targets) = targets(ctx, entity, feature_index, topology)? else {
+    let Some(PositionTargetSelection {
+        mut targets,
+        first_side,
+        unresolved: _,
+    }) = target_walk(ctx, entity, feature_index, topology, false)?
+    else {
         return Ok(None);
     };
     let inferred_spherical_target = (dimension == DimensionKind::SphericalDiameter)
@@ -1936,22 +1939,23 @@ fn project_dimension(
     dimension.nominal =
         nominal.map(|value| Dimension::Literal(PmiValue::from_parts(value, quantity)));
     dimension.tolerance = tolerance;
+    dimension.first_side = first_side
+        .filter(|_| {
+            matches!(
+                short_class(&entity.class),
+                "GdtDistanceBetween" | "GdtAngleBetween"
+            )
+        })
+        .and_then(|first| u32::try_from(first).ok())
+        .and_then(NonZeroU32::new);
     let places = entity.integers.get("BlockToleranceDecimalPlaces").copied();
-    dimension.decimals = places
-        .filter(|_| nominal.is_some())
-        .and_then(|places| u8::try_from(places).ok());
+    dimension.decimals = places.and_then(|places| u8::try_from(places).ok());
     let mut annotation = PmiAnnotation::new(
         id,
         targets.into_iter().map(InstanceTarget::new).collect(),
         PmiDefinition::Dimension(dimension),
     );
     annotation.name = object_name(entity);
-    if let Some(places) = places.filter(|_| nominal.is_none()) {
-        annotation.native_options.insert(
-            cadmpeg_ir::codec_name!("sldprt:block_tolerance_decimal_places"),
-            NativeOption::Integer(Dimension::Literal(i64::from(places))),
-        );
-    }
     if let Some(Deviations { lower, upper }) = equal_deviations {
         for (key, value) in [
             (cadmpeg_ir::codec_name!("sldprt:lower_deviation"), lower),
@@ -2076,14 +2080,14 @@ fn measure_option(value: PmiValue) -> NativeOption {
         PmiQuantity::Angle => NativeOption::Angle(Dimension::Literal(
             cadmpeg_ir::scalar::Angle::from_assigned_real(value.value),
         )),
-        PmiQuantity::Ratio => NativeOption::Real(Dimension::Literal(value.value)),
+        PmiQuantity::Ratio | PmiQuantity::Area => {
+            NativeOption::Real(Dimension::Literal(value.value))
+        }
     }
 }
 
 fn dimension_quantity(dimension: &DimensionKind) -> PmiQuantity {
-    matches!(dimension, DimensionKind::Angular)
-        .then_some(PmiQuantity::Angle)
-        .unwrap_or(PmiQuantity::Length)
+    dimension.quantity().unwrap_or(PmiQuantity::Length)
 }
 
 fn diameter_from_applied_geometry(
@@ -3377,10 +3381,12 @@ const PRIMARY_DATUM_PRECEDENCE: NonZeroU32 = NonZeroU32::MIN;
 const SECONDARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(2);
 const TERTIARY_DATUM_PRECEDENCE: Option<NonZeroU32> = NonZeroU32::new(3);
 
+/// The datum references of `entity`, or `None` where a member of a common datum
+/// is not read.
 fn datum_references(
     entity: &Entity,
     datum_ids: &BTreeMap<&str, PmiId>,
-) -> Result<Vec<DatumReference>, CodecError> {
+) -> Result<Option<Vec<DatumReference>>, CodecError> {
     let mut result = Vec::new();
     for (name, precedence) in [
         ("PrimaryDatums", Some(PRIMARY_DATUM_PRECEDENCE)),
@@ -3405,21 +3411,30 @@ fn datum_references(
             .iter()
             .filter(|object| object.class.ends_with(".GdtAppliedDatum"))
         {
-            let [reference] = datum.entity.annotations.references.as_slice() else {
-                continue;
+            let id = match datum.entity.annotations.references.as_slice() {
+                [reference] => datum_ids.get(reference.id.as_str()),
+                _ => None,
             };
-            let Some(id) = datum_ids.get(reference.id.as_str()) else {
+            let Some(id) = id else {
+                if applied_count > 1 {
+                    return Ok(None);
+                }
                 continue;
             };
             result.push(DatumReference {
                 datum: id.clone(),
                 precedence,
-                common_group: (applied_count > 1).then_some(precedence.get()),
-                modifiers: integer_modifier(datum.entity.integers.get("Modifier").copied()),
+                modifiers: integer_word(datum.entity.integers.get("Modifier").copied(), |word| {
+                    match word {
+                        MaterialWord::Maximum => DatumModifier::MaximumMaterialRequirement,
+                        MaterialWord::Least => DatumModifier::LeastMaterialRequirement,
+                        MaterialWord::Native(name) => DatumModifier::Native(name),
+                    }
+                }),
             });
         }
     }
-    Ok(result)
+    Ok(Some(result))
 }
 
 fn unique_related<'a>(entity: &'a Entity, name: &str) -> Option<&'a RelatedObject> {
@@ -3505,6 +3520,9 @@ impl CompoundHoleChildren {
 struct PositionTargetSelection {
     targets: Vec<PmiTarget>,
     unresolved: bool,
+    /// How many of `targets` the first of exactly two references names, where
+    /// each reference names targets and no feature is in both.
+    first_side: Option<usize>,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -3517,7 +3535,14 @@ enum PmiTargetKey {
     Curve(String),
     Product(String),
     Occurrence(String),
-    ShapeAspect(String),
+    Surface(String),
+    Subd(String),
+    Tessellation(String),
+    Annotation(String),
+    Feature(String),
+    ViewElement(String, String),
+    External(String, String),
+    Unresolved(String),
 }
 
 impl PmiTargetKey {
@@ -3533,9 +3558,51 @@ impl PmiTargetKey {
             PmiTarget::Occurrence { occurrence } => {
                 Self::Occurrence(occurrence.as_str().to_owned())
             }
-            PmiTarget::ShapeAspect { source_id } => {
-                Self::ShapeAspect(source_id.as_str().to_owned())
+            PmiTarget::Surface { surface } => Self::Surface(surface.as_str().to_owned()),
+            PmiTarget::Subd { subd } => Self::Subd(subd.as_str().to_owned()),
+            PmiTarget::Tessellation { tessellation } => {
+                Self::Tessellation(tessellation.as_str().to_owned())
             }
+            PmiTarget::Annotation { annotation } => {
+                Self::Annotation(annotation.as_str().to_owned())
+            }
+            PmiTarget::Feature { feature } => Self::Feature(feature.as_str().to_owned()),
+            PmiTarget::ViewElement { view, element } => Self::ViewElement(
+                view.as_str().to_owned(),
+                match element {
+                    None => String::new(),
+                    Some(cadmpeg_ir::pmi::ViewElementRef::Curve(index)) => format!("curve:{index}"),
+                    Some(cadmpeg_ir::pmi::ViewElementRef::Native(name)) => {
+                        format!(
+                            "native:{}:{}",
+                            name.codec.as_str(),
+                            native_value_key(&name.value)
+                        )
+                    }
+                },
+            ),
+            PmiTarget::External { document, object } => {
+                Self::External(document.as_str().to_owned(), object.as_str().to_owned())
+            }
+            PmiTarget::Unresolved { native } => Self::Unresolved(format!(
+                "{}:{}",
+                native.codec.as_str(),
+                native_value_key(&native.value)
+            )),
+        }
+    }
+}
+
+fn native_value_key(value: &cadmpeg_ir::design::names::NativeNameValue) -> String {
+    match value {
+        cadmpeg_ir::design::names::NativeNameValue::Text(text) => text.as_str().to_owned(),
+        cadmpeg_ir::design::names::NativeNameValue::Integers(values) => values
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(","),
+        cadmpeg_ir::design::names::NativeNameValue::Bytes(bytes) => {
+            crate::carchive::reader::hex(&bytes.0)
         }
     }
 }
@@ -3568,11 +3635,13 @@ fn target_walk(
     topology: Option<&TopologyIdentityIndex>,
     position_mode: bool,
 ) -> Result<Option<PositionTargetSelection>, CodecError> {
-    let mut seen = BTreeSet::new();
+    let mut seen = SeenFeatures::default();
     let mut depths = WalkDepths::default();
     let mut targets = Vec::new();
     let mut unresolved = false;
-    for reference in &entity.features.references {
+    let mut side_ends = [0; 2];
+    for (side, reference) in entity.features.references.iter().enumerate() {
+        seen.side = side;
         let work_caps_at_start = feature_index.work_capped.get();
         let valid = visit_expanded_feature_ids(
             ctx,
@@ -3665,15 +3734,47 @@ fn target_walk(
                 return Ok(None);
             }
         }
+        if let Some(end) = side_ends.get_mut(side) {
+            *end = targets.len();
+        }
     }
     if depths.truncated() {
         feature_index.record_cap();
         return Ok(None);
     }
+    let sides = entity.features.references.len() == 2 && !seen.shared && !depths.shared;
+    let [first, all] = side_ends;
     Ok(Some(PositionTargetSelection {
         targets,
         unresolved,
+        first_side: (sides && 0 < first && first < all).then_some(first),
     }))
+}
+
+/// The features the references of an annotation reach.
+#[derive(Default)]
+struct SeenFeatures<'a> {
+    sides: BTreeMap<&'a str, usize>,
+    /// The reference being walked.
+    side: usize,
+    /// Whether two references reach one feature.
+    shared: bool,
+}
+
+impl<'a> SeenFeatures<'a> {
+    /// Whether no reference reached `id` before.
+    fn insert(&mut self, id: &'a str) -> bool {
+        match self.sides.get(id) {
+            Some(side) => {
+                self.shared |= *side != self.side;
+                false
+            }
+            None => {
+                self.sides.insert(id, self.side);
+                true
+            }
+        }
+    }
 }
 
 fn push_target_once(
@@ -3892,6 +3993,7 @@ fn compound_hole_position_targets(
     Ok(Some(PositionTargetSelection {
         targets,
         unresolved,
+        first_side: None,
     }))
 }
 
@@ -3954,7 +4056,10 @@ fn related_class_matches(related: &RelatedObject, expected: &str) -> bool {
 fn shape_aspect_target(source_id: &str) -> Result<PmiTarget, CodecError> {
     let source_id = cadmpeg_core::text::NonBlankString::new(source_id.to_owned())
         .ok_or_else(|| CodecError::malformed("invalid SWIFT shape-aspect ID"))?;
-    Ok(PmiTarget::ShapeAspect { source_id })
+    Ok(PmiTarget::unresolved(
+        cadmpeg_ir::codec_id!("sldprt"),
+        source_id,
+    ))
 }
 
 fn visit_cad_identifiers(
@@ -4099,96 +4204,146 @@ fn direct_subfeature_references(feature: &Entity) -> Option<impl Iterator<Item =
     )
 }
 
-fn tolerance_modifiers(entity: &Entity) -> Vec<String> {
-    let mut values = integer_modifier(entity.integers.get("Modifier").copied());
-    for (key, name) in [
-        ("IsFreeState", "free_state"),
-        ("IsStatistical", "statistical"),
-        ("IsToBeInspected", "inspection"),
-        ("IsTangentPlane", "tangent_plane"),
+/// The modifiers of a tolerance. A value that its modifier has no member for
+/// goes to `options`.
+fn tolerance_modifiers(
+    entity: &Entity,
+    maximum_stated: bool,
+    options: &mut NativeOptions,
+) -> Vec<ToleranceModifier> {
+    let flag = |key: &str| entity.integers.get(key).is_some_and(|value| *value != 0);
+    let named = |name| ToleranceModifier::Native(NativeName::text(codec_id!("sldprt"), name));
+    let length = |key: &str| entity.doubles.get(key).copied().and_then(Length::new);
+    let mut modifiers = integer_word(
+        entity.integers.get("Modifier").copied(),
+        |word| match word {
+            MaterialWord::Maximum => ToleranceModifier::MaximumMaterialRequirement,
+            MaterialWord::Least => ToleranceModifier::LeastMaterialRequirement,
+            MaterialWord::Native(name) => ToleranceModifier::Native(name),
+        },
+    );
+    for (key, modifier) in [
+        ("IsFreeState", ToleranceModifier::FreeState),
+        ("IsStatistical", ToleranceModifier::StatisticalTolerance),
+        (
+            "IsToBeInspected",
+            named(nonblank_literal!("IsToBeInspected")),
+        ),
+        ("IsTangentPlane", ToleranceModifier::TangentPlane),
     ] {
-        if entity.integers.get(key).is_some_and(|value| *value != 0) {
-            values.push(name.into());
+        if flag(key) {
+            modifiers.push(modifier);
         }
     }
-    if entity
-        .integers
-        .get("ProjectedZoneEnabled")
-        .is_some_and(|value| *value != 0)
-    {
-        if let Some(value) = entity
-            .doubles
-            .get("ProjectedZoneValue")
-            .and_then(|v| NonNegativeReal::new(*v))
-        {
-            values.push(format!("projected_zone:{}_mm", value.get()));
-        } else {
-            values.push("projected_zone".into());
+    if flag("ProjectedZoneEnabled") {
+        let stored = length("ProjectedZoneValue");
+        let projected = stored.and_then(|length| PositiveLength::new(length.get()));
+        if let (Some(stored), None) = (stored, projected) {
+            options.insert(
+                codec_name!("sldprt:ProjectedZoneValue"),
+                length_option(stored),
+            );
         }
+        modifiers.push(ToleranceModifier::ProjectedZone { length: projected });
     }
-    if entity
-        .integers
-        .get("IsMaxTolerance")
-        .is_some_and(|value| *value != 0)
-    {
-        if let Some(value) = entity
-            .doubles
-            .get("MaxTolerance")
-            .and_then(|v| NonNegativeReal::new(*v))
-        {
-            values.push(format!("maximum_tolerance:{}_mm", value.get()));
-        } else {
-            values.push("maximum_tolerance".into());
+    if flag("IsMaxTolerance") && !maximum_stated {
+        if let Some(stored) = length("MaxTolerance") {
+            options.insert(codec_name!("sldprt:MaxTolerance"), length_option(stored));
         }
+        modifiers.push(named(nonblank_literal!("IsMaxTolerance")));
     }
-    values
+    modifiers
 }
 
-fn integer_modifier(value: Option<i32>) -> Vec<String> {
-    match value {
-        Some(1) => vec!["maximum_material_requirement".into()],
-        Some(2) => vec!["least_material_requirement".into()],
-        Some(value) if value != 0 => vec![format!("sldprt:{value}")],
-        _ => Vec::new(),
+fn length_option(value: Length) -> NativeOption {
+    NativeOption::Length(Dimension::Literal(value))
+}
+
+fn maximum_tolerance(
+    entity: &Entity,
+    magnitude: Option<cadmpeg_ir::pmi::PmiMagnitude>,
+) -> Option<PositiveLength> {
+    if entity.integers.get("IsMaxTolerance").copied()? == 0
+        || !matches!(entity.integers.get("Modifier"), Some(1 | 2))
+        || magnitude.is_some_and(|magnitude| magnitude.get().quantity != PmiQuantity::Length)
+    {
+        return None;
+    }
+    entity
+        .doubles
+        .get("MaxTolerance")
+        .copied()
+        .and_then(PositiveLength::new)
+        .filter(|maximum| {
+            magnitude.is_none_or(|magnitude| maximum.get() > magnitude.get().value.get())
+        })
+}
+
+/// A `Modifier` that is not 0.
+enum MaterialWord {
+    Maximum,
+    Least,
+    Native(NativeName),
+}
+
+fn integer_word<T>(value: Option<i32>, arm: impl Fn(MaterialWord) -> T) -> Vec<T> {
+    let word = match value {
+        None | Some(0) => return Vec::new(),
+        Some(1) => MaterialWord::Maximum,
+        Some(2) => MaterialWord::Least,
+        Some(value) => MaterialWord::Native(integer_name(value)),
+    };
+    vec![arm(word)]
+}
+
+fn integer_name(value: i32) -> NativeName {
+    NativeName {
+        codec: codec_id!("sldprt"),
+        value: NativeNameValue::Integers(vec![i64::from(value)]),
     }
 }
 
-fn defined_area(entity: &Entity) -> (Option<PmiValue>, Option<String>, Option<PmiValue>) {
-    if entity
+/// The unit area of a tolerance. A flag without a type states none and goes to
+/// `options`.
+fn defined_area(
+    entity: &Entity,
+    options: &mut NativeOptions,
+) -> (Option<PmiValue>, Option<DefinedAreaUnit>, Option<PmiValue>) {
+    let Some(flag) = entity
         .integers
         .get("PerUnitArea")
-        .is_none_or(|value| *value == 0)
-    {
+        .filter(|value| **value != 0)
+    else {
         return (None, None, None);
-    }
+    };
+    let size = |key: &str| {
+        let value = entity.doubles.get(key).copied();
+        let value = value.and_then(PositiveReal::new)?;
+        Some(PmiValue::from_parts(value.into(), PmiQuantity::Length))
+    };
     match entity.integers.get("PerUnitAreaType").copied() {
         Some(0) => (
-            entity
-                .doubles
-                .get("PerUnitAreaLength")
-                .copied()
-                .and_then(PositiveReal::new)
-                .map(|value| PmiValue::from_parts(value.into(), PmiQuantity::Length)),
-            Some("rectangular".into()),
-            entity
-                .doubles
-                .get("PerUnitAreaWidth")
-                .copied()
-                .and_then(PositiveReal::new)
-                .map(|value| PmiValue::from_parts(value.into(), PmiQuantity::Length)),
+            size("PerUnitAreaLength"),
+            Some(DefinedAreaUnit::Rectangular),
+            size("PerUnitAreaWidth"),
         ),
         Some(1) => (
-            entity
-                .doubles
-                .get("PerUnitAreaDiameter")
-                .copied()
-                .and_then(PositiveReal::new)
-                .map(|value| PmiValue::from_parts(value.into(), PmiQuantity::Length)),
-            Some("circular".into()),
+            size("PerUnitAreaDiameter"),
+            Some(DefinedAreaUnit::Circular),
             None,
         ),
-        Some(kind) => (None, Some(format!("sldprt:{kind}")), None),
-        None => (None, Some("sldprt:unspecified".into()), None),
+        Some(kind) => (
+            None,
+            Some(DefinedAreaUnit::Native(integer_name(kind))),
+            None,
+        ),
+        None => {
+            options.insert(
+                codec_name!("sldprt:PerUnitArea"),
+                NativeOption::Integer(Dimension::Literal(i64::from(*flag))),
+            );
+            (None, None, None)
+        }
     }
 }
 
@@ -4258,8 +4413,16 @@ fn object_name(entity: &Entity) -> Option<String> {
         .cloned()
 }
 
+/// The id of each annotation of a SWIFT block starts with this.
+const PMI_ID_PREFIX: &str = "sldprt:model:pmi#";
+
+/// Whether a SWIFT block supplies `pmi`.
+pub(crate) fn supplies(pmi: &PmiAnnotation) -> bool {
+    pmi.id.as_str().starts_with(PMI_ID_PREFIX)
+}
+
 fn pmi_id(source_id: &str) -> Option<PmiId> {
-    PmiId::mint(format!("sldprt:model:pmi#{source_id}")).ok()
+    PmiId::mint(format!("{PMI_ID_PREFIX}{source_id}")).ok()
 }
 
 fn suppressed(entity: &Entity) -> bool {
