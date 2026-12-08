@@ -2479,6 +2479,30 @@ pub(crate) mod component_face_flagged_operation_prefix {
     pub(crate) const COMPONENT_MARKER: usize = 68;
 }
 
+/// Byte offsets for the `component_face_shell_operation_prefix` record.
+///
+/// Spec §2. Record length 122 B.
+///
+/// ```text
+/// Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+/// ```
+pub(crate) mod component_face_shell_operation_prefix {
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 104;
+}
+
+/// Byte offsets for the `component_face_shell_extended_operation_prefix` record.
+///
+/// Spec §2. Record length 126 B.
+///
+/// ```text
+/// Offsets begin at the `moCompFace_c` body. The component-path entries follow the marker tail.
+/// ```
+pub(crate) mod component_face_shell_extended_operation_prefix {
+    /// Offset of `component_marker` (`bytes[16]`). Spec §2.
+    pub(crate) const COMPONENT_MARKER: usize = 108;
+}
+
 /// Byte offsets for the `temporary_axis_reference_nine_scalar` record.
 ///
 /// Spec §2. Record length 311 B.
@@ -4162,6 +4186,27 @@ pub(crate) mod sweep_component_suffix {
     pub(crate) const ZEROS: usize = 8;
     /// Stated value of `zeros` (`bytes[6]`). Spec §2.
     pub(crate) const ZEROS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+}
+
+/// Byte offsets for the `loft_section_tail` record.
+///
+/// Spec §2. Record length 29 B.
+pub(crate) mod loft_section_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `zeros` (`bytes[20]`). Spec §2.
+    pub(crate) const ZEROS: usize = 0;
+    /// Stated value of `zeros` (`bytes[20]`). Spec §2.
+    pub(crate) const ZEROS_VALUE: [u8; 20] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 20;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 28;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
 }
 
 /// Byte offsets for the `sweep_reference_blob_prefix` record.

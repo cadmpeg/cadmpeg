@@ -123,6 +123,7 @@ pub(super) fn keep_faces_and_carriers(
         if r.head() != "face" {
             continue;
         }
+        out.mark(super::units::Pass::Faces, r.index);
         // A standalone face cannot supply the shell required by the neutral
         // topology. Do not reach its children or carriers through an owner
         // that the emit pass must omit.
@@ -498,15 +499,18 @@ pub(super) fn walk_reachable_topology(
                                                 .cacheless_curve(ctx, &crec.tokens)
                                                 .transpose()?
                                                 .and_then(|definition| {
-                                                    definition.into_definition().ok()
-                                                })
-                                                .and_then(|mut definition| {
+                                                    let axis_assumed =
+                                                        definition.stores_zero_axis();
+                                                    let mut definition =
+                                                        definition.into_definition().ok()?;
                                                     if record_reversed(crec) {
                                                         reverse_procedural_curve_definition(
                                                             &mut definition,
                                                         )
                                                         .ok()?;
                                                     }
+                                                    out.stats.helix_axes_assumed +=
+                                                        usize::from(axis_assumed);
                                                     Some(definition)
                                                 })
                                             {
@@ -620,6 +624,7 @@ pub(super) fn collect_wire_topology(
     // A coedge has one owner, so each is walked by at most one wire.
     let mut walked_coedges = HashSet::new();
     for shell in records.iter().filter(|record| record.head() == "shell") {
+        out.mark(super::units::Pass::WireShells, shell.index);
         let shell_index = i64::try_from(shell.index).map_err(|_| {
             cadmpeg_core::CodecError::malformed("ASM record index exceeds the i64 range")
         })?;
@@ -822,11 +827,13 @@ fn keep_wire_edge(
         } else if let Some(definition) = decodes
             .cacheless_curve(ctx, &curve_record.tokens)
             .transpose()?
-            .and_then(|definition| definition.into_definition().ok())
-            .and_then(|mut definition| {
+            .and_then(|definition| {
+                let axis_assumed = definition.stores_zero_axis();
+                let mut definition = definition.into_definition().ok()?;
                 if record_reversed(curve_record) {
                     reverse_procedural_curve_definition(&mut definition).ok()?;
                 }
+                out.stats.helix_axes_assumed += usize::from(axis_assumed);
                 Some(definition)
             })
         {

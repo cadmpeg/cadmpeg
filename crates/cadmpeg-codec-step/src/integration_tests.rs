@@ -9,13 +9,16 @@ mod csg_solids;
 mod declared_measures;
 mod general_tolerance;
 mod header_attributes;
+mod item_names;
 mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
+mod presentation_units;
 mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;
 mod tolerance_zones;
+mod user_attributes;
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
