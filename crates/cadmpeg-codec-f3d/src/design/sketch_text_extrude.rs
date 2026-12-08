@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch-text profiles of `Extrude` scopes.
 
+use crate::design::extrusions::Extrusion;
+use crate::design::profiles::{PlanarProfileRef, ProfileRef};
+use crate::design::sketches::SketchEntity;
 use crate::ids::native_stream;
 use crate::records::sketch_geometry::SketchText;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::SketchEntity;
 
 /// One sketch-profile operand whose `N+3` record is a text selection.
 #[derive(Debug, Clone, Copy)]
@@ -32,7 +32,7 @@ pub(crate) struct SketchTextExtrudeCandidate {
 /// A candidate whose picks do not all name such a text keeps its profile. When
 /// it has several operands, it gets the unresolved group-composition loss.
 pub(crate) fn bind_sketch_text_extrude_profiles(
-    features: &mut [Feature],
+    extrusions: &mut [Extrusion<'_>],
     candidates: &[SketchTextExtrudeCandidate],
     texts: &[SketchText],
     sketch_entities: &[SketchEntity],
@@ -83,24 +83,16 @@ pub(crate) fn bind_sketch_text_extrude_profiles(
                 .ok()
             });
         let mut bound = false;
-        for feature in features
+        for extrusion in extrusions
             .iter_mut()
-            .filter(|feature| feature.native_ref.as_deref() == Some(candidate.scope_id.as_str()))
+            .filter(|extrusion| extrusion.scope.id == candidate.scope_id)
         {
-            feature.evaluation.edit(|definition, _| {
-                let FeatureDefinition::Operation(FeatureOperation::Extrude { profile, .. }) =
-                    definition
-                else {
-                    return;
-                };
-                *profile = ProfileRef::Planar(match &text_profile {
-                    Some(text_profile) => {
-                        bound = true;
-                        text_profile.clone()
-                    }
-                    None => PlanarProfileRef::Native(candidate.scope_id.clone()),
-                });
-            });
+            bound = text_profile.is_some();
+            extrusion.profile = ProfileRef::Planar(
+                text_profile
+                    .clone()
+                    .unwrap_or_else(|| PlanarProfileRef::Native(candidate.scope_id.clone())),
+            );
         }
         if !bound {
             losses.push(

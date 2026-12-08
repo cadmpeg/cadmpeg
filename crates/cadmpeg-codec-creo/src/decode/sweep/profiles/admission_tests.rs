@@ -2,9 +2,9 @@
 use super::{
     ProfileEntity, ProfileValidationWork, ValidatedProfile, PROFILE_VALIDATION_WORK_FLOOR,
 };
+use crate::decode::section::SectionGeometry;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::SketchGeometry;
 
 fn polygon_curve(points: &[[f64; 2]]) -> ProfileEntity {
     let mut knots = vec![0.0, 0.0];
@@ -23,7 +23,7 @@ fn polygon_curve(points: &[[f64; 2]]) -> ProfileEntity {
     )
     .expect("curve");
     crate::decode::with_service_context(|ctx| {
-        ProfileEntity::new(ctx, SketchGeometry::nurbs(curve), false)
+        ProfileEntity::new(ctx, SectionGeometry::Nurbs { curve }, false)
     })
     .expect("admission")
     .expect("finite endpoints")
@@ -100,7 +100,7 @@ fn singular_nurbs_is_excluded_before_profile_intersection() {
     assert!(
         crate::decode::with_service_context(|ctx| ProfileEntity::new(
             ctx,
-            SketchGeometry::nurbs(curve),
+            SectionGeometry::Nurbs { curve },
             false
         ))
         .expect("construct the profile entity")
@@ -114,10 +114,10 @@ fn circular_profile_contains_point_outside_quadrant_diamond() {
         let circle = |center: Point2, radius, reversed| {
             ProfileEntity::new(
                 ctx,
-                SketchGeometry::try_from(cadmpeg_ir::sketches::SketchGeometryDefinition::Circle {
+                SectionGeometry::circle(
                     center,
-                    radius: cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
-                })
+                    cadmpeg_ir::scalar::Length::new(radius).expect("radius"),
+                )
                 .expect("circle"),
                 reversed,
             )
@@ -139,22 +139,22 @@ fn circular_profile_contains_point_outside_quadrant_diamond() {
 
 #[test]
 fn profile_entity_rejects_overflowed_circle_and_arc_endpoints() {
-    use cadmpeg_ir::sketches::SketchGeometryDefinition;
+    use crate::decode::section::SectionGeometry;
     let radius = cadmpeg_ir::scalar::Length::new(1.0e308).expect("finite radius");
     let center = Point2::new(1.0e308, 0.0);
-    for definition in [
-        SketchGeometryDefinition::Circle { center, radius },
-        SketchGeometryDefinition::Arc {
+    for geometry in [
+        SectionGeometry::circle(center, radius),
+        SectionGeometry::arc(
             center,
             radius,
-            start_angle: cadmpeg_ir::scalar::Angle::new(0.0).expect("angle"),
-            end_angle: cadmpeg_ir::scalar::Angle::new(1.0).expect("angle"),
-        },
+            cadmpeg_ir::scalar::Angle::new(0.0).expect("angle"),
+            cadmpeg_ir::scalar::Angle::new(1.0).expect("angle"),
+        ),
     ] {
         assert!(
             crate::decode::with_service_context(|ctx| ProfileEntity::new(
                 ctx,
-                SketchGeometry::try_from(definition).expect("finite inputs"),
+                geometry.expect("finite inputs"),
                 false
             ))
             .expect("construct the profile entity")

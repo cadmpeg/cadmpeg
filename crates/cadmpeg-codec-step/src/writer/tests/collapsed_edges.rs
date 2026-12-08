@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! STEP writer handling of an edge collapsed to one vertex.
 
-#![allow(clippy::unwrap_used)]
-
 use cadmpeg_ir::examples::unit_cube;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::CurveId;
@@ -114,7 +112,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
                 DegenerateCurve::try_new(position.get()).unwrap(),
             )),
-            native_ref: None,
         });
     }
     source.geometry.edges.push(Edge {
@@ -125,7 +122,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
             corner.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     });
     source.geometry.coedges.push(Coedge {
         id: coedge.clone(),
@@ -135,7 +131,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
         sense: Sense::Forward,
         use_curve: None,
         pcurves: Vec::new(),
-        native_ref: None,
     });
     let mut coedges = ring;
     coedges.insert(1, coedge.clone());
@@ -163,7 +158,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         for coedge in source
             .geometry
@@ -225,7 +219,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                 .unwrap(),
             },
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         let collapsed = source
             .geometry
@@ -256,7 +249,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                 )
                 .unwrap(),
             )),
-            native_ref: None,
         });
         source.geometry.edges.push(Edge {
             id: circle_edge.clone(),
@@ -266,7 +258,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
                 corner_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
         source.geometry.coedges.push(Coedge {
             id: circle_coedge.clone(),
@@ -276,7 +267,6 @@ fn cube_with_a_collapsed_edge(ring_kind: Ring) -> CadIr {
             sense: Sense::Forward,
             use_curve: None,
             pcurves: Vec::new(),
-            native_ref: None,
         });
         coedges = vec![circle_coedge, coedge];
     }
@@ -527,7 +517,6 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
             line.ends.as_ref().unwrap().end.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     });
     source.geometry.edges.push(Edge {
         id: pole.clone(),
@@ -537,7 +526,6 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
             line.ends.as_ref().unwrap().end.clone(),
         )),
         tolerance: None,
-        native_ref: None,
     });
     let pole_end = if case == SeamRing::BesideALoopWithALongPole {
         Point2::new(1.0, 0.0)
@@ -559,7 +547,6 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
             .unwrap(),
         },
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     let ring: Vec<CoedgeId> = [
         ("up", &seam, Sense::Forward, None),
@@ -584,7 +571,6 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
                 })
                 .into_iter()
                 .collect(),
-            native_ref: None,
         });
         id
     })
@@ -612,7 +598,6 @@ fn cube_with_a_seam_ring(case: SeamRing) -> CadIr {
             id: loop_id.clone(),
             face: face_id.clone(),
             boundary: LoopBoundary::Ring(LoopRing::new(ring, Vec::new()).unwrap()),
-            native_ref: None,
         });
         let face = source
             .geometry

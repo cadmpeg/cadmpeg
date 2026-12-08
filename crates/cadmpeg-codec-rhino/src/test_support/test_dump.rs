@@ -1170,24 +1170,6 @@ fn polyedge_class_wire() -> [u8; 16] {
     crate::polyedge::CURVE_CLASS.to_wire()
 }
 
-pub(crate) fn polyedge_segment_parameter(
-    result: &cadmpeg_ir::codec::DecodeResult,
-) -> Option<String> {
-    let feature = result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.source_tag.as_deref() == Some("RhinoPolyEdgeReference"))?;
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Native { parameters, .. },
-    ) = feature.evaluation.definition()
-    else {
-        return None;
-    };
-    parameters.get("segment_0_object").cloned()
-}
-
 /// Append a little-endian `i32`.
 pub(crate) fn push_i32(bytes: &mut Vec<u8>, value: i32) {
     bytes.extend(value.to_le_bytes());

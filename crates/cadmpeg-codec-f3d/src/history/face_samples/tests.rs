@@ -30,7 +30,6 @@ fn surface(slot: i64, geometry: SolvedSurfaceGeometry) -> Surface {
         id: SurfaceId::mint(format!("f3d:test:surface#{slot}")).unwrap(),
         geometry: SurfaceGeometry::Solved(geometry),
         source_object: None,
-        native_ref: None,
     }
 }
 
@@ -44,7 +43,6 @@ fn face(slot: i64, surface: i64, sense: Sense) -> Face {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     }
 }
 

@@ -53,7 +53,6 @@
         {
           "id": "step:product:occurrence#12",
           "name": "First child",
-          "native_ref": "#12",
           "overrides": [],
           "prototype": "step:product:product#8",
           "transform": [
@@ -80,7 +79,6 @@
         {
           "id": "step:product:occurrence#13",
           "name": "Second child",
-          "native_ref": "#13",
           "overrides": [],
           "prototype": "step:product:product#8",
           "transform": [
@@ -109,7 +107,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -119,13 +116,11 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Root assembly",
-          "native_ref": "#6",
           "occurrences": [
             "step:product:occurrence#12",
             "step:product:occurrence#13"
           ],
           "part_number": "ROOT",
-          "representations": [],
           "source_name": "Root assembly",
           "storage": {
             "document": {},
@@ -139,10 +134,8 @@
           "instance_bodies": [],
           "kind": "part",
           "label": "Child part",
-          "native_ref": "#10",
           "occurrences": [],
           "part_number": "CHILD",
-          "representations": [],
           "source_name": "Child part",
           "storage": {
             "kind": "embedded"
@@ -150,10 +143,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {},
     "process": {
@@ -172,7 +163,7 @@
     "scope": {
       "design": true,
       "model": true,
-      "process": true
+      "process": false
     },
     "source": {
       "attributes": {
@@ -270,7 +261,7 @@
     ],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

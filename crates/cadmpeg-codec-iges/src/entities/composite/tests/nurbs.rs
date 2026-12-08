@@ -227,18 +227,16 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.points.extend([
             Point::new(
                 start_id.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(start)
-                    .expect("a finite position is a point"),
+                cadmpeg_ir::units::FinitePoint3::new(start).expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_id.clone(),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(declared_end)
+                cadmpeg_ir::units::FinitePoint3::new(declared_end)
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -248,13 +246,11 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
                 id: start_vertex.clone(),
                 point: start_id,
                 tolerance: None,
-                native_ref: None,
             },
             Vertex {
                 id: end_vertex.clone(),
                 point: end_id,
                 tolerance: None,
-                native_ref: None,
             },
         ]);
         ir.geometry.edges.push(Edge {
@@ -266,7 +262,6 @@ fn bounded_analytic_carrier_uses_admitted_source_endpoint_witnesses() {
                 end_vertex,
             )),
             tolerance: None,
-            native_ref: None,
         });
 
         let (carrier, _) =

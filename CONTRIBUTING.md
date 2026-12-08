@@ -33,7 +33,7 @@ By contributing, you license code under **Apache-2.0** and documentation/spec co
 A codec takes native bytes and produces the cadmpeg IR.
 
 1. **Start from a spec.** Pick a format in [`docs/formats/`](docs/formats/) and review its companion `*-open-items.md` file. When a format allows multiple readings, implement the most likely reading and report the assumption with a loss code.
-2. **Implement the codec interface.** Codecs implement the [`CodecBackend` trait in `crates/cadmpeg-ir/src/codec.rs`](crates/cadmpeg-ir/src/codec.rs), which defines `id`, `detect`, `inspect`, and `decode`. See [docs/architecture.md](docs/architecture.md) for the plugin model.
+2. **Implement the codec interface.** Codecs implement the [`CodecBackend` trait in `crates/cadmpeg-ir/src/codec.rs`](crates/cadmpeg-ir/src/codec.rs), which defines `const FORMAT`, `detect_impl`, `inspect_impl`, and `decode_impl`. The sealed `Codec` trait exposes `id`, `detect`, `inspect`, and `decode`. See [docs/architecture.md](docs/architecture.md) for the plugin model.
 3. **Classify exactness correctly.** `ByteExact` means read from the source stream without transformation beyond documented unit conversion. `Derived` means computed deterministically from byte-exact inputs. `Inferred` means supplied from context or convention rather than an explicit source field. `Unknown` means origin or trustworthiness could not be established.
 4. **Account for loss.** If your decoder skips or approximates something, surface it; do not silently drop bytes.
 5. **Add authorized fixtures.** Add public CAD fixtures through the [corpus donation pipeline](corpus/README.md), not as untracked test binaries. NIST MBE PMI specimens are a separate maintainer-curated track (`LicenseRef-NIST-PD`); see [corpus/nist-pmi/README.md](corpus/nist-pmi/README.md). Add focused decode, validation, and round-trip tests where applicable.
@@ -121,6 +121,10 @@ The Python scripts under `scripts/` run on Windows with these steps:
 The shell scripts (`*.sh`) need Git Bash and the commands that each script checks for at its start. For example, `scripts/restore-merge-stage.sh` needs Git and standard shell utilities on `PATH`.
 
 ---
+
+## Claiming work
+
+Claim a fix before most of the work is done: open a draft pull request titled with the feature it touches, or comment on the issue. Check open pull requests and issues for the same feature or files first. If one exists, build on it or leave it. When two claims overlap, the lower pull request number wins; the other closes with a link, or folds its extra cases into the first.
 
 ## Pull request checklist
 

@@ -16,10 +16,10 @@ use crate::design::selection::{
 };
 use crate::design::units::{Quantity, ValueKind};
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::{Point3, Vector3};
 use crate::report::Severity;
 use crate::scalar::{FiniteReal, Length, PositiveLength};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document, id, parameter};
 

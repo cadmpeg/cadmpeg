@@ -8,9 +8,9 @@
 
 use super::cursor::Cursor;
 use cadmpeg_core::decode::View;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 /// Read `N` consecutive little-endian `f64` values, each finite.
 pub(crate) fn read_f64_array<const N: usize>(data: &[u8], start: usize) -> Option<[FiniteReal; N]> {

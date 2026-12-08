@@ -16,14 +16,14 @@ rewrite_enum!(Meshed, []; {
     Body {body, faces},
     Display {definition},
     Definition {definition, name, color, visible},
-    Pmi {pmi},
+    Presentation {presentation},
     Unresolved,
 });
 rewrite_record!(ShadedTriangle<N>, [N]; {corners, normals});
 rewrite_record!(ShadedVertex<P, N>, [P, N]; {position, normal});
 rewrite_record!(Strip<V>, [V]; (field0));
 rewrite_record!(Strips<V>, [V]; (field0));
-rewrite_record!(Tessellation, []; {id, of, state, chordal_deflection, source_object, mesh, feature_edges, triangle_groups, texture_assignments, texture_coordinates, colors, channels, native_ref});
+rewrite_record!(Tessellation, []; {id, of, state, chordal_deflection, source_object, mesh, feature_edges, triangle_groups, texture_assignments, texture_coordinates, colors, channels});
 rewrite_record!(TessellationChannel, []; {addressing, item_size, kind, flags, data, count});
 rewrite_enum!(TessellationMesh<P, N>, [P, N]; {
     List {vertices, triangles},
@@ -34,7 +34,7 @@ rewrite_enum!(TessellationMesh<P, N>, [P, N]; {
 });
 rewrite_record!(TessellationTextureAssignment, []; {source_id, texture, triangles});
 rewrite_record!(TessellationTriangleGroup, []; {source_id, face, triangles});
-rewrite_scalar!(TextureCoordinateAddressing);
+rewrite_enum!(TextureCoordinateAddressing, []; {Vertex, Corner});
 rewrite_record!(TextureCoordinates, []; {name, addressing, values});
-rewrite_scalar!(ColorAddressing);
+rewrite_enum!(ColorAddressing, []; {Vertex, Corner, Triangle});
 rewrite_record!(MeshColors, []; {addressing, values});

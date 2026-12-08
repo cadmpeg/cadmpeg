@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Reads Solid Edge compound documents.
+//! Read-only decoder for Solid Edge part (`.par`), sheet-metal (`.psm`), and
+//! assembly (`.asm`) compound documents into [`cadmpeg_ir::CadIr`].
+//!
+//! [`SolidEdgeCodec`] detects Solid Edge compound containers, enumerates their
+//! streams, and decodes primary Parasolid partitions from part and sheet-metal
+//! files into B-rep topology, analytic carriers, and NURBS.
 //!
 //! <!-- generated: capability solidedge -->
 //! Support: L2 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#solid-edge-par-psm-and-asm)).

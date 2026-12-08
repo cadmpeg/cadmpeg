@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Schema-driven decoding of Protein `InstanceProperties` records.
+//! Read-only, schema-driven decoder for Autodesk Protein appearance and
+//! material packages (`Schemas/*Schema.xml` plus paged `InstanceProperties`
+//! streams).
+//!
+//! Use [`decode_detailed`] to decode asset records while collecting per-record
+//! rejections, [`has_schemas`] to probe a ZIP archive cheaply, [`framing`] for
+//! paged logical-record assembly, [`property`] for typed property carriers,
+//! and [`appearance`] for neutral material and texture projection.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Cursor, Read};
@@ -876,7 +883,6 @@ fn take<const N: usize>(bytes: &[u8], at: &mut usize) -> Option<[u8; N]> {
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)] // A failed synthetic decode is the test failure.
 
     use std::io::{Cursor, Write};
 
