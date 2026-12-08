@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -67,7 +69,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -210,9 +211,23 @@
         "wire_topologies": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -262,7 +277,6 @@
       "external_references": 0,
       "face_color_appearances": 0,
       "feature_record_issues": 0,
-      "feature_result_topologies_transferred": 0,
       "features_transferred": 0,
       "kernel_unknown_records": 0,
       "kernel_unknown_surface_faces": 0,
@@ -282,6 +296,7 @@
       "pm_dc_sketch_constraints": 0,
       "pm_dc_sketch_entities": 0,
       "pm_dc_sketches": 0,
+      "pm_dc_spatial_sketches": 0,
       "pm_dc_transforms": 0,
       "pm_dc_units": 0,
       "pm_graphics_faces": 0,
@@ -377,7 +392,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

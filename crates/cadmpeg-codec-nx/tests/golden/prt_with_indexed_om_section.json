@@ -32,7 +32,15 @@
               }
             },
             "name": "p8_CircularPattern_pattern_Circular_Dir_offset_angle",
-            "native_options": {},
+            "native_options": {
+              "nx:expression-table-marker": {
+                "kind": "text",
+                "value": {
+                  "kind": "literal",
+                  "value": "hostglobalvariables"
+                }
+              }
+            },
             "native_ref": "nx:om-entry-0:expression#173",
             "position": 0,
             "scope": "nx:document:product-definition#root",
@@ -49,6 +57,8 @@
             }
           }
         ],
+        "programs": [],
+        "publications": [],
         "scopes": [
           {
             "active_arrangements": [],
@@ -230,7 +240,6 @@
           }
         ],
         "rigid_bodies": [],
-        "semantic_annotations": [],
         "solver_settings": [],
         "tessellations": []
       },
@@ -409,9 +418,23 @@
           ]
         }
       },
+      "process": {
+        "features": [],
+        "groups": [],
+        "machines": [],
+        "operations": [],
+        "parameters": [],
+        "presets": [],
+        "programs": [],
+        "setups": [],
+        "states": [],
+        "toolpaths": [],
+        "tools": []
+      },
       "scope": {
         "design": true,
-        "model": true
+        "model": true,
+        "process": false
       },
       "source": {
         "attributes": {},
@@ -526,7 +549,7 @@
       ],
       "transfer": {
         "geometry_transferred": true,
-        "kind": "full"
+        "kind": "design"
       },
       "transfer_ledger": {
         "entries": []
@@ -571,6 +594,7 @@
             "fields": {
               "definition": "derived",
               "kind": "derived",
+              "native_options": "derived",
               "native_ref": "derived",
               "position": "derived",
               "unit": "derived",
@@ -608,26 +632,6 @@
             "offset": 357,
             "stream": "nx:container",
             "tag": "partition"
-          },
-          "nx:derived:point-body#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-region#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-shell#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
-          },
-          "nx:derived:point-vertex#0": {
-            "offset": 0,
-            "stream": "nx:container",
-            "tag": "derived_point_topology"
           },
           "nx:om-entry-0:parameter#173": {
             "offset": 249,

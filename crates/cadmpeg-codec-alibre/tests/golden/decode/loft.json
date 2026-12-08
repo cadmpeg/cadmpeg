@@ -458,7 +458,60 @@
           "name": "L1"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#4"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#202",
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:BF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#5"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "alibre:brep:entity#6"
+          },
+          {
+            "name": {
+              "kind": "generated",
+              "value": {
+                "feature": "alibre:step:feature#202",
+                "kind": "face",
+                "role": {
+                  "kind": "other",
+                  "value": "alibre:FF"
+                }
+              }
+            },
+            "native": {
+              "codec": "alibre",
+              "value": {
+                "kind": "text",
+                "value": "#4"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {
@@ -502,6 +555,8 @@
           }
         }
       ],
+      "programs": [],
+      "publications": [],
       "scopes": [
         {
           "active_arrangements": [],
@@ -1017,7 +1072,6 @@
       "sketches": [
         {
           "id": "alibre:step:sketch#165",
-          "name": "S1",
           "native_options": {},
           "owner": "alibre:step:feature#199",
           "plane": {
@@ -1085,7 +1139,6 @@
         },
         {
           "id": "alibre:step:sketch#166",
-          "name": "S2",
           "native_options": {},
           "owner": "alibre:step:feature#201",
           "plane": {
@@ -2211,6 +2264,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.0004941761660728137,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2384,6 +2438,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.002493735575215311,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2603,6 +2658,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.0024937355752144104,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -2846,6 +2902,7 @@
           "geometry": {
             "kind": "solved",
             "value": {
+              "cache_fit_tolerance": 0.0024937355752159556,
               "kind": "nurbs",
               "normal_reversed": false,
               "poles": {
@@ -5777,7 +5834,6 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
       "tessellations": []
     },
@@ -6055,9 +6111,23 @@
         "wire_topologies": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -6157,7 +6227,7 @@
             "namespace": "alibre"
           }
         },
-        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, AUTOGRAPH_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "message": "streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
         "severity": "warning"
       },
       {
@@ -6224,7 +6294,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": true,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []
@@ -7108,7 +7178,7 @@
       }
     },
     "codec_digests": {},
-    "content_digest": "5e30e57c3c6b23bf1b1094b647e0e4fadfff9991eef00b54edeb0d466c6a73d1",
+    "content_digest": "773b0b1ce080903d75bc344daec078d2fb359b53d620cf52ffcafb1893faffd9",
     "decode_digest": "fd43d82345eca4cb065d5390bd60c7d3569f6428dedb0baa639986feebfc3f46",
     "file_digests": {},
     "retained_records": {

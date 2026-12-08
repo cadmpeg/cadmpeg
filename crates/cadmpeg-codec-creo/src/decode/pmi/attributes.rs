@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::unknown::part::Cause;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Value<'a> {
+pub(crate) enum Value<'a> {
     Text(&'a [u8]),
     Real(Option<f64>),
     Logical(Option<bool>),
@@ -205,11 +205,12 @@ fn typed_value<'a>(view: &mut View<'a>, kind: u32, labeled: bool) -> Option<Valu
     })
 }
 
-fn real(view: &mut View<'_>) -> Option<Value<'static>> {
+/// One scalar of the attribute real lane.
+pub(crate) fn real(view: &mut View<'_>) -> Option<Value<'static>> {
     let mut probe = *view;
     let head = probe.u8()?;
     let decoded = match head {
-        0x09..=0x0e => constant(head),
+        0x07 | 0x09..=0x0e => constant(head),
         0x00..=0x02 => {
             let selector = probe.u8()?;
             let width = usize::from(head) + 1;
@@ -247,6 +248,7 @@ fn real(view: &mut View<'_>) -> Option<Value<'static>> {
 fn constant(head: u8) -> Option<f64> {
     match head {
         0x04 => Some(f64::from_bits(0x3fef_ffff_ffff_ffff)),
+        0x07 => Some(0.001),
         0x09 => Some(0.005),
         0x0a => Some(0.01),
         0x0b => Some(0.06),
@@ -279,11 +281,12 @@ pub(super) fn integer(view: &mut View<'_>) -> Option<Integer> {
     Some(Integer::Value(value))
 }
 
-pub(super) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
+pub(crate) fn expect(view: &mut View<'_>, bytes: &[u8]) -> Option<()> {
     (view.take(bytes.len())? == bytes).then_some(())
 }
 
-fn framing(view: &mut View<'_>) -> Option<()> {
+/// Passes over the framing byte `f1`, where the field has one.
+pub(crate) fn framing(view: &mut View<'_>) -> Option<()> {
     if view.unread().first() == Some(&0xf1) {
         view.skip(1)?;
     }

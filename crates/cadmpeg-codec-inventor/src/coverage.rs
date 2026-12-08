@@ -42,6 +42,7 @@ pub(crate) const DESIGN_PARAMETERS_TRANSFERRED: CoverageKey =
     CoverageKey::new("design_parameters_transferred");
 pub(crate) const DESIGN_RECORD_ISSUES: CoverageKey = CoverageKey::new("design_record_issues");
 pub(crate) const PM_DC_SKETCHES: CoverageKey = CoverageKey::new("pm_dc_sketches");
+pub(crate) const PM_DC_SPATIAL_SKETCHES: CoverageKey = CoverageKey::new("pm_dc_spatial_sketches");
 pub(crate) const PM_DC_SKETCH_ENTITIES: CoverageKey = CoverageKey::new("pm_dc_sketch_entities");
 pub(crate) const PM_DC_TRANSFORMS: CoverageKey = CoverageKey::new("pm_dc_transforms");
 pub(crate) const PM_DC_DIRECTIONS: CoverageKey = CoverageKey::new("pm_dc_directions");
@@ -63,8 +64,6 @@ pub(crate) const PM_DC_ENTITY_STYLE_LINKS: CoverageKey =
     CoverageKey::new("pm_dc_entity_style_links");
 pub(crate) const FEATURE_RECORD_ISSUES: CoverageKey = CoverageKey::new("feature_record_issues");
 pub(crate) const FEATURES_TRANSFERRED: CoverageKey = CoverageKey::new("features_transferred");
-pub(crate) const FEATURE_RESULT_TOPOLOGIES_TRANSFERRED: CoverageKey =
-    CoverageKey::new("feature_result_topologies_transferred");
 pub(crate) const SKETCHES_TRANSFERRED: CoverageKey = CoverageKey::new("sketches_transferred");
 pub(crate) const SKETCH_ENTITIES_TRANSFERRED: CoverageKey =
     CoverageKey::new("sketch_entities_transferred");

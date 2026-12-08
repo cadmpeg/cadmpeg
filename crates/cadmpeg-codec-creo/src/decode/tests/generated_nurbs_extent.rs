@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Tests: generated NURBS sweep extent carrier reconciliation.
 
+use crate::decode::operation::ExtrudeExtent;
 use crate::decode::sweep::extent::generated_nurbs_translation_extent;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, ExtrudeSide, LinearTermination};
 use cadmpeg_ir::geometry::{nurbs::NurbsSurface, SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::scalar::NonZeroLength;
 
 fn translated_surface() -> NurbsSurface {
     NurbsSurface::from_lanes(
@@ -31,15 +32,7 @@ fn translated_surface() -> NurbsSurface {
 
 fn expected_extent() -> (ExtrudeExtent, [f64; 3]) {
     (
-        ExtrudeExtent::OneSided {
-            side: ExtrudeSide {
-                termination: LinearTermination::Blind {
-                    length: cadmpeg_ir::scalar::NonZeroLength::new(2.0)
-                        .expect("nonzero length fixture"),
-                },
-                draft: None,
-            },
-        },
+        ExtrudeExtent::OneSided(NonZeroLength::new(2.0).expect("nonzero length fixture")),
         [0.0, 0.0, 1.0],
     )
 }
@@ -67,7 +60,6 @@ fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
                 .expect("valid PlaneSurface fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         let local_plane =
             |surface_id, origin: [f64; 3], normal: [f64; 3]| crate::surface::PlaneLocalSystem {
@@ -106,7 +98,6 @@ fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
                     translated_surface(),
                 )),
                 source_object: None,
-                native_ref: None,
             },
             plane(32, Point3::new(0.0, 0.0, 0.0), Vector3::new(0.0, 0.0, 1.0)),
             plane(33, Point3::new(0.0, 0.0, 2.0), Vector3::new(0.0, 0.0, -1.0)),
@@ -115,14 +106,12 @@ fn generated_nurbs_extent_reconciles_native_and_transferred_planes() {
                     .expect("identity grammar"),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
             Surface {
                 id: SurfaceId::mint("creo:visibgeom:surface#35".to_string())
                     .expect("identity grammar"),
                 geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
                 source_object: None,
-                native_ref: None,
             },
         ]);
         assert_eq!(

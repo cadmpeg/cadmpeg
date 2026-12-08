@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Geometric tolerances from neutral attributes and annotation elements.
 
-mod attributes;
+pub(crate) mod attributes;
 mod dimensions;
 mod elements;
 pub(super) mod tags;
 mod targets;
 
+use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::names::NativeName;
 use cadmpeg_ir::design::options::NativeOptions;
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -15,9 +17,10 @@ use cadmpeg_core::decode::{ArenaClass, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::PmiId;
+use cadmpeg_ir::pmi::modifiers::{DatumModifier, ToleranceModifier};
 use cadmpeg_ir::pmi::{
-    DatumReference, DatumReferences, GeometricToleranceKind, PmiAnnotation, PmiDefinition,
-    PmiMagnitude, PmiQuantity, PmiTarget, PmiValue,
+    DatumReference, GeometricToleranceKind, PmiAnnotation, PmiDefinition, PmiMagnitude,
+    PmiQuantity, PmiTarget, PmiValue,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part};
@@ -307,15 +310,18 @@ pub(super) fn transfer(
                         Exactness::Derived,
                     )?;
                     ir.model.pmi.push(PmiAnnotation {
+                        unstated: None,
                         id,
                         name: None,
                         visible: None,
                         targets: target_faces.into_iter().map(Into::into).collect(),
-                        definition: PmiDefinition::Presentation {
-                            text: Some(text.to_owned()),
-                            placement: None,
-                            semantics,
-                        },
+                        definition: PmiDefinition::Presentation(
+                            cadmpeg_ir::pmi::Presentation::new(
+                                Some(text.to_owned()),
+                                None,
+                                semantics,
+                            ),
+                        ),
                         native_ref: None,
                         native_options: NativeOptions::new(),
                         source_settings: NativeOptions::new(),
@@ -581,12 +587,13 @@ fn datum_system(
                     Exactness::Inferred,
                 )?;
                 ir.model.pmi.push(PmiAnnotation {
+                    unstated: None,
                     id: id.clone(),
                     name: None,
                     visible: None,
                     targets: Vec::new(),
                     definition: PmiDefinition::Datum {
-                        identification: label.to_owned(),
+                        identification: cadmpeg_core::text::NonBlankString::new(label.to_owned()),
                     },
                     native_ref: None,
                     native_options: NativeOptions::new(),
@@ -598,18 +605,13 @@ fn datum_system(
             references.push(DatumReference {
                 datum,
                 precedence,
-                common_group: (count > 1).then_some(precedence.get()),
-                modifiers: modifier
-                    .map(|value| vec![value.to_owned()])
-                    .unwrap_or_default(),
+                modifiers: modifier.into_iter().collect(),
             });
         }
     }
     let Some(offset) = offset else {
         return Ok(None);
     };
-    let references = DatumReferences::try_from(references)
-        .map_err(|_| CodecError::malformed("invalid Creo datum-reference compartments"))?;
     let id = PmiId::try_from(format!("creo:annotation:pmi#system:{key}"))
         .map_err(|_| CodecError::malformed("invalid Creo datum-system identity"))?;
     ctx.charge_entities(1, "Creo datum system")?;
@@ -622,6 +624,7 @@ fn datum_system(
         Exactness::Inferred,
     )?;
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: id.clone(),
         name: None,
         visible: None,
@@ -634,11 +637,11 @@ fn datum_system(
     Ok(Some(id))
 }
 
-fn datum_part(text: &str) -> Option<(&str, Option<&'static str>)> {
+fn datum_part(text: &str) -> Option<(&str, Option<DatumModifier>)> {
     let (label, modifier) = if let Some(label) = text.strip_suffix('Ⓜ') {
-        (label, Some("maximum_material_requirement"))
+        (label, Some(DatumModifier::MaximumMaterialRequirement))
     } else if let Some(label) = text.strip_suffix('Ⓛ') {
-        (label, Some("least_material_requirement"))
+        (label, Some(DatumModifier::LeastMaterialRequirement))
     } else {
         (text, None)
     };
@@ -689,24 +692,26 @@ fn push_tolerance(
         Exactness::Derived,
     )?;
     ir.model.pmi.push(PmiAnnotation {
+        unstated: None,
         id: id.clone(),
         name: None,
         visible: None,
         targets: targets.into_iter().map(Into::into).collect(),
         definition: PmiDefinition::GeometricTolerance {
             tolerance: definition.0,
-            magnitude: definition.1,
+            magnitude: Some(definition.1),
             defined_unit: None,
             defined_area_unit: None,
             defined_area_second_unit: None,
             datum_system,
             modifiers: if definition.2 {
-                vec!["all_around".into()]
+                vec![ToleranceModifier::AllAround]
             } else {
                 Vec::new()
             },
             displacement: None,
             maximum_upper: None,
+            composite_of: None,
             zones: Vec::new(),
         },
         native_ref: None,
@@ -732,7 +737,10 @@ fn kind(value: &[u8]) -> Option<GeometricToleranceKind> {
         b"SYMMETRY" => GeometricToleranceKind::Symmetry,
         b"CIRCULAR RUNOUT" => GeometricToleranceKind::CircularRunout,
         b"TOTAL RUNOUT" => GeometricToleranceKind::TotalRunout,
-        _ => GeometricToleranceKind::Other(std::str::from_utf8(value).ok()?.to_owned()),
+        _ => GeometricToleranceKind::Native(NativeName::text(
+            cadmpeg_ir::codec_id!("creo"),
+            NonBlankString::new(std::str::from_utf8(value).ok()?)?,
+        )),
     })
 }
 

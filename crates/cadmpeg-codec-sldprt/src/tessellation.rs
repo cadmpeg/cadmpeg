@@ -8,7 +8,6 @@ use crate::brep::feature_source::FeatureSourceId;
 use crate::brep::PersistentFaceIdentity;
 use crate::container::{ContainerScan, Section};
 use cadmpeg_core::decode::{DecodeContext, View, WorkBudget};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
 };
@@ -19,6 +18,7 @@ use cadmpeg_ir::scalar::PositiveReal;
 use cadmpeg_ir::tessellation::{TessellationChannel, TessellationMesh};
 use cadmpeg_ir::topology::{FaceBoundary, Sense};
 use cadmpeg_ir::units::OrthonormalFrame3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{HashMap, HashSet};
 
@@ -31,8 +31,6 @@ const CLASS_MARKER: &[u8] = &[0xff, 0xff, 0x01, 0x00];
 const SCENE_SOURCE_MARKER: &[u8] = &scene_src::MARKER_VALUE;
 const EPS_DISPLAY_QUANTIZATION: f64 = 1.0e-9;
 const EPS_AXIS_ALIGNMENT: f64 = 1.0e-9;
-const EPS_EXTENDED_UNIT_VECTOR: f64 = 1.0e-6;
-const EXTENDED_FORM_WORDS: [u32; 4] = [0x0020_1296, 0x0020_1a96, 0x0020_1b96, 0x0020_1e96];
 const EPS_CYLINDER_ANGLE: f64 = 1.0e-12;
 const EPS_POLE_BOX_ROUNDING: f64 = 1.0e-9;
 const DISPLAY_QUANTIZATION_ULPS: f64 = 8.0;
@@ -138,14 +136,6 @@ impl FaceEvaluationTolerance {
 }
 
 const FACE_TESSELLATION_CLASS: &[u8] = b"uoTempFaceTessData_c";
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Summary {
-    pub(crate) vertices: usize,
-    pub(crate) triangles: usize,
-    pub(crate) extended_forms: [usize; 4],
-    pub(crate) opaque_extended_tables: usize,
-}
 
 #[derive(Debug, Clone)]
 pub(crate) struct Mesh {
@@ -579,10 +569,10 @@ fn scene_classes(payload: &[u8]) -> Vec<(u32, String)> {
         if !matches!(
             crate::classification::native_object_class(&class.name).tree_node(),
             Some(
-                cadmpeg_ir::features::tree::FeatureTreeNodeRole::AmbientLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::DirectionalLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::PointLight
-                    | cadmpeg_ir::features::tree::FeatureTreeNodeRole::SpotLight
+                crate::classification::TreeNodeRole::AmbientLight
+                    | crate::classification::TreeNodeRole::DirectionalLight
+                    | crate::classification::TreeNodeRole::PointLight
+                    | crate::classification::TreeNodeRole::SpotLight
             )
         ) {
             continue;
@@ -1125,57 +1115,6 @@ fn table_header_start(payload: &[u8], face: &DisplayFace) -> usize {
         .unwrap_or(face.table.start())
 }
 
-fn known_extended_form(
-    payload: &[u8],
-    face: &DisplayFace,
-    word: u32,
-    metadata_end: usize,
-) -> Option<usize> {
-    let header = face.table.start().checked_sub(extended_face::LEN)?;
-    if !table_counts_match(payload, header, face) {
-        return None;
-    }
-    let start = face.metadata.start();
-    let end = start.checked_add(extended_meta::LEN)?;
-    if end > metadata_end {
-        return None;
-    }
-    let bytes = payload.get(start..end)?;
-    if View::u32_le_at(bytes, extended_meta::ONE) != Some(extended_meta::ONE_VALUE) {
-        return None;
-    }
-    let flag_a = View::u32_le_at(bytes, extended_meta::A)?;
-    let flag_b = View::u32_le_at(bytes, extended_meta::B)?;
-    let flag_c = View::u32_le_at(bytes, extended_meta::C)?;
-    let index = match (flag_a, flag_b, flag_c) {
-        (0, 0, 0) => 0,
-        (0, 0, 1) => 1,
-        (1, 0, 1) => 2,
-        (0, 1, 1) => 3,
-        _ => return None,
-    };
-    if EXTENDED_FORM_WORDS[index] != word {
-        return None;
-    }
-    let normals = face.mesh.channels.get(2)?.data();
-    let first = normals.get(..12)?;
-    let constant = normals.chunks_exact(12).all(|normal| normal == first);
-    if (flag_a == 1) != constant {
-        return None;
-    }
-    let tuple = bytes.get(extended_meta::TUPLE..)?;
-    if flag_b == 0 {
-        return tuple.iter().all(|byte| *byte == 0).then_some(index);
-    }
-    let [scalar, x, y, z] =
-        [0, 4, 8, 12].map(|offset| View::f32_le_at(tuple, offset).map(f64::from));
-    let (scalar, x, y, z) = (scalar?, x?, y?, z?);
-    ([scalar, x, y, z].iter().all(|value| value.is_finite())
-        && scalar > 0.0
-        && ((x * x + y * y + z * z).sqrt() - 1.0).abs() <= EPS_EXTENDED_UNIT_VECTOR)
-        .then_some(index)
-}
-
 /// End of the metadata interval of `face`, before the header of the `next` table.
 fn bounded_metadata_end(payload: &[u8], face: &DisplayFace, next: Option<&DisplayFace>) -> usize {
     next.map_or(face.metadata.end(), |next| {
@@ -1199,24 +1138,6 @@ pub(crate) fn display_face_key(payload: &[u8], faces: &[DisplayFace], index: usi
     View::u32_le_at(payload, start + extended_meta::FACE_KEY).filter(|key| *key != 0)
 }
 
-pub(crate) fn summary_for_faces(payload: &[u8], faces: &[DisplayFace]) -> Summary {
-    let mut summary = Summary::default();
-    for (index, face) in faces.iter().enumerate() {
-        summary.vertices += face.mesh.vertex_count();
-        summary.triangles += face.mesh.triangle_count();
-        let Some(word) = extended_header_word(payload, face) else {
-            continue;
-        };
-        let metadata_end = bounded_metadata_end(payload, face, faces.get(index + 1));
-        if let Some(form) = known_extended_form(payload, face, word, metadata_end) {
-            summary.extended_forms[form] += 1;
-        } else {
-            summary.opaque_extended_tables += 1;
-        }
-    }
-    summary
-}
-
 struct SurfaceCandidate<'a> {
     face: &'a FaceId,
     body: &'a cadmpeg_ir::ids::BodyId,
@@ -1226,6 +1147,59 @@ struct SurfaceCandidate<'a> {
     /// Whether `inverse` is the identity.
     identity_inverse: bool,
     trim: Option<AnalyticTrim>,
+    /// Pole-patch boxes of a NURBS support, which refuse a point no patch of
+    /// the surface can come within the fit tolerance of.
+    patch_boxes: Option<NurbsPatchBoxes>,
+}
+
+/// The pole-patch boxes of a NURBS surface, with the placement that maps a
+/// body-frame point into the surface frame when the surface is placed.
+struct NurbsPatchBoxes {
+    inverse: Option<cadmpeg_ir::transform::Transform>,
+    boxes: crate::pole_hull::SurfaceBoxes,
+}
+
+impl NurbsPatchBoxes {
+    /// The boxes of a direct NURBS surface, or of one placed by a proper
+    /// rigid transform, as [`surface_measure_with`] reaches its inversion.
+    fn of(surface: &SolvedSurfaceGeometry) -> Option<Self> {
+        match surface {
+            SolvedSurfaceGeometry::Nurbs(nurbs) => Some(Self {
+                inverse: None,
+                boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+            }),
+            SolvedSurfaceGeometry::Transformed(placed) => {
+                let SolvedSurfaceGeometry::Nurbs(nurbs) = placed.basis() else {
+                    return None;
+                };
+                let transform = placed.transform();
+                if !transform.is_proper_rigid() {
+                    return None;
+                }
+                Some(Self {
+                    inverse: Some(transform.try_inverse_affine().ok()?),
+                    boxes: crate::pole_hull::SurfaceBoxes::of(nurbs)?,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether [`surface_measure_with`] finds no measure within `tolerance`
+    /// of `point` because the surface lies farther from it. A point the
+    /// placement does not map is not refused here.
+    fn excludes(&self, point: Point3, tolerance: f64) -> bool {
+        let local = match &self.inverse {
+            Some(inverse) => {
+                let Some(local) = inverse.apply_point(point) else {
+                    return false;
+                };
+                local.get()
+            }
+            None => point,
+        };
+        self.boxes.excludes(local, tolerance)
+    }
 }
 
 impl SurfaceCandidate<'_> {
@@ -1406,14 +1380,17 @@ fn assign_unique_surface_owners_within(
                 inverse,
                 identity_inverse: inverse == cadmpeg_ir::transform::Transform::identity(),
                 trim: None,
+                patch_boxes: None,
             })
         })();
         if let Some(mut candidate) = candidate {
             candidate.trim = analytic_trim(face, candidate.surface, &topology, &work);
+            candidate.patch_boxes = candidate.surface.solved().and_then(NurbsPatchBoxes::of);
             candidates.push(candidate);
         }
     }
 
+    let solves = crate::brep::replay_solves::ReplaySolves::default();
     let mut assigned = Vec::new();
     let mut capped = 0usize;
     for mesh in &mut ir.model.tessellations {
@@ -1454,7 +1431,21 @@ fn assign_unique_surface_owners_within(
                     fits = false;
                     break;
                 };
-                let Some(residual) = surface_residual(ctx, surface, local, tolerance)? else {
+                if candidate
+                    .patch_boxes
+                    .as_ref()
+                    .is_some_and(|boxes| boxes.excludes(local, tolerance))
+                {
+                    fits = false;
+                    break;
+                }
+                let measure = || surface_residual(ctx, surface, local, tolerance);
+                let residual = if contains_nurbs_surface(surface) {
+                    solves.surface_residual(ctx, surface, local, tolerance, measure)?
+                } else {
+                    measure()?
+                };
+                let Some(residual) = residual else {
                     fits = false;
                     break;
                 };

@@ -1,0 +1,487 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use crate::design_v11::body::tests::{
+    group, names, reference, scope, scope_at, Document, Stated, SCOPE, STREAM,
+};
+use crate::records::feature::hole::{DesignHoleExtent, DesignHoleStandard};
+use crate::records::feature::scope::{
+    DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+};
+use crate::records::identity::Located;
+use crate::records::topology::face::{DesignFaceOperand, DesignFaceOperandDraft};
+use cadmpeg_core::serde_erase::json;
+
+fn located<T>(value: T) -> Located<T> {
+    Located { value, offset: 0 }
+}
+
+/// A hole from (10, 20, 30) mm that travels against the +z normal.
+fn extent() -> DesignHoleExtent {
+    DesignHoleExtent {
+        leading_word: Some(located(HOLE_TAP_SIMPLE)),
+        extent_control: Some(0),
+        saved_non_distance_depth: None,
+        direction_control: Some(located(0)),
+        standard: None,
+        hole_type: Some(located(0)),
+    }
+}
+
+fn hole_scope(extent: DesignHoleExtent) -> DesignParameterScope {
+    let mut scope = scope(DesignFeatureKind::Hole);
+    let DesignScopePayloadMut::Hole(slot) = scope.payload_mut() else {
+        panic!("hole scope")
+    };
+    slot.extent = Some(extent);
+    slot.point = Some(
+        json::from_value(cadmpeg_core::json!({
+            "point_record_index": 1, "point_record_byte_offset": 2,
+            "position": [1.0, 2.0, 3.0], "position_offset": 3,
+            "direction": [0.0, 0.0, 1.0], "direction_offset": 4,
+            "point_parameters": [0.0, 0.0], "point_parameter_offsets": [5, 6],
+            "reference_type": 19, "reference_type_offset": 7,
+            "input_record_indices": [8], "input_record_offsets": [9],
+            "locations": [{
+                "record_index": 5, "position": [1.0, 2.0, 3.0],
+                "position_offset": 6, "reference_type": 17
+            }]
+        }))
+        .unwrap(),
+    );
+    scope
+}
+
+/// The face that the hole starts on.
+fn face() -> DesignFaceOperand {
+    DesignFaceOperand::try_new(DesignFaceOperandDraft {
+        id: format!("{STREAM}:face-operand#70"),
+        scope_record_index: SCOPE,
+        scope_reference_ordinal: 0,
+        group: None,
+        record_index: 70,
+        byte_offset: 10,
+        class_tag: "256".to_owned().try_into().unwrap(),
+        paired_byte_offset: 30,
+        paired_class_tag: "257".to_owned().try_into().unwrap(),
+        recipe_record_index: 73,
+        recipe_record_byte_offset: 40,
+        recipe_id: format!("{STREAM}:construction-recipe#73"),
+        recipe_prefix_offset: 51,
+        recipe_prefix_bytes: Vec::new(),
+        recipe_references: Vec::new(),
+        recipe_kind: crate::records::recipes::ConstructionRecipeKind::BoundedFace,
+        recipe_program_offset: 60,
+        recipe_program: vec![0, -1],
+        recipe_nodes: Vec::new(),
+        candidate_faces: Vec::new(),
+        unreferenced_candidate_faces: Vec::new(),
+        alternate_selector_candidate_faces: Vec::new(),
+        preceding_candidate_faces: Vec::new(),
+        changed_candidate_faces: Vec::new(),
+        historical_support_contexts: Vec::new(),
+        resolved_face_slots: Vec::new(),
+        resolved_active_face: None,
+        next_record_index: 90,
+        next_byte_offset: 70,
+    })
+    .unwrap()
+}
+
+fn number(value: f64) -> ParameterValue {
+    ParameterValue::Number(FiniteReal::new(value).unwrap())
+}
+
+const LENGTH: ValueKind = ValueKind::Quantity(Quantity::LENGTH);
+const ANGLE: ValueKind = ValueKind::Quantity(Quantity::ANGLE);
+
+fn document(extent: DesignHoleExtent) -> Document {
+    let mut document = Document::new([hole_scope(extent)]);
+    document.records.design_face_operands.push(face());
+    document
+        .parameter("HoleDiameter", LENGTH, number(4.0))
+        .parameter("HoleDepth", LENGTH, number(10.0))
+        .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+}
+
+fn hole(stated: &Stated) -> &Hole {
+    let FeatureOperation::Hole(hole) = &stated.operation else {
+        panic!("expected a hole")
+    };
+    hole
+}
+
+fn bore(stated: &Stated) -> &Bore {
+    let HoleShape::Bore(bore) = &hole(stated).shape else {
+        panic!("expected a bore")
+    };
+    bore
+}
+
+#[test]
+fn a_simple_hole_states_its_point_travel_diameter_and_depth() {
+    let stated = document(extent()).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    let held = hole(&stated);
+    assert_eq!(names(held.start.as_ref().unwrap()), [70]);
+    let HolePositions::Placed(points) = &held.positions else {
+        panic!("expected a placed point")
+    };
+    assert_eq!(
+        points[0].resolved,
+        FinitePoint3::new(Point3::new(10.0, 20.0, 30.0))
+    );
+    assert_eq!(
+        held.direction.as_ref().unwrap().resolved,
+        UnitVector3::new(Vector3::new(0.0, 0.0, -1.0))
+    );
+    assert!(matches!(
+        held.extent,
+        Some(Limit::Amount(Dimension::Parameter(_)))
+    ));
+    let bore = bore(&stated);
+    assert!(matches!(bore.diameter, Some(Dimension::Parameter(_))));
+    assert_eq!(bore.head, Some(HoleHead::Plain));
+    assert_eq!(bore.bottom, Some(HoleBottom::Flat));
+    assert_eq!(held.targets, Some(Targets::unread(Anchor::Input)));
+}
+
+#[test]
+fn a_hole_without_its_direction_control_keeps_the_axis_under_the_mark() {
+    let stated = document(DesignHoleExtent {
+        direction_control: None,
+        ..extent()
+    })
+    .stated();
+    assert!(stated.marked && stated.lost("the drilling direction"));
+    let held = hole(&stated);
+    assert_eq!(held.direction, None);
+    assert!(matches!(
+        held.native_options[&cadmpeg_ir::codec_name!("f3d:hole_axis")],
+        NativeOption::Vector(_)
+    ));
+}
+
+#[test]
+fn the_hole_type_states_the_head() {
+    let stated = document(DesignHoleExtent {
+        hole_type: Some(located(1)),
+        ..extent()
+    })
+    .parameter("CBDiameter", LENGTH, number(8.0))
+    .parameter("CBDepth", LENGTH, number(2.0))
+    .stated();
+    assert!(stated.complete());
+    assert!(matches!(
+        bore(&stated).head,
+        Some(HoleHead::Counterbore {
+            diameter: Some(_),
+            depth: Some(_)
+        })
+    ));
+    let stated = document(DesignHoleExtent {
+        hole_type: Some(located(2)),
+        ..extent()
+    })
+    .parameter("CSDiameter", LENGTH, number(8.0))
+    .stated();
+    assert!(stated.marked && stated.lost("a size of the countersink"));
+    assert!(matches!(
+        &bore(&stated).head,
+        Some(HoleHead::Countersink(Cone {
+            diameter: Some(_),
+            angle: None,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn a_clearance_hole_states_its_standard_and_a_tapped_one_marks_its_thread() {
+    let standard = DesignHoleStandard {
+        offset: 0,
+        standard: "ISO".to_owned(),
+        fit: "Normal".to_owned(),
+        size: "M4".to_owned(),
+        fastener: "Socket Head".to_owned(),
+    };
+    let stated = document(DesignHoleExtent {
+        leading_word: Some(located(HOLE_TAP_CLEARANCE)),
+        standard: Some(standard.clone()),
+        ..extent()
+    })
+    .stated();
+    assert!(stated.complete());
+    let stated_standard = hole(&stated).standard.as_ref().unwrap();
+    assert_eq!(stated_standard.standard.as_str(), "ISO");
+    assert_eq!(
+        stated_standard.class.as_ref().map(NonBlankString::as_str),
+        Some("Normal")
+    );
+    let stated = document(DesignHoleExtent {
+        leading_word: Some(located(2)),
+        standard: Some(standard),
+        ..extent()
+    })
+    .stated();
+    assert!(stated.marked && stated.lost("the thread"));
+    assert_eq!(hole(&stated).standard, None);
+}
+
+#[test]
+fn a_reference_edge_fixes_the_point_by_its_distance() {
+    let edge = |record: u32| group(record, record, &[record + 1], DesignOperandRole::ROLE_0X21);
+    let one = document(extent())
+        .groups([edge(50)])
+        .parameter("RefDim1", LENGTH, number(6.0))
+        .stated();
+    assert!(one.complete());
+    let HolePositions::Placed(points) = &hole(&one).positions else {
+        panic!("expected a placed point")
+    };
+    let input = &points[0].inputs[0];
+    assert_eq!(names(reference(input)), [51]);
+    assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
+    assert!(matches!(
+        input.value,
+        Some(ScalarDimension::Length(Dimension::Parameter(_)))
+    ));
+    let two_document = document(extent())
+        .groups([edge(50), edge(60)])
+        .parameter("RefDim1", LENGTH, number(6.0))
+        .parameter("RefDim2", LENGTH, number(7.0));
+    let two = two_document.stated();
+    assert!(two.complete());
+    let HolePositions::Placed(points) = &hole(&two).positions else {
+        panic!("expected a placed point")
+    };
+    let distances = points[0]
+        .inputs
+        .iter()
+        .map(|input| {
+            assert_eq!(input.role.as_ref().unwrap().relation, Relation::Offset);
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    let [(first_edge, first), (second_edge, second)] = distances.as_slice() else {
+        panic!("expected two distances")
+    };
+    assert_eq!(
+        (first_edge.as_slice(), second_edge.as_slice()),
+        ([51].as_slice(), [61].as_slice())
+    );
+    let [.., ref_dim_1, ref_dim_2] = two_document.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    assert_eq!((first, second), (&ref_dim_1.id, &ref_dim_2.id));
+    // The reference-table order of the groups, not their record order, pairs
+    // the distances.
+    let reversed = document(extent())
+        .groups([
+            group(1, 50, &[51], DesignOperandRole::ROLE_0X21),
+            group(0, 60, &[61], DesignOperandRole::ROLE_0X21),
+        ])
+        .parameter("RefDim2", LENGTH, number(7.0))
+        .parameter("RefDim1", LENGTH, number(6.0));
+    let reversed_stated = reversed.stated();
+    let HolePositions::Placed(points) = &hole(&reversed_stated).positions else {
+        panic!("expected a placed point")
+    };
+    let [.., ref_dim_2, ref_dim_1] = reversed.parameters.as_slice() else {
+        panic!("expected the two distance parameters")
+    };
+    let paired = points[0]
+        .inputs
+        .iter()
+        .map(|input| {
+            let Some(ScalarDimension::Length(Dimension::Parameter(distance))) = &input.value else {
+                panic!("expected a distance")
+            };
+            (names(reference(input)), distance.clone())
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        paired,
+        [
+            (vec![61], ref_dim_1.id.clone()),
+            (vec![51], ref_dim_2.id.clone())
+        ]
+    );
+    // A second distance with one edge, two edges with one distance, or a
+    // distance with no edge stays unread.
+    for unpaired in [
+        document(extent())
+            .groups([edge(50)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .parameter("RefDim2", LENGTH, number(7.0))
+            .stated(),
+        document(extent())
+            .groups([edge(50), edge(60)])
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+        document(extent())
+            .parameter("RefDim1", LENGTH, number(6.0))
+            .stated(),
+    ] {
+        assert!(unpaired.marked && unpaired.lost("the distances of a position"));
+    }
+}
+
+#[test]
+fn a_hole_to_a_face_names_the_face_of_its_extent() {
+    let saved = DesignHoleExtent {
+        saved_non_distance_depth: Some(located(FiniteReal::new(1.0).unwrap())),
+        ..extent()
+    };
+    let build = |extent: DesignHoleExtent| {
+        Document::new([hole_scope(extent)])
+            .groups([group(0, 100, &[101], DesignOperandRole::ROLE_0X5)])
+            .parameter("HoleDiameter", LENGTH, number(4.0))
+            .parameter("TipAngle", ANGLE, number(std::f64::consts::PI))
+            .stated()
+    };
+    let to_face = build(saved.clone());
+    let Some(Limit::ToGeometry { target, .. }) = &hole(&to_face).extent else {
+        panic!("expected a face")
+    };
+    assert_eq!(names(target), [101]);
+    let through = build(DesignHoleExtent {
+        extent_control: Some(1),
+        ..saved
+    });
+    assert_eq!(hole(&through).extent, Some(Limit::ThroughAll));
+    let unread = build(extent());
+    assert!(!unread.marked && unread.lost("the extent"));
+    assert_eq!(hole(&unread).extent, Some(Limit::Unread));
+}
+
+#[test]
+fn a_tapped_hole_keeps_its_stored_bore_beside_its_thread_minor_diameter() {
+    let thread = |major: f64, pitch_diameter: f64, minor: f64| {
+        let mut thread: crate::records::feature::thread::DesignThreadConstruction =
+            json::from_value(cadmpeg_core::json!({
+                "form": "standard_extended", "designation_offset": 100,
+                "designation": "M4x0.7", "nominal_size_text": "4", "nominal_size": 4.0,
+                "profile": "ISO Metric profile", "major_diameter": major,
+                "minor_diameter": minor, "pitch_diameter": pitch_diameter, "pitch": 0.07,
+                "modeled": false, "angle": 60.0, "face_group_record_indices": [],
+                "extended": {"class": "6H", "external": false, "right_handed": true}
+            }))
+            .unwrap();
+        thread.form = crate::records::feature::thread::DesignThreadForm::CompactExtended(located(
+            std::num::NonZeroU32::new(SCOPE).unwrap(),
+        ));
+        thread
+    };
+    let tapped =
+        |tap, thread: Option<crate::records::feature::thread::DesignThreadConstruction>| {
+            let mut document = document(DesignHoleExtent {
+                leading_word: Some(located(tap)),
+                ..extent()
+            });
+            if let Some(thread) = thread {
+                document.records.design_parameter_scopes.push(scope_at(
+                    crate::records::feature::scope::DesignScopePayload::Thread(Some(thread)),
+                    40,
+                ));
+            }
+            document.stated()
+        };
+    let m4 = || Some(thread(0.41095, 0.3645, 0.3332));
+    let drill = Some(Dimension::Parameter(
+        ParameterId::mint("f3d:model:parameter#0").unwrap(),
+    ));
+    let minor = |stated: &Stated| {
+        hole(stated)
+            .thread
+            .as_ref()
+            .and_then(|thread| match thread.minor_diameter {
+                Some(Dimension::Literal(minor)) => Some(minor.get()),
+                _ => None,
+            })
+    };
+
+    let stated = tapped(HOLE_TAP_TAPPED, m4());
+    assert_eq!(bore(&stated).diameter, drill);
+    assert!(minor(&stated).is_some_and(|minor| (minor - 3.332).abs() < 1e-9));
+    assert!(!stated.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    let unthreaded = tapped(HOLE_TAP_TAPPED, None);
+    assert_eq!(bore(&unthreaded).diameter, drill);
+    assert!(unthreaded.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    // Centimetre values whose millimetre values exceed the f64 range.
+    let unread_minor = tapped(HOLE_TAP_TAPPED, Some(thread(1.7e308, 1.6e308, 1.5e308)));
+    assert!(hole(&unread_minor).thread.is_some() && minor(&unread_minor).is_none());
+    assert!(unread_minor.noted(F3dLossCode::HoleTappedDiameterStored));
+
+    let taper = tapped(HOLE_TAP_TAPER_TAPPED, m4());
+    assert_eq!(bore(&taper).diameter, drill);
+    assert!(!taper.noted(F3dLossCode::HoleTappedDiameterStored));
+    assert!(taper.noted(F3dLossCode::HoleTaperTappedBoreCylindrical));
+}
+
+#[test]
+fn a_hole_notes_what_its_sizes_are_read_from() {
+    let standard = || DesignHoleStandard {
+        offset: 0,
+        standard: "ISO".to_owned(),
+        fit: "Normal".to_owned(),
+        size: "M4".to_owned(),
+        fastener: "Socket Head".to_owned(),
+    };
+    let tapped = |tap, standard| {
+        document(DesignHoleExtent {
+            leading_word: Some(located(tap)),
+            standard,
+            ..extent()
+        })
+        .stated()
+    };
+    let notes = [
+        F3dLossCode::HoleTappedDiameterStored,
+        F3dLossCode::HoleTaperTappedBoreCylindrical,
+        F3dLossCode::HoleExtentLeadingWordAssumed,
+        F3dLossCode::HoleStandardSizingAssumed,
+    ];
+    for (tap, standard, expected) in [
+        (HOLE_TAP_SIMPLE, None, None),
+        (HOLE_TAP_CLEARANCE, Some(standard()), None),
+        (HOLE_TAP_SIMPLE, Some(standard()), Some(notes[3])),
+        (HOLE_TAP_TAPPED, None, Some(notes[0])),
+        (HOLE_TAP_TAPER_TAPPED, None, Some(notes[1])),
+        (9, None, Some(notes[2])),
+    ] {
+        let stated = tapped(tap, standard);
+        for note in notes {
+            assert_eq!(stated.noted(note), expected == Some(note), "{tap}");
+        }
+    }
+
+    let independent = F3dLossCode::HoleParametersIndependentAssumed;
+    assert!(!document(extent()).stated().noted(independent));
+    let other = document(extent()).parameter("CBDepth", LENGTH, number(2.0));
+    assert!(other.stated().noted(independent));
+    let repeated = document(extent()).parameter("HoleDepth", LENGTH, number(2.0));
+    assert!(repeated.stated().noted(independent));
+}
+
+#[test]
+fn a_hole_whose_extent_is_native_names_it() {
+    let stated = document(DesignHoleExtent {
+        extent_control: Some(1),
+        ..extent()
+    })
+    .stated();
+    assert_eq!(
+        hole(&stated).extent,
+        Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+            "f3d:hole_extent"
+        )))
+    );
+    assert!(stated.native("extent"));
+    assert!(!document(extent()).stated().native("extent"));
+}

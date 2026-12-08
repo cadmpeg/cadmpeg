@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Synthetic regressions for history admission and operand dependencies.
-use crate::test_support::review::{decode, edit, members, parameter, validate, wire};
+use crate::test_support::review::{decode, edit, members, parameter, validate};
 use crate::test_support::{codec, fixture};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceDimension};
 use cadmpeg_core::json;
@@ -9,11 +9,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::codec::CodecBackend;
 use serde_json::Value;
 
-fn kind(wire: &Value, ordinal: usize) -> &Value {
-    &wire["model"]["features"][ordinal]["definition"]["value"]["kind"]
-}
-fn native(result: &cadmpeg_ir::codec::DecodeResult, ordinal: usize) {
-    assert_eq!(kind(&wire(result), ordinal), "native");
+fn history_unsupported(result: &cadmpeg_ir::codec::DecodeResult) {
     assert!(result
         .report()
         .losses
@@ -54,17 +50,19 @@ fn midpoint_sketch() -> Vec<u8> {
 }
 
 #[test]
-fn history_admission_reserves_each_midpoint_output_arena() {
+fn a_midpoint_sketch_states_each_of_its_records() {
     let result = decode(&midpoint_sketch());
-    assert_eq!(kind(&wire(&result), 0), "sketch");
-    let model = &result.ir().model;
-    assert_eq!(model.sketch_entities.len(), 6);
-    assert_eq!(model.sketch_constraints.len(), 9);
-    assert_eq!(model.sketches.len(), 1);
-    assert_eq!(model.features.len(), 1);
-    assert!(model.parameters.is_empty());
-    assert!(model.sketch_entities.capacity() >= 6);
-    assert!(model.sketch_constraints.capacity() >= 9);
+    assert_eq!(
+        crate::test_support::review::design_operation(result.ir(), "Base sketch")["kind"],
+        "sketch"
+    );
+    let design = &result.ir().design;
+    // Three source points, three midpoint carriers, and their six ends.
+    assert_eq!(design.sketch_entities.len(), 12);
+    assert_eq!(design.sketch_constraints.len(), 9);
+    assert_eq!(design.sketches.len(), 1);
+    assert_eq!(design.features.len(), 1);
+    assert!(design.parameters.is_empty());
     validate(result);
 }
 
@@ -123,8 +121,8 @@ fn midpoint_expansion_refuses_the_history_budget_before_emission() {
             assert_eq!(limit.operation, operation, "{ceiling}");
         } else {
             let decoded = result.unwrap();
-            assert_eq!(decoded.ir.model.sketch_entities.len(), 6);
-            assert_eq!(decoded.ir.model.sketch_constraints.len(), 9);
+            assert_eq!(decoded.ir.design.sketch_entities.len(), 12);
+            assert_eq!(decoded.ir.design.sketch_constraints.len(), 9);
             let [root] = decoded.ir.model.product_definitions.as_slice() else {
                 panic!("the decoded history must have one root definition");
             };
@@ -199,26 +197,19 @@ pub(super) fn separated(kind: &str) -> Vec<u8> {
 
 #[test]
 fn deterministic_historical_operands_keep_their_producer_across_an_independent_sketch() {
-    for (operand, expected, sources) in [
-        ("edge", "fillet", vec!["Plate"]),
-        ("axis", "revolve", vec!["independent", "Plate"]),
-        ("face", "extrude", vec!["Base sketch", "Plate"]),
-    ] {
+    for (operand, expected) in [("edge", "fillet"), ("axis", "revolve"), ("face", "extrude")] {
         let bytes = separated(operand);
         let result = decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
+        let feature = if operand == "edge" {
+            "Corner round"
+        } else {
+            "consumer"
+        };
         assert_eq!(
-            kind(&wire, 3),
+            crate::test_support::review::design_operation(result.ir(), feature)["kind"],
             expected,
             "{operand}: {:?}",
             result.report().losses
-        );
-        assert_eq!(
-            wire["model"]["features"][3]["dependencies"],
-            json!(sources
-                .iter()
-                .map(|source| crate::reader::id("feature", source))
-                .collect::<Vec<_>>())
         );
         validate(result);
         let ambiguous = edit(&bytes, |path, response| {
@@ -232,7 +223,7 @@ fn deterministic_historical_operands_keep_their_producer_across_an_independent_s
             }
         });
         let result = decode(&ambiguous);
-        native(&result, 3);
+        history_unsupported(&result);
         assert!(result
             .report()
             .losses
@@ -263,24 +254,11 @@ fn deterministic_historical_operands_keep_their_producer_across_an_independent_s
             }
         });
         let result = decode(&bracketed);
-        let wire = crate::test_support::review::wire(&result);
         assert_eq!(
-            kind(&wire, 3),
+            crate::test_support::review::design_operation(result.ir(), feature)["kind"],
             expected,
             "{operand}: {:?}",
             result.report().losses
-        );
-        let sources = if operand == "edge" {
-            vec!["independent"]
-        } else {
-            vec!["Base sketch", "independent"]
-        };
-        assert_eq!(
-            wire["model"]["features"][3]["dependencies"],
-            json!(sources
-                .iter()
-                .map(|source| crate::reader::id("feature", source))
-                .collect::<Vec<_>>())
         );
         validate(result);
         let unchanged = members(&bracketed, |members| {
@@ -296,24 +274,11 @@ fn deterministic_historical_operands_keep_their_producer_across_an_independent_s
             );
         });
         let result = decode(&unchanged);
-        let wire = crate::test_support::review::wire(&result);
-        let original = if operand == "edge" {
-            vec!["Plate"]
-        } else {
-            vec!["Base sketch", "Plate"]
-        };
         assert_eq!(
-            kind(&wire, 3),
+            crate::test_support::review::design_operation(result.ir(), feature)["kind"],
             expected,
             "{operand}: {:?}",
             result.report().losses
-        );
-        assert_eq!(
-            wire["model"]["features"][3]["dependencies"],
-            json!(original
-                .iter()
-                .map(|source| crate::reader::id("feature", source))
-                .collect::<Vec<_>>())
         );
         validate(result);
         let changed = members(&bracketed, |members| {
@@ -339,19 +304,11 @@ fn deterministic_historical_operands_keep_their_producer_across_an_independent_s
             );
         });
         let result = decode(&changed);
-        let wire = crate::test_support::review::wire(&result);
         assert_eq!(
-            kind(&wire, 3),
+            crate::test_support::review::design_operation(result.ir(), feature)["kind"],
             expected,
             "{operand}: {:?}",
             result.report().losses
-        );
-        assert_eq!(
-            wire["model"]["features"][3]["dependencies"],
-            json!(sources
-                .iter()
-                .map(|source| crate::reader::id("feature", source))
-                .collect::<Vec<_>>())
         );
         validate(result);
     }
@@ -366,7 +323,7 @@ fn deterministic_axis_with_an_unresolved_producer_stays_native() {
         }
     });
     let result = decode(&bytes);
-    native(&result, 1);
+    history_unsupported(&result);
     assert!(result
         .report()
         .losses
@@ -386,12 +343,15 @@ fn dependency_order_follows_stored_operands() {
         }
     });
     let result = decode(&bytes);
+    let operation = crate::test_support::review::design_operation(result.ir(), "consumer");
+    assert_eq!(operation["kind"], "revolve");
     assert_eq!(
-        wire(&result)["model"]["features"][3]["dependencies"],
-        json!([
-            crate::reader::id("feature", "Plate"),
-            crate::reader::id("feature", "independent")
-        ])
+        operation["value"]["profile"]["picks"]["value"][0]["target"]["value"],
+        crate::reader::id("sketch", "independent")
+    );
+    assert_eq!(
+        operation["value"]["axis"]["resolved"]["direction"],
+        json!({"x":0.0,"y":1.0,"z":0.0})
     );
     validate(result);
 }
@@ -405,8 +365,7 @@ fn malformed_stored_dependency_queries_refuse_construction() {
         }
     });
     let result = decode(&bytes);
-    native(&result, 3);
-    assert!(result.ir().model.feature_input_topologies.is_empty());
+    history_unsupported(&result);
     validate(result);
 }
 
@@ -422,16 +381,15 @@ fn through_bore_and_thread_termination_remain_independent() {
             }
         });
         let result = decode(&bytes);
-        let wire = crate::test_support::review::wire(&result);
-        assert_eq!(kind(&wire, 5), "hole");
-        let hole = &wire["model"]["features"][5]["definition"]["value"]["value"];
-        assert_eq!(hole["extent"]["kind"], "through_all");
+        let hole = crate::test_support::review::design_operation(result.ir(), "Tapped");
+        assert_eq!(hole["kind"], "hole");
+        assert_eq!(hole["value"]["extent"]["kind"], "through_all");
         assert_eq!(
-            hole["shape"]["construction"]["value"]["specification"]["depth"],
+            hole["value"]["thread"]["length"],
             if through {
-                json!({"kind":"hole_depth"})
+                json!({"kind":"full"})
             } else {
-                json!({"kind":"blind","depth":1.0})
+                json!({"kind":"blind","value":{"kind":"literal","value":1.0}})
             }
         );
         validate(result);
@@ -449,7 +407,7 @@ fn through_bores_with_unread_finite_thread_depths_stay_native() {
             }
         });
         let result = decode(&bytes);
-        native(&result, 5);
+        history_unsupported(&result);
         validate(result);
     }
 }
@@ -509,7 +467,7 @@ fn admitted_stored_scopes_keep_each_operation_typed() {
         for scope in ["valid", "empty"] {
             let result = decode(&scoped_operation(operation, scope));
             assert_eq!(
-                kind(&wire(&result), 3),
+                crate::test_support::review::design_operation(result.ir(), "consumer")["kind"],
                 operation,
                 "{operation}: {:?}",
                 result.report().losses
@@ -524,7 +482,14 @@ fn unread_stored_scope_lists_and_targets_refuse_each_operation() {
     for operation in ["extrude", "revolve", "hole"] {
         for scope in ["string", "null", "missing", "unresolved"] {
             let result = decode(&scoped_operation(operation, scope));
-            native(&result, 3);
+            history_unsupported(&result);
+            let unread = result
+                .report()
+                .losses
+                .iter()
+                .filter(|loss| loss.message.starts_with("queries is missing"))
+                .count();
+            assert_eq!(unread, usize::from(scope != "unresolved"), "{operation}");
             validate(result);
         }
     }
@@ -541,18 +506,17 @@ fn stored_next_target() -> Vec<u8> {
 #[test]
 fn a_stored_closed_planar_target_proves_the_exact_next_intersection() {
     let result = decode(&stored_next_target());
-    let wire = crate::test_support::review::wire(&result);
-    assert_eq!(kind(&wire, 3), "extrude", "{:?}", result.report().losses);
-    let termination = &wire["model"]["features"][3]["definition"]["value"]["value"]["extent"]
-        ["side"]["termination"];
-    assert_eq!(termination["kind"], "to_face");
-    assert_eq!(termination["face"]["value"]["faces"], json!(["top"]));
-    assert_eq!(
-        wire["model"]["features"][3]["dependencies"],
-        json!([
-            crate::reader::id("feature", "Base sketch"),
-            crate::reader::id("feature", "Plate")
-        ])
+    let operation = crate::test_support::review::design_operation(result.ir(), "consumer");
+    assert_eq!(operation["kind"], "extrude", "{:?}", result.report().losses);
+    assert_eq!(operation["value"]["span"]["end"]["kind"], "next");
+    assert!(
+        !result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.not-supported"),
+        "{:?}",
+        result.report().losses
     );
     validate(result);
 }
@@ -571,7 +535,7 @@ fn absent_stored_next_target_geometry_refuses_the_extent() {
             }
         });
         let result = decode(&bytes);
-        native(&result, 3);
+        history_unsupported(&result);
         assert!(result
             .report()
             .losses

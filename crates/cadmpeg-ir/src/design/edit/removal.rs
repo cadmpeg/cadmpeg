@@ -2,9 +2,10 @@
 //! Removing a member from its container (§4).
 //!
 //! Removal deletes the member with what it owns: the members under a
-//! container, the sketches, sheets, and parameters their features
+//! container, the sketches, sheets, parameters, and programs their features
 //! and containers own, and the overrides keyed by a deleted record. It
-//! refuses where a record it keeps names a deleted record by id. It marks
+//! refuses where a record it keeps names a deleted record by id, and where a
+//! deleted feature creates an occurrence. It marks
 //! `Stale` the states that depend on the removal, deletes the evaluations
 //! keyed by a deleted member, and rebases what was based on them. In an
 //! ordered container every other position that names a deleted member
@@ -17,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use serde_json::Value as Json;
 
-use super::history::{currents, Graph, History, Node, Step};
+use super::history::{currents, Graph, History, Node, Order, Step};
+use super::listed::ListedBodies;
 use super::members::shift_for_remove;
 use super::states::{compose, ids, reached, remove};
 use super::wire::{clear_resolved, names_deleted, positions, re_anchor, retarget, rewrite, Target};
@@ -25,12 +27,15 @@ use super::{malformed, EditError};
 use crate::design::container::{Container, Rollback};
 use crate::design::evaluation::{StateBase, StateContent, StateDelta};
 use crate::design::feature::FeatureOperation;
+use crate::design::ids::FeatureId;
 use crate::design::ids::{ContainerId, EvaluationId};
 use crate::design::names::TopoName;
+use crate::design::ops::assembly::{named_occurrences, Namer};
 use crate::design::parameter::ParameterOwner;
 use crate::design::refs::{Evaluated, Member, Position, StateRef};
-use crate::features::FeatureId;
-use crate::ids::{BodyId, ProductDefinitionId};
+use crate::ids::{BodyId, OccurrenceId, ProductDefinitionId};
+use crate::process::state::{ProcessBase, ProcessContent};
+use crate::products::RepresentationContent;
 use crate::CadIr;
 
 /// Lists the model-class arenas of the `model` home.
@@ -186,6 +191,18 @@ impl CadIr {
                 })
                 .map(|parameter| parameter.id.as_str().to_owned()),
         );
+        records.extend(
+            design
+                .programs
+                .iter()
+                .filter(|program| {
+                    program
+                        .owner
+                        .as_ref()
+                        .is_some_and(|owner| features.contains(owner))
+                })
+                .map(|program| program.id.as_str().to_owned()),
+        );
         let positions = members
             .iter()
             .map(|member| Position::After(member.clone()))
@@ -202,6 +219,55 @@ impl CadIr {
         }
     }
 
+    /// Refuses a removal that deletes the creating feature of an occurrence
+    /// (§6.7, Existence).
+    fn refuse_created_occurrences(
+        &self,
+        history: &History,
+        member: &Member,
+        removal: &Removal,
+    ) -> Result<(), EditError> {
+        let mut named: BTreeMap<&OccurrenceId, Vec<(Namer, &FeatureId)>> = BTreeMap::new();
+        for feature in &self.design.features {
+            let Some((namer, occurrences)) = named_occurrences(&feature.definition.operation)
+            else {
+                continue;
+            };
+            for occurrence in occurrences {
+                named
+                    .entry(occurrence)
+                    .or_default()
+                    .push((namer, &feature.id));
+            }
+        }
+        let not_before: BTreeSet<FeatureId> = history.features_from(member).into_iter().collect();
+        let mut created: BTreeMap<&FeatureId, Vec<OccurrenceId>> = BTreeMap::new();
+        for (occurrence, namers) in named {
+            let Some(creating) = namers.iter().map(|(namer, _)| *namer).min() else {
+                continue;
+            };
+            let mut features = namers
+                .iter()
+                .filter(|(namer, _)| *namer == creating)
+                .map(|(_, feature)| *feature);
+            let kept_before = creating == Namer::Placement
+                && features
+                    .clone()
+                    .any(|feature| !not_before.contains(feature));
+            let deleted = features.find(|feature| removal.features.contains(*feature));
+            if let (Some(feature), false) = (deleted, kept_before) {
+                created.entry(feature).or_default().push(occurrence.clone());
+            }
+        }
+        match created.pop_first() {
+            Some((feature, occurrences)) => Err(EditError::CreatesOccurrences {
+                feature: feature.clone(),
+                occurrences,
+            }),
+            None => Ok(()),
+        }
+    }
+
     /// [`Editor::remove_member`](super::Editor::remove_member) on the
     /// document itself.
     pub(super) fn remove_member(&mut self, member: &Member) -> Result<(), EditError> {
@@ -211,8 +277,20 @@ impl CadIr {
             .and_then(<[Step]>::last)
             .cloned()
             .ok_or_else(|| EditError::NotAMember(member.clone()))?;
+        let unstated = history.members_under(member).into_iter().find_map(|under| {
+            let Member::Container(container) = under else {
+                return None;
+            };
+            let (order, _) = history.members(container.as_str())?;
+            (*order == Order::Unstated).then_some(container)
+        });
+        if let Some(container) = unstated {
+            return Err(EditError::Unstated(container.as_str().to_owned()));
+        }
         let removal = self.removal(&history, member);
-        let stale = if step.ordered {
+        self.refuse_created_occurrences(&history, member, &removal)?;
+        let held = self.held_listed_bodies();
+        let stale = if step.order == Order::Ordered {
             self.features_after_edit(&history, member)?
         } else {
             Graph::new(&self.design, &history)?
@@ -224,7 +302,7 @@ impl CadIr {
                 .features
         };
         self.mark_states_stale(&history, &stale);
-        let before = if step.ordered {
+        let before = if step.order == Order::Ordered {
             let (_, members) = history
                 .members(&step.container)
                 .ok_or_else(|| EditError::NotAMember(member.clone()))?;
@@ -291,13 +369,15 @@ impl CadIr {
             Some(before) => {
                 let to = crate::hash::finite_json::to_json_value(before).map_err(malformed)?;
                 rewrite(&mut self.design, |json| Ok(retarget(json, &from, &to)))?;
+                rewrite(&mut self.process, |json| Ok(retarget(json, &from, &to)))?;
                 rewrite(&mut self.model, |json| Ok(retarget(json, &from, &to)))?;
             }
             None => {
                 rewrite(&mut self.design, |json| Ok(re_anchor(json, &from)))?;
+                rewrite(&mut self.process, |json| Ok(re_anchor(json, &from)))?;
             }
         }
-        let stored: BTreeSet<String> = if step.ordered {
+        let stored: BTreeSet<String> = if step.order == Order::Ordered {
             BTreeSet::new()
         } else {
             self.design
@@ -315,8 +395,10 @@ impl CadIr {
         gone.extend(self.delete_model_targets(&lost, &states, &stored)?);
         let cleared: BTreeSet<String> = lost.union(&removal.records).cloned().collect();
         rewrite(&mut self.design, |json| Ok(clear_resolved(json, &cleared)))?;
+        rewrite(&mut self.process, |json| Ok(clear_resolved(json, &cleared)))?;
         self.clean_names(&removal.records)?;
         self.delete_records(&removal);
+        self.unlist_bodies(&held);
         self.leave_container(member, &step)?;
         let referring = self.referring(&gone, &lost)?;
         if !referring.is_empty() {
@@ -325,7 +407,7 @@ impl CadIr {
         Ok(())
     }
 
-    /// Rebases every evaluation based on the current
+    /// Rebases every evaluation and process state based on the current
     /// state at `at` onto `Empty`, its delta composed with that state's
     /// extent, so its resolved state is unchanged.
     pub(super) fn rebase_off_current(
@@ -350,10 +432,18 @@ impl CadIr {
                 }
             }
         }
+        for state in &mut self.process.states {
+            if let Some(ProcessContent { base, delta }) = &mut state.content {
+                if *base == ProcessBase::Design(based.clone()) {
+                    *delta = compose(&extent, delta, &empty);
+                    *base = ProcessBase::Design(StateBase::Empty);
+                }
+            }
+        }
         Ok(())
     }
 
-    /// Deletes an evaluation, and rebases every evaluation
+    /// Deletes an evaluation, and rebases every evaluation and process state
     /// based on it onto its base, composing the two deltas, so their resolved
     /// states are unchanged.
     fn delete_evaluation(&mut self, id: &EvaluationId) -> Result<(), EditError> {
@@ -378,6 +468,15 @@ impl CadIr {
             if *base == based {
                 *delta = compose(&content.delta, delta, &base_ids);
                 base.clone_from(&content.base);
+            }
+        }
+        for state in &mut self.process.states {
+            let Some(ProcessContent { base, delta }) = &mut state.content else {
+                continue;
+            };
+            if *base == ProcessBase::Design(based.clone()) {
+                *delta = compose(&content.delta, delta, &base_ids);
+                *base = ProcessBase::Design(content.base.clone());
             }
         }
         Ok(())
@@ -482,15 +581,15 @@ impl CadIr {
                 records.retain(|record| {
                     let id = record.get("id").and_then(Json::as_str).unwrap_or_default();
                     let found = if arena == "tessellations" {
-                        let mut ids: Vec<String> = record
-                            .get("body")
+                        let of = record.get("of");
+                        let mut ids: Vec<String> = of
+                            .and_then(|of| of.get("body"))
                             .and_then(Json::as_str)
                             .map(str::to_owned)
                             .into_iter()
                             .collect();
                         ids.extend(
-                            record
-                                .get("faces")
+                            of.and_then(|of| of.get("faces"))
                                 .and_then(Json::as_array)
                                 .into_iter()
                                 .flatten()
@@ -539,16 +638,43 @@ impl CadIr {
             }
         }
         self.design.names = table.into();
-        let deltas = self.design.evaluations.iter_mut().filter_map(|evaluation| {
-            evaluation
-                .content
-                .as_mut()
-                .map(|content| &mut content.delta)
-        });
+        let deltas =
+            self.design
+                .evaluations
+                .iter_mut()
+                .filter_map(|evaluation| {
+                    evaluation
+                        .content
+                        .as_mut()
+                        .map(|content| &mut content.delta)
+                })
+                .chain(
+                    self.process.states.iter_mut().filter_map(|state| {
+                        state.content.as_mut().map(|content| &mut content.delta)
+                    }),
+                );
         for delta in deltas {
             clean_delta_names(delta, records)?;
         }
         Ok(())
+    }
+
+    /// Takes out of every representation's list each body of `held`, the
+    /// listed bodies that their definition held before the removal, that it
+    /// no longer holds.
+    fn unlist_bodies(&mut self, held: &ListedBodies) {
+        let kept = self.held_listed_bodies();
+        for definition in &mut self.model.product_definitions {
+            let id = &definition.id;
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.bodies.retain(|body| {
+                        let entry = (id.clone(), body.clone());
+                        kept.contains(&entry) || !held.contains(&entry)
+                    });
+                }
+            }
+        }
     }
 
     /// Deletes the removal's design records, and every override keyed by
@@ -560,6 +686,13 @@ impl CadIr {
             .containers
             .retain(|container| !gone(container.id().as_str()));
         design.features.retain(|feature| !gone(feature.id.as_str()));
+        for definition in &mut self.model.product_definitions {
+            for representation in definition.representations.iter_mut().flatten() {
+                if let Some(RepresentationContent::Listed(listed)) = &mut representation.content {
+                    listed.features.retain(|feature| !gone(feature.as_str()));
+                }
+            }
+        }
         design.sketches.retain(|sketch| !gone(sketch.id.as_str()));
         design
             .sketch_entities
@@ -580,6 +713,7 @@ impl CadIr {
             .parameters
             .retain(|parameter| !gone(parameter.id.as_str()));
         design.spreadsheets.retain(|sheet| !gone(sheet.id.as_str()));
+        design.programs.retain(|program| !gone(program.id.as_str()));
         let overrides = design
             .configurations
             .iter_mut()
@@ -638,6 +772,9 @@ impl CadIr {
             Container::Unordered { members, .. } => {
                 members.remove(member);
             }
+            Container::Unstated { id, .. } => {
+                return Err(EditError::Unstated(id.as_str().to_owned()));
+            }
         }
         Ok(())
     }
@@ -651,7 +788,10 @@ impl CadIr {
     ) -> Result<Vec<String>, EditError> {
         let mut found = BTreeSet::new();
         let none = BTreeSet::new();
-        for (arena, record) in arena_records(&self.design)? {
+        for (arena, record) in arena_records(&self.design)?
+            .into_iter()
+            .chain(arena_records(&self.process)?)
+        {
             if names_deleted(&record, gone, &none) {
                 found.insert(label(&arena, &record));
             }

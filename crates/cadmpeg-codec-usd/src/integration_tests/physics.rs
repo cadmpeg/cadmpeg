@@ -49,6 +49,28 @@ fn close(found: f64, expected: f64) -> bool {
 const LAYER: &str = "#usda 1.0\n(\n    metersPerUnit = 0.01\n    kilogramsPerUnit = 2\n)\ndef Xform \"A\" (\n    prepend apiSchemas = [\"PhysicsArticulationRootAPI\"]\n)\n{\n    def Xform \"Base\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\", \"PhysicsMassAPI\"]\n    )\n    {\n        float physics:mass = 3\n        point3f physics:centerOfMass = (0, 0, 1)\n        float3 physics:diagonalInertia = (1, 2, 3)\n        quatf physics:principalAxes = (1, 0, 0, 0)\n    }\n    def Xform \"Arm\" (\n        prepend apiSchemas = [\"PhysicsRigidBodyAPI\"]\n    )\n    {\n        bool physics:kinematicEnabled = 1\n    }\n    def PhysicsRevoluteJoint \"Hinge\" (\n        prepend apiSchemas = [\"PhysicsDriveAPI:angular\"]\n    )\n    {\n        rel physics:body0 = </A/Base>\n        rel physics:body1 = </A/Arm>\n        uniform token physics:axis = \"X\"\n        point3f physics:localPos0 = (1, 2, 3)\n        float physics:lowerLimit = -90\n        float physics:upperLimit = 90\n        float drive:angular:physics:stiffness = 10\n        float drive:angular:physics:targetPosition = 45\n    }\n}\n";
 
 #[test]
+fn a_joint_with_unread_operands_is_not_written() {
+    let mut ir = decode(LAYER).ir().clone();
+    let id = crate::ids::joint_feature("/A/Hinge");
+    ir.design
+        .features
+        .iter_mut()
+        .find(|feature| feature.id == id)
+        .unwrap()
+        .unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let (text, report) = encode(&ir);
+    assert!(!text.contains("PhysicsRevoluteJoint"), "{text}");
+    assert!(
+        report
+            .losses
+            .iter()
+            .any(|loss| loss.message.contains(id.as_str()) && loss.message.contains("operands")),
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
 fn joint_records_state_authored_frame_and_drive_in_design() {
     let result = decode(LAYER);
     let feature = result
@@ -115,7 +137,7 @@ fn joint_write_matches_after_json_with_offset_and_bound_limit() {
         panic!("rotation bounds")
     };
     bounds.min = Some(Dimension::Parameter(
-        cadmpeg_ir::features::ParameterId::mint("test:design:parameter#limit").unwrap(),
+        cadmpeg_ir::design::ids::ParameterId::mint("test:design:parameter#limit").unwrap(),
     ));
     let (direct, direct_report) = encode(&ir);
     let json = ir.to_canonical_json().expect("serialize CADIR");
@@ -215,6 +237,45 @@ fn linear_drive_targets_keep_their_units_through_a_write() {
     let (through_json, json_report) = encode(&saved);
     assert_eq!(text, through_json);
     assert_eq!(report.losses, json_report.losses);
+}
+
+#[test]
+fn a_force_limit_of_zero_survives_and_an_unusable_one_is_charged() {
+    let limited = |value: &str| {
+        LAYER.replace(
+            "float drive:angular:physics:stiffness = 10",
+            &format!(
+                "float drive:angular:physics:stiffness = 10\n        float drive:angular:physics:maxForce = {value}"
+            ),
+        )
+    };
+    let max_force = |result: &cadmpeg_ir::codec::DecodeResult| {
+        let JointKind::Motion { drives, .. } = &joints(result.ir())[0].kind else {
+            panic!("motion")
+        };
+        drives[0]
+            .max_force
+            .map(cadmpeg_ir::scalar::NonNegativeReal::get)
+    };
+    let zero = decode(&limited("0"));
+    assert_eq!(max_force(&zero), Some(0.0));
+    let (text, _) = encode(zero.ir());
+    assert!(
+        text.contains("float drive:angular:physics:maxForce = 0\n"),
+        "{text}"
+    );
+    assert_eq!(max_force(&decode(&text)), Some(0.0));
+    for (value, charged) in [("inf", false), ("-inf", true), ("nan", true), ("-5", true)] {
+        let result = decode(&limited(value));
+        assert_eq!(max_force(&result), None, "{value}");
+        assert_eq!(
+            result.report().losses.iter().any(|loss| loss.code
+                == crate::loss::UsdLossCode::JointPropertyNotTransferred.kind()
+                && loss.message.contains("drive:angular:physics:maxForce")),
+            charged,
+            "{value}"
+        );
+    }
 }
 
 #[test]
@@ -469,45 +530,6 @@ def Xform "Second" (
 }
 
 #[test]
-fn an_assembly_joint_without_a_design_feature_is_named_omitted() {
-    let mut ir = decode("#usda 1.0\ndef Xform \"A\" {}\n").ir().clone();
-    let id = cadmpeg_ir::products::JointId::mint("test:model:joint#orphan").unwrap();
-    ir.model
-        .assembly_joints
-        .push(cadmpeg_ir::products::AssemblyJoint::grounded(
-            id.clone(),
-            cadmpeg_ir::products::JointConnector {
-                operand: cadmpeg_ir::products::JointOperand::root("/", Vec::new()),
-                frame: cadmpeg_ir::transform::Transform::identity(),
-                detached: false,
-            },
-            None,
-        ));
-    let (direct, report) = encode(&ir);
-    assert!(
-        !direct.contains("Physics"),
-        "the old joint arena is not written: {direct}"
-    );
-    assert!(
-        report.losses.iter().any(|loss| {
-            loss.code.to_string().ends_with("arena.omitted")
-                && loss.message.contains("assembly_joints")
-                && loss.message.contains(id.as_str())
-        }),
-        "{:#?}",
-        report.losses
-    );
-    let saved = cadmpeg_ir::CadIr::from_json(&ir.to_canonical_json().unwrap()).unwrap();
-    assert!(saved.model.assembly_joints.is_empty());
-    let (through_json, json_report) = encode(&saved);
-    assert_eq!(direct, through_json);
-    assert!(json_report
-        .losses
-        .iter()
-        .all(|loss| !loss.message.contains("assembly_joints")));
-}
-
-#[test]
 fn physics_records_decode_in_ir_units() {
     let result = decode(LAYER);
     let model = &result.ir().model;
@@ -617,7 +639,6 @@ fn a_collider_of_a_brep_body_is_written_on_its_mesh_and_read_back() {
         shape: cadmpeg_ir::physics::ColliderShape::ConvexHull,
         enabled: true,
         material: None,
-        native_ref: None,
     });
     let (written, _) = encode(&ir);
     let mesh = written.split("def Mesh \"Mesh\"").nth(1).expect("a mesh");
@@ -838,7 +859,7 @@ fn physics_joints_are_design_joint_features() {
         .find(|scope| scope.definition == crate::ids::stage())
         .expect("the stage's scope");
     assert_eq!(scope.roots, [crate::ids::joint_group()]);
-    let report = cadmpeg_ir::validate::validate_neutral(ir, Vec::new()).expect("validate");
+    let report = cadmpeg_ir::validate::validate_neutral(ir).expect("validate");
     assert_eq!(report.error_count(), 0, "{:#?}", report.findings);
 }
 
@@ -1325,12 +1346,11 @@ fn box_with_mass() -> cadmpeg_ir::CadIr {
             target: PhysicsTarget::Body { body }.into(),
             mass: cadmpeg_ir::scalar::PositiveReal::new(2.0),
             density: None,
-            center_of_mass: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                cadmpeg_ir::math::Point3::new(5.0, 10.0, 15.0),
-            ),
+            center_of_mass: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                5.0, 10.0, 15.0,
+            )),
             inertia: None,
             material: None,
-            native_ref: None,
         });
     ir
 }

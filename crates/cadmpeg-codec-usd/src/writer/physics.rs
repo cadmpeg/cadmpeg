@@ -256,7 +256,10 @@ impl Plan {
             .design
             .features
             .iter()
-            .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+            .filter(|feature| {
+                feature.unstated.is_none()
+                    && matches!(feature.definition.operation, FeatureOperation::Joint(_))
+            })
             .cloned()
             .collect();
         joints.sort_by(|a, b| a.id.cmp(&b.id));
@@ -706,13 +709,7 @@ impl Writer<'_> {
         if joint_type == "PhysicsFixedJoint" && sides[1].0.is_none() {
             sides.swap(0, 1);
         }
-        let name = names.unique(feature.name.as_deref().unwrap_or_else(|| {
-            feature
-                .native_ref
-                .as_deref()
-                .and_then(|path| path.rsplit('/').next())
-                .unwrap_or("Joint")
-        }));
+        let name = names.unique(feature.name.as_deref().unwrap_or("Joint"));
         self.unwritten.joint_properties +=
             usize::from(joint.alignment.is_some()) + joint.source_settings.len();
         let mut applied = Vec::new();
@@ -1101,7 +1098,9 @@ impl Writer<'_> {
                 ),
                 (
                     "maxForce",
-                    drive.max_force.map(cadmpeg_ir::scalar::PositiveReal::get),
+                    drive
+                        .max_force
+                        .map(cadmpeg_ir::scalar::NonNegativeReal::get),
                     force,
                 ),
             ] {

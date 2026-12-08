@@ -8,18 +8,14 @@
 
 use super::contextual_deleted_edge_group_candidates;
 use super::deleted_boundary_edge_group_candidates;
-use super::partial_historical_edge_selection;
-use super::project_fixed_fillet;
+use super::group_edges::GroupEdges;
+use super::partial_edges;
 use super::radius_edge_identity_group_candidates;
-use super::resolved_edge_flange_group;
-use super::resolved_edge_group;
 use super::resolved_edge_operand;
-use super::resolved_edge_treatment_group;
-use super::resolved_edge_treatment_group_with_corners;
-use super::resolved_surface_patch_edge_group;
 use super::result_boundary_reference_edge_group_candidates;
 use super::surface_patch_grouped_recipe_edges;
 use super::transition_chain_is_supported_by_recipe;
+use super::treatment_edges;
 use super::unique_hem_transition_edge_candidate;
 use super::SurfacePatchRecipeEdges;
 use crate::records::dimensions::DesignRecipeReference;
@@ -156,56 +152,36 @@ fn group(record_index: u32, member: u32) -> DesignConstructionOperandGroup {
 }
 
 #[test]
-fn sole_compact_identity_group_projects_fixed_fillet_transition_chain() {
-    let scope = fixed_scope();
-    let group = group(2, 10);
-    let identity = identity(10, &[(17, 3.0), (18, 5.0), (19, 3.0)]);
-    let definition = crate::test_support::with_decode_context(|decode_ctx| {
-        project_fixed_fillet(&scope, &[group], &[], &[identity], decode_ctx)
+fn a_group_takes_the_edges_that_its_records_show() {
+    let scopes = [fixed_scope()];
+    let groups = [group(2, 10)];
+    let identities = [identity(10, &[(17, 3.0), (18, 5.0), (19, 3.0)])];
+    let resolved = crate::test_support::with_decode_context(|ctx| {
+        super::group_edges::resolve(
+            ctx,
+            super::group_edges::Sources {
+                scopes: &scopes,
+                groups: &groups,
+                radius_groups: &[],
+                operands: &[],
+                identities: &identities,
+                vertices: &[],
+                owners: &[],
+                parameters: &[],
+                boundaries: &[],
+            },
+            &[],
+            &mut Vec::new(),
+        )
     })
     .unwrap()
-    .expect("fixed Fillet from sole compact identity group");
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Fillet { groups },
-    ) = definition
-    else {
-        panic!("expected Fillet");
-    };
-    assert!(matches!(
-        groups.as_slice(),
-        [cadmpeg_ir::features::edge_treatments::FilletGroup {
-            edges: cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. },
-            radius: cadmpeg_ir::features::edge_treatments::RadiusSpec::Constant {
-                radius: actual_radius
-            },
-            tangency_weight: Some(weight),
-        }] if weight.get() == 1.0 && (edges.len() == 2) && actual_radius.get() == 3.0
-    ));
-}
-
-#[test]
-fn full_layout_identity_does_not_assign_the_fixed_fillet_edge_role() {
-    let scope = fixed_scope();
-    let group = group(2, 10);
-    let mut identity = identity(10, &[(17, 3.0), (19, 3.0)]);
-    let mut draft = identity.into_draft();
-    draft.layout = crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
-    draft.asset_id_offset = draft.byte_offset + draft.layout.local_id_offset() + 18;
-    draft.context_id_offset = draft.asset_id_offset + 76;
-    identity =
-        crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
-
-    assert!(
-        crate::test_support::with_decode_context(|decode_ctx| project_fixed_fillet(
-            &scope,
-            &[group],
-            &[],
-            &[identity],
-            decode_ctx
-        ))
-        .unwrap()
-        .is_none()
-    );
+    .into_groups();
+    let mut bound = groups.clone();
+    super::group_edges::bind(&mut bound, &resolved, &[], &identities);
+    let selected = bound[0].selected.as_ref().expect("selected edges");
+    assert_eq!(selected.state_id, 7);
+    assert_eq!(selected.slots, [17, 19]);
+    assert!(!selected.inferred);
 }
 
 #[test]
@@ -219,25 +195,19 @@ fn only_edge_treatments_use_single_member_transition_chains() {
     generic_identity =
         crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
     generic_identity.treatment_radius_candidates.clear();
-    let generic_feature_id =
-        cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#ruled-surface")
-            .expect("identity grammar");
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| resolved_edge_group(
+        crate::test_support::with_decode_context(|decode_ctx| super::edge_group(
             &group,
             std::slice::from_ref(&group),
             &[],
             &[generic_identity],
             Some(7),
-            &generic_feature_id,
             decode_ctx
         ))
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
-    let treatment_feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-        .expect("identity grammar");
     let mut identity = identity(10, &[(17, 3.0), (19, 3.0)]);
     let mut draft = identity.into_draft();
     draft.layout = crate::records::topology::edge_identity::DesignEdgeIdentityLayout::Full;
@@ -247,20 +217,16 @@ fn only_edge_treatments_use_single_member_transition_chains() {
         crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
     identity.treatment_radius_candidates.clear();
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &group,
             std::slice::from_ref(&group),
             &[],
             &[identity],
             Some(7),
-            &treatment_feature_id,
             None,
         ).unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.as_slice() == [
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#6:fillet:7:17").expect("identity grammar"),
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#6:fillet:7:19").expect("identity grammar"),
-            ]
+        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17, 19]
     ));
 }
 
@@ -294,21 +260,18 @@ fn multiple_full_layout_members_do_not_use_the_operation_transition_chain() {
     second =
         crate::records::topology::edge_identity::DesignEdgeIdentityOperand::try_new(draft).unwrap();
     second.group_member_ordinal = 1;
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-        .expect("identity grammar");
 
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &[],
             &[first, second],
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -363,37 +326,33 @@ fn unresolved_standard_recipe_is_not_replaced_by_identity_or_transition_context(
     );
     let mut persistent_identity = identity(10, &[]);
     persistent_identity.resolved_edge_slot = Some(19);
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-        .expect("identity grammar");
 
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             std::slice::from_ref(&operand),
             std::slice::from_ref(&persistent_identity),
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 
     operand.changed_boundary_edge_slots = vec![17];
     operand.deleted_boundary_edge_slots = vec![17];
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &[operand],
             &[],
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -405,21 +364,18 @@ fn unstructured_recipe_is_not_replaced_by_identity_or_transition_context() {
     operand.recipe_state_id = Some(7);
     let mut persistent_identity = identity(10, &[(17, 1.0)]);
     persistent_identity.resolved_edge_slot = Some(17);
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-        .expect("identity grammar");
 
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             std::slice::from_ref(&operand),
             std::slice::from_ref(&persistent_identity),
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -528,14 +484,12 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
         false,
         vec![state],
     );
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#fillet")
-        .expect("identity grammar");
     let corners = [corner(10, 0, 3), corner(12, 2, 4)];
     let edges = [first_edge.clone(), repeated_edge.clone()];
 
     assert!(matches!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            resolved_edge_treatment_group_with_corners(
+            super::treatment_group(
                 &selection_group,
                 crate::design::edge_resolve::EdgeTreatmentInputs {
                     groups: std::slice::from_ref(&selection_group),
@@ -544,21 +498,21 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
                     vertex_operands: &corners,
                     histories: std::slice::from_ref(&history),
                     previous_state_id: Some(7),
-                    feature_id: &feature_id,
                     treatment_radius: None,
                 },
+                None,
                 decode_ctx,
                 &mut Vec::new(),
             )
         }).unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.len() == 1 && edges[0].as_str().ends_with(":17")
+        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17]
     ));
 
     let invalid_corners = [corner(10, 0, 3), corner(12, 2, 5)];
     assert!(matches!(
         crate::test_support::with_decode_context(|decode_ctx| {
-            resolved_edge_treatment_group_with_corners(
+            super::treatment_group(
                 &selection_group,
                 crate::design::edge_resolve::EdgeTreatmentInputs {
                     groups: std::slice::from_ref(&selection_group),
@@ -567,15 +521,15 @@ fn treatment_corner_context_admits_only_edge_endpoints_and_collapses_recipe_repe
                     vertex_operands: &invalid_corners,
                     histories: std::slice::from_ref(&history),
                     previous_state_id: Some(7),
-                    feature_id: &feature_id,
                     treatment_radius: None,
                 },
+                None,
                 decode_ctx,
                 &mut Vec::new(),
             )
         })
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -713,32 +667,23 @@ fn grouped_surface_patch_recipe_projects_historical_edges() {
         .unwrap();
     let first = standard_patch_operand(10, 1, vec![], vec![recipe_reference(&[17])]);
     let second = standard_patch_operand(11, 1, vec![], vec![recipe_reference(&[18])]);
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#surface-patch")
-        .expect("identity grammar");
 
     let selection = crate::test_support::with_decode_context(|decode_ctx| {
-        resolved_surface_patch_edge_group(
+        super::surface_patch_edges(
             &group,
             std::slice::from_ref(&group),
             &[first, second],
             &[],
             &[],
-            super::EdgeGroupTransition {
-                previous_state_id: Some(7),
-                feature_id: &feature_id,
-            },
+            Some(7),
             decode_ctx,
         )
     })
     .unwrap();
-    let prefix = crate::ids::history_input_prefix(&cadmpeg_ir::identity_key!("surface-patch"), 7);
     assert!(matches!(
         selection,
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.as_slice() == [
-                crate::ids::history_input_edge_id(&prefix, 17),
-                crate::ids::history_input_edge_id(&prefix, 18),
-            ]
+        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17, 18]
     ));
 }
 
@@ -752,24 +697,19 @@ fn contradictory_surface_patch_references_suppress_generic_resolution() {
         vec![recipe_reference(&[17]), recipe_reference(&[18])],
     );
     operand.resolved_edge_slot = Some(17);
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#surface-patch")
-        .expect("identity grammar");
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| resolved_surface_patch_edge_group(
+        crate::test_support::with_decode_context(|decode_ctx| super::surface_patch_edges(
             &group,
             std::slice::from_ref(&group),
             std::slice::from_ref(&operand),
             &[],
             &[],
-            super::EdgeGroupTransition {
-                previous_state_id: Some(7),
-                feature_id: &feature_id
-            },
+            Some(7),
             decode_ctx
         ))
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -1027,25 +967,22 @@ fn edge_flange_uses_one_updated_edge_without_recipe_context() {
     operand.changed_boundary_edge_slots = vec![17, 18];
     operand.updated_boundary_edge_slots = vec![17];
     operand.result_boundary_edge_slots = vec![17, 20];
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#edge-flange")
-        .expect("identity grammar");
 
     let selection = crate::test_support::with_decode_context(|decode_ctx| {
-        resolved_edge_flange_group(
+        super::edge_flange_edges(
             &group,
             std::slice::from_ref(&group),
             &[operand],
             &[],
             Some(7),
-            &feature_id,
             decode_ctx,
         )
     })
     .unwrap();
     assert!(matches!(
         selection,
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.as_slice() == [cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#11:edge-flange:7:17").expect("identity grammar")]
+        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17]
     ));
 }
 
@@ -1057,21 +994,18 @@ fn edge_flange_does_not_choose_an_ambiguous_updated_boundary() {
     operand.changed_boundary_edge_slots = vec![17, 18];
     operand.updated_boundary_edge_slots = vec![17, 18];
     operand.result_boundary_edge_slots = vec![17, 18, 20];
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#edge-flange")
-        .expect("identity grammar");
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| resolved_edge_flange_group(
+        crate::test_support::with_decode_context(|decode_ctx| super::edge_flange_edges(
             &group,
             std::slice::from_ref(&group),
             &[operand],
             &[],
             Some(7),
-            &feature_id,
             decode_ctx
         ))
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -1161,26 +1095,20 @@ fn compact_identity_group_uses_selected_recipe_context_boundaries() {
         std::num::NonZeroU32::new(1).expect("nonzero reference ordinal")
     ]);
     second.recipe_reference_contexts = vec![context(vec![17, 18])];
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#chamfer")
-        .expect("identity grammar");
 
-    let selection = resolved_edge_treatment_group(
+    let selection = treatment_edges(
         &selection_group,
         std::slice::from_ref(&selection_group),
         &[first, second],
         &[first_identity, second_identity],
         Some(7),
-        &feature_id,
         None,
     )
     .unwrap();
     assert!(matches!(
         selection,
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.as_slice() == [
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#7:chamfer:7:17").expect("identity grammar"),
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#7:chamfer:7:18").expect("identity grammar"),
-            ]
+        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17, 18]
     ));
 }
 
@@ -1206,78 +1134,49 @@ fn lost_references_preserve_a_complete_compact_transition_chain() {
         recipe_edge_operand(10, &[19], &[19]),
         recipe_edge_operand(11, &[19], &[19]),
     ];
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#chamfer")
-        .expect("identity grammar");
 
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &recipe_operands,
             &[first_identity.clone(), second_identity.clone()],
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 
     selection_group.lost_edge_references = vec!["f3d:test:lost#0".into()];
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &recipe_operands,
             &[first_identity.clone(), second_identity.clone()],
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Unresolved
+        GroupEdges::Unresolved
     ));
 
     selection_group
         .lost_edge_references
         .push("f3d:test:lost#1".into());
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &recipe_operands,
             &[first_identity, second_identity],
             Some(7),
-            &feature_id,
             None,
         ).unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.as_slice() == [
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#7:chamfer:7:17").expect("identity grammar"),
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#7:chamfer:7:18").expect("identity grammar"),
-            ]
+        GroupEdges::State { state_id: 7, slots, unresolved, .. }
+            if unresolved.is_empty() && slots.as_slice() == [17, 18]
     ));
-}
-
-#[test]
-fn compact_identity_group_does_not_displace_a_possible_support_group() {
-    let scope = fixed_scope();
-    let first = group(2, 10);
-    let second = group(3, 11);
-    let first_identity = identity(10, &[(17, 3.0)]);
-    let mut second_identity = identity(11, &[(19, 3.0)]);
-    second_identity.group_record_index = 3;
-    assert!(
-        crate::test_support::with_decode_context(|decode_ctx| project_fixed_fillet(
-            &scope,
-            &[first, second],
-            &[],
-            &[first_identity, second_identity],
-            decode_ctx
-        ))
-        .unwrap()
-        .is_none()
-    );
 }
 
 #[test]
@@ -1298,51 +1197,46 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
     let first = identity(10, &[(17, 5.0), (19, 5.0)]);
     let mut second = identity(11, &[(17, 5.0), (19, 5.0)]);
     second.group_member_ordinal = 1;
-    let feature_id = cadmpeg_ir::features::FeatureId::mint("test:model:feature#feature")
-        .expect("identity grammar");
 
     assert!(matches!(
-        crate::test_support::with_decode_context(|decode_ctx| resolved_edge_group(
+        crate::test_support::with_decode_context(|decode_ctx| super::edge_group(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &[],
             &[first.clone(), second.clone()],
             Some(7),
-            &feature_id,
             decode_ctx
         ))
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &[],
             &[first.clone(), second.clone()],
             Some(7),
-            &feature_id,
             Some(3.0),
         ).unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.len() == 2
+        GroupEdges::State { slots, unresolved, .. }
+            if unresolved.is_empty() && slots.len() == 2
     ));
 
     let first = identity(10, &[(17, 5.0), (18, 5.0), (19, 5.0)]);
     let mut second = identity(11, &[(17, 5.0), (18, 5.0), (19, 5.0)]);
     second.group_member_ordinal = 1;
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &[],
             &[first, second],
             Some(7),
-            &feature_id,
             Some(3.0),
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 
     let recipe_operands = [
@@ -1356,17 +1250,16 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
         recipe_second_identity,
     ];
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &recipe_operands,
             &recipe_identities,
             Some(7),
-            &feature_id,
             None,
         ).unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Historical { edges, .. }
-            if edges.len() == 3
+        GroupEdges::State { slots, unresolved, .. }
+            if unresolved.is_empty() && slots.len() == 3
     ));
 
     let incomplete_recipe_operands = [
@@ -1374,17 +1267,16 @@ fn compact_edge_treatment_group_selects_exact_deleted_edge_cardinality() {
         recipe_edge_operand(11, &[17, 18], &[18]),
     ];
     assert!(matches!(
-        resolved_edge_treatment_group(
+        treatment_edges(
             &selection_group,
             std::slice::from_ref(&selection_group),
             &incomplete_recipe_operands,
             &recipe_identities,
             Some(7),
-            &feature_id,
             None,
         )
         .unwrap(),
-        cadmpeg_ir::features::selections::EdgeSelection::Native(_)
+        GroupEdges::Unread
     ));
 }
 
@@ -1437,55 +1329,26 @@ fn hem_transition_edge_is_the_unique_non_support_boundary() {
 
 #[test]
 fn partial_historical_edge_selection_retains_proofs_and_unresolved_operands() {
-    use cadmpeg_ir::features::selections::EdgeSelection;
-    use cadmpeg_ir::ids::FeatureInputTopologyId;
-
-    let state =
-        FeatureInputTopologyId::mint("f3d:history-input:state#feature").expect("identity grammar");
-    let feature = cadmpeg_ir::features::FeatureId::mint("f3d:model:feature#feature")
-        .expect("identity grammar");
-    let selection = partial_historical_edge_selection(
+    let selection = partial_edges(
         [
             ("operand-a", Some(17)),
             ("operand-b", None),
             ("operand-c", Some(17)),
         ],
         41,
-        &feature,
-        state.clone(),
-        "group",
-    )
-    .expect("mixed proof state");
+    );
     assert_eq!(
         selection,
-        EdgeSelection::historical_partial(
-            state,
-            vec![
-                cadmpeg_ir::ids::HistoricalEdgeId::mint("f3d:history-input:edge#7:feature:41:17")
-                    .expect("identity grammar")
-            ],
-            vec!["operand-b".into()],
-            "group".into(),
-        )
-        .unwrap()
+        Some(super::group_edges::GroupEdges::State {
+            state_id: 41,
+            slots: vec![17],
+            unresolved: vec!["operand-b".into()],
+            inferred: false,
+        })
     );
-    assert!(partial_historical_edge_selection(
-        [("operand-a", Some(17)), ("operand-b", Some(18))],
-        41,
-        &feature,
-        FeatureInputTopologyId::mint("test:model:feature-input#state").expect("identity grammar"),
-        "group",
-    )
-    .is_none());
+    assert!(partial_edges([("operand-a", Some(17)), ("operand-b", Some(18))], 41).is_none());
     assert_eq!(
-        partial_historical_edge_selection(
-            [("operand-a", None), ("operand-b", None)],
-            41,
-            &feature,
-            FeatureInputTopologyId::mint("test:model:feature-input#state")
-                .expect("identity grammar"),
-            "group"
-        ),
+        partial_edges([("operand-a", None), ("operand-b", None)], 41),
         None
     );
 }
@@ -1923,7 +1786,6 @@ fn edge_assignment_pairs_single_candidates() {
 
 mod assignment_recursion;
 mod group_candidates;
-mod recipe_state;
 
 #[test]
 fn sweep_recipe_edge_requires_incidence_and_two_reference_faces() {

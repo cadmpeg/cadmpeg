@@ -5,7 +5,6 @@
 pub(crate) mod generate;
 pub(crate) mod patch;
 pub(crate) mod primitives;
-pub(crate) mod saved;
 pub(crate) mod target;
 
 /// Every text field this writer fits to its width (cadir-v11.md §3.4).

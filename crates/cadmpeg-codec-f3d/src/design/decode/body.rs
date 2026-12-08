@@ -22,9 +22,9 @@ use cadmpeg_asm::brep::records::BodyNativeKey;
 use cadmpeg_core::bytes::find_from;
 use cadmpeg_core::decode::{bounded_len, index_from_u32, u64_from_index, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use std::collections::{HashMap, HashSet};
 
 /// Decode the `BodiesRoot` member list following the doubled `BodiesRoot`
@@ -986,6 +986,7 @@ fn select_flagged_snapshot_records(
 }
 
 pub(crate) struct ModelBodySelection {
+    pub(crate) body_count: Option<usize>,
     pub(crate) blob_names: Vec<String>,
     pub(crate) explicitly_empty: bool,
     pub(crate) losses: Vec<cadmpeg_ir::report::loss::LossNote>,
@@ -1015,6 +1016,8 @@ pub(crate) fn design_model_selection(
     let mut saw_modern_map = false;
     let mut saw_snapshot_map = false;
     let mut selected_maps_empty = true;
+    let mut body_count = 0usize;
+    let mut inventory_complete = true;
     let mut losses = Vec::new();
     for entry in scan
         .entries
@@ -1025,6 +1028,7 @@ pub(crate) fn design_model_selection(
         let Some(metadata) =
             crate::design::decode::meta::metadata_for_bulk_stream(scan, &entry.name)?
         else {
+            inventory_complete = false;
             continue;
         };
         let BodyMapCarriers {
@@ -1069,6 +1073,10 @@ pub(crate) fn design_model_selection(
             None if modern.is_empty() => &snapshots,
             None => &modern,
         };
+        body_count += selected
+            .iter()
+            .map(|record| record.bindings.len())
+            .sum::<usize>();
         selected_maps_empty &= selected
             .iter()
             .all(|record| record.bindings.is_empty() && record.blob_name.is_empty());
@@ -1088,6 +1096,7 @@ pub(crate) fn design_model_selection(
         names.sort();
         return Ok(ModelBodySelection {
             blob_names: names,
+            body_count: None,
             explicitly_empty: false,
             losses,
         });
@@ -1108,6 +1117,7 @@ pub(crate) fn design_model_selection(
     model_names.dedup();
     Ok(ModelBodySelection {
         blob_names: model_names,
+        body_count: inventory_complete.then_some(body_count),
         explicitly_empty: saw_modern_map && selected_maps_empty,
         losses,
     })
@@ -1963,6 +1973,7 @@ mod tests {
         with_scan(&archive, |scan| {
             let selection = super::design_model_selection(scan).unwrap();
             assert_eq!(selection.blob_names, ["BREP.first.smb", "BREP.second.smb"]);
+            assert_eq!(selection.body_count, Some(2));
             assert!(!selection.explicitly_empty);
         });
     }
@@ -2244,6 +2255,7 @@ mod tests {
         with_scan(&archive, |scan| {
             let selection = super::design_model_selection(scan).unwrap();
             assert!(selection.explicitly_empty);
+            assert_eq!(selection.body_count, Some(0));
             assert!(selection.blob_names.is_empty());
         });
     }

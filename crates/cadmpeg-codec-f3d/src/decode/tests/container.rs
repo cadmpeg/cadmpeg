@@ -360,7 +360,7 @@ fn docstruct_metadata_distinguishes_absent_and_empty_subtype() {
         zip.write_all(properties.as_bytes()).unwrap();
         let archive = zip.finish().unwrap().into_inner();
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let decoded = F3dCodec
@@ -650,14 +650,20 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         label: None,
         description: None,
         part_number: None,
+        title: None,
         bom_properties: std::collections::BTreeMap::new(),
+        generated_from: None,
         bodies: Vec::new(),
-        sketches: Vec::new(),
         native_ref: None,
         storage: cadmpeg_ir::products::Storage::Embedded,
         occurrences: Vec::new(),
         instance_bodies: Vec::new(),
+        representations: None,
+        default_representation: None,
         units: None,
+        general_tolerance: None,
+        unstated: None,
+        active: None,
     };
     let occurrence = |id: &str, definition: &str| Occurrence {
         id: OccurrenceId::mint(id).unwrap(),
@@ -665,6 +671,7 @@ fn the_file_definition_is_the_root_occurrence_prototype_or_the_one_unplaced_defi
         transform: Some(cadmpeg_ir::transform::Transform::identity()),
         suppressed: None,
         visible: None,
+        representation: None,
         overrides: Vec::new(),
         name: None,
         native_ref: None,

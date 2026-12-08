@@ -87,8 +87,6 @@ cadmpeg_ir::loss_codes! {
     FeatureConstructionIncomplete => ("feature.construction-incomplete", Warning, FeatureHistoryRetained),
     /// A combine tool resolves to a current body, so its disposition is unstated.
     CombineToolDispositionUnresolved => ("feature.combine-tool-disposition-unresolved", Warning, FeatureHistoryRetained),
-    /// Sketch history features have no neutral sketch graph.
-    SketchGraphUnresolved => ("sketch.graph-unresolved", Warning, FeatureHistoryRetained),
     /// Sketch geometry or constraint records remain native-only.
     SketchNativeSemantics => ("sketch.native-semantics", Warning, FeatureHistoryRetained),
     /// Bounded offset-store control blocks have no admitted complete grammar.
@@ -128,6 +126,11 @@ cadmpeg_ir::loss_codes! {
     /// A BODY that a SHELL names, that has no emitted SHELL, and that the
     /// stream graph does not hold as a node is withheld.
     TopologyShellWithheld => ("topology.shell-withheld", Warning, TopologyNotTransferred),
+    /// An emitted BODY holds a non-null `lattice`, `mesh`, `polyline`,
+    /// `boundary_lattice`, `boundary_mesh`, `boundary_polyline`,
+    /// `mesh_offset_data`, or `child`, or a nonzero `lowest_node_id`, which
+    /// has no projected role: the value is not transferred.
+    TopologyBodyFieldsUnprojected => ("topology.body-fields-unprojected", Warning, TopologyNotTransferred),
     /// A topology record names a record that does not resolve: it is withheld
     /// with the records that need it.
     TopologyRecordUnresolved => ("topology.record-unresolved", Warning, TopologyNotTransferred),
@@ -143,11 +146,8 @@ cadmpeg_ir::loss_codes! {
     /// A Display-JT polygon mesh did not resolve to a tessellation and was
     /// skipped.
     DisplayJtTessellationsDropped => ("carrier.display-jt-tessellations-dropped", Warning, ObjectRecordsUntransferred),
-    /// A sketch record has no design record.
+    /// A sketch states no entity, since the decoder reads none of its records.
     SketchDesignUnprojected => ("sketch.design-unprojected", Warning, ParametricRecordOmitted),
-    /// An arrangement stores no name or a blank name, and a design
-    /// arrangement requires a name.
-    ArrangementUnnamed => ("configuration.arrangement-unnamed", Warning, ParametricRecordOmitted),
     /// An expression stores a blank name, and a design parameter requires a
     /// name.
     ParameterUnnamed => ("expression.parameter-unnamed", Warning, ParametricRecordOmitted),
@@ -244,7 +244,6 @@ mod tests {
                 "feature.output-lineage-incomplete",
                 "feature.construction-incomplete",
                 "feature.combine-tool-disposition-unresolved",
-                "sketch.graph-unresolved",
                 "sketch.native-semantics",
                 "container.offset-store-control-untyped",
                 "container.stream-opaque",
@@ -262,13 +261,13 @@ mod tests {
                 "topology.vertex-loop-unresolved",
                 "topology.face-boundary-unstated",
                 "topology.shell-withheld",
+                "topology.body-fields-unprojected",
                 "topology.record-unresolved",
                 "source.scan-bounded",
                 "native.record-identity-bounded",
                 "container.display-jt-arithmetic-lane-bounded",
                 "carrier.display-jt-tessellations-dropped",
                 "sketch.design-unprojected",
-                "configuration.arrangement-unnamed",
                 "expression.parameter-unnamed",
                 "body.resolution-invalid",
                 "body.resolution-unread",

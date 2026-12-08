@@ -183,7 +183,6 @@ struct ModelRecords<'a> {
     product_definitions: BTreeSet<&'a str>,
     occurrences: BTreeSet<&'a str>,
     pmi: BTreeSet<&'a str>,
-    semantic_annotations: BTreeSet<&'a str>,
     drawings: BTreeSet<&'a str>,
 }
 
@@ -197,7 +196,6 @@ impl<'a> ModelRecords<'a> {
             product_definitions: ids(&model.product_definitions),
             occurrences: ids(&model.occurrences),
             pmi: ids(&model.pmi),
-            semantic_annotations: ids(&model.semantic_annotations),
             drawings: ids(&model.drawings),
         }
     }
@@ -266,11 +264,6 @@ fn unresolved_target<'t>(
             id.as_str(),
             model.pmi.contains(id.as_str()),
         ),
-        AttributeTarget::SemanticAnnotation(id) => (
-            "semantic annotation",
-            id.as_str(),
-            model.semantic_annotations.contains(id.as_str()),
-        ),
         AttributeTarget::Drawing(id) => {
             ("drawing", id.as_str(), model.drawings.contains(id.as_str()))
         }
@@ -287,6 +280,7 @@ fn unresolved_target<'t>(
 }
 
 macro_rules! record_arena_holds {
+    (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, process) => {};
     (@arena $ir:ident, $arena:ident, $id:ident, $named:ident, $found:ident, $field:ident, $home:ident) => {
         if $arena == stringify!($field) {
             $named = true;
@@ -337,34 +331,22 @@ fn record(
     }
 }
 
-/// Every `native_ref` of an appearance, a binding, and an attribute resolves.
+/// Every `native_ref` of a binding names a native record of the document.
 fn check_native_refs(ir: &CadIr, ids: &ModelIndex<'_>, findings: &mut Vec<Finding>) {
-    let mut check = |owner: &str, native_ref: Option<&String>| {
-        let Some(target) = native_ref else { return };
-        let resolves = super::annotations_native::native_link_resolves(
-            ir,
-            |target| ids.native_record_owns(target),
-            target,
-        );
-        if !resolves {
+    for binding in &ir.model.appearance_bindings {
+        let Some(target) = binding.native_ref.as_ref() else {
+            continue;
+        };
+        if !ids.native_record_owns(target.as_str()) {
             error(
                 findings,
-                owner,
+                binding.id.as_str(),
                 crate::rule!(
                     "appearance_attributes.native-ref-does-not-resolve",
                     "native_ref `{target}` does not resolve"
                 ),
             );
         }
-    };
-    for appearance in &ir.model.appearances {
-        check(appearance.id.as_str(), appearance.native_ref.as_ref());
-    }
-    for binding in &ir.model.appearance_bindings {
-        check(binding.id.as_str(), binding.native_ref.as_ref());
-    }
-    for attribute in &ir.model.attributes {
-        check(attribute.id.as_str(), attribute.native_ref.as_ref());
     }
 }
 

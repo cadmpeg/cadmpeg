@@ -4,24 +4,15 @@
 use cadmpeg_core::json;
 
 use super::projection::{face_sketch_bundle, stored_attachment};
-use crate::test_support::review::{decode, edit, validate, wire};
-
-/// Model feature kinds in timeline order.
-fn kinds(wire: &serde_json::Value) -> Vec<&str> {
-    wire["model"]["features"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|f| f["definition"]["value"]["kind"].as_str().unwrap())
-        .collect()
-}
+use crate::test_support::review::{decode, design_operation, edit, validate};
 
 #[test]
 fn tilted_face_plane_stays_unresolved_for_the_reversed_sense() {
     let result = decode(&face_sketch_bundle([0.6, 0.0, 0.8], false));
-    let output = wire(&result);
-    assert_eq!(kinds(&output), ["sketch", "extrude", "native"]);
-    assert_eq!(output["model"]["sketches"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        design_operation(result.ir(), "side-sketch")["kind"],
+        "unresolved"
+    );
     assert!(result.report().losses.iter().any(|loss| {
         loss.code.to_string() == "onshape/history.not-supported"
             && loss
@@ -51,12 +42,7 @@ fn contradictory_or_off_plane_stored_frames_refuse_the_attachment() {
             }
         });
         let result = decode(&bytes);
-        assert_eq!(
-            kinds(&wire(&result))[2],
-            "native",
-            "{datum}: {:?}",
-            result.report().losses
-        );
+        let _ = design_operation(result.ir(), "side-sketch");
         assert!(
             result.report().losses.iter().any(|loss| {
                 loss.code.to_string() == "onshape/history.not-supported"
