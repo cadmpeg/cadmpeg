@@ -149,6 +149,9 @@ pub(crate) enum F3dLossCode {
     /// A body-owning definition with no placed occurrence is placed once below
     /// the document root at its stored body frames.
     StoredFrameOccurrence,
+    /// A local occurrence takes the instance name of its carrier frame
+    /// as its occurrence name; the role of that name is assumed.
+    LocalOccurrenceInstanceNameAssumed,
     /// The component owner graph contains a cycle.
     LocalOccurrenceOwnerCycle,
     /// Repeated local instance trees exceed the decode limits.
@@ -307,7 +310,7 @@ pub(crate) enum F3dLossCode {
     /// An extended Thread prefix stores no face entries for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// Thread side, flank angle, exact groove profile, and hand outside the extended standard form stay native.
+    /// Thread side, flank angle, exact groove profile, and hand outside the extended prefix stay native.
     ThreadDetailNative,
     /// A Hole-owned Thread retains its specification in native records.
     ThreadHoleNative,
@@ -381,15 +384,14 @@ pub(crate) enum F3dLossCode {
     /// no resolved rule states a thickness that gives a finite length.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
-    /// Base flanges with a read operation frame project the Forward material side, which the frame does not store.
+    /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature.
     FeatureScopeUnprojected,
     FeaturePointDirectionInputsUnrepresented,
-    HoleReferenceDimensionsNative,
     HoleParametersIndependentAssumed,
     HoleExtentLeadingWordAssumed,
-    /// A tapped Hole keeps its stored diameter instead of the bore of its thread size.
+    /// A tapped Hole without a thread minor diameter keeps its stored diameter.
     HoleTappedDiameterStored,
     /// A Hole with an absent stored diameter uses its Thread minor diameter as the bore.
     HoleThreadMinorDiameterAssumed,
@@ -495,7 +497,7 @@ pub(crate) enum F3dLossCode {
     ConfigurationScopeWithoutActiveRow,
     /// Configuration properties the design does not state.
     ConfigurationPropertyUnprojected,
-    /// The rollback marker of a timeline is not read, or an unread item follows a rolled-back item; the marker is stated at its most likely position.
+    /// The rollback marker of a timeline is not read, or a built item follows a rolled-back item; the marker is stated at its most likely position.
     HistoryRollbackUnread,
     /// An unread timeline item precedes the first rolled-back item; the rollback marker can stand before it.
     HistoryRollbackBoundUnread,
@@ -771,8 +773,10 @@ pub(crate) enum F3dLossCode {
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
+    /// A Rib or Web whose draft angle and root fillet radius stay in its
+    /// native options (DR-1250).
+    FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
-    ReplaceFaceTangentChainAssumed,
     ReplaceFaceIdentityAssumed,
     ReplaceFaceFlaggedPrefixWordAssumed,
     SurfaceUntrimFrameAssumed,
@@ -914,6 +918,12 @@ pub(crate) enum F3dLossCode {
     XrefLineageDisagrees,
     XrefIdentityBlank,
     XrefArchiveIdentityDisagrees,
+    /// A reference resolved to its archive member by lineage and version
+    /// URNs because the document has no redirection table.
+    XrefRedirectionFromLineage,
+    /// More than one archive member states the lineage and version URNs of a
+    /// reference, so the reference keeps its target path.
+    XrefLineageAmbiguous,
 
     /// A typed occurrence placement failed its frame grammar.
     XrefPlacementUndecoded,
@@ -1254,6 +1264,9 @@ impl F3dLossCode {
             Self::LocalOccurrenceOwnerUnbound => "assembly.local-occurrence-owner-unbound",
             Self::ComponentBodyOwnerFallback => "assembly.component-body-owner-fallback",
             Self::StoredFrameOccurrence => "assembly.stored-frame-occurrence",
+            Self::LocalOccurrenceInstanceNameAssumed => {
+                "assembly.local-occurrence-instance-name-assumed"
+            }
             Self::ComponentBodyOwnerUnresolved => "assembly.component-body-owner-unresolved",
             Self::LocalOccurrenceOwnerCycle => "assembly.local-occurrence-owner-cycle",
             Self::LocalOccurrenceExpansionLimit => "assembly.local-occurrence-expansion-limit",
@@ -1444,7 +1457,6 @@ impl F3dLossCode {
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
             }
-            Self::HoleReferenceDimensionsNative => "feature.hole-reference-dimensions-native",
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
@@ -1716,8 +1728,8 @@ impl F3dLossCode {
             Self::FeatureSilhouetteSplitPrefixUnparsed => {
                 "feature.silhouette-split-prefix-unparsed"
             }
+            Self::FeatureRibWallFinishNative => "feature.rib-wall-finish-native",
             Self::ReplaceFaceFrameAssumed => "feature.replace-face-frame-assumed",
-            Self::ReplaceFaceTangentChainAssumed => "feature.replace-face-tangent-chain-assumed",
             Self::ReplaceFaceIdentityAssumed => "feature.replace-face-identity-assumed",
             Self::ReplaceFaceFlaggedPrefixWordAssumed => {
                 "feature.replace-face-flagged-prefix-word-assumed"
@@ -1846,6 +1858,8 @@ impl F3dLossCode {
             Self::XrefLineageDisagrees => "xref.lineage-disagrees",
             Self::XrefIdentityBlank => "xref.identity-blank",
             Self::XrefArchiveIdentityDisagrees => "xref.archive-identity-disagrees",
+            Self::XrefRedirectionFromLineage => "xref.redirection-from-lineage",
+            Self::XrefLineageAmbiguous => "xref.lineage-ambiguous",
 
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
             Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
@@ -2103,6 +2117,7 @@ impl F3dLossCode {
             | Self::ComponentBodyOwnerUnresolved
             | Self::ComponentBodyOwnerFallback
             | Self::StoredFrameOccurrence
+            | Self::LocalOccurrenceInstanceNameAssumed
             | Self::LocalOccurrenceOwnerUnbound
             | Self::LocalOccurrenceOwnerCycle
             | Self::LocalOccurrenceExpansionLimit
@@ -2208,7 +2223,6 @@ impl F3dLossCode {
             | Self::SheetMetalRuleControlsNative
             | Self::BaseFlangeSideAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
-            | Self::HoleReferenceDimensionsNative
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleTappedDiameterStored
@@ -2400,8 +2414,8 @@ impl F3dLossCode {
             | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
+            | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
-            | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
             | Self::SurfaceUntrimFrameAssumed
@@ -2482,6 +2496,8 @@ impl F3dLossCode {
             | Self::MeshCollectionWordsNative
             | Self::XrefLineageDisagrees
             | Self::XrefIdentityBlank
+            | Self::XrefRedirectionFromLineage
+            | Self::XrefLineageAmbiguous
             | Self::XrefArchiveIdentityDisagrees
             | Self::XrefPlacementUndecoded
             | Self::XrefPlacementPoseUnstated
@@ -2677,6 +2693,8 @@ impl F3dLossCode {
             Self::ActComponentLinkUnresolved
             | Self::AssemblyComponentsExternal
             | Self::XrefCycle
+            | Self::XrefRedirectionFromLineage
+            | Self::XrefLineageAmbiguous
             | Self::XrefMemberMissing
             | Self::XrefMemberUndecoded
             | Self::XrefPlacementUndecoded
@@ -2747,7 +2765,6 @@ impl F3dLossCode {
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
-            | Self::HoleReferenceDimensionsNative
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleTappedDiameterStored
@@ -2929,8 +2946,8 @@ impl F3dLossCode {
             | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
+            | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
-            | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
             | Self::SurfaceUntrimFrameAssumed
@@ -3067,6 +3084,7 @@ impl F3dLossCode {
             | Self::PcurveUndecoded => LossTaxonomy::ReferenceGraphNotClosed,
             Self::SketchNameComposedFromFeatureOrdinal
             | Self::FeatureConstructionNameComposed
+            | Self::LocalOccurrenceInstanceNameAssumed
             | Self::ReferenceImageFlagAssumed
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
@@ -3279,6 +3297,7 @@ mod tests {
                 "assembly.component-body-owner-unresolved",
                 "assembly.component-body-owner-fallback",
                 "assembly.stored-frame-occurrence",
+                "assembly.local-occurrence-instance-name-assumed",
                 "assembly.local-occurrence-owner-cycle",
                 "assembly.local-occurrence-expansion-limit",
                 "feature.occurrence-path-unresolved",
@@ -3399,7 +3418,6 @@ mod tests {
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",
-                "feature.hole-reference-dimensions-native",
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-tapped-diameter-stored",
@@ -3594,8 +3612,8 @@ mod tests {
                 "feature.reverse-normal-link-order-assumed",
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
+                "feature.rib-wall-finish-native",
                 "feature.replace-face-frame-assumed",
-                "feature.replace-face-tangent-chain-assumed",
                 "feature.replace-face-identity-assumed",
                 "feature.replace-face-flagged-prefix-word-assumed",
                 "feature.surface-untrim-frame-assumed",
@@ -3684,6 +3702,8 @@ mod tests {
                 "xref.lineage-disagrees",
                 "xref.identity-blank",
                 "xref.archive-identity-disagrees",
+                "xref.redirection-from-lineage",
+                "xref.lineage-ambiguous",
                 "xref.placement-undecoded",
                 "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",

@@ -155,11 +155,18 @@ pub(crate) fn extfeature(r: &mut Reader<'_>) -> Res<V> {
     let title = r.ptr(None)?;
     r.skip(3);
     let ts = r.u32()?;
-    for _ in 0..3 {
+    for _ in 0..2 {
         r.cstring()?;
     }
-    r.u8()?;
-    r.cstring()?;
+    if !r.eq(r.p, &[0xff; 4]) {
+        r.cstring()?;
+    }
+    // A file of some versions writes the i32 `-1` at once, with no byte and
+    // `CString` before it.
+    if !r.eq(r.p, &[0xff; 4]) {
+        r.u8()?;
+        r.cstring()?;
+    }
     if r.u32()? != 0xffff_ffff {
         return Err(bad("ext feature -1"));
     }

@@ -26,6 +26,7 @@ mod second_review;
 mod sheet_metal;
 mod shell;
 mod source_operands;
+mod split;
 mod surface;
 mod sweep;
 mod thin_scope;

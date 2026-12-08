@@ -40,9 +40,11 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod patterns;
 pub(in crate::reader::design) mod picks;
 pub(super) mod sheet_metal;
 mod solid;
+mod split;
 mod surface;
 
 use picks::{pick, selection};
@@ -59,6 +61,8 @@ pub(super) struct Context<'c, 'a> {
     pub(super) entities: &'c std::collections::BTreeMap<&'c str, &'c str>,
     /// The sketches of the earlier timeline members.
     pub(super) preceding: &'c BTreeSet<String>,
+    /// The earlier projected features that are not suppressed.
+    pub(super) seeds: &'c BTreeSet<String>,
     /// The parameter each feature owns for an input, by the feature and the
     /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,
@@ -120,7 +124,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "hole" => OperationFamily::Hole,
         "linearPattern" | "circularPattern" | "curvePattern" | "mirror" => OperationFamily::Pattern,
         "booleanBodies" => OperationFamily::Combine,
-        "splitPart" => OperationFamily::Split,
+        "split" | "splitPart" => OperationFamily::Split,
         "deleteBodies" => OperationFamily::DeleteBodies,
         "transform" => OperationFamily::TransformBodies,
         "moveFace" => OperationFamily::MoveFaces,
@@ -221,6 +225,8 @@ pub(super) fn project<'a>(
                         }
                     });
             }
+            Some("linearPattern" | "circularPattern") => Some(patterns::project(source, context)),
+            Some("split" | "splitPart" | "deleteFace") => Some(split::project(source)),
             Some("extrude") => Some(extrude(source, context)),
             Some("revolve") => Some(revolve(source, context)),
             Some("fillet") => Some(dressup::fillet(source, context)),
@@ -329,14 +335,24 @@ fn unresolved(source: &Source<'_>, refusal: Refusal) -> Fallback {
 
 fn refused(source: &Source<'_>, family: Option<OperationFamily>, refusal: Refusal) -> Fallback {
     let operation = family_operation(source, family);
-    let code =
-        if let Some(code) = solid::loss(source.kind()).filter(|_| refusal.cause == Cause::Form) {
-            code
-        } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
-            OnshapeLossCode::DesignOperationUnresolved
-        } else {
-            OnshapeLossCode::DesignOperationNative
-        };
+    let code = if matches!(refusal.cause, Cause::Parameters | Cause::Parameter(_)) {
+        OnshapeLossCode::DesignOperationUnresolved
+    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.ends_with(" is absent") {
+        OnshapeLossCode::PatternDefaultMissing
+    } else if matches!(refusal.cause, Cause::Form) && refusal.reason.starts_with("centered pattern")
+    {
+        OnshapeLossCode::PatternCenteredUnresolved
+    } else if matches!(source.kind(), Some("linearPattern" | "circularPattern")) {
+        OnshapeLossCode::PatternNotSupported
+    } else if matches!(source.kind(), Some("split" | "splitPart" | "deleteFace")) {
+        OnshapeLossCode::SplitDeleteFaceNotSupported
+    } else if let Some(code) = solid::loss(source.kind()).filter(|_| refusal.cause == Cause::Form) {
+        code
+    } else if matches!(operation, FeatureOperation::Unresolved { .. }) {
+        OnshapeLossCode::DesignOperationUnresolved
+    } else {
+        OnshapeLossCode::DesignOperationNative
+    };
     Fallback {
         operation,
         refusal: Some(Box::new((refusal, code))),
