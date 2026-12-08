@@ -69,6 +69,17 @@ pub(crate) enum StepLossCode {
     SourceSchemaEditionAssumed,
     /// An attribute string field failed to decode.
     AttributeStringInvalid,
+    /// A user-defined attribute of a part is not read: its name is not valid
+    /// text, a general property associated with it has another name, it has
+    /// no single representation or item, or its item is of a kind or form
+    /// that the decoder does not read.
+    UserAttributeUnread,
+    /// The user-defined attributes found for a product definition differ in
+    /// number from the part count its attribute validation property states.
+    UserAttributeCountDiffers,
+    /// An attribute validation property states a part count that does not
+    /// read, or its properties state different part counts.
+    UserAttributeCountUnread,
     /// `AXIS2_PLACEMENT_3D` reference direction was parallel to its axis.
     PlacementReferenceInferred,
     /// Geometry records belong to representations with conflicting units.
@@ -489,6 +500,9 @@ impl StepLossCode {
             Self::SourceDialectUnverified => "source.dialect-unverified",
             Self::SourceSchemaEditionAssumed => "source.schema-edition-assumed",
             Self::AttributeStringInvalid => "attribute.string-invalid",
+            Self::UserAttributeUnread => "user-attribute.unread",
+            Self::UserAttributeCountDiffers => "user-attribute.count-differs",
+            Self::UserAttributeCountUnread => "user-attribute.count-unread",
             Self::PlacementReferenceInferred => "geometry.placement-reference-inferred",
             Self::ConflictingRepresentationUnits => "geometry.conflicting-representation-units",
             Self::UncertaintyLengthAmbiguous => "geometry.uncertainty-length-ambiguous",
@@ -767,6 +781,9 @@ impl StepLossCode {
             | Self::SourceDialectUnverified
             | Self::SourceSchemaEditionAssumed => LossTaxonomy::SourceDialectUnverified,
             Self::MetadataStringInvalid
+            | Self::UserAttributeUnread
+            | Self::UserAttributeCountDiffers
+            | Self::UserAttributeCountUnread
             | Self::TopologyAliasRootNameDropped
             | Self::SchemaObjectIdentifierOutOfRange
             | Self::PresentationAnnotationTextUnordered
@@ -1025,6 +1042,9 @@ mod tests {
                 "source.dialect-unverified",
                 "source.schema-edition-assumed",
                 "attribute.string-invalid",
+                "user-attribute.unread",
+                "user-attribute.count-differs",
+                "user-attribute.count-unread",
                 "geometry.placement-reference-inferred",
                 "geometry.conflicting-representation-units",
                 "geometry.uncertainty-length-ambiguous",
