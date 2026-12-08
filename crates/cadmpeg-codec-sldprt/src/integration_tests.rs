@@ -4,6 +4,7 @@
 mod scan;
 mod sheet_metal;
 
+mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
 mod mesh_bodies;

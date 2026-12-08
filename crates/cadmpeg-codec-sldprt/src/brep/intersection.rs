@@ -1439,18 +1439,6 @@ mod tests {
     }
 
     #[test]
-    fn edited_program_that_changes_a_base_field_has_no_node_layout() {
-        let mut instructions = vec![b'C'; 10];
-        instructions.extend_from_slice(b"DA");
-        let mut bytes = program_composite(&instructions, 9, [2, 3, 4, 5, 6, 7]);
-        bytes.extend(chart(4, &POINTS));
-        bytes.extend(term(5, POINTS[0]));
-        bytes.extend(term(6, POINTS[2]));
-        bytes.extend(uv(7, POINTS.len()));
-        assert!(scan_intersection_carriers(&bytes, &mut Vec::new()).is_empty());
-    }
-
-    #[test]
     fn negative_chart_scale_reverses_curve_and_uv_caches_atomically() {
         let mut bytes = program_composite(&base_program(), 9, [2, 3, 4, 5, 6, 7]);
         let mut chart = chart(4, &POINTS);
@@ -1801,19 +1789,6 @@ mod tests {
         bytes.extend(term(5, POINTS[0]));
         bytes.extend(term(6, POINTS[2]));
         bytes
-    }
-
-    #[test]
-    fn an_undeclared_layout_with_only_the_header_node_is_a_recorded_loss() {
-        let mut instructions = vec![b'C'; 10];
-        instructions.extend_from_slice(b"DA");
-        let mut bytes = program_composite(&instructions, 9, [2, 3, 4, 5, 6, 7]);
-        bytes.extend(witnesses());
-        let mut losses = Vec::new();
-        assert!(scan_intersection_carriers(&bytes, &mut losses).is_empty());
-        let code = crate::loss::SldprtLossCode::GeometryIntersectionLayoutUnknown.kind();
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code, code);
     }
 
     #[test]

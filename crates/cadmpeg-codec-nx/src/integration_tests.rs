@@ -34,7 +34,6 @@ use crate::test_support::test_prt::composed_feature_history_prt;
 use crate::test_support::test_prt::extract_body_feature_history_prt;
 use crate::test_support::test_prt::offset_store_primary_body_lineage_prt;
 use crate::test_support::test_prt::prt_with_arrangements;
-use crate::test_support::test_prt::prt_with_indexed_om_section;
 use crate::test_support::test_prt::prt_with_named_payloads;
 use crate::test_support::test_prt::prt_with_partition;
 use crate::test_support::test_prt::prt_with_streams;
@@ -68,6 +67,7 @@ mod annotation_paths;
 mod assembly_occurrences;
 mod attachment_containment;
 mod current_bodies;
+mod declared_bodies;
 mod deltas_source;
 mod dialect;
 mod enlarge;
@@ -769,21 +769,6 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
         loss.message.contains("ExternalReferences") || loss.message.contains("vendor/private")
     }));
     assert_valid(&opaque);
-}
-
-#[test]
-fn container_identity_reaches_only_the_dialect_declaration() {
-    let modern = decode(prt_with_indexed_om_section());
-    let declared = &modern.report().dialects().unwrap().primary().declared();
-    assert_eq!(declared["splmsstr_version"], "6");
-    assert!(!declared.contains_key("ugii_version"));
-    assert_eq!(declared.len(), 1);
-
-    let legacy = decode(legacy_cfb_with_ug_part());
-    let declared = &legacy.report().dialects().unwrap().primary().declared();
-    assert!(declared.contains_key("ugii_version"));
-    assert!(!declared.contains_key("splmsstr_version"));
-    assert_eq!(declared.len(), 1);
 }
 
 #[test]

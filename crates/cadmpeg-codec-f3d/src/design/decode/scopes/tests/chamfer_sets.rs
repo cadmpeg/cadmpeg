@@ -9,6 +9,7 @@ use crate::records::parameters::{DesignParameterOwner, DesignParameterOwnerWire}
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: u32 = 282;
 const GROUP: u32 = 283;
+const FACE_GROUP: u32 = 284;
 const SET: u32 = 290;
 const FIRST_OWNER: u32 = 292;
 const SECOND_OWNER: u32 = 295;
@@ -31,6 +32,7 @@ fn reference(record_index: u32) -> Vec<u8> {
 #[derive(Clone, Copy)]
 enum Form {
     Equal,
+    EqualFaceGroup,
     TwoDistances,
     DistanceAngle,
     CompactEqual,
@@ -72,6 +74,7 @@ fn set_frame(form: Form) -> Vec<u8> {
         owners,
     } = match form {
         Form::Equal => layout(83, 36, 1, 40, 53, Some(57), 60, 72, &[24]),
+        Form::EqualFaceGroup => layout(93, 36, 1, 40, 63, Some(67), 70, 82, &[24]),
         Form::TwoDistances => layout(93, 46, 2, 50, 63, Some(67), 70, 82, &[24, 35]),
         Form::DistanceAngle => layout(93, 46, 3, 50, 63, Some(67), 70, 82, &[34, 23]),
         Form::CompactEqual => layout(82, 36, 1, 40, 53, None, 59, 71, &[24]),
@@ -81,6 +84,9 @@ fn set_frame(form: Form) -> Vec<u8> {
     frame[21] = 1;
     frame[kind_at..kind_at + 4].copy_from_slice(&kind.to_le_bytes());
     frame[group..group + 11].copy_from_slice(&reference(GROUP));
+    if matches!(form, Form::EqualFaceGroup) {
+        frame[51..62].copy_from_slice(&reference(FACE_GROUP));
+    }
     frame[word..word + 4].copy_from_slice(&1_u32.to_le_bytes());
     if let Some(byte) = byte {
         frame[byte] = 1;
@@ -200,7 +206,7 @@ fn decode(
 fn each_set_form_names_its_group_owners_and_auxiliary_record() {
     let list = decode(Form::Equal, false).unwrap();
     assert_eq!(list.form, DesignChamferSetListForm::Current);
-    assert_eq!(list.entry_count, 2);
+    assert_eq!(list.entry_count(), Some(2));
     let [set] = list.sets.as_slice() else {
         panic!("one set");
     };
@@ -256,7 +262,7 @@ fn each_unadmitted_byte_rejects_the_set_list() {
         (25, 2),
         (31, 3),
         (39, 0),
-        (41, 9),
+        (41, 1),
         (51, 2),
         (27, 0),
         (66, 2),
@@ -331,6 +337,7 @@ fn crossed_sets(crossed: bool) -> (DesignParameterScope, [DesignParameterOwner; 
         byte_offset: 0,
         frame_length: 83,
         group_record_index,
+        face_group_record_index: None,
         spec: DesignChamferSetSpec::EqualDistance {
             distance_owner_record_index,
         },
@@ -345,7 +352,7 @@ fn crossed_sets(crossed: bool) -> (DesignParameterScope, [DesignParameterOwner; 
         slot.sets = Some(DesignChamferSetList {
             form: DesignChamferSetListForm::Current,
             corner_type: crate::records::feature::chamfer_set::DesignChamferCornerType::Chamfer,
-            entry_count: 1,
+            entry_keys: vec![1],
             sets: vec![set(GROUP, first), set(GROUP + 1, second)],
         });
     }
@@ -611,7 +618,7 @@ fn a_reversed_distance_angle_set_keeps_all_four_mixed_sets() {
         bytes.extend(header(b"267", set_indices[ordinal]));
     }
     let list = decode_bytes(&bytes, &scope).unwrap();
-    assert_eq!(list.entry_count, 4);
+    assert_eq!(list.entry_count(), Some(4));
     assert_eq!(list.sets.len(), 4);
     for (ordinal, set) in list.sets.iter().enumerate() {
         assert_eq!(set.record_index, set_indices[ordinal]);
@@ -632,5 +639,87 @@ fn a_reversed_distance_angle_set_keeps_all_four_mixed_sets() {
                 }
             }
         );
+    }
+}
+
+#[test]
+fn a_set_names_its_face_group_after_its_edge_group_and_entry_keys_can_skip() {
+    let (_, mut scope) = stream(Form::Equal, false);
+    let other_set = SET + 20;
+    let other_group = GROUP + 20;
+    let prefix = |groups: &[u32]| {
+        let mut bytes = header(b"261", SCOPE);
+        bytes.extend_from_slice(&[0; 10]);
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&[0, 1]);
+        bytes.extend_from_slice(&3_u32.to_le_bytes());
+        for (key, set_number) in [(1_u64, 1_u8), (5, 1), (70, 2)] {
+            bytes.extend_from_slice(&key.to_le_bytes());
+            bytes.extend_from_slice(&[set_number, 0]);
+        }
+        bytes.extend_from_slice(&2_u32.to_le_bytes());
+        bytes.extend(reference(SET));
+        bytes.extend(reference(other_set));
+        bytes.extend_from_slice(&u32::try_from(groups.len()).unwrap().to_le_bytes());
+        for group in groups {
+            bytes.extend(reference(*group));
+        }
+        bytes.extend_from_slice(&36_u32.to_le_bytes());
+        bytes
+    };
+    crate::design::test_support::name_scope_references(&mut scope, [FACE_GROUP, other_group]);
+    let with_sets = |mut bytes: Vec<u8>| {
+        assert!(bytes.len() < usize::try_from(scope.frame_length()).unwrap());
+        bytes.resize(usize::try_from(scope.frame_length()).unwrap(), 0);
+        bytes.extend(header(b"257", SCOPE));
+        bytes.extend(set_frame(Form::EqualFaceGroup));
+        bytes.extend(header(b"267", SET));
+        let mut second = set_frame(Form::Equal);
+        second[7..11].copy_from_slice(&other_set.to_le_bytes());
+        second[24..35].copy_from_slice(&reference(SECOND_OWNER));
+        second[40..51].copy_from_slice(&reference(other_group));
+        second[53..57].copy_from_slice(&2_u32.to_le_bytes());
+        bytes.extend(second);
+        bytes.extend(header(b"267", other_set));
+        bytes.extend(header(b"285", AUXILIARY));
+        bytes.resize(bytes.len() + 47, 0);
+        bytes
+    };
+    let bytes = with_sets(prefix(&[GROUP, FACE_GROUP, other_group]));
+    let list = decode_bytes(&bytes, &scope).unwrap();
+    assert_eq!(list.entry_keys, [1, 5, 70]);
+    let [first, second] = list.sets.as_slice() else {
+        panic!("two sets");
+    };
+    assert_eq!(
+        (
+            first.frame_length,
+            first.group_record_index,
+            first.face_group_record_index,
+            first.entry_count
+        ),
+        (93, GROUP, Some(FACE_GROUP), 2)
+    );
+    assert_eq!(
+        first.spec,
+        DesignChamferSetSpec::EqualDistance {
+            distance_owner_record_index: FIRST_OWNER
+        }
+    );
+    assert!(first.tangent_chain);
+    assert_eq!(
+        (
+            second.group_record_index,
+            second.face_group_record_index,
+            second.entry_count
+        ),
+        (other_group, None, 1)
+    );
+    for groups in [
+        &[FACE_GROUP, GROUP, other_group][..],
+        &[GROUP, other_group][..],
+        &[GROUP, FACE_GROUP, other_group, GROUP + 30][..],
+    ] {
+        assert!(decode_bytes(&with_sets(prefix(groups)), &scope).is_none());
     }
 }

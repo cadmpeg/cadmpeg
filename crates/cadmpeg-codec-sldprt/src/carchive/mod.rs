@@ -45,6 +45,9 @@ pub(crate) struct Walk {
     /// The `moPMarkRecord_c` objects read, each with the named object that
     /// holds it.
     pub(crate) marks: Vec<reader::MarkOwner>,
+    pub(crate) native_body_lists: Vec<reader::V>,
+    pub(crate) cabinet_tails: Vec<reader::CabinetTail>,
+    pub(crate) layout_assumptions: Vec<String>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, by name.
     pub(crate) pattern_seeds: Vec<PatternSeeds>,
@@ -215,6 +218,9 @@ pub(crate) fn walk<'b>(
         profile_inputs: r.profile_inputs,
         parameters: r.parameters,
         marks: r.marks,
+        native_body_lists: r.native_body_lists,
+        cabinet_tails: r.cabinet_tails,
+        layout_assumptions: r.layout_assumptions,
         #[cfg(test)]
         trace: r.trace,
         #[cfg(test)]

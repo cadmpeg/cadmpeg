@@ -72,6 +72,9 @@ fn scalar_archive_classes_map_each_value_offset() {
         status: Status::End,
         sketch_profiles: Vec::new(),
         marks: Vec::new(),
+        native_body_lists: Vec::new(),
+        cabinet_tails: Vec::new(),
+        layout_assumptions: Vec::new(),
         profile_inputs: Vec::new(),
         pattern_seeds: Vec::new(),
         sheet_allowances: Vec::new(),
@@ -109,7 +112,8 @@ fn lanes_of(bytes: &[u8]) -> (Vec<crate::records::FeatureInputLane>, Vec<LossNot
     let mut annotations = Annotations::default();
     let mut losses = Vec::new();
     let (lanes, _, _, _, _, _, _) =
-        super::lanes(&ctx, &scan, &mut annotations, &mut losses).expect("lane assembly succeeds");
+        super::lanes(&ctx, &scan, &mut annotations, &mut losses, &mut [])
+            .expect("lane assembly succeeds");
     (lanes, losses)
 }
 

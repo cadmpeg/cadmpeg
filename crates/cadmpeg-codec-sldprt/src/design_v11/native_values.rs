@@ -75,6 +75,12 @@ pub(super) fn project(
         let Some(Some(record)) = record else {
             continue;
         };
+        if record.input_class.as_deref() == Some("moSplitBody_c") {
+            losses.push(SldprtLossCode::SplitBodyOperandsUnread.note(format!(
+                "feature {}: moSplitBody_c source bodies, tools and retained pieces are unread.",
+                feature.id
+            )));
+        }
         if crate::history::classify::is_thin_revolve(record) {
             losses.push(SldprtLossCode::FeatureThinRevolveRetained.note(format!(
                 "feature {}: unitless D3 and D4 displays use millimetres and their length \

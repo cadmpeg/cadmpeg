@@ -2,6 +2,7 @@
 //! BREP parser and transfer unit tests.
 
 mod allocation_tests;
+mod declared_counts;
 mod nesting;
 
 use cadmpeg_core::serde_erase::json;
@@ -27,6 +28,8 @@ use crate::test_support::test_archive::archive_entries;
 use crate::FcstdCodec;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use std::io::Cursor;
+
+const EPS_SAME_POINT: f64 = 1.0e-12;
 
 fn in_decode_context<T>(f: impl FnOnce(&DecodeContext<'_>) -> T) -> T {
     let arena = DecodeArena::new();
@@ -415,9 +418,9 @@ fn expands_occt_periodic_knots_and_cyclic_surface_poles() {
         0.5,
     )
     .expect("periodic end point");
-    assert!((start.x - end.x).abs() <= 1.0e-12);
-    assert!((start.y - end.y).abs() <= 1.0e-12);
-    assert!((start.z - end.z).abs() <= 1.0e-12);
+    assert!((start.x - end.x).abs() <= EPS_SAME_POINT);
+    assert!((start.y - end.y).abs() <= EPS_SAME_POINT);
+    assert!((start.z - end.z).abs() <= EPS_SAME_POINT);
 }
 
 fn text_brep(curves: &str, curve_count: usize, surfaces: &str, surface_count: usize) -> String {
@@ -1138,7 +1141,7 @@ fn rejects_oversized_and_out_of_order_text_tables() {
     assert!(test_parse_text(oversized)
         .expect_err("oversized table")
         .to_string()
-        .contains("count limit"));
+        .contains("count exceeds remaining input"));
 
     let out_of_order = b"CASCADE Topology V1, (c) Matra-Datavision\nCurve2ds 0\nLocations 0\nCurves 0\nPolygon3D 0\nPolygonOnTriangulations 0\nSurfaces 0\nTriangulations 0\nTShapes 0\n*";
     assert!(test_parse_text(out_of_order)

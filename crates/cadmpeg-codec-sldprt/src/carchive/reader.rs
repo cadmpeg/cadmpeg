@@ -131,6 +131,15 @@ pub(crate) enum V {
     Ptr(Box<Ptr>),
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct CabinetTail {
+    pub(crate) name: Option<String>,
+    pub(crate) selector: u16,
+    pub(crate) option: Option<u16>,
+    pub(crate) values: [f64; 2],
+    pub(crate) word: u16,
+}
+
 impl V {
     /// A map from `(key, value)` pairs.
     pub(crate) fn map<const N: usize>(pairs: [(&str, V); N]) -> Self {
@@ -313,6 +322,17 @@ const CLASS_TAG_BIT: u16 = 0x8000;
 /// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
 const DATA_WORD_FLOOR: u16 = 0x1000;
 
+/// A word below this value after a class tag is a count, a flag or a null pointer, whatever the map counter is. A
+/// word from here up to [`DATA_WORD_FLOOR`] names an object only where it is below the map counter.
+const FIELD_WORD_CEILING: u16 = 0x100;
+
+/// The class whose body opens with a u32 mark: the PMARK id that the record names, a number that has no relation to
+/// the map counter.
+const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
+
+/// The bytes that open an MFC `CString`: the marker of a named object's name after the class tag.
+const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
+
 /// The length of a class tag word.
 const TAG_LEN: usize = 2;
 
@@ -389,12 +409,15 @@ pub(crate) struct Reader<'b> {
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
+    pub(crate) native_body_lists: Vec<V>,
+    pub(crate) cabinet_tails: Vec<CabinetTail>,
+    pub(crate) layout_assumptions: Vec<String>,
+    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
-    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The object the latest refused read was in; cleared when a later
     /// object reads or a speculative read is undone.
     pub(crate) stop_site: Option<StopSite>,
@@ -447,6 +470,9 @@ pub(crate) struct Snapshot {
     profile_bodies: Vec<ProfileBody>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
+    native_body_lists: Vec<V>,
+    cabinet_tails: usize,
+    layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
     sheet_allowances: usize,
@@ -481,10 +507,13 @@ impl<'b> Reader<'b> {
             profile_bodies: Vec::new(),
             names: HashMap::new(),
             marks: Vec::new(),
+            native_body_lists: Vec::new(),
+            cabinet_tails: Vec::new(),
+            layout_assumptions: Vec::new(),
+            sheet_allowances: Vec::new(),
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
-            sheet_allowances: Vec::new(),
             stop_site: None,
             last_tag: None,
         }
@@ -508,6 +537,9 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
+            native_body_lists: self.native_body_lists.clone(),
+            cabinet_tails: self.cabinet_tails.len(),
+            layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
             sheet_allowances: self.sheet_allowances.len(),
@@ -531,10 +563,14 @@ impl<'b> Reader<'b> {
         self.profile_bodies = snapshot.profile_bodies;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
+        self.native_body_lists = snapshot.native_body_lists;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.profile_inputs = snapshot.profile_inputs;
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.layout_assumptions
+            .truncate(snapshot.layout_assumptions);
         self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.stop_site = None;
     }
@@ -710,8 +746,8 @@ impl<'b> Reader<'b> {
 
     /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
     /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
-    /// object, and takes one index, when the word after it is a small number or a tag: the decision that
-    /// `crate::archive` makes where a body has no length.
+    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]):
+    /// the decision that `crate::archive` makes where a body has no length.
     fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
         let bytes = self.b;
         let mut at = from;
@@ -739,9 +775,7 @@ impl<'b> Reader<'b> {
             } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
                 let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
                 let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
-                if let Some(class) =
-                    class.filter(|_| next < DATA_WORD_FLOOR || next & CLASS_TAG_BIT != 0)
-                {
+                if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
                     self.count_skipped_object(class, at)?;
                     at += TAG_LEN;
                     continue;
@@ -749,6 +783,44 @@ impl<'b> Reader<'b> {
             }
             at += 1;
         }
+        Ok(())
+    }
+
+    /// Whether the class tag of `class` at `at`, followed by the word `next`, opens an object. What follows the tag is
+    /// the first field of the object's body: a null pointer, a back-reference to an object that exists (a number below
+    /// the map counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map
+    /// holds (a nested object), a class declaration, or the `CString` of a named object. A `moPMarkRecord_c` opens
+    /// with its mark, a number of any size, so a number below [`DATA_WORD_FLOOR`] follows its tag whatever the
+    /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
+    /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
+    /// object's tag.
+    fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
+        if next & CLASS_TAG_BIT == 0 {
+            return next < FIELD_WORD_CEILING
+                || (next < DATA_WORD_FLOOR
+                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter));
+        }
+        if next == NEW_CLASS_WORD {
+            return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();
+        }
+        self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
+            || self.eq(at + TAG_LEN, &CSTRING_MARKER)
+    }
+
+    /// Gives the next map index to the object that the class tag at the read position opens, and moves past the tag,
+    /// whatever word follows it. The caller has shown that the tag opens an object. Stops where the word at the read
+    /// position is not the tag of a class that the map holds.
+    pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
+        let at = self.p;
+        let word = self.pu16(at)?;
+        let class = self
+            .known
+            .get(&u32::from(word & !CLASS_TAG_BIT))
+            .filter(|_| word & CLASS_TAG_BIT != 0 && word != NEW_CLASS_WORD)
+            .cloned()
+            .ok_or_else(|| bad(format!("no class tag at {at}")))?;
+        self.count_skipped_object(class, at)?;
+        self.skip(TAG_LEN);
         Ok(())
     }
 

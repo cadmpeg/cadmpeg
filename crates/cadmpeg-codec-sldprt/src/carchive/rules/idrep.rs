@@ -72,13 +72,15 @@ pub(crate) fn own(c: &str) -> Option<usize> {
         | "moThinOffsetSurfIdRep_c"
         | "moWireEdgeIdRep_c"
         | "moSimpleEdgeIdRep_c" => 4,
-        "moFromSktEnt3IntSurfIdRep_c"
+        "moCornerRelief3IntSurfIdRep_c"
+        | "moFromSktEnt3IntSurfIdRep_c"
         | "moEndFace3IntSurfIdRep_c"
         | "moSideFace3IntSurfIdRep_c" => three_int::LEN,
         "moEndFaceSurfIdRep_c"
         | "moThinClosingSurfIdRep_c"
         | "moUnBendSurfIdRep_c"
         | "moBendEndSurfIdRep_c"
+        | "moRadiateSurfIdRep_c"
         | "moSegmLeftTrimEdgeIdRep_c"
         | "moSegmRightTrimEdgeIdRep_c"
         | "moSweepSideSurfIdRep_c"
