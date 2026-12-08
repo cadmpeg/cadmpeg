@@ -38,6 +38,6 @@ fn plane_losses_name_unsupported_forms_and_keep_unresolved_records_in_history() 
     }
     let flipped = json!({"featureType":"cPlane","parameters":[
         {"parameterId":"cplaneType","value":"OFFSET"},
-        {"parameterId":"oppositeDirection","value":true}]});
+        {"parameterId":"flipNormal","value":true}]});
     assert!(PlaneNotSupported.matches(&loss_code(&flipped, &Cause::Other).note("plane")));
 }
