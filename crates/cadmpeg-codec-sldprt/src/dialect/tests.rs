@@ -10,7 +10,9 @@
 //! containers built by [`crate::test_support::container`].
 
 use super::registry_ids::FORMAT;
-use super::{dialect_loss, SldprtDialect, DECLARED_SW_VERSION, PARASOLID_FORMAT};
+use super::{
+    dialect_loss, SldprtDialect, DECLARED_STORAGE_VERSION, DECLARED_SW_VERSION, PARASOLID_FORMAT,
+};
 use crate::loss::SldprtLossCode;
 use crate::test_support::container::add_solidworks_version;
 use crate::test_support::container::make_block;
@@ -507,4 +509,185 @@ fn exactly_one_entry_names_the_reporting_format() {
             .map(cadmpeg_core::dialect::DialectMatch::dialect),
         Some(&SldprtDialect::SwVersion12000Plus.id())
     );
+}
+
+/// A container whose sections carry the given names and no `swSolidWorks`
+/// envelope.
+fn container_with_sections(names: &[&str]) -> Vec<u8> {
+    let mut bytes = outer_header();
+    for name in names {
+        bytes.extend(make_block(0x44, name, &[0, 0, 0, 0]));
+    }
+    bytes
+}
+
+#[test]
+fn a_version_storage_name_selects_the_row_when_no_envelope_declares_one() {
+    for (names, id, version) in [
+        (
+            &[
+                "_MO_VERSION_5300/Biography",
+                "_DL_VERSION_5300/DLUpdateStamp",
+            ][..],
+            "sldprt:sw-version-pre-12000",
+            "5300",
+        ),
+        (
+            &["_MO_VERSION_5300/Biography", "_MO_VERSION_5300/History"][..],
+            "sldprt:sw-version-pre-12000",
+            "5300",
+        ),
+        (
+            &["_MO_VERSION_14200/AssyVisualData"][..],
+            "sldprt:sw-version-12000-plus",
+            "14200",
+        ),
+        (
+            &["_MO_VERSION_2900/History"][..],
+            "sldprt:sw-version-pre-12000",
+            "2900",
+        ),
+    ] {
+        let bytes = container_with_sections(names);
+        let scan = scan(&bytes);
+        let matched = SldprtDialect::classify_scan(&scan);
+
+        assert_eq!(crate::container::declared_sw_version(&scan), None);
+        assert_eq!(matched.dialect().as_str(), id, "{names:?}");
+        assert_eq!(matched.admission(), &Admission::Admitted, "{names:?}");
+        assert_eq!(
+            matched
+                .declared()
+                .get(DECLARED_STORAGE_VERSION)
+                .map(String::as_str),
+            Some(version),
+            "{names:?}"
+        );
+        assert!(!matched.declared().contains_key(DECLARED_SW_VERSION));
+        assert!(dialect_loss(&matched, &[]).is_none(), "{names:?}");
+    }
+}
+
+#[test]
+fn storage_tokens_without_one_usable_padding_row_leave_the_row_unknown() {
+    for names in [
+        &["_MO_VERSION_5300/Biography", "_MO_VERSION_13300/History"][..],
+        &["_MO_VERSION_5x00/Biography"][..],
+        &["_MO_VERSION_/Biography"][..],
+        &["_DL_VERSION_5300/DLUpdateStamp"][..],
+        &["_MO_VERSION_0/History"][..],
+    ] {
+        let bytes = container_with_sections(names);
+        let scan = scan(&bytes);
+        let matched = SldprtDialect::classify_scan(&scan);
+
+        assert_eq!(matched.dialect().as_str(), "sldprt:unknown", "{names:?}");
+        assert_eq!(matched.admission(), &Admission::Residual, "{names:?}");
+    }
+}
+
+#[test]
+fn a_version_storage_name_never_replaces_an_envelope() {
+    let mut declaring = outer_header();
+    declaring.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks swVersion="13300"/>"#,
+    ));
+    declaring.extend(make_block(0x44, "_MO_VERSION_5300/History", &[0; 4]));
+    let scan_declaring = scan(&declaring);
+    let matched = SldprtDialect::classify_scan(&scan_declaring);
+    assert_eq!(matched.dialect().as_str(), "sldprt:sw-version-12000-plus");
+    assert_eq!(
+        matched
+            .declared()
+            .get(DECLARED_STORAGE_VERSION)
+            .map(String::as_str),
+        Some("5300")
+    );
+
+    let mut silent = outer_header();
+    silent.extend(make_block(
+        0x43,
+        "Contents/SolidWorks",
+        br#"<?xml version="1.0"?><swSolidWorks/>"#,
+    ));
+    silent.extend(make_block(0x44, "_MO_VERSION_5300/History", &[0; 4]));
+    let scan_silent = scan(&silent);
+    let matched = SldprtDialect::classify_scan(&scan_silent);
+    assert_eq!(matched.dialect().as_str(), "sldprt:unknown");
+    assert!(!matched.declared().contains_key(DECLARED_SW_VERSION));
+}
+
+#[test]
+fn storage_version_with_given_up_features_keeps_the_row_and_reports_the_assumption() {
+    let mut bytes = container_with_sections(&["_MO_VERSION_5300/Biography"]);
+    let mut features = make_block(
+        0x43,
+        "swXmlContents/Features",
+        br#"<swSolidWorks swVersion="13300"/>"#,
+    );
+    features[crate::layout::block_frame_header::CRC32] ^= 0xff;
+    bytes.extend(features);
+    let scan = scan(&bytes);
+    assert!(!scan.given_up.is_empty());
+    let classified = classify_layers(&scan);
+    assert_eq!(classified.host(), SldprtDialect::SwVersionPre12000);
+    let mut losses = Vec::new();
+    classified.append_losses(&mut losses);
+    let loss = losses
+        .iter()
+        .find(|loss| loss.message.contains("storage-name source"))
+        .unwrap();
+    assert_eq!(loss.code, SldprtLossCode::SourceDialectUnverified.kind());
+    for text in ["5300", "swXmlContents/Features", "assumption"] {
+        assert!(loss.message.contains(text), "{}", loss.message);
+    }
+}
+
+#[test]
+fn disagreeing_storage_names_keep_a_shared_padding_row_and_report_both_sources() {
+    let bytes =
+        container_with_sections(&["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"]);
+    let scan = scan(&bytes);
+    let classified = classify_layers(&scan);
+    assert_eq!(classified.host(), SldprtDialect::SwVersionPre12000);
+    let mut losses = Vec::new();
+    classified.append_losses(&mut losses);
+    assert_eq!(losses.len(), 1);
+    for text in [
+        "_MO_VERSION_5300/Biography",
+        "_MO_VERSION_6100/History",
+        "disagrees",
+    ] {
+        assert!(losses[0].message.contains(text), "{}", losses[0].message);
+    }
+}
+
+#[test]
+fn envelope_version_wins_and_each_storage_disagreement_is_reported() {
+    for version in ["6100", "13300"] {
+        let mut bytes =
+            container_with_sections(&["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"]);
+        bytes.extend(make_block(
+            0x43,
+            "swXmlContents/Features",
+            format!("<swSolidWorks swVersion=\"{version}\"/>").as_bytes(),
+        ));
+        let scan = scan(&bytes);
+        let classified = classify_layers(&scan);
+        assert_eq!(
+            classified.host(),
+            SldprtDialect::from_declaration(Some(version))
+        );
+        let mut losses = Vec::new();
+        classified.append_losses(&mut losses);
+        assert_eq!(losses.len(), if version == "6100" { 2 } else { 3 });
+        for name in ["_MO_VERSION_5300/Biography", "_MO_VERSION_6100/History"] {
+            assert!(losses.iter().any(|loss| loss.message.contains(name)));
+        }
+        assert!(losses
+            .iter()
+            .any(|loss| loss.message.contains(&format!("swVersion {version:?}"))));
+    }
 }
