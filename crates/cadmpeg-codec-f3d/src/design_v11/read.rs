@@ -53,6 +53,7 @@ use crate::records::placement_construction::DesignPlacementConstruction;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
 use crate::records::sketch_geometry::{SketchCurveIdentity, SketchPoint};
 use crate::records::sketch_placement::DesignSketchPlacement;
+use crate::records::topology::body_recipe::DesignBodyRecipeOperand;
 use crate::records::topology::construction::{
     DesignConstructionOperandGroup, DesignGroupEntity, DesignGroupSelection,
 };
@@ -83,7 +84,7 @@ pub(super) struct Index<'a> {
     faces: HashMap<OperandKey<'a>, Option<&'a DesignFaceOperand>>,
     direct_faces: HashMap<(&'a str, u32), Vec<&'a DesignFaceOperand>>,
     entities: HashMap<OperandKey<'a>, Option<&'a DesignEntitySelectionOperand>>,
-    body_recipes: BTreeSet<OperandKey<'a>>,
+    body_recipes: HashMap<OperandKey<'a>, Option<&'a DesignBodyRecipeOperand>>,
     pub(super) design_types: &'a [SegmentType],
     profile_curves: HashMap<OperandKey<'a>, Option<&'a DesignProfileCurveSelection>>,
     edges: HashMap<OperandKey<'a>, Option<EdgeSlot>>,
@@ -312,14 +313,15 @@ impl<'a> Index<'a> {
             threads,
             face_operands: &records.design_face_operands,
             design_types: &records.design_types,
-            body_recipes: records
-                .design_body_recipe_operands
-                .iter()
-                .filter_map(|operand| {
+            body_recipes: unique(records.design_body_recipe_operands.iter().filter_map(
+                |operand| {
                     let stream = native_stream(&operand.id)?;
-                    Some((stream, operand.scope_record_index, operand.record_index()))
-                })
-                .collect(),
+                    Some((
+                        (stream, operand.scope_record_index, operand.record_index()),
+                        operand,
+                    ))
+                },
+            )),
             scopes: unique(records.design_parameter_scopes.iter().filter_map(|scope| {
                 Some(((native_stream(&scope.id)?, scope.record_index), scope))
             })),
@@ -671,8 +673,18 @@ impl<'a> Read<'a> {
             || self.face(scope, record).is_some()
             || native_stream(&scope.id).is_some_and(|stream| {
                 let key = (stream, scope.record_index, record);
-                self.index.body_recipes.contains(&key)
+                self.index.body_recipes.contains_key(&key)
             })
+    }
+
+    /// The whole-body recipe operand of `scope` at `record`.
+    pub(super) fn body_recipe(
+        &self,
+        scope: &'a DesignParameterScope,
+        record: u32,
+    ) -> Option<&'a DesignBodyRecipeOperand> {
+        let key = (native_stream(&scope.id)?, scope.record_index, record);
+        *self.index.body_recipes.get(&key)?
     }
 
     /// The settings record of `scope` at `record`, else the one that names
