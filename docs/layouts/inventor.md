@@ -2280,3 +2280,18 @@ Parsed by:
 | 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
 | 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
 | 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |
+
+## `pm_dc_coil_extent_body`
+
+Spec §13 · layout: byte offsets · size: 8 B
+
+Offsets start after the versioned content header.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/coil.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type_value` | `i16` | little | spec | `type_value:i16 = 3` · value `3` |
+| 2 | 2 | `value` | `u16` | little | spec | `value:u16` |
+| 4 | 4 | `terminal` | `u32` | little | spec | `terminal:u32 = 0` · value `0` |
