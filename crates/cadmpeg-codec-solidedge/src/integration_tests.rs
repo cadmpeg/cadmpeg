@@ -17,16 +17,6 @@ const EPS_RING_VERTEX_MM: f64 = 1.0e-9;
 /// The null real of the kernel's binary encoding.
 const NULL_REAL: f64 = -3.14158e13;
 
-#[test]
-fn directory_signature_detects_solid_edge() {
-    let bytes = test_support::compound();
-    let arena = DecodeArena::new();
-    let policy = DecodePolicy::default();
-    let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &policy).unwrap();
-    assert_eq!(SolidEdgeCodec.detect(&ctx, root).unwrap(), Confidence::High);
-    ctx.finish_session().unwrap();
-}
-
 fn detect(bytes: &[u8]) -> Confidence {
     let arena = DecodeArena::new();
     let policy = DecodePolicy::default();

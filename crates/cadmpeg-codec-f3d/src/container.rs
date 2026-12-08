@@ -277,6 +277,8 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) manifest_diagnostics: Vec<manifest::MetadataDiagnostic>,
     pub(crate) manifest_reference_extension: Option<View<'a>>,
     pub(crate) manifest_lineage_urn: Option<String>,
+    /// Archive members by document identity, set on an F3Z member scan.
+    pub(crate) lineage_members: Option<Arc<crate::xref::lineage::LineageMembers>>,
     /// Optional archive entries the scan could not open.
     pub(crate) given_up: Vec<GivenUpPart>,
     /// The stream of the outer document that holds this archive, for a
@@ -344,6 +346,7 @@ impl<'a> ContainerScan<'a> {
             manifest_diagnostics: self.manifest_diagnostics.clone(),
             manifest_reference_extension: self.manifest_reference_extension,
             manifest_lineage_urn: self.manifest_lineage_urn.clone(),
+            lineage_members: self.lineage_members.clone(),
             given_up: self.given_up.clone(),
             stream: self.stream.clone(),
             stored_ranges: self.stored_ranges.clone(),
@@ -446,6 +449,11 @@ impl<'a> ContainerScan<'a> {
 
     pub(crate) fn declared_working_bytes(&self) -> Option<u64> {
         self.working_bytes
+    }
+
+    /// Whether the archive lists `name`, whether or not its payload is readable.
+    pub(crate) fn lists_entry(&self, name: &str) -> bool {
+        self.entries.iter().any(|entry| entry.name == name)
     }
 
     pub(crate) fn has_entry(&self, name: &str) -> bool {
@@ -553,6 +561,24 @@ impl<'a> ContainerScan<'a> {
         let part = Part::at("f3d", kind, u64_from_index(span.start), bytes, holds)
             .in_stream(self.entry_stream(entry)?);
         ctx.give_up_part(part, cause, error)
+    }
+
+    /// The view of member `name`, with its expansion charged to `ctx`.
+    pub(crate) fn open_member<'b>(
+        &'b self,
+        ctx: &DecodeContext<'b>,
+        name: &str,
+    ) -> Result<View<'b>, CodecError> {
+        if self.deferred_members.contains_key(name) {
+            let archive: &ArchiveSnapshot<'b> = self
+                .archive
+                .as_ref()
+                .ok_or_else(|| CodecError::malformed("F3Z member directory is absent"))?;
+            archive.open(ctx, name)
+        } else {
+            self.entry_view(name)
+                .ok_or_else(|| CodecError::malformed(format_args!("entry {name} not found")))
+        }
     }
 
     pub(crate) fn member_view<'b>(
@@ -1102,6 +1128,7 @@ fn scan_in<'a>(
         manifest_diagnostics,
         manifest_reference_extension,
         manifest_lineage_urn,
+        lineage_members: None,
         given_up,
         stream: stream.cloned(),
         stored_ranges,

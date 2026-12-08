@@ -57,6 +57,7 @@ use super::replace_face::exact_replace_face_operation;
 use super::sheet_metal::bind_hem_operation_from_parameters;
 use super::sheet_metal::exact_base_flange_operation;
 use super::sheet_metal::exact_edge_flange_operation;
+use super::sheet_metal::flange_side;
 use super::solid_primitive::exact_solid_primitive;
 use super::surfaces::exact_ruled_surface_operation;
 use super::surfaces::exact_surface_extend_operation;
@@ -316,6 +317,17 @@ pub(crate) fn decode_parameter_scopes_for(
                     &mut losses,
                 )?;
                 if let scope::DesignScopePayloadMut::SilhouetteSplit(slot) = scope.payload_mut() {
+                    *slot = operation;
+                }
+            }
+            if matches!(
+                scope.kind(),
+                scope::DesignFeatureKind::Rib | scope::DesignFeatureKind::Web
+            ) {
+                let operation = super::rib::decode(bytes, &scope, &stream_types);
+                if let scope::DesignScopePayloadMut::Rib(slot)
+                | scope::DesignScopePayloadMut::Web(slot) = scope.payload_mut()
+                {
                     *slot = operation;
                 }
             }
@@ -1962,11 +1974,11 @@ fn unparsed_rigid_group_frame(
 
 /// The tail offsets of the timeline state of a feature item tail.
 #[derive(Debug, Clone, Copy)]
-struct TailStateAt {
+pub(super) struct TailStateAt {
     /// Tail offset of the three state bytes.
-    state: usize,
+    pub(super) state: usize,
     /// Tail offset of the no-result flag; the rolled-back flag follows it.
-    flags: usize,
+    pub(super) flags: usize,
 }
 
 /// The timeline state offsets of a typed-reference tail in the 196-byte form,
@@ -2420,9 +2432,17 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                 tail_form == ScopeTailForm::TypedExtended,
                 label_units,
             ),
-            ScopeTailForm::Fixed => {
-                plain_scope_tail(bytes, kind_end, paired_at).map(|plain| plain.state)
-            }
+            ScopeTailForm::Fixed => plain_scope_tail(bytes, kind_end, paired_at)
+                .map(|plain| plain.state)
+                .or_else(|| {
+                    end_anchored_scope_tail(
+                        bytes,
+                        kind_end,
+                        paired_at,
+                        matches!(class_tag.as_str(), "441" | "391" | "369" | "413" | "440")
+                            || kind == scope::DesignFeatureKind::Mirror,
+                    )
+                }),
         }
         .and_then(|at| {
             let state = kind_end.checked_add(at.state)?;
@@ -2669,6 +2689,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
                     first_at
                 },
             });
+        }
+        if matches!(
+            scope.kind(),
+            scope::DesignFeatureKind::Face | scope::DesignFeatureKind::BaseFlange
+        ) {
+            scope.flange_side = flange_side(bytes, start, paired_at);
         }
         if let Some(prologue) = extrude_prologue {
             {
@@ -3039,6 +3065,57 @@ fn plain_scope_tail(bytes: &[u8], kind_end: usize, paired_at: usize) -> Option<P
             flags: no_result_at.checked_sub(kind_end)?,
         },
     })
+}
+
+pub(super) fn end_anchored_scope_tail(
+    bytes: &[u8],
+    kind_end: usize,
+    paired_at: usize,
+    mirror_operands: bool,
+) -> Option<TailStateAt> {
+    use crate::layout::end_anchored_scope_tail_suffix as suffix;
+    const MARKED_REFERENCE_LEN: usize = 13;
+    let bytes = bytes.get(..paired_at)?;
+    let tail = bytes.get(kind_end..)?;
+    if let Some(references) = tail
+        .len()
+        .checked_sub(2 * MARKED_REFERENCE_LEN)
+        .and_then(|at| tail.get(at..))
+    {
+        if mirror_operands
+            && references.len() == 2 * MARKED_REFERENCE_LEN
+            && references
+                .chunks_exact(MARKED_REFERENCE_LEN)
+                .all(|reference| {
+                    super::shared_frames::marked_record_reference(reference, 0).is_some()
+                        && reference.get(11..) == Some(&[0, 0][..])
+                })
+        {
+            return None;
+        }
+    }
+    let no_result_at = paired_at.checked_sub(suffix::LEN)?;
+    let state_at = kind_end.checked_add(named_tail::STATE_BYTES)?;
+    let state = bytes.get(state_at..state_at.checked_add(3)?)?;
+    if no_result_at < state_at.checked_add(3)?
+        || View::u32_le_at(bytes, kind_end)? == 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::ZERO_WORD)?)? != 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::ASSOCIATED_COUNT)?)? != 0
+        || View::u32_le_at(bytes, kind_end.checked_add(named_tail::LABEL_LENGTH)?)? != 0
+    {
+        return None;
+    }
+    let flag = |at: usize| bytes.get(at).is_some_and(|flag| *flag <= 1);
+    let mut cursor = no_result_at.checked_add(suffix::TIMESTAMP_REFERENCE)?;
+    named_scope_reference(bytes, &mut cursor)?.into_local()?;
+    (flag(no_result_at)
+        && flag(no_result_at + suffix::ROLLED_BACK)
+        && bytes.get(cursor..)? == [0; 2]
+        && (bytes.get(no_result_at) == Some(&1) || state == [0; 3]))
+        .then(|| TailStateAt {
+            state: named_tail::STATE_BYTES,
+            flags: no_result_at - kind_end,
+        })
 }
 
 /// Type a scope from its class type GUID when that GUID is listed. A

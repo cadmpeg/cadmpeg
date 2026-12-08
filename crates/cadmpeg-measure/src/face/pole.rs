@@ -83,9 +83,9 @@ fn clear(
     Ok(true)
 }
 
-pub(super) fn witness(
-    frame: &FaceFrame<'_, '_>,
-    coedges: &[&Coedge],
+pub(super) fn witness<'ir>(
+    frame: &FaceFrame<'_, 'ir>,
+    coedges: &[&'ir Coedge],
     region: &Region,
     eval: &Eval<'_, '_>,
 ) -> Measure<Option<Witness>> {
@@ -98,10 +98,11 @@ pub(super) fn witness(
     let mut found = None;
     for (index, (_, point)) in poles.into_iter().enumerate() {
         let Some(coedge) = coedges.iter().find(|coedge| {
-            frame
-                .edges
-                .get(coedge.edge.as_str())
-                .is_some_and(|edge| at_pole(edge, point, frame.alpha))
+            !frame.detached_pole(coedge)
+                && frame
+                    .edges
+                    .get(coedge.edge.as_str())
+                    .is_some_and(|edge| at_pole(edge, point, frame.alpha))
         }) else {
             continue;
         };
