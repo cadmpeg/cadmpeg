@@ -84,6 +84,86 @@ fn body_unprojected_fields(primary: &PrimaryRecords<'_>) -> BTreeMap<u32, Vec<&'
         .collect()
 }
 
+/// The kind, XMT, and byte range of each supported node of a sequence.
+type SupportedNodes = Vec<(NodeKind, u32, std::ops::Range<usize>)>;
+
+/// The child BODY nodes, in list order, of each BODY by XMT.
+type ChildParts = BTreeMap<u32, Vec<u32>>;
+
+/// The link fields of a BODY node that its `child` list reads.
+#[derive(Default, Clone)]
+pub(super) struct BodyLinks {
+    pub(super) owner: Option<u32>,
+    pub(super) child: Option<u32>,
+    pub(super) next: Option<u32>,
+    pub(super) previous: Option<u32>,
+    pub(super) region: Option<u32>,
+    pub(super) shell: Option<u32>,
+}
+
+/// The `owner`, `body`, and `shell` of a REGION node.
+pub(super) type RegionLinks = [Option<u32>; 3];
+
+fn is_null(xmt: u32) -> bool {
+    NonNullXmt::try_from(xmt).is_err()
+}
+
+/// The child BODY nodes of each BODY that a SHELL names, in list order, when
+/// its whole `child` list reads as the parts of its regions. The parent, each
+/// member, and the REGION of each member are `selected` nodes, and no member
+/// is the parent or a BODY that a SHELL names. The list runs from `child`
+/// through `next` to null with no repeat. Each member names the parent as
+/// `owner` and the member before it, or null, as `previous`, and its
+/// `region` names a REGION whose `owner` is the member, whose `body` is the
+/// parent, and whose non-null `shell` is the member's `shell`.
+pub(super) fn child_parts(
+    bodies: &BTreeMap<u32, BodyLinks>,
+    regions: &BTreeMap<u32, RegionLinks>,
+    named: &BTreeSet<u32>,
+    selected: &BTreeSet<u32>,
+) -> ChildParts {
+    named
+        .iter()
+        .filter(|parent| selected.contains(parent))
+        .filter_map(|parent| {
+            let mut at = bodies.get(parent)?.child.filter(|xmt| !is_null(*xmt))?;
+            let mut members: Vec<u32> = Vec::new();
+            loop {
+                if members.len() >= bodies.len()
+                    || members.contains(&at)
+                    || at == *parent
+                    || named.contains(&at)
+                    || !selected.contains(&at)
+                {
+                    return None;
+                }
+                let member = bodies.get(&at)?;
+                let region = member.region.filter(|region| selected.contains(region))?;
+                let [owner, body, shell] = *regions.get(&region)?;
+                let previous = match members.last() {
+                    Some(before) => member.previous == Some(*before),
+                    None => member.previous.is_some_and(is_null),
+                };
+                let part = member.owner == Some(*parent)
+                    && previous
+                    && owner == Some(at)
+                    && body == Some(*parent)
+                    && shell.is_some_and(|xmt| !is_null(xmt))
+                    && member.shell == shell;
+                if !part {
+                    return None;
+                }
+                members.push(at);
+                match member.next? {
+                    next if is_null(next) => break,
+                    next => at = next,
+                }
+            }
+            Some((*parent, members))
+        })
+        .collect()
+}
+
 /// The stored `res_linear` (metres) of each BODY node, by XMT: framed nodes,
 /// and graph BODY nodes past the stop offset that read as primary records.
 fn body_linear_resolutions(primary: &PrimaryRecords<'_>, graph: &Graph) -> BTreeMap<u32, f64> {
@@ -134,9 +214,13 @@ impl Graph {
             terminated: primary.stop_offset().is_none(),
         };
         let selection = frames.terminated.then(|| node_selection(stream, &primary));
+        let child_parts = selection
+            .as_ref()
+            .map(|(_, _, parts)| parts.clone())
+            .unwrap_or_default();
         let stop = primary.stop_offset();
         let mut graph = match selection {
-            Some((selection, supported)) => {
+            Some((selection, supported, _)) => {
                 let mut graph = selection.materialize(stream);
                 graph.primary_node_refusals = supported
                     .into_iter()
@@ -177,6 +261,7 @@ impl Graph {
         graph.primary_limit_term_use = limit_term_use;
         graph.body_linear_resolutions = body_linear_resolutions(&primary, &graph);
         graph.body_unprojected_fields = body_unprojected_fields(&primary);
+        graph.body_child_parts = child_parts;
         Ok((graph, Some(primary)))
     }
 
@@ -192,6 +277,12 @@ impl Graph {
         self.body_unprojected_fields
             .get(&xmt)
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// The child BODY nodes, in list order, that a BODY lists as the parts
+    /// of its regions.
+    pub(crate) fn body_child_parts(&self, xmt: u32) -> &[u32] {
+        self.body_child_parts.get(&xmt).map_or(&[], Vec::as_slice)
     }
 
     /// Where the stream's auxiliary records start: the node starts of a
@@ -283,21 +374,48 @@ impl Graph {
 
 /// The fixed records of a terminated node sequence: one candidate per
 /// supported node with the base field layout, and per BODY with the 34-, 35-,
-/// or 36-field list that a selected SHELL names, with an identity that two
-/// nodes share left out before the family checks. The kind and start of every
-/// supported non-EDGE node follow the selection.
+/// or 36-field list that a selected SHELL names or that [`child_parts`] reads
+/// as a part of such a BODY, with an identity that two nodes share left out
+/// before the family checks. The kind and start of every supported non-EDGE
+/// node follow the selection, and the child parts of each BODY that a SHELL
+/// names follow them.
 fn node_selection(
     stream: &[u8],
     primary: &PrimaryRecords<'_>,
-) -> (
-    FixedRecordSelection,
-    Vec<(NodeKind, u32, std::ops::Range<usize>)>,
-) {
+) -> (FixedRecordSelection, SupportedNodes, ChildParts) {
     let mut typed = Vec::new();
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
     let mut mesh_bodies = BTreeSet::new();
+    let mut bodies = BTreeMap::new();
+    let mut regions = BTreeMap::new();
     for node in primary.nodes() {
+        match node.kind() {
+            node_type::BODY => {
+                bodies.insert(
+                    node.index(),
+                    BodyLinks {
+                        owner: node.pointer("owner"),
+                        child: node.pointer("child"),
+                        next: node.pointer("next"),
+                        previous: node.pointer("previous"),
+                        region: node.pointer("region"),
+                        shell: node.pointer("shell"),
+                    },
+                );
+            }
+            node_type::REGION => {
+                regions.insert(
+                    node.index(),
+                    [
+                        node.pointer("owner"),
+                        node.pointer("body"),
+                        node.pointer("shell"),
+                    ],
+                );
+            }
+            _ => {}
+        }
         let Some(kind) = u8::try_from(node.kind())
             .ok()
             .and_then(|code| NodeKind::try_from(code).ok())
@@ -361,13 +479,21 @@ fn node_selection(
         .filter_map(|candidate| candidate.materialize(stream)?.shell_fields()?.body)
         .map(u32::from)
         .collect();
-    let ownership: Vec<NodeCandidate> = valid(ownership)
+    let ownership: Vec<NodeCandidate> = valid(ownership);
+    let selected: BTreeSet<u32> = ownership
+        .iter()
+        .map(|candidate| u32::from(candidate.xmt))
+        .collect();
+    let parts = child_parts(&bodies, &regions, &named_bodies, &selected);
+    let ownership: Vec<NodeCandidate> = ownership
         .into_iter()
         .filter(|candidate| {
+            let xmt = u32::from(candidate.xmt);
             !mesh_bodies.contains(&candidate.pos)
-                || named_bodies.contains(&u32::from(candidate.xmt))
+                || named_bodies.contains(&xmt)
+                || parts.values().any(|members| members.contains(&xmt))
         })
         .collect();
     let selection = FixedRecordSelection { typed, ownership };
-    (selection, supported)
+    (selection, supported, parts)
 }

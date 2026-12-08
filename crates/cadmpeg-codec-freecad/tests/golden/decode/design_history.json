@@ -3213,6 +3213,12 @@
                                 "value": "Edge1"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "edge",
+                                "value": "fcstd:model:edge#Pad:Shape:Pad.Shape.brp:2%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {

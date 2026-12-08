@@ -7735,6 +7735,12 @@
                                 "value": "Face1"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "face",
+                                "value": "fcstd:model:face#DraftBase:Shape:DraftBase.Shape.brp:10%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {
@@ -7753,6 +7759,12 @@
                                 "value": "Face2"
                               }
                             },
+                            "resolved": [
+                              {
+                                "kind": "face",
+                                "value": "fcstd:model:face#DraftBase:Shape:DraftBase.Shape.brp:20%40location1"
+                              }
+                            ],
                             "target": {
                               "kind": "native",
                               "value": {

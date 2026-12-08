@@ -2382,6 +2382,7 @@ fn build_ir(
         mark_spans,
         configuration_maps,
         walked_patterns,
+        mut base_bodies,
         sheet_allowances,
     ) = crate::resolved_features::assembly::lanes(
         ctx,
@@ -2422,11 +2423,24 @@ fn build_ir(
         &mut histories,
         &lanes,
     ));
+    pmi_losses.extend(crate::resolved_features::net_blend::enrich(
+        &mut histories,
+        &lanes,
+        crate::container::declared_sw_version(scan),
+    ));
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::imported::recover(
+        ctx,
+        &histories,
+        &lanes,
+        &mut base_bodies,
+        crate::container::declared_sw_version(scan).and_then(|value| value.trim().parse().ok()),
+    )?;
+    crate::resolved_features::imported::enrich(&mut histories, &base_bodies, &mut pmi_losses);
     crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
