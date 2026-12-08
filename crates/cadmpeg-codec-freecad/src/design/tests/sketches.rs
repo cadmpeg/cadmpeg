@@ -372,7 +372,8 @@ fn malformed_or_off_axis_conic_normal_keeps_geometry_with_loss() {
 
 #[test]
 fn negative_z_conic_angle_keys_other_than_angle_xu_charge_the_unreflected_reading() {
-    let cases: [(&str, &[(&str, &str)], &str); 4] = [
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str);
+    let cases: [Case; 4] = [
         ("Part::GeomEllipse", &[("MajorAngle", "0.25")], "MajorAngle"),
         (
             "Part::GeomEllipse",
