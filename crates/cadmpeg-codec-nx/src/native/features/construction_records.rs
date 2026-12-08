@@ -587,6 +587,62 @@ pub(in crate::native) fn feature_thru_curve_construction_envelopes(
     Ok(envelopes)
 }
 
+/// The parameter-class name that a `SWP104` branch's one-based class indices
+/// select, when the profile class is `UGS::CM_profile` and each selected name
+/// is declared once. A reference-list run that a fallback registry scan keeps
+/// shifts class ordinals; a name declared twice leaves the shift undecided.
+pub(in crate::native) fn swp104_parameter_class<'a>(
+    types: &[crate::om::TypeDefinition<'a>],
+    parameter: std::num::NonZeroU8,
+    profile: std::num::NonZeroU8,
+) -> Option<&'a str> {
+    let class = |index: std::num::NonZeroU8| types.get(usize::from(index.get()) - 1);
+    let (class, profile) = (class(parameter)?, class(profile)?);
+    let declared_once = |name: &str| types.iter().filter(|class| class.name == name).count() == 1;
+    (profile.name == "UGS::CM_profile" && declared_once(profile.name) && declared_once(class.name))
+        .then_some(class.name)
+}
+
+/// The parameter-class name of each exact leading `SWP104` construction
+/// branch, by the operation-label id of its operation.
+pub(in crate::native) fn feature_swp104_parameter_classes(
+    container: &Container,
+) -> Result<std::collections::BTreeMap<String, String>, cadmpeg_core::CodecError> {
+    let mut classes = std::collections::BTreeMap::new();
+    let mut failure = None;
+    visit_feature_history_operation_records(
+        container,
+        |section, section_key, _entry_offset, operation_ordinal, record| {
+            if failure.is_some() {
+                return;
+            }
+            let branch = match crate::om::swp104_payload_leading_branch(record.payload_view()) {
+                Ok(Some(branch)) => branch,
+                Ok(None) => return,
+                Err(error) => {
+                    failure = Some(error);
+                    return;
+                }
+            };
+            let Some(class) = swp104_parameter_class(
+                &section.types,
+                branch.parameter_class_index,
+                branch.profile_class_index,
+            ) else {
+                return;
+            };
+            classes.insert(
+                format_feature_history_id("operation-label", section_key, operation_ordinal, None),
+                class.to_owned(),
+            );
+        },
+    )?;
+    if let Some(error) = failure {
+        return Err(error);
+    }
+    Ok(classes)
+}
+
 /// Decode and resolve each exact leading `SWP104` construction branch.
 pub(in crate::native) fn feature_swp104_leading_branches(
     container: &Container,
