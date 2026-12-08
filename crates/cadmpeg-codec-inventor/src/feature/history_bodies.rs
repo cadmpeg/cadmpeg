@@ -237,7 +237,10 @@ fn result_requests(
         let Some(after) = row.state_after else {
             continue;
         };
-        let Some(state) = index.states.get(after.ordinal as usize) else {
+        let Some(state) = usize::try_from(after.ordinal)
+            .ok()
+            .and_then(|ordinal| index.states.get(ordinal))
+        else {
             continue;
         };
         let [key] = state.body_keys.as_slice() else {
