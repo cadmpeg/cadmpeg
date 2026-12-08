@@ -9,6 +9,9 @@ use cadmpeg_ir::pmi::{
     PresentationForm, ViewElementRef,
 };
 
+const EPS_ANGLE_DEGREES: f64 = 1.0e-12;
+const EPS_SCALE: f64 = 1.0e-9;
+
 const BOX_VOLUME_TOLERANCE: f64 = 1.0e-5;
 const BOX_AREA_TOLERANCE: f64 = 1.0e-5;
 const BOX_BOUNDS_TOLERANCE: f64 = 1.0e-6;
@@ -287,7 +290,7 @@ fn assert_authored_view(
     let stated = view(ir, name);
     assert_eq!(placed.position.unwrap().get(), position, "{name}");
     assert!(
-        (placed.rotation.unwrap().get().to_degrees() - rotation_degrees).abs() < 1e-12,
+        (placed.rotation.unwrap().get().to_degrees() - rotation_degrees).abs() < EPS_ANGLE_DEGREES,
         "{name}"
     );
     assert_eq!(stated.scale.unwrap().get(), scale, "{name}");
@@ -495,7 +498,7 @@ fn a_page_written_to_step_reads_back() {
         let DrawingDefinition::View(view) = &drawing.definition else {
             panic!("{drawing:?}")
         };
-        assert!((view.scale.unwrap().get() - scale).abs() < 1.0e-9);
+        assert!((view.scale.unwrap().get() - scale).abs() < EPS_SCALE);
         assert_eq!(view.direction.unwrap().as_raw(), &direction);
         assert_eq!(view.shows.len(), 1);
         // The file states no model point at the origin.
@@ -1229,4 +1232,163 @@ fn a_zero_horizontal_axis_stays_native_with_an_explicit_loss() {
     let (value, anchors) = value_and_anchors(result.ir(), "Length");
     assert_eq!(value, None);
     assert_eq!(anchors, Vec::<[f64; 2]>::new());
+}
+
+#[test]
+fn dimension_text_position_survives_without_a_view_reference() {
+    use crate::test_support::test_archive::archive_entries;
+
+    for runtime in [
+        "TechDraw::DrawViewDimension",
+        "TechDraw::DrawViewDimExtent",
+        "TechDraw::LandmarkDimension",
+    ] {
+        for reference in [
+            "",
+            r#"<Property name="References2D" type="App::PropertyLinkSubList"><LinkSubList count="0"/></Property>"#,
+            r#"<Property name="References2D" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="View" sub="Edge1"/></LinkSubList></Property>"#,
+        ] {
+            for positioned in [false, true] {
+                let coordinates = if positioned {
+                    r#"<Property name="X" type="App::PropertyDistance"><Float value="17"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="-9"/></Property>"#
+                } else {
+                    ""
+                };
+                let count = usize::from(!reference.is_empty()) + usize::from(positioned) * 2;
+                let document = format!(
+                    r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="3"><Object type="TechDraw::DrawPage" name="Page"/><Object type="TechDraw::DrawViewPart" name="View"/><Object type="{runtime}" name="Dimension"/></Objects><ObjectData Count="3"><Object name="Page"><Properties Count="1"><Property name="Views" type="App::PropertyLinkList"><LinkList count="2"><Link value="View"/><Link value="Dimension"/></LinkList></Property></Properties></Object><Object name="View"><Properties Count="3"><Property name="X" type="App::PropertyDistance"><Float value="50"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="60"/></Property><Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property></Properties></Object><Object name="Dimension"><Properties Count="{count}">{reference}{coordinates}</Properties></Object></ObjectData></Document>"#
+                );
+                let result = decode(archive_entries(&[("Document.xml", document.as_bytes())]));
+                let ir = result.ir();
+                assert_valid_document(ir);
+                let linked = reference.contains("Edge1");
+                let host = drawing(ir, if linked { "View" } else { "Page" });
+                let (_, shown) = presentation(ir, "Dimension");
+                assert_eq!(
+                    shown.placement,
+                    Some(Placement::Drawing {
+                        on: host.id.clone(),
+                        at: if positioned {
+                            cadmpeg_ir::units::FiniteVector::new([17.0, -9.0])
+                        } else {
+                            None
+                        },
+                        rotation: None,
+                    }),
+                    "{runtime} {reference} {positioned}"
+                );
+                assert_eq!(
+                    shown.anchor,
+                    positioned.then_some(cadmpeg_ir::pmi::TextAnchor::CENTER)
+                );
+                assert!(matches!(shown.form, Some(PresentationForm::Dimension(_))));
+                assert_eq!(
+                    dimension(ir, "Dimension").1.dimension,
+                    if runtime == "TechDraw::DrawViewDimExtent" {
+                        PmiDimensionKind::Extent
+                    } else {
+                        PmiDimensionKind::Linear
+                    }
+                );
+                assert_eq!(
+                    result
+                        .report()
+                        .losses
+                        .iter()
+                        .filter(|loss| {
+                            loss.code.local_code() == "drawing.annotation-position-frame-assumed"
+                        })
+                        .count(),
+                    usize::from(positioned && !linked)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_dimension_with_no_resolved_view_reads_x_y_in_the_listing_frame() {
+    use crate::test_support::test_archive::archive_entries;
+
+    let coordinates = r#"<Property name="X" type="App::PropertyDistance"><Float value="17"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="-9"/></Property>"#;
+    let flat = |links: &str, count: usize| {
+        format!(
+            r#"<Property name="References2D" type="App::PropertyLinkSubList"><LinkSubList count="{count}">{links}</LinkSubList></Property>"#
+        )
+    };
+    let cases = [
+        ("no link", String::new(), "Page"),
+        ("missing view", flat(r#"<Link obj="Gone" sub="Edge1"/>"#, 1), "Page"),
+        ("template", flat(r#"<Link obj="Template" sub=""/>"#, 1), "Page"),
+        (
+            "other document",
+            r#"<Property name="References2D" type="App::PropertyXLinkSubList"><XLinkSubList count="1"><XLink file="Other.FCStd" name="View" sub="Edge1"/></XLinkSubList></Property>"#.to_owned(),
+            "Page",
+        ),
+        (
+            "model edge",
+            r#"<Property name="References3D" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Body" sub="Edge2"/></LinkSubList></Property>"#.to_owned(),
+            "Page",
+        ),
+        ("clip", String::new(), "Clip"),
+    ];
+    for (case, reference, expected) in cases {
+        let count = usize::from(!reference.is_empty()) + 2;
+        let clipped = expected == "Clip";
+        let (clip_views, page_views) = if clipped {
+            (
+                r#"<LinkList count="1"><Link value="Dimension"/></LinkList>"#,
+                r#"<LinkList count="3"><Link value="View"/><Link value="Clip"/><Link value="Dimension"/></LinkList>"#,
+            )
+        } else {
+            (
+                r#"<LinkList count="0"/>"#,
+                r#"<LinkList count="2"><Link value="View"/><Link value="Dimension"/></LinkList>"#,
+            )
+        };
+        let document = format!(
+            r#"<Document SchemaVersion="4" FileVersion="1"><Objects Count="6"><Object type="TechDraw::DrawPage" name="Page"/><Object type="TechDraw::DrawSVGTemplate" name="Template"/><Object type="TechDraw::DrawViewClip" name="Clip"/><Object type="TechDraw::DrawViewPart" name="View"/><Object type="Part::Feature" name="Body"/><Object type="TechDraw::DrawViewDimension" name="Dimension"/></Objects><ObjectData Count="6"><Object name="Page"><Properties Count="2"><Property name="Template" type="App::PropertyLink"><Link value="Template"/></Property><Property name="Views" type="App::PropertyLinkList">{page_views}</Property></Properties></Object><Object name="Template"><Properties Count="0"/></Object><Object name="Clip"><Properties Count="1"><Property name="Views" type="App::PropertyLinkList">{clip_views}</Property></Properties></Object><Object name="View"><Properties Count="3"><Property name="X" type="App::PropertyDistance"><Float value="50"/></Property><Property name="Y" type="App::PropertyDistance"><Float value="60"/></Property><Property name="Scale" type="App::PropertyFloat"><Float value="2"/></Property></Properties></Object><Object name="Body"><Properties Count="0"/></Object><Object name="Dimension"><Properties Count="{count}">{reference}{coordinates}</Properties></Object></ObjectData></Document>"#
+        );
+        let result = decode(archive_entries(&[("Document.xml", document.as_bytes())]));
+        let ir = result.ir();
+        assert_valid_document(ir);
+        let (shown_annotation, shown) = presentation(ir, "Dimension");
+        assert_eq!(
+            shown.placement,
+            Some(Placement::Drawing {
+                on: drawing(ir, expected).id.clone(),
+                at: cadmpeg_ir::units::FiniteVector::new([17.0, -9.0]),
+                rotation: None,
+            }),
+            "{case}"
+        );
+        for name in ["fcstd:X", "fcstd:Y"] {
+            assert!(
+                !shown_annotation.native_options.contains_key(name),
+                "{case} {name}"
+            );
+            assert!(
+                !dimension(ir, "Dimension")
+                    .0
+                    .native_options
+                    .contains_key(name),
+                "{case} {name}"
+            );
+        }
+        let assumed = result
+            .report()
+            .losses
+            .iter()
+            .filter(|loss| loss.code.local_code() == "drawing.annotation-position-frame-assumed")
+            .collect::<Vec<_>>();
+        assert_eq!(assumed.len(), 1, "{case}");
+        assert_eq!(
+            assumed[0].code.taxonomy(),
+            cadmpeg_ir::report::loss::LossTaxonomy::DecodeDiagnostic,
+            "{case}"
+        );
+        if case == "model edge" {
+            assert_eq!(dimension(ir, "Dimension").0.targets.len(), 1, "{case}");
+        }
+    }
 }

@@ -2493,9 +2493,15 @@ definition for a measure of the one product definition of a document that
 states no product structure. For a measure of bodies it is a `SHAPE_ASPECT`
 of the shape of the one written product definition that owns them all, or of
 the document's product definition where the document states no product
-structure, with one `GEOMETRIC_ITEM_SPECIFIC_USAGE` for each item of the
-bodies, which names the shape representation of the definition or the
-representation related to it that holds the item. Points and wires that
+structure. The aspect identifies the items of the bodies in each
+representation that holds them: the shape representation of the definition
+or a representation related to it. In AP242, one item of a representation
+is identified by a `GEOMETRIC_ITEM_SPECIFIC_USAGE`, and several by one
+`ITEM_IDENTIFIED_REPRESENTATION_USAGE` whose identified item is a
+`SET_REPRESENTATION_ITEM` of them, since ISO 10303-43 admits one usage of an
+aspect in a representation. In AP203 edition 2 and AP214, which the writer
+gives no `SET_REPRESENTATION_ITEM`, each item has its own
+`GEOMETRIC_ITEM_SPECIFIC_USAGE`. Points and wires that
 stand for lost region topology are not identified. The bodies are written
 without a placement. The writer reports each other measure with
 `validation.declared-measure-not-written`: the target schema AP203 edition 1,
@@ -2956,8 +2962,10 @@ At part level the scope contains visible solid bodies for solid properties and
 visible independent sheet bodies for surface properties. Geometry-level scope
 uses the items associated with the shape aspect by
 `SHAPE_DEFINITION_REPRESENTATION` through a property definition, or by
-`GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`.
-A placement item does not add geometry to that scope. A face or shell scope is
+`GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`,
+whose identified item is one item, a list of items, or a typed aggregate of
+them such as a `SET_REPRESENTATION_ITEM`. A placement item does not add geometry to
+that scope. A face or shell scope is
 not interchangeable with the whole body that contains it.
 
 The measure item names distinguish the quantities:

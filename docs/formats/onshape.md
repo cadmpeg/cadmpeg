@@ -19,18 +19,20 @@ snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
 microversion across all responses that declare a microversion.
 
-The decoder refuses a bundle whose root manifest states `"consistent": false`
-with the message `Onshape bundle is marked inconsistent: its files do not
-reflect one microversion; fetch it again, or use a version link`. A
+A root manifest that states `"consistent": false` charges `record.malformed`.
+The decoder decodes the bundle. Each response is admitted against the pin of
+the manifest that owns it, and a member whose `sourceMicroversion` or
+`microversionId` differs from that pin is given up with `member.unreadable`. A
 `consistent` value that is not Boolean makes the manifest malformed.
 
 The decoder refuses an intact bundle that it does not decode as an
 unsupported dialect, not as a malformed container. These refusals are a
 `schema` other than `dutchman.onshape-bundle/1` or `onshape-bundle/1`
-(dialect `onshape:unknown`),
-a root manifest with `"consistent": false`, an archive over its directory
-bound, a manifest over its admission bound or with an unsupported compression method, and a root Part Studio with
-no feature history and no `export.step` (dialect `onshape:bundle-1`). Bytes
+(dialect `onshape:unknown`), an archive over its directory bound, a
+manifest over its admission bound or with an unsupported compression method,
+and a root Part Studio with no feature history and no `export.step` (dialect
+`onshape:bundle-1`). Each refusal identifies its dialect with the admission
+`Refused` and, when the decoder read the manifest, the declared `schema`. Bytes
 that break the bundle form stay malformed: a ZIP directory that does not
 read, a missing `manifest.json`, or a manifest that is not JSON.
 
@@ -88,6 +90,29 @@ value makes the manifest not a Part Studio bundle.
 The manifest can carry document identity, names, fetch time, API version,
 fetcher identity, request counts, member path labels and configuration
 selection text. The canonical member paths above bind the Part Studio.
+
+### FeatureScript snapshot
+
+The manifest label `files.featurescript` selects the optional Part Studio snapshot
+response. The canonical member is `partstudios/<id>/featurescript.json`. The
+response retains the POST FeatureScript REST envelope. Its `result` is a typed
+Map. Typed values have `typeName` and `value`. A Map value is an array of typed
+`key` and `value` pairs. An Array value is an array of typed values. Other types
+carry their payload in `value`.
+
+The result Map has `schemaVersion` equal to 1, `entityIds`, `entities`,
+`createdBy`, `variables` and `sketchPlanes`. Each entity has `ids` and
+`entityType` (`BODY`, `FACE`, `EDGE` or `VERTEX`). Optional fields carry `box`,
+`point`, `plane`, `surface`, `curve` and the body `name`. Coordinates use metres.
+`createdBy` maps feature identities to final entity identities from the
+created-by query. `variables` maps variable names to values. `sketchPlanes`
+maps feature identities to owner sketch planes, with origin, normal and x axis.
+The snapshot describes final topology. The rollback index continues to identify
+captured input states for consumed selections. The reader uses snapshot topology
+when the input rollback response is absent, created-by identities for producer
+resolution, variable values for stored quantities and owner planes for sketch
+placement. An unreadable or unsupported snapshot charges `snapshot.unreadable`
+and selects the legacy responses.
 
 ## 3. Features and consistency
 
@@ -204,6 +229,20 @@ equations hold at once inside both parameter intervals. A parameter interval
 of a curved boundary arc is positive and at most one turn. A `TANGENT`
 constraint between two sketch entities states one contact point of their
 carriers, at the single position where the carriers touch.
+
+A sketch `DISTANCE` constraint stores its quantity in a `distance` row, or in
+`length` when the `distance` row is absent. The
+`direction` enum selects `MINIMUM`, `HORIZONTAL` or `VERTICAL` separation.
+`alignment` stores `ALIGNED` or `ANTI_ALIGNED` for coordinate separation.
+A sketch `RADIUS` constraint stores its quantity in a `radius` row, or in
+`length` when the `radius` row is absent.
+A `MIDPOINT` constraint with `localMidpoint` binds that point to the midpoint
+of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
+`localEntity2` identify a point and a line. A `HORIZONTAL` or `VERTICAL`
+constraint states one line, two points, or one point and a sketch-origin
+operand in `externalSecond`. An external origin operand of a
+`COINCIDENT` constraint can occupy either operand position.
+`MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
 
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is
 `query = qSketchRegion(id + "<featureId>", <filterInnerLoops>);` selects
@@ -467,6 +506,11 @@ subassembly definition by document, element, microversion, and configuration.
 `subAssemblies` holds the corresponding definition records and their direct
 `instances`. `parts` holds part identities and names.
 
+Assembly Part Studio geometry uses the `partstudios/<id>/features.json`,
+`bodydetails/index.json`, indexed body-detail responses, and `export.step`
+members from section 2. A Part instance selects that prefix with its
+`elementId`; its `partId` selects a part within that studio.
+
 `rootAssembly.occurrences` stores placements. `path` is the ordered array of
 instance IDs from the root. `transform` holds 16 row-major coefficients. The
 matrix maps prototype coordinates to root assembly coordinates. Translation
@@ -546,6 +590,33 @@ later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
 
+### Face edit controls
+
+`moveFace` stores `outputType` (`MOVE`, default; `CREATE`) and
+`moveFaceType` (`OFFSET`, default; `TRANSLATE`; `ROTATE`). `moveFaces` is
+the face query list for `MOVE`. `surfacesAndFaces` is the face or sheet-body
+query list for `CREATE`. Both query lists default to empty.
+
+`limitType` is `BLIND` (default) or `UP_TO_ENTITY` for offset and
+translation. `translationDistance` and `offsetDistance` are length
+quantities with defaults of 0.005 meter. `angle` is an angle quantity with a default of zero degree.
+`oppositeDirection` defaults to false and reverses the signed amount.
+`direction` is a single query for translation; `axis` is a single query
+for rotation. Their defaults are empty query lists. Direction references
+include lines, circular geometry, surfaces of revolution, mate connectors,
+and planes. Axis references exclude planes.
+
+`limitEntity` selects a plane or vertex for translation to an entity.
+`limitQuery` selects the offset limit. `hasOffset` defaults to false;
+`offset` defaults to zero meter; `oppositeOffsetDirection` defaults to true.
+`reFillet` defaults to true for `MOVE`.
+
+`modifyFillet` stores the face query list `faces`, initially empty, and
+`modifyFilletType` (`CHANGE_RADIUS`, default; `REMOVE_FILLET`).
+`CHANGE_RADIUS` uses the length quantity `radius`, default 0.005 meter,
+and the boolean `reFillet`, default true. The selected faces are modifiable,
+non-planar faces outside sketches and construction geometry.
+
 ### Loft parameters
 
 A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
@@ -574,7 +645,9 @@ angle. `oppositeDirection` reverses the offset distance.
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
 
-A linear pattern stores `direction`, `distance`, and `instanceCount`.
+A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
+Older stored features use `direction` for the first direction.
+When both parameters are present, `directionOne` selects the first direction.
 `hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
 `oppositeDirection` and `isCentered` control the first run.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
@@ -638,10 +711,13 @@ is a separate query list.
 the angle. `makeCopy` leaves the selected bodies and adds one transformed
 copy.
 
-`mirror` stores `patternType` as `PART` or `FACE`. The seed query is
+`mirror` stores `patternType` as `PART`, `FACE`, or `FEATURE`. The seed query is
 `entities` for parts and `faces` for faces. `mirrorPlane` selects the
 reflection plane. A part mirror with `operationType=NEW` creates separate
-bodies.
+bodies. FEATURE mirrors select preceding typed, unsuppressed features through
+`instanceFunction` and create one reflected instance about `mirrorPlane`.
+The feature seeds use the identical pattern method. `reapplyFeatures=true`
+requires an instance evaluation order and remains unresolved.
 
 `thicken` stores its surface query in `entities`. With `midplane=true`,
 `thickness` is the total symmetric thickness. Otherwise `thickness1`
@@ -658,3 +734,32 @@ result Boolean.
 `enclose` stores its boundary query in `entities`, its result Boolean in
 `operationType`, `defaultScope`, and `booleanScope`, and tool retention
 in `keepTools`.
+
+## Sheet-metal controls
+
+`sheetMetalStart` selects its construction with `process`. `THICKEN` uses
+`regions`, `thickness`, and `oppositeDirection`. `EXTRUDE` uses `sketchCurves`
+and the extrusion bounds. `CONVERT` selects existing parts. `radius`,
+`kFactor`, and `minimalClearance` carry shared sheet-metal settings.
+The radius is the inside bend radius. The K-factor sets the neutral layer
+within the thickness. The minimal clearance supplies the gap for hems that
+select a minimal-gap control.
+
+`sheetMetalFlange` selects `edges`. `limitType = BLIND` uses `distance`.
+`angleControlType = BEND_ANGLE` uses `bendAngle` and `oppositeDirection`.
+`flangeAlignment` takes `INNER`, `OUTER`, `MIDDLE`, or `BEND`.
+`MIDDLE` places the bend tangent to the side face.
+`useDefaultRadius` selects the shared radius; otherwise `bendRadius` is active.
+
+`sheetMetalHem` selects `edges`. `hemType = STRAIGHT` uses `length` and
+`useMinimalGapForStraight`; an explicit inner radius gives half the gap.
+`ROLLED` uses `innerRadius` and `angle`. `TEAR_DROP` uses `innerRadius`,
+`length`, and `tipGap` when `useMinimalGapForTipGap` is false.
+`useMinimalGapForStraight` and `useMinimalGapForTipGap` select
+`minimalClearance` as the gap.
+`hemAlignment` places the fold: `OUTER` starts the fold at the selected edge,
+and `IN_PLACE` keeps the fold tangent to the edge's side face. The decoder
+refuses a hem with no `hemAlignment` or another value as a native form.
+`oppositeDirection` controls the fold direction. A `sheetMetalStart` extrusion
+negates `secondDirectionDepth` when `secondDirectionOppositeDirection` differs
+from `oppositeExtrudeDirection`, as for an extrude.

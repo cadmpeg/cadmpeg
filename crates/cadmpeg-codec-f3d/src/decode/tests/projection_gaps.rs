@@ -226,6 +226,169 @@ fn design_projection_gaps_count_native_equal_relations_of_two_ellipses() {
 }
 
 #[test]
+fn design_projection_gaps_count_equal_owner_groups_that_withhold_an_elliptical_equal() {
+    /// A group's state, owner role, loci, and the relation the decoder emitted
+    /// for it.
+    type Case = (u32, u32, [u32; 2], Option<bool>);
+    use crate::design::sketches::{
+        SketchConstraint, SketchConstraintDefinition, SketchEntity, SketchGeometry,
+    };
+    use crate::records::dimensions::{DesignDimensionLocus, DesignDimensionLocusGroup};
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+    use cadmpeg_ir::math::Point2;
+    use cadmpeg_ir::scalar::{Length, PositiveLength};
+    use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+
+    let stream = "f3d:Design/BulkStream.dat";
+    let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
+    let curve = |record_index: u32| format!("{stream}:sketch-curve-identity#{record_index}");
+    let ellipse = SketchGeometry::Curve(PlanarCurve::Ellipse {
+        center: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+        major: UnitVector2::new([1.0, 0.0]).unwrap(),
+        radii: [
+            PositiveLength::new(4.0).unwrap(),
+            PositiveLength::new(2.0).unwrap(),
+        ],
+        range: None,
+    });
+    let line = SketchGeometry::Curve(PlanarCurve::Line {
+        start: FinitePoint2::new(Point2::new(0.0, 0.0)).unwrap(),
+        end: FinitePoint2::new(Point2::new(1.0, 0.0)).unwrap(),
+    });
+    let mut sketches = Sketches::default();
+    let mut native = F3dNative::default();
+    let circle = SketchGeometry::circle(Point2::new(0.0, 0.0), Length::new(1.0).unwrap()).unwrap();
+    let entity = |record_index: u32| {
+        SketchEntityId::mint(format!("synthetic:test:id#{record_index}")).unwrap()
+    };
+    for (record_index, geometry) in [
+        (40, ellipse.clone()),
+        (41, ellipse),
+        (42, line),
+        (43, circle),
+    ] {
+        sketches.entities.push(
+            SketchEntity::new(entity(record_index), sketch.clone(), geometry)
+                .with_native_ref(Some(curve(record_index))),
+        );
+        native.sketch_curve_identities.push(SketchCurveIdentity {
+            id: curve(record_index),
+            record_index,
+            owner_reference: Some(1),
+            geometry_group: None,
+            class_tag: crate::records::references::DesignClassTag::try_from("000".to_owned())
+                .unwrap(),
+            byte_offset: 0,
+            geometry_offset: 0,
+            entity_genesis: None,
+            primary_id: std::num::NonZeroU64::new(u64::from(record_index)).unwrap(),
+            secondary_id: 0,
+            geometry: None,
+            planar_z_noise: None,
+            tail_marker: None,
+            construction: None,
+        });
+    }
+    let locus = |geometry_record_index| DesignDimensionLocus {
+        returned: crate::records::identity::Located {
+            value: geometry_record_index,
+            offset: 0,
+        },
+        geometry_record_index,
+        geometry_reference_offset: 0,
+        role: 0,
+        role_offset: 0,
+    };
+    let cases: [Case; 8] = [
+        (0, 0x800, [40, 41], Some(true)),
+        (0, 0x800, [40, 43], Some(true)),
+        (0, 0x800, [40, 41], Some(false)),
+        (0, 0x800, [40, 41], None),
+        (0, 0x4, [40, 41], Some(true)),
+        (0, 0x804, [40, 41], Some(true)),
+        (0x20, 0x800, [40, 41], Some(true)),
+        (0, 0x800, [42, 43], Some(true)),
+    ];
+    for (record_index, (state, owner_role, loci, typed)) in cases.into_iter().enumerate() {
+        let record_index = u32::try_from(record_index).unwrap();
+        let id = format!("{stream}:design-dimension-locus-group#{record_index}");
+        if let Some(typed) = typed {
+            let [first, second] = loci.map(entity);
+            sketches.constraints.push(SketchConstraint {
+                id: SketchConstraintId::mint(format!("synthetic:test:id#group-{record_index}"))
+                    .unwrap(),
+                sketch: sketch.clone(),
+                definition: if typed {
+                    SketchConstraintDefinition::Concentric { first, second }
+                } else {
+                    SketchConstraintDefinition::Native {
+                        native_kind: cadmpeg_core::text::NonBlankString::new("dimension").unwrap(),
+                        native_state: None,
+                        native_properties: std::collections::BTreeMap::new(),
+                        entities: vec![first, second],
+                        parameter: None,
+                        operands: Vec::new(),
+                    }
+                },
+                driving: None,
+                native_ref: Some(id.clone()),
+            });
+        }
+        native
+            .design_dimension_locus_groups
+            .push(DesignDimensionLocusGroup {
+                id,
+                companion_record_index: 99,
+                byte_offset: 0,
+                class_tag: crate::records::references::DesignClassTag::try_from("277".to_owned())
+                    .unwrap(),
+                record_index,
+                frame_length: 0,
+                loci: loci.map(locus).to_vec(),
+                owner_reference: 1,
+                owner_reference_offset: 0,
+                owner_role,
+                owner_role_offset: 0,
+                state,
+                state_offset: 0,
+                next_class_tag: crate::records::references::DesignClassTag::try_from(
+                    "273".to_owned(),
+                )
+                .unwrap(),
+                next_record_index: 0,
+                next_byte_offset: 0,
+            });
+    }
+
+    let gaps = super::super::design_projection_gaps(&native, &sketches).unwrap();
+    assert_eq!(gaps.withheld_equal_ellipse_groups, 2);
+    assert_eq!(gaps.native_equal_ellipses, 0);
+    assert_eq!(gaps.native_dimensions, 1);
+    let mut report =
+        cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
+    super::super::report_design_projection_gaps(
+        &mut report,
+        &cadmpeg_core::decode::test_support::service_decode_context(),
+        &native,
+        &sketches,
+    )
+    .unwrap();
+    let named = report
+        .losses
+        .iter()
+        .filter(|loss| loss.code == crate::loss::F3dLossCode::SketchEqualEllipsesNative.kind())
+        .collect::<Vec<_>>();
+    assert_eq!(named.len(), 1);
+    assert!(named[0].message.starts_with(
+        "2 dimension locus group(s) whose owner role names the equal constraint and no other constraint"
+    ));
+}
+
+#[test]
 fn fixture_text_style_gaps_have_a_distinct_loss_count() {
     for case in crate::test_support::sketch_text::text_fixture_records() {
         let mut native = F3dNative::default();
@@ -480,6 +643,7 @@ fn design_projection_gaps_count_each_retained_selection_family() {
             untyped_parameter_units: 1,
             native_sketch_relations: 1,
             native_equal_ellipses: 0,
+            withheld_equal_ellipse_groups: 0,
             native_dimensions: 1,
             unprojected_sketch_placements: 1,
             unprojected_sketch_points: 1,
