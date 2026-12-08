@@ -240,15 +240,32 @@ Coverage output omits no rows. Equal counts for the three transformed frames
 leave the scale operation unresolved. Raw block-local coordinates do not explain
 most lines. The stored frame and the mapping to the sheet remain unresolved.
 
-**Need.** Build one drawing view of one rectangle with a known non-unit view
-scale and a known nonzero sheet offset. Export its DXF. Save two controls:
-change only the view position, then change only the view scale. Compare the
-four complete endpoint pairs, the view's table reference, and the table record
-boundaries. Resolve the DXF block base and INSERT transform. Test the sheet
-mapping `sheet = position + scale * local` against each control. Confirm the
-reference list grammar and line record stride before decoding table entries.
-Then add one circle, arc, polyline and spline to the same view and change one
-curve at a time to determine their record kinds and fields. Use an additional
-view and one sheet line to separate view ownership from sheet membership.
-Repeat ownership counting with bounded aggregate output so cap notices cannot
-remove ownership results.
+The position-only and scale-only controls retain identical `CLSID_ViewTable`
+bodies. The retained complete-component matches select that class and the
+view-metre frame. These counts support a local metric carrier. They do not
+establish curve entry boundaries, kinds or ownership. The complete-component
+test accepts one occurrence for more than one component and accepts overlapping
+spans. Its count is a candidate count, not a decoded curve count.
+
+The control probe retains 11077 match rows and omits 283411 match rows at its
+output cap. All 160 retained complete-component rows name `CLSID_ViewTable`.
+The reference table has zero result rows and omits zero rows. The failure table
+contains 635 double-scan-cap notices. The work budget is shared across elements
+and views. A zero candidate count can therefore result from an incomplete scan.
+Two candidate objects can contain equal component values without containing
+two distinct curve records. Neither count establishes the projected-edge
+mapping. The circle and later-view match locators are absent from the retained
+complete-component rows.
+
+**Need.** Repeat the control read with aggregate output reserved for complete
+records and ownership. Give each element an independent bounded scan; report
+examined and skipped bytes by object and frame. Require distinct, disjoint
+coordinate spans and retain ordered endpoint pairs. Read the table entry
+count, entry boundaries, kind fields and edge references. Compare the same
+entry across the position-only and scale-only controls. Retain the circle
+centre and radius locators. Resolve direct view references and table references
+at parsed field boundaries, including references outside counted member lists.
+Use the second view to distinguish repeated coordinates from shared model
+edges. Confirm that the complete scan accounts for every projected element.
+Then change one arc, polyline and spline at a time to determine their entry
+kinds and fields.
