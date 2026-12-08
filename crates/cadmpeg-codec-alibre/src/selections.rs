@@ -70,6 +70,21 @@ fn records_of(text: &str) -> Option<Vec<u32>> {
         .collect()
 }
 
+/// The face records that a later feature split: the first record of every
+/// face whose `Autograph-Alibre-attrib` states piece records.
+pub(crate) fn split_records(ir: &CadIr) -> BTreeSet<u32> {
+    face_attributes(ir, AUTOGRAPH_ATTRIBUTE)
+        .filter_map(|(_, value)| match value {
+            AttributeValue::String(text) => records_of(text),
+            _ => None,
+        })
+        .filter_map(|records| match records.as_slice() {
+            [first, _, ..] => Some(*first),
+            _ => None,
+        })
+        .collect()
+}
+
 fn native(text: &str) -> Option<NativeName> {
     Some(NativeName {
         codec: cadmpeg_ir::codec_id!("alibre"),

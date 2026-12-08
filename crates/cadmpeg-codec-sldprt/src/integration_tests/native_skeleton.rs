@@ -56,7 +56,7 @@ fn generated_part_object_streams_walk_to_their_end() {
     let version =
         crate::carchive::walk_version(crate::container::declared_sw_version(&scan), config);
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, &ctx)
+    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
     let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, version, &[])
@@ -131,7 +131,7 @@ fn walk(bytes: &[u8]) -> (crate::carchive::Walk, Vec<u8>) {
     let resolved = payload("Contents/Config-0-ResolvedFeatures");
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, &ctx)
+    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
     let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])
@@ -596,7 +596,7 @@ fn a_blind_extrusion_is_a_native_feature_in_place_of_the_stored_body() {
     let resolved = payload("Contents/Config-0-ResolvedFeatures");
     let ctx = cadmpeg_core::decode::test_support::service_decode_context();
     let count = crate::archive::resolved_count(resolved).expect("map count");
-    let map = crate::archive::class_index_map(config, count, &ctx)
+    let map = crate::archive::class_index_map(config, count, resolved, &ctx)
         .expect("class map")
         .expect("the Config-0 map reaches the ResolvedFeatures count");
     let walk = crate::carchive::walk_configuration(&ctx, &map, resolved, Some(14000), &[])

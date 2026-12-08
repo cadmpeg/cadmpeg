@@ -250,7 +250,7 @@ pub(super) fn resolve_split_tool_face(
     stable_ref(face.as_str())
 }
 
-pub(super) fn effective_faces(
+pub(crate) fn effective_faces(
     reference: &crate::records::dimensions::DesignRecipeReference,
 ) -> &[cadmpeg_ir::ids::FaceId] {
     if reference.candidate_faces.is_empty() {

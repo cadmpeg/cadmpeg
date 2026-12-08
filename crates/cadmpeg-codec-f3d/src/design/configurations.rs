@@ -599,7 +599,7 @@ pub(crate) fn configure(
             continue;
         };
         let feature = crate::ids::neutral_feature_id(scope);
-        if scope.stored_suppression().is_none() && !producers.contains(&feature) {
+        if scope.stated_suppression().is_none() && !producers.contains(&feature) {
             scope.configured_suppression = Some(!computed);
             configured.insert(feature, !computed);
         }
