@@ -56,7 +56,7 @@ pub(crate) fn is_point(data: &SegmentTypeData) -> bool {
     has_type(data, POINT_GUID, GROUP_GUID, &[2, 3])
 }
 
-fn is_recipe(data: &SegmentTypeData) -> bool {
+pub(crate) fn is_recipe(data: &SegmentTypeData) -> bool {
     has_type(data, RECIPE_GUID, SELECTION_BASE, &[2, 3])
 }
 

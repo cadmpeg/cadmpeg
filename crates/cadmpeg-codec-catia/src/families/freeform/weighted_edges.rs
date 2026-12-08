@@ -9,8 +9,10 @@ use cadmpeg_ir::annotations::AnnotationStorage;
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext;
 use cadmpeg_ir::geometry::legacy_cache::FitTolerance;
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, SurfaceParameterAxis};
-use cadmpeg_ir::geometry::pcurve::{LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata};
+use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface, SurfaceParameterAxis};
+use cadmpeg_ir::geometry::pcurve::{
+    LinePcurve, Pcurve, PcurveGeometry, PcurveMetadata, PcurveNurbs,
+};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{
     CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
@@ -19,7 +21,7 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::topology::{ParameterInterval, PcurveUse};
 use cadmpeg_ir::AnnotationBuilder;
 
-use super::{ConsolidatedCarrierChart, FamilyEntityAdmission};
+use super::{ConsolidatedCarrierChart, FamilyEntityAdmission, RevolutionChart};
 use crate::families::b2::records::{
     b2_cone_geometry, b2_cones_from_records, b2_cylinders_from_records, b2_edge_nodes_from_records,
     b2_parameter_points_from_records, b2_plane_carriers_from_records, b2_plane_geometry,
@@ -41,6 +43,7 @@ const PARAMETER_TOLERANCE: f64 = 1.0e-9;
 const PLANE_NORMAL_TOLERANCE: f64 = 8.0 / 8_388_608.0;
 const LIFTED_ENDPOINT_TOLERANCE_MM: f64 = 0.02;
 const LIFTED_CURVE_FIT_TOLERANCE_MM: f64 = 0.0005;
+const REVOLUTION_PCURVE_FIT_TOLERANCE: f64 = 1.0e-6;
 
 struct Plan {
     edge: usize,
@@ -402,6 +405,8 @@ struct LiftedPlanContext<'a> {
     cones: &'a HashMap<usize, crate::families::b2::records::B2Cone>,
     spheres: &'a HashMap<usize, crate::families::b2::records::B2Sphere>,
     tori: &'a HashMap<usize, crate::families::b2::records::B2Torus>,
+    b2_revolutions: &'a HashMap<usize, (NurbsSurface, RevolutionChart)>,
+    face_revolution_charts: &'a HashMap<cadmpeg_ir::ids::SurfaceId, RevolutionChart>,
     loop_faces: &'a HashMap<cadmpeg_ir::ids::LoopId, cadmpeg_ir::ids::FaceId>,
     faces: &'a HashMap<cadmpeg_ir::ids::FaceId, &'a cadmpeg_ir::topology::Face>,
     surfaces: &'a HashMap<cadmpeg_ir::ids::SurfaceId, &'a cadmpeg_ir::geometry::Surface>,
@@ -422,13 +427,27 @@ fn resolve_support_surface_and_chart<'a>(
     env: &'a LiftedPlanContext<'a>,
     rep_index: usize,
     support_ref: Option<AllocationReference>,
-    face_surface: Option<&'a SolvedSurfaceGeometry>,
+    face_surface: Option<(&'a cadmpeg_ir::ids::SurfaceId, &'a SolvedSurfaceGeometry)>,
     refusal: &mut crate::nurbs::LaneRefusals,
 ) -> Option<(SolvedSurfaceGeometry, ConsolidatedCarrierChart<'a>, bool)> {
     if let Some(sref) = support_ref {
-        if let Some(support_rec) =
+        if let Some(raw_support) =
             super::standard_carriers::resolve_ref(env.journal, rep_index, sref)
         {
+            let support_rec = env
+                .journal
+                .index(raw_support.source_index(), raw_support.source_range().start)
+                .and_then(|start_index| {
+                    super::standard_carriers::unwrap_surface_alias_record(
+                        env.data,
+                        env.sources,
+                        env.journal,
+                        start_index,
+                        raw_support,
+                        0,
+                    )
+                })
+                .map_or(raw_support, |(_, resolved, _)| resolved);
             match (support_rec.family(), support_rec.class()) {
                 (ConsolidatedFamily::A, 0x34) => {
                     let pos = support_rec.byte_offset();
@@ -436,7 +455,7 @@ fn resolve_support_surface_and_chart<'a>(
                         return Some((
                             SolvedSurfaceGeometry::Nurbs((*nurbs).clone()),
                             ConsolidatedCarrierChart::Identity,
-                            matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
+                            matches!(face_surface, Some((_, SolvedSurfaceGeometry::Nurbs(_)))),
                         ));
                     }
                     if let Some(cached) = env.a5_multi_extent_cache.borrow().get(&pos) {
@@ -444,7 +463,7 @@ fn resolve_support_surface_and_chart<'a>(
                             (
                                 SolvedSurfaceGeometry::Nurbs(nurbs),
                                 ConsolidatedCarrierChart::Identity,
-                                matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
+                                matches!(face_surface, Some((_, SolvedSurfaceGeometry::Nurbs(_)))),
                             )
                         });
                     }
@@ -478,7 +497,7 @@ fn resolve_support_surface_and_chart<'a>(
                         return Some((
                             SolvedSurfaceGeometry::Nurbs(nurbs),
                             ConsolidatedCarrierChart::Identity,
-                            matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
+                            matches!(face_surface, Some((_, SolvedSurfaceGeometry::Nurbs(_)))),
                         ));
                     }
                 }
@@ -542,18 +561,105 @@ fn resolve_support_surface_and_chart<'a>(
                         }
                     }
                 }
+                (ConsolidatedFamily::B, 0x2d) => {
+                    if let Some((nurbs, rev_chart)) =
+                        env.b2_revolutions.get(&support_rec.byte_offset())
+                    {
+                        let attach = matches!(
+                            face_surface,
+                            Some((id, SolvedSurfaceGeometry::Nurbs(_)))
+                                if env.face_revolution_charts.get(id) == Some(rev_chart)
+                        );
+                        return Some((
+                            SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
+                            ConsolidatedCarrierChart::Revolution(*rev_chart),
+                            attach,
+                        ));
+                    }
+                }
                 _ => {}
             }
         }
     }
-    if let Some(SolvedSurfaceGeometry::Nurbs(nurbs)) = face_surface {
-        return Some((
-            SolvedSurfaceGeometry::Nurbs(nurbs.clone()),
-            ConsolidatedCarrierChart::Identity,
-            true,
-        ));
+    if let Some((face_surface_id, SolvedSurfaceGeometry::Nurbs(nurbs))) = face_surface {
+        let chart = env
+            .face_revolution_charts
+            .get(face_surface_id)
+            .copied()
+            .map_or(
+                ConsolidatedCarrierChart::Identity,
+                ConsolidatedCarrierChart::Revolution,
+            );
+        return Some((SolvedSurfaceGeometry::Nurbs(nurbs.clone()), chart, true));
     }
     None
+}
+
+fn reparameterize_revolution_pcurve(
+    ctx: &DecodeContext<'_>,
+    pcurve: &PcurveGeometry,
+    rev_chart: RevolutionChart,
+    range: [f64; 2],
+) -> Result<Option<PcurveGeometry>, CodecError> {
+    if let PcurveGeometry::Line(line) = pcurve {
+        let origin = line.origin().get();
+        let direction = *line.direction().as_raw();
+        if direction.v == 0.0 {
+            let mapped_v = rev_chart.map_v(origin.v);
+            if mapped_v.is_finite() {
+                if let Ok(mapped) = LinePcurve::try_new(Point2::new(origin.u, mapped_v), direction)
+                {
+                    return Ok(Some(PcurveGeometry::Line(mapped)));
+                }
+            }
+        }
+    }
+    let limit = std::cell::Cell::new(None);
+    let fit = super::rolling_ball_patch::fit_edge_with_error_seeded(
+        range,
+        super::rolling_ball_patch::pcurve_seed_knots(pcurve),
+        |t| {
+            let uv = match cadmpeg_ir::eval::decode::outer_refusal(
+                cadmpeg_ir::eval::decode::pcurve_uv(ctx, pcurve, t),
+            )
+            .and_then(cadmpeg_ir::eval::finite_or_refusal)
+            {
+                Ok(Some(value)) => value.get(),
+                Ok(None) => return None,
+                Err(error) => {
+                    limit.set(Some(error));
+                    return None;
+                }
+            };
+            let mapped_v = rev_chart.map_v(uv.v);
+            if !mapped_v.is_finite() {
+                return None;
+            }
+            Some([uv.u, mapped_v, 0.0])
+        },
+        REVOLUTION_PCURVE_FIT_TOLERANCE,
+    );
+    if let Some(error) = limit.into_inner() {
+        return Err(error.into());
+    }
+    let Some(fit) = fit else {
+        return Ok(None);
+    };
+    let poles = fit
+        .control_points()
+        .iter()
+        .map(|point| {
+            let p = point.get();
+            Point2::new(p.x, p.y)
+        })
+        .collect();
+    let weights: Option<Vec<f64>> = fit.weights().map(|w| w.iter().map(|v| v.get()).collect());
+    let Ok(nurbs) =
+        PcurveNurbs::from_lanes(fit.degree(), fit.knots().clone(), poles, weights, false)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(PcurveGeometry::Nurbs { nurbs }))
 }
 
 fn lift_pcurve_with_chart(
@@ -717,7 +823,7 @@ fn build_general_lifted_plan(
                 SurfaceGeometry::Solved(solved)
                     if !matches!(solved, SolvedSurfaceGeometry::Unknown { .. }) =>
                 {
-                    Some(solved)
+                    Some((&s.id, solved))
                 }
                 _ => None,
             });
@@ -819,6 +925,20 @@ fn build_general_lifted_plan(
             }
             if matched_ends != 2 {
                 continue;
+            }
+            if attach_nurbs_pcurve {
+                if let ConsolidatedCarrierChart::Revolution(rev_chart) = chart {
+                    if let Some(warped) = reparameterize_revolution_pcurve(
+                        ctx,
+                        &pcurve_out,
+                        rev_chart,
+                        curve_range.endpoints(),
+                    )? {
+                        pcurve_out = warped;
+                    } else {
+                        attach_nurbs_pcurve = false;
+                    }
+                }
             }
             let attachable_pcurve = coedge_index
                 .filter(|&ci| attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty())
@@ -1067,6 +1187,18 @@ pub(in crate::families) fn attach_with_journal(
     let tori: HashMap<_, _> = b2_tori_from_records(data, records)
         .map(|torus| (torus.pos, torus))
         .collect();
+    let revolution_map = super::standard_carriers::resolve_b2_revolutions(
+        admission.context(),
+        ir,
+        super::standard_carriers::JournalCarrierSource {
+            data,
+            sources,
+            records,
+            journal,
+            a5_carriers: freeform_surfaces,
+        },
+        refusal,
+    )?;
     let curve_indices: HashMap<_, _> = ir
         .geometry
         .curves
@@ -1221,6 +1353,8 @@ pub(in crate::families) fn attach_with_journal(
                         cones: &cones,
                         spheres: &spheres,
                         tori: &tori,
+                        b2_revolutions: &revolution_map.by_pos,
+                        face_revolution_charts: &revolution_map.by_face_surface,
                         loop_faces: &loop_faces,
                         faces: &faces,
                         surfaces: &surfaces,
@@ -1310,6 +1444,8 @@ pub(in crate::families) fn attach_with_journal(
                         cones: &cones,
                         spheres: &spheres,
                         tori: &tori,
+                        b2_revolutions: &revolution_map.by_pos,
+                        face_revolution_charts: &revolution_map.by_face_surface,
                         loop_faces: &loop_faces,
                         faces: &faces,
                         surfaces: &surfaces,
@@ -1806,6 +1942,8 @@ pub(in crate::families) fn attach_with_journal(
                     cones: &cones,
                     spheres: &spheres,
                     tori: &tori,
+                    b2_revolutions: &revolution_map.by_pos,
+                    face_revolution_charts: &revolution_map.by_face_surface,
                     loop_faces: &loop_faces,
                     faces: &faces,
                     surfaces: &surfaces,
@@ -2083,5 +2221,357 @@ mod tests {
         assert_eq!(pcurve_isoparametric(&iso_u), Some(true));
         assert_eq!(pcurve_isoparametric(&diagonal), Some(false));
         assert_eq!(pcurve_isoparametric(&diagonal_nurbs), Some(false));
+    }
+
+    #[test]
+    fn build_general_lifted_plan_preserves_revolution_angular_chart_and_reparameterizes_pcurve() {
+        use cadmpeg_ir::document::CadIr;
+        use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
+        use cadmpeg_ir::geometry::intersection_curves::{
+            IntcurveSupportContext, IntcurveSupportSide,
+        };
+        use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
+        use cadmpeg_ir::geometry::{
+            Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry, SolvedSurfaceGeometry,
+            Surface, SurfaceGeometry,
+        };
+        use cadmpeg_ir::ids::{
+            CoedgeId, CurveId, EdgeId, FaceId, LoopId, PointId, ProceduralCurveId, ShellId,
+            SurfaceId, VertexId,
+        };
+        use cadmpeg_ir::topology::{
+            Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing,
+            Point, Sense, Vertex,
+        };
+        use std::collections::HashMap;
+
+        fn b2_frame(class: u8, payload: &[u8]) -> Vec<u8> {
+            let mut out = vec![
+                0xb2,
+                0x03,
+                class,
+                u8::try_from(payload.len()).expect("len fits u8"),
+                0x05,
+            ];
+            out.extend_from_slice(payload);
+            out
+        }
+
+        // Rec 0 (addr 1): B_16 linear axial profile at x=10, y=0, z in [0, 5]
+        let mut prof_pl = vec![0x05, 0x09, 0x0c];
+        for k in [0.0_f64, 5.0] {
+            prof_pl.extend_from_slice(&k.to_le_bytes());
+        }
+        prof_pl.push(0x01);
+        for p in [[10.0_f64, 0.0, 0.0], [10.0, 0.0, 5.0]] {
+            for c in p {
+                prof_pl.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        prof_pl.extend_from_slice(&[0x05, 0x05]);
+        for v in [0.0_f64, 5.0, 1.0, 0.0] {
+            prof_pl.extend_from_slice(&v.to_le_bytes());
+        }
+        prof_pl.extend_from_slice(&[0x00, 0x07]);
+
+        // Rec 1 (addr 2): B_2d quarter-turn revolution [0, FRAC_PI_2] around Z
+        let mut rev_pl = vec![0x05];
+        for val in [
+            0.0_f64,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            0.0,
+            std::f64::consts::FRAC_PI_2,
+            0.0,
+            5.0,
+        ] {
+            rev_pl.extend_from_slice(&val.to_le_bytes());
+        }
+        rev_pl.extend_from_slice(&[0x05, 0x05]);
+        for val in [1.0_f64, 1.0, 1.0, 0.0] {
+            rev_pl.extend_from_slice(&val.to_le_bytes());
+        }
+        rev_pl.push(0x01);
+        rev_pl.extend_from_slice(&std::f64::consts::FRAC_PI_4.to_le_bytes());
+
+        // Rec 2 (addr 3): B_21 (0x1e) native angular pcurve u=2.5, v_ang(t)=FRAC_PI_2 * t (support back 1 -> 0x05)
+        let mut pc_pl = vec![0x05, 0x1e];
+        pc_pl.extend_from_slice(&1.0_f64.to_le_bytes());
+        pc_pl.extend_from_slice(&[0x05, 0x09, 0x0c]);
+        for k in [0.0_f64, 1.0] {
+            pc_pl.extend_from_slice(&k.to_le_bytes());
+        }
+        for uv in [[2.5_f64, 0.0], [2.5, std::f64::consts::FRAC_PI_2]] {
+            for val in uv {
+                pc_pl.extend_from_slice(&val.to_le_bytes());
+            }
+        }
+
+        // Rec 3 (addr 4): B_5e edge placeholder
+        let e5_pl = [0x03, 0x03, 0x03, 0x03, 0x03, 0x21];
+        // Rec 4 (addr 5): B_5f face carrier pointing to Rec 1 (back 3 -> 0x0d), owners Rec 5/6 (0x03, 0x07)
+        let f5_pl = vec![0x83, 0x0d, 0x03, 0x07, 0x05];
+        // Rec 5 (addr 6): B_62 owner0 (rep Rec 2 back 3 -> 0x0d, edge Rec 3 back 2 -> 0x09, carrier Rec 1 back 4 -> 0x11)
+        let o62_0_pl = vec![0x85, 0x0d, 0x09, 0x0d, 0x09, 0x11, 0x01];
+        // Rec 6 (addr 7): B_62 owner1 (rep Rec 2 back 4 -> 0x11, edge Rec 3 back 3 -> 0x0d, carrier Rec 1 back 5 -> 0x15)
+        let o62_1_pl = vec![0x85, 0x11, 0x0d, 0x11, 0x0d, 0x15, 0x01];
+
+        let stream = [
+            b2_frame(0x16, &prof_pl),
+            b2_frame(0x2d, &rev_pl),
+            b2_frame(0x21, &pc_pl),
+            b2_frame(0x5e, &e5_pl),
+            b2_frame(0x5f, &f5_pl),
+            b2_frame(0x62, &o62_0_pl),
+            b2_frame(0x62, &o62_1_pl),
+        ]
+        .concat();
+        let records = consolidated_records(&stream);
+        let arena = cadmpeg_core::decode::DecodeArena::new();
+        let policy = cadmpeg_core::decode::DecodePolicy::service();
+        let (ctx, _) =
+            cadmpeg_core::decode::DecodeContext::from_root_bytes(&stream, &arena, &policy)
+                .expect("context");
+        let journal = AllocationJournal::with_sources(&stream, &[], &records);
+
+        let mut ir = CadIr::empty();
+        let surface_id = SurfaceId::mint("catia:test:rev-surf#0").expect("sid");
+        let face_id = FaceId::mint("catia:test:rev-face#0").expect("fid");
+        let loop_id = LoopId::mint("catia:test:rev-loop#0").expect("lid");
+        let p0_id = PointId::mint("catia:test:p0#0").expect("p0");
+        let p1_id = PointId::mint("catia:test:p1#0").expect("p1");
+        let v0_id = VertexId::mint("catia:test:v0#0").expect("v0");
+        let v1_id = VertexId::mint("catia:test:v1#0").expect("v1");
+        let proc_id = ProceduralCurveId::mint("catia:test:proc#0").expect("proc");
+        let curve_id = CurveId::mint("catia:test:curve#0").expect("cid");
+        let edge_id = EdgeId::mint("catia:test:edge#0").expect("eid");
+        let coedge_id = CoedgeId::mint("catia:test:coedge#0").expect("ceid");
+
+        ir.geometry.surfaces.push(Surface {
+            id: surface_id.clone(),
+            geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
+            source_object: Some(
+                crate::assemble::cgm_source_key("carrier", format_args!("{:06x}", 5)).expect("key"),
+            ),
+        });
+        let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
+        let mut refusal = crate::nurbs::LaneRefusals::new();
+        let bound = super::super::standard_carriers::bind_journal_standard_surfaces(
+            &ctx,
+            &mut ir,
+            &mut annotations,
+            super::super::standard_carriers::JournalCarrierSource {
+                data: &stream,
+                sources: &[],
+                records: &records,
+                journal: &journal,
+                a5_carriers: &[],
+            },
+            &mut refusal,
+        )
+        .expect("bind");
+        assert_eq!(bound, 1);
+
+        let start_pt = Point3::new(10.0, 0.0, 2.5);
+        let end_pt = Point3::new(0.0, 10.0, 2.5);
+        ir.geometry.points.push(Point::new(
+            p0_id.clone(),
+            cadmpeg_ir::units::FinitePoint3::new(start_pt).expect("finite p0"),
+            None,
+        ));
+        ir.geometry.points.push(Point::new(
+            p1_id.clone(),
+            cadmpeg_ir::units::FinitePoint3::new(end_pt).expect("finite p1"),
+            None,
+        ));
+        ir.geometry.vertices.push(Vertex {
+            id: v0_id.clone(),
+            point: p0_id,
+            tolerance: None,
+        });
+        ir.geometry.vertices.push(Vertex {
+            id: v1_id.clone(),
+            point: p1_id,
+            tolerance: None,
+        });
+        ir.geometry.faces.push(Face {
+            id: face_id.clone(),
+            shell: ShellId::mint("catia:test:shell#0").expect("shid"),
+            surface: surface_id.clone(),
+            sense: Sense::Forward,
+            loops: FaceLoops::Unspecified {
+                loops: vec![loop_id.clone()],
+            },
+            name: None,
+            color: None,
+            tolerance: None,
+        });
+        ir.geometry.loops.push(Loop {
+            id: loop_id.clone(),
+            face: face_id,
+            boundary: LoopBoundary::Ring(LoopRing::single(coedge_id.clone())),
+        });
+        ir.geometry.procedural_curves.push(ProceduralCurve::new(
+            proc_id.clone(),
+            ProceduralCurveDefinition::Intersection {
+                context: IntcurveSupportContext::without_discontinuities(
+                    std::array::from_fn(|_| IntcurveSupportSide {
+                        surface: Some(surface_id.clone()),
+                        pcurve: None,
+                    }),
+                    [0.0, 1.0],
+                )
+                .expect("intcurve ctx"),
+                asm: None,
+                cache: None,
+            },
+        ));
+        ir.geometry.curves.push(Curve {
+            id: curve_id,
+            geometry: CurveGeometry::Procedural {
+                construction: proc_id,
+                cache: Some(SolvedCurveGeometry::Unknown { record: None }),
+            },
+            parameter_range: None,
+            source_object: None,
+        });
+        ir.geometry.edges.push(Edge {
+            id: edge_id.clone(),
+            carrier: EdgeCarrier::unbounded(Some(ir.geometry.curves[0].id.clone())),
+            ends: Some(EdgeEnds::new(v0_id.clone(), v1_id.clone())),
+            tolerance: None,
+        });
+        ir.geometry.coedges.push(Coedge {
+            id: coedge_id.clone(),
+            owner_loop: loop_id,
+            edge: edge_id.clone(),
+            radial_next: coedge_id,
+            sense: Sense::Forward,
+            pcurves: Vec::new(),
+            use_curve: None,
+        });
+
+        let rev_map = super::super::standard_carriers::resolve_b2_revolutions(
+            &ctx,
+            &ir,
+            super::super::standard_carriers::JournalCarrierSource {
+                data: &stream,
+                sources: &[],
+                records: &records,
+                journal: &journal,
+                a5_carriers: &[],
+            },
+            &mut refusal,
+        )
+        .expect("rev map");
+        assert_eq!(rev_map.by_pos.len(), 1);
+        assert!(rev_map.by_face_surface.contains_key(&surface_id));
+
+        let a5_by_pos = HashMap::new();
+        let a5_multi_extent_cache = std::cell::RefCell::new(HashMap::new());
+        let jets = HashMap::new();
+        let planes = HashMap::new();
+        let cylinders = HashMap::new();
+        let cones = HashMap::new();
+        let spheres = HashMap::new();
+        let tori = HashMap::new();
+        let loop_faces: HashMap<_, _> = ir
+            .geometry
+            .loops
+            .iter()
+            .map(|l| (l.id.clone(), l.face.clone()))
+            .collect();
+        let faces: HashMap<_, _> = ir
+            .geometry
+            .faces
+            .iter()
+            .map(|f| (f.id.clone(), f))
+            .collect();
+        let surfaces: HashMap<_, _> = ir
+            .geometry
+            .surfaces
+            .iter()
+            .map(|s| (s.id.clone(), s))
+            .collect();
+        let edge_coedges: HashMap<_, _> = [(edge_id, vec![0usize])].into_iter().collect();
+        let vertex_indices: HashMap<_, _> =
+            [(v0_id, 0usize), (v1_id, 1usize)].into_iter().collect();
+
+        let env = super::LiftedPlanContext {
+            ctx: &ctx,
+            ir: &ir,
+            data: &stream,
+            sources: &[],
+            journal: &journal,
+            a5_by_pos: &a5_by_pos,
+            a5_multi_extent_cache: &a5_multi_extent_cache,
+            jets: &jets,
+            planes: &planes,
+            cylinders: &cylinders,
+            cones: &cones,
+            spheres: &spheres,
+            tori: &tori,
+            b2_revolutions: &rev_map.by_pos,
+            face_revolution_charts: &rev_map.by_face_surface,
+            loop_faces: &loop_faces,
+            faces: &faces,
+            surfaces: &surfaces,
+            edge_coedges: &edge_coedges,
+            vertex_indices: &vertex_indices,
+        };
+        let plan = super::build_general_lifted_plan(
+            &env,
+            super::LiftedEdgeTarget {
+                edge_index: 0,
+                curve_index: 0,
+                procedure_index: 0,
+                start_pos: start_pt,
+                end_pos: end_pt,
+            },
+            &[(&records[2], Some([0.0, 1.0]), Some(5))],
+            &mut refusal,
+        )
+        .expect("no resource error")
+        .expect("lifted revolution plan");
+
+        let angle = std::f64::consts::FRAC_PI_8;
+        let expected = Point3::new(10.0 * angle.cos(), 10.0 * angle.sin(), 2.5);
+        let lifted_pt = eval::decode::curve_point(
+            EvaluationAdmission::Standard,
+            &CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(plan.curve_cache)),
+            0.25,
+        )
+        .expect("lifted pt")
+        .get();
+        assert!(lifted_pt.distance(expected) < 1.0e-4);
+
+        assert_eq!(plan.face_pcurves.len(), 1);
+        let attached_pcurve = &plan.face_pcurves[0].1;
+        let uv = eval::decode::pcurve_uv(EvaluationAdmission::Standard, attached_pcurve, 0.25)
+            .expect("uv")
+            .get();
+        let SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ref rev_surf)) =
+            ir.geometry.surfaces[0].geometry
+        else {
+            panic!("expected NURBS face surface");
+        };
+        let surf_pt =
+            eval::decode::nurbs_surface_point(EvaluationAdmission::Standard, rev_surf, uv.u, uv.v)
+                .expect("surface pt")
+                .get();
+        assert!(
+            surf_pt.distance(expected) < 1.0e-4,
+            "attached revolution pcurve did not reparameterize to NURBS chart: dist={}",
+            surf_pt.distance(expected)
+        );
     }
 }

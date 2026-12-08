@@ -276,7 +276,128 @@
           "native_ref": "fcstd:native:object#Sketch"
         }
       ],
-      "names": [],
+      "names": [
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:11%40location7"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face3;:H8eb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:7%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face1;:H8eb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "face",
+            "value": "fcstd:model:face#Body:Shape:Body.Shape.brp:9%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Face2;:H8eb,F"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:3%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge1;:H8eb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:4%40location1"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge2;:H8eb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "edge",
+            "value": "fcstd:model:edge#Body:Shape:Body.Shape.brp:5%40location7"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Edge3;:H8eb,E"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:1%40location8"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex1;:H8eb,V"
+              }
+            }
+          }
+        ],
+        [
+          {
+            "kind": "vertex",
+            "value": "fcstd:model:vertex#Body:Shape:Body.Shape.brp:2%40location8"
+          },
+          {
+            "native": {
+              "codec": "fcstd",
+              "value": {
+                "kind": "text",
+                "value": "Vertex2;:H8eb,V"
+              }
+            }
+          }
+        ]
+      ],
       "parameters": [
         {
           "definition": {

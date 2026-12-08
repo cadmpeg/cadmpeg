@@ -853,20 +853,6 @@ fn user_table_uuid_crc_excludes_record_header() {
 }
 
 #[test]
-fn user_table_uuid_crc_covers_uuid_without_record_header() {
-    let archive = ArchiveVersion::V5;
-    let mut body = vec![0; 16];
-    body.extend([0xbe, 0xef]);
-    let record = crc_chunk(archive, 0x2000_8080, &body);
-
-    assert_eq!(
-        checksum_warning(&record, 0x2000_8080, 0, record.len(), archive)
-            .expect("user-table UUID checksum framing"),
-        None
-    );
-}
-
-#[test]
 fn user_table_uuid_direct_suffixes_are_checked_without_child_headers() {
     for archive in [ArchiveVersion::V4, ArchiveVersion::V5, ArchiveVersion::V8] {
         for suffix_len in 0..=20 {

@@ -17,6 +17,7 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
+mod derives;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -40,7 +41,8 @@ pub(crate) fn inspect<'a>(
             "f3z root member {model_root} is not present in the archive"
         ))
     })?;
-    let classified = archive::classify_members(ctx, scan, false)?;
+    let classified =
+        archive::classify_members(ctx, scan, &std::collections::BTreeMap::new(), false)?;
     let member_count = scan
         .entries
         .iter()
@@ -85,6 +87,7 @@ fn compose(
         operation_poses,
         mut scene_sources,
         joints,
+        walk,
     ) = session.take_member(ctx, &model_root, members)?;
     let source = ir
         .source
@@ -135,14 +138,26 @@ fn compose(
     if ctx.container_only() {
         members.clear();
         report.losses.append(&mut outer_losses);
-        return finalize_result(ctx, ir, source, report, fidelity, merge::Stated::default());
+        return finalize_result(
+            ctx,
+            ir,
+            source,
+            report,
+            fidelity,
+            merge::Stated::default(),
+            FinalizeReads {
+                followed: &derives::Followed::default(),
+                root: None,
+            },
+        );
     }
 
+    let mut followed = derives::resolve(ctx, session)?;
     let (merged, stated) = merge::merge_archive(
         ctx,
         session,
         members,
-        (operation_poses, &mut scene_sources, joints),
+        (operation_poses, &mut scene_sources, joints, &mut followed),
         &mut ir,
         &mut report,
         &mut fidelity,
@@ -165,7 +180,18 @@ fn compose(
         &mut report.losses,
     )?;
     report.losses.append(&mut outer_losses);
-    finalize_result(ctx, ir, source, report, fidelity, stated)
+    finalize_result(
+        ctx,
+        ir,
+        source,
+        report,
+        fidelity,
+        stated,
+        FinalizeReads {
+            followed: &followed,
+            root: Some((session, &walk)),
+        },
+    )
 }
 
 /// Gives each given-up part in `stream` that keeps only a digest a copy of
@@ -215,6 +241,15 @@ fn inline_given_up_parts(
     Ok(())
 }
 
+/// The reads that `finalize_result` applies to a merged document beyond the
+/// archive's stated content: the derive sources the root follows, and the walk
+/// of the stored states of the root member.
+#[derive(Clone, Copy)]
+struct FinalizeReads<'a, 's> {
+    followed: &'a derives::Followed,
+    root: Option<(&'a F3zSession<'s>, &'a session::RootWalk)>,
+}
+
 fn finalize_result(
     ctx: &DecodeContext<'_>,
     mut ir: cadmpeg_ir::CadIr,
@@ -222,7 +257,9 @@ fn finalize_result(
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
     stated: merge::Stated,
+    reads: FinalizeReads<'_, '_>,
 ) -> Result<Decoded, CodecError> {
+    let FinalizeReads { followed, root } = reads;
     let merge::Stated {
         instance_scopes,
         mut joints,
@@ -257,25 +294,55 @@ fn finalize_result(
         .collect();
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
-    cadmpeg_ir::design::projection::project_layer(
-        ctx,
-        "f3d",
-        &mut ir,
-        &mut body.losses,
-        |ir, losses| {
-            projected = crate::design_v11::project(
-                ctx,
-                ir,
-                depth,
-                &joints,
-                &linear_tolerances,
-                None,
-                losses,
-            )?;
-            Ok(())
-        },
-    )?;
+    let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
+        cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            "f3d",
+            &mut ir,
+            &mut body.losses,
+            |ir, losses| {
+                projected = crate::design_v11::project(
+                    ctx,
+                    ir,
+                    depth,
+                    &joints,
+                    &linear_tolerances,
+                    crate::design_v11::Reads {
+                        document: None,
+                        walk,
+                    },
+                    losses,
+                )?;
+                Ok(())
+            },
+        )
+    };
+    let walked = root.map(|(session, root)| {
+        session.archive.with_charged_member_scan(
+            ctx,
+            &session.scan,
+            &session.model_root,
+            |local, scan| {
+                Ok(project(
+                    local,
+                    Some(&crate::design_v11::Walk {
+                        scan,
+                        scope_histories: &root.scope_histories,
+                        history_owners: &root.history_owners,
+                        fidelity: &source_fidelity,
+                    }),
+                ))
+            },
+        )
+    });
+    match walked {
+        Some(Ok(projection)) => projection?,
+        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(_)) | None => project(ctx, None)?,
+    }
+    source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
     crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
+    derives::apply(ctx, &mut ir, followed, &mut body.losses, &mut body.notes)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

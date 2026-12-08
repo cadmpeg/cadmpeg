@@ -670,3 +670,255 @@ fn a_body_past_the_primary_stop_keeps_its_stored_linear_resolution() {
         );
     });
 }
+
+/// The PS-25 fields of `form` that a [`declared_body`] can set, each with a
+/// nonzero value.
+///
+/// [`declared_body`]: crate::test_support::test_streams::declared_body
+fn unprojected_fields(form: u8) -> Vec<(&'static str, u32)> {
+    [
+        ("lattice", 36, 35),
+        ("mesh", 34, 34),
+        ("polyline", 34, 34),
+        ("boundary_lattice", 36, 36),
+        ("boundary_mesh", 34, 34),
+        ("boundary_polyline", 34, 34),
+        ("mesh_offset_data", 34, 34),
+        ("child", 12, 29),
+        ("lowest_node_id", 5, 29),
+    ]
+    .into_iter()
+    .filter(|(_, _, first_form)| form >= *first_form)
+    .map(|(name, value, _)| (name, value))
+    .collect()
+}
+
+#[test]
+fn terminated_declared_body_that_a_shell_names_is_admitted_with_its_unprojected_fields() {
+    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
+    for form in [27, 29, 34, 35, 36] {
+        let all = unprojected_fields(form);
+        for set in [&[][..], &all[..]] {
+            let bytes = primary_terminated_declared_body_stream(form, set);
+            with_decode_context(|_ctx| {
+                let graph = parse(&bytes);
+                assert!(graph.primary_node_refusals().is_empty(), "{form} {set:?}");
+                assert!(graph.get(NodeKind::Body, 2).is_some(), "{form} {set:?}");
+                assert_eq!(
+                    graph.body_unprojected_fields(2),
+                    set.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                    "{form} {set:?}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn terminated_declared_body_that_no_shell_names_keeps_the_base_layout_rule() {
+    use crate::test_support::test_streams::declared_body;
+    for form in [27, 29, 34, 35, 36] {
+        let mut bytes = header(13006, true);
+        let start = bytes.len();
+        bytes.extend(declared_body(form, 3, &[]));
+        bytes.extend(END);
+        with_decode_context(|_ctx| {
+            let graph = parse(&bytes);
+            let refused = form >= 34;
+            assert_eq!(
+                graph.kind_count(NodeKind::Body),
+                usize::from(!refused),
+                "{form}"
+            );
+            assert_eq!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .map(|(kind, _, range)| (*kind, range.start))
+                    .collect::<Vec<_>>(),
+                if refused {
+                    vec![(NodeKind::Body, start)]
+                } else {
+                    vec![]
+                },
+                "{form}"
+            );
+        });
+    }
+}
+
+#[test]
+fn terminated_declared_body_with_another_field_name_is_refused() {
+    use crate::test_support::test_streams::primary_terminated_declared_body_stream;
+    for (form, from, to) in [
+        (34, &b"\x08polyline"[..], &b"\x08polylind"[..]),
+        (35, b"\x07lattice", b"\x07latticf"),
+        (36, b"\x07lattice", b"\x07latticf"),
+    ] {
+        let mut bytes = primary_terminated_declared_body_stream(form, &[]);
+        let at = bytes
+            .windows(from.len())
+            .position(|window| window == from)
+            .unwrap();
+        bytes.splice(at..at + from.len(), to.iter().copied());
+        let start = bytes
+            .windows(2)
+            .position(|window| window == [0, 12])
+            .unwrap();
+        with_decode_context(|_ctx| {
+            let graph = parse(&bytes);
+            assert_eq!(graph.kind_count(NodeKind::Body), 0, "{form}");
+            assert!(
+                graph
+                    .primary_node_refusals()
+                    .iter()
+                    .any(|(kind, _, range)| *kind == NodeKind::Body && range.start == start),
+                "{form}"
+            );
+        });
+    }
+}
+
+mod child_lists {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use crate::topology::primary_edges::{child_parts, BodyLinks, RegionLinks};
+
+    const NULL: u32 = 1;
+
+    type Links = (BTreeMap<u32, BodyLinks>, BTreeMap<u32, RegionLinks>);
+
+    /// A named change that breaks one link of [`chain`].
+    type Break = (&'static str, fn(&mut Links));
+
+    /// A parent BODY 2 whose `child` list is 12, 447, 446, each the owner of
+    /// one REGION of BODY 2 with that region's SHELL.
+    fn chain() -> Links {
+        let body = |owner, child, next, previous, region, shell| BodyLinks {
+            owner: Some(owner),
+            child: Some(child),
+            next: Some(next),
+            previous: Some(previous),
+            region: Some(region),
+            shell: Some(shell),
+        };
+        let bodies = BTreeMap::from([
+            (2, body(NULL, 12, NULL, NULL, 9, 5)),
+            (12, body(2, NULL, 447, NULL, 9, 5)),
+            (447, body(2, NULL, 446, 12, 24, 426)),
+            (446, body(2, NULL, NULL, 447, 445, 436)),
+        ]);
+        let regions = BTreeMap::from([
+            (9, [Some(12), Some(2), Some(5)]),
+            (24, [Some(447), Some(2), Some(426)]),
+            (445, [Some(446), Some(2), Some(436)]),
+        ]);
+        (bodies, regions)
+    }
+
+    /// Every BODY and REGION node of [`chain`].
+    fn all_selected() -> BTreeSet<u32> {
+        BTreeSet::from([2, 12, 447, 446, 9, 24, 445])
+    }
+
+    fn parts(links: &Links, named: &[u32], selected: &BTreeSet<u32>) -> BTreeMap<u32, Vec<u32>> {
+        child_parts(
+            &links.0,
+            &links.1,
+            &named.iter().copied().collect::<BTreeSet<_>>(),
+            selected,
+        )
+    }
+
+    #[test]
+    fn a_child_list_of_region_owners_reads_as_the_parts_of_its_body() {
+        let links = chain();
+        assert_eq!(
+            parts(&links, &[2], &all_selected()),
+            BTreeMap::from([(2, vec![12, 447, 446])])
+        );
+        assert!(parts(&links, &[], &all_selected()).is_empty());
+    }
+
+    #[test]
+    fn a_child_list_is_refused_whole_when_one_member_breaks_a_link() {
+        let breaks: [Break; 13] = [
+            ("another owner", |links| {
+                links.0.get_mut(&447).unwrap().owner = Some(3);
+            }),
+            ("another previous", |links| {
+                links.0.get_mut(&446).unwrap().previous = Some(12);
+            }),
+            ("a head with a previous", |links| {
+                links.0.get_mut(&12).unwrap().previous = Some(446);
+            }),
+            ("a head with no previous field", |links| {
+                links.0.get_mut(&12).unwrap().previous = None;
+            }),
+            ("a region of another owner", |links| {
+                links.1.get_mut(&24).unwrap()[0] = Some(446);
+            }),
+            ("a region of another body", |links| {
+                links.1.get_mut(&24).unwrap()[1] = Some(3);
+            }),
+            ("another shell", |links| {
+                links.0.get_mut(&447).unwrap().shell = Some(999);
+            }),
+            ("a null region shell", |links| {
+                links.0.get_mut(&447).unwrap().shell = Some(NULL);
+                links.1.get_mut(&24).unwrap()[2] = Some(NULL);
+            }),
+            ("no region field", |links| {
+                links.0.get_mut(&447).unwrap().region = None;
+            }),
+            ("a region that is no REGION", |links| {
+                links.0.get_mut(&447).unwrap().region = Some(446);
+            }),
+            ("a next that is no BODY", |links| {
+                links.0.get_mut(&447).unwrap().next = Some(24);
+            }),
+            ("a cycle", |links| {
+                links.0.get_mut(&446).unwrap().next = Some(12);
+            }),
+            ("no next field", |links| {
+                links.0.get_mut(&446).unwrap().next = None;
+            }),
+        ];
+        for (name, break_link) in breaks {
+            let mut links = chain();
+            break_link(&mut links);
+            assert!(parts(&links, &[2], &all_selected()).is_empty(), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_child_list_needs_each_of_its_nodes_read() {
+        for refused in [2, 447, 24] {
+            let mut selected = all_selected();
+            selected.remove(&refused);
+            assert!(parts(&chain(), &[2], &selected).is_empty(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_child_list_is_refused_when_a_shell_names_a_member() {
+        assert!(parts(&chain(), &[2, 447], &all_selected()).is_empty());
+    }
+
+    #[test]
+    fn a_body_that_lists_itself_has_no_parts() {
+        let mut links = chain();
+        let parent = links.0.get_mut(&2).unwrap();
+        parent.child = Some(2);
+        parent.owner = Some(2);
+        links.1.insert(9, [Some(2), Some(2), Some(5)]);
+        assert!(parts(&links, &[2], &all_selected()).is_empty());
+    }
+
+    #[test]
+    fn a_body_with_a_null_child_has_no_parts() {
+        let mut links = chain();
+        links.0.get_mut(&2).unwrap().child = Some(NULL);
+        assert!(parts(&links, &[2], &all_selected()).is_empty());
+    }
+}

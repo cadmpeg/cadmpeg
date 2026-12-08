@@ -517,6 +517,7 @@ impl super::Walk<'_, '_> {
                 transform,
                 suppressed: None,
                 visible,
+                excluded_from_bom: None,
                 representation: None,
                 overrides,
                 name: occurrence

@@ -16,3 +16,31 @@ fn sweep_preserves_native_parameters_without_defaulting_unproved_policies() {
         Definition::Native { parameters }
     );
 }
+
+#[test]
+fn nx_swp104_family_follows_its_parameter_class() {
+    let sweep = |class| {
+        label_definition(
+            "SWP104",
+            LabelSources {
+                sweep_class: class,
+                ..LabelSources::default()
+            },
+        )
+    };
+    assert_eq!(
+        sweep(Some("UGS::SWEEP_revolved_parms_mbf")),
+        Definition::Revolve
+    );
+    assert_eq!(sweep(Some("UGS::SWEEP_swept_parms")), Definition::Sweep);
+    for class in [
+        Some("UGS::SWEEP_cable_parms"),
+        Some("UGS::CM_profile"),
+        None,
+    ] {
+        assert!(
+            matches!(sweep(class), Definition::Native { .. }),
+            "{class:?}"
+        );
+    }
+}

@@ -205,14 +205,10 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         if thickness.is_none() {
             source.unstated("the section thickness");
         }
-        BodyForm::Thin(ThinWall {
-            thickness: Thickness::OneSide {
-                value: thickness,
-                side: Some(WallSide::Inside),
-            },
-            ends: None,
-            corner_round: None,
-        })
+        BodyForm::Thin(ThinWall::new(Thickness::OneSide {
+            value: thickness,
+            side: Some(WallSide::Inside),
+        }))
     });
     let [along, against] =
         [along, against].map(|record| source.scalar(record, Quantity::REAL, Fraction::new));

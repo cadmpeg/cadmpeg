@@ -23,6 +23,19 @@ pub(crate) enum Stop {
     Refused(ResourceLimit),
 }
 
+/// The object whose read the walk stopped in: the innermost object whose rule
+/// or class check refused its bytes, or, where no class was resolved, the last
+/// pointer tag read.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StopSite {
+    /// The class of the object, `None` where the tag names no known class.
+    pub(crate) class: Option<Arc<str>>,
+    /// Where the object's tag or declaration starts.
+    pub(crate) at: usize,
+    /// The object's tag word.
+    pub(crate) tag: u16,
+}
+
 pub(crate) type Res<T> = Result<T, Stop>;
 
 /// A `Stop::Bad` with `message`.
@@ -116,6 +129,15 @@ pub(crate) enum V {
     List(Vec<V>),
     Map(BTreeMap<String, V>),
     Ptr(Box<Ptr>),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CabinetTail {
+    pub(crate) name: Option<String>,
+    pub(crate) selector: u16,
+    pub(crate) option: Option<u16>,
+    pub(crate) values: [f64; 2],
+    pub(crate) word: u16,
 }
 
 impl V {
@@ -291,6 +313,56 @@ const PROFILE_FAMILY: [&str; 3] = [
     "moSketchBlockDef_c",
 ];
 
+/// The word that opens a class declaration (`ff ff`).
+const NEW_CLASS_WORD: u16 = 0xffff;
+
+/// Bit 15 of a class tag word.
+const CLASS_TAG_BIT: u16 = 0x8000;
+
+/// A word at or above this value, without bit 15, is data inside a body, not the start of a pointer.
+const DATA_WORD_FLOOR: u16 = 0x1000;
+
+/// A word below this value after a class tag is a count, a flag or a null pointer, whatever the map counter is. A
+/// word from here up to [`DATA_WORD_FLOOR`] names an object only where it is below the map counter.
+const FIELD_WORD_CEILING: u16 = 0x100;
+
+/// The class whose body opens with a u32 mark: the PMARK id that the record names, a number that has no relation to
+/// the map counter.
+const MARK_RECORD_CLASS: &str = "moPMarkRecord_c";
+
+/// The bytes that open an MFC `CString`: the marker of a named object's name after the class tag.
+const CSTRING_MARKER: [u8; 3] = [0xff, 0xfe, 0xff];
+
+/// The length of a class tag word.
+const TAG_LEN: usize = 2;
+
+/// The length of a class declaration's fixed head: `ff ff`, the schema u16 and the name length u16.
+const DECLARATION_HEAD: usize = 6;
+
+/// The shortest class name a declaration carries.
+const SHORTEST_CLASS_NAME: usize = 3;
+
+/// The longest class name a declaration carries.
+const LONGEST_CLASS_NAME: usize = 0x3f;
+
+/// The end of the class declaration that starts at `at` and ends at or before `to`, or `None` where the bytes at `at`
+/// are not a declaration: the head, then a name of identifier characters whose length the head states.
+fn skipped_declaration_end(bytes: &[u8], at: usize, to: usize) -> Option<usize> {
+    let length = usize::from(View::u16_le_at(bytes, at + DECLARATION_HEAD - TAG_LEN)?);
+    if !(SHORTEST_CLASS_NAME..=LONGEST_CLASS_NAME).contains(&length) {
+        return None;
+    }
+    let end = at.checked_add(DECLARATION_HEAD)?.checked_add(length)?;
+    if end > to {
+        return None;
+    }
+    bytes
+        .get(at + DECLARATION_HEAD..end)?
+        .iter()
+        .all(|&byte| byte.is_ascii_alphanumeric() || byte == b'_')
+        .then_some(end)
+}
+
 /// A sketch's profile body: the compressed body of its `sgSketch` tail.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ProfileBody {
@@ -319,6 +391,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) trace: Vec<Trace>,
     /// The file's `swVersion`.
     pub(crate) ver: Option<u32>,
+    pub(crate) compact_base_body: bool,
     /// Rule state shared across the rule modules.
     pub(crate) st: super::rules::State,
     /// Parameter objects read.
@@ -337,11 +410,32 @@ pub(crate) struct Reader<'b> {
     pub(crate) names: HashMap<usize, String>,
     /// The `moPMarkRecord_c` objects read, in stream order.
     pub(crate) marks: Vec<MarkOwner>,
+    pub(crate) native_body_lists: Vec<V>,
+    pub(crate) cabinet_tails: Vec<CabinetTail>,
+    pub(crate) layout_assumptions: Vec<String>,
+    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
     pub(crate) profile_inputs: Vec<(String, String)>,
     /// The seed lists of the feature patterns read, in stream order.
     pub(crate) pattern_seeds: Vec<PatternSeedList>,
+    pub(crate) base_bodies: Vec<BaseBody>,
+    /// The object the latest refused read was in; cleared when a later
+    /// object reads or a speculative read is undone.
+    pub(crate) stop_site: Option<StopSite>,
+    /// The position and tag word of the latest non-null pointer.
+    pub(crate) last_tag: Option<(usize, u16)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct BaseBody {
+    /// The id of the lane whose archive walk read the body; empty until a
+    /// lane binds it.
+    pub(crate) lane: String,
+    pub(crate) name: String,
+    pub(crate) assumed: bool,
+    pub(crate) tail_unread: bool,
+    pub(crate) properties: BTreeMap<String, String>,
 }
 
 /// A feature pattern's seed list as the walk read it (sldprt.md §2.3).
@@ -381,6 +475,7 @@ pub(crate) struct Snapshot {
     trace: Vec<Trace>,
     parameters: Vec<ParameterRecord>,
     ver: Option<u32>,
+    compact_base_body: bool,
     st: super::rules::State,
     favflag: Option<usize>,
     depth: usize,
@@ -389,8 +484,13 @@ pub(crate) struct Snapshot {
     profile_bodies: Vec<ProfileBody>,
     names: HashMap<usize, String>,
     marks: Vec<MarkOwner>,
+    native_body_lists: Vec<V>,
+    cabinet_tails: usize,
+    layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
+    base_bodies: usize,
+    sheet_allowances: usize,
 }
 
 impl<'b> Reader<'b> {
@@ -413,6 +513,7 @@ impl<'b> Reader<'b> {
             objs: HashMap::new(),
             trace: Vec::new(),
             ver,
+            compact_base_body: false,
             st: super::rules::State::default(),
             parameters: Vec::new(),
             depth: 0,
@@ -422,9 +523,16 @@ impl<'b> Reader<'b> {
             profile_bodies: Vec::new(),
             names: HashMap::new(),
             marks: Vec::new(),
+            native_body_lists: Vec::new(),
+            cabinet_tails: Vec::new(),
+            layout_assumptions: Vec::new(),
+            sheet_allowances: Vec::new(),
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
+            base_bodies: Vec::new(),
+            stop_site: None,
+            last_tag: None,
         }
     }
 
@@ -438,6 +546,7 @@ impl<'b> Reader<'b> {
             trace: self.trace.clone(),
             parameters: self.parameters.clone(),
             ver: self.ver,
+            compact_base_body: self.compact_base_body,
             st: self.st.clone(),
             favflag: self.favflag,
             depth: self.depth,
@@ -446,8 +555,13 @@ impl<'b> Reader<'b> {
             profile_bodies: self.profile_bodies.clone(),
             names: self.names.clone(),
             marks: self.marks.clone(),
+            native_body_lists: self.native_body_lists.clone(),
+            cabinet_tails: self.cabinet_tails.len(),
+            layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
+            base_bodies: self.base_bodies.len(),
+            sheet_allowances: self.sheet_allowances.len(),
         }
     }
 
@@ -460,6 +574,7 @@ impl<'b> Reader<'b> {
         self.trace = snapshot.trace;
         self.parameters = snapshot.parameters;
         self.ver = snapshot.ver;
+        self.compact_base_body = snapshot.compact_base_body;
         self.st = snapshot.st;
         self.favflag = snapshot.favflag;
         self.depth = snapshot.depth;
@@ -468,10 +583,64 @@ impl<'b> Reader<'b> {
         self.profile_bodies = snapshot.profile_bodies;
         self.names = snapshot.names;
         self.marks = snapshot.marks;
+        self.native_body_lists = snapshot.native_body_lists;
         let counter = snapshot.counter;
         self.positions.retain(|index, _| *index < counter);
         self.profile_inputs = snapshot.profile_inputs;
         self.pattern_seeds.truncate(snapshot.pattern_seeds);
+        self.base_bodies.truncate(snapshot.base_bodies);
+        self.cabinet_tails.truncate(snapshot.cabinet_tails);
+        self.layout_assumptions
+            .truncate(snapshot.layout_assumptions);
+        self.sheet_allowances.truncate(snapshot.sheet_allowances);
+        self.stop_site = None;
+    }
+
+    pub(crate) fn copy_bytes(&self, at: usize, count: usize) -> Res<Vec<u8>> {
+        let mut view = View::over_retained(self.b);
+        view.seek(at).ok_or(Stop::End(at))?;
+        let count = view
+            .counted(u64_from_index(count), 1)
+            .ok_or(Stop::End(at))?
+            .get();
+        let mut bytes = self
+            .ctx
+            .alloc_filled(count, 0_u8, "read SLDPRT archive bytes")
+            .map_err(stopped)?;
+        bytes.copy_from_slice(view.take(count).ok_or(Stop::End(at))?);
+        Ok(bytes)
+    }
+
+    pub(crate) fn read_bytes(&mut self, count: usize) -> Res<Vec<u8>> {
+        let bytes = self.copy_bytes(self.p, count)?;
+        self.p = self.p.checked_add(count).ok_or(Stop::End(self.p))?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn hex_bytes(&self, bytes: &[u8]) -> Res<String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let count = u64_from_index(bytes.len())
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(4))
+            .ok_or_else(|| bad("native byte text length overflows"))?;
+        self.ctx
+            .retain_bytes(count, "retain SLDPRT native byte text")
+            .map_err(stopped)?;
+        let mut text = String::from("hex:");
+        for byte in bytes {
+            text.push(char::from(HEX[usize::from(byte >> 4)]));
+            text.push(char::from(HEX[usize::from(byte & 15)]));
+        }
+        Ok(text)
+    }
+
+    pub(crate) fn u32_list_storage(&self, count: u32) -> Res<Vec<V>> {
+        let remaining = self.len().checked_sub(self.p).ok_or(Stop::End(self.p))?;
+        let count = cadmpeg_core::decode::bounded_len(u64::from(count), 4, remaining)
+            .ok_or(Stop::End(self.p))?;
+        self.ctx
+            .alloc_filled(count, V::None, "read SLDPRT archive u32 list")
+            .map_err(stopped)
     }
 
     pub(crate) fn object_list_storage(&self, count: u32) -> Res<Vec<V>> {
@@ -631,6 +800,108 @@ impl<'b> Reader<'b> {
         self.p = self.p.checked_add(n).unwrap_or(self.b.len());
     }
 
+    /// Moves the read position forward to `to` over bytes the calling rule does not read, and gives the class
+    /// declarations and objects in them their map indices ([`Reader::count_skipped`]). A position at or before the
+    /// current one only moves the reader.
+    pub(crate) fn jump(&mut self, to: usize) -> Res<()> {
+        let from = self.p;
+        self.p = to;
+        if to > from {
+            self.count_skipped(from, to.min(self.b.len()))?;
+        }
+        Ok(())
+    }
+
+    /// Gives the map indices that the bytes of `from..to` take. Every class declaration there takes two (the class
+    /// and the object it opens) and adds its class to the known classes. A class tag of a known class opens an
+    /// object, and takes one index, when the word after it can start the object's body ([`Reader::opens_object`]):
+    /// the decision that `crate::archive` makes where a body has no length.
+    fn count_skipped(&mut self, from: usize, to: usize) -> Res<()> {
+        let bytes = self.b;
+        let mut at = from;
+        while at + TAG_LEN <= to {
+            let word = View::u16_le_at(bytes, at).ok_or(Stop::End(at))?;
+            if word == NEW_CLASS_WORD {
+                if let Some(end) = skipped_declaration_end(bytes, at, to) {
+                    let class: Arc<str> = bytes[at + DECLARATION_HEAD..end]
+                        .iter()
+                        .map(|&byte| char::from(byte))
+                        .collect::<String>()
+                        .into();
+                    self.ctx
+                        .retain_bytes(
+                            u64_from_index(class.len()),
+                            "retain SLDPRT archive class name",
+                        )
+                        .map_err(stopped)?;
+                    self.known.insert(self.counter, class.clone());
+                    self.bump_counter()?;
+                    self.count_skipped_object(class, at)?;
+                    at = end;
+                    continue;
+                }
+            } else if word & CLASS_TAG_BIT != 0 && at + 2 * TAG_LEN <= to {
+                let class = self.known.get(&u32::from(word & !CLASS_TAG_BIT)).cloned();
+                let next = View::u16_le_at(bytes, at + TAG_LEN).ok_or(Stop::End(at))?;
+                if let Some(class) = class.filter(|class| self.opens_object(at, class, next)) {
+                    self.count_skipped_object(class, at)?;
+                    at += TAG_LEN;
+                    continue;
+                }
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+
+    /// Whether the class tag of `class` at `at`, followed by the word `next`, opens an object. What follows the tag is
+    /// the first field of the object's body: a null pointer, a back-reference to an object that exists (a number below
+    /// the map counter), a count or a flag (a number below [`FIELD_WORD_CEILING`]), the tag of a class that the map
+    /// holds (a nested object), a class declaration, or the `CString` of a named object. A `moPMarkRecord_c` opens
+    /// with its mark, a number of any size, so a number below [`DATA_WORD_FLOOR`] follows its tag whatever the
+    /// counter is. Any other word is data that only looks like a tag: a tag word is followed by a class that exists,
+    /// so a word with bit 15 set that names none, or a number that no object index can hold, cannot follow an
+    /// object's tag.
+    fn opens_object(&self, at: usize, class: &str, next: u16) -> bool {
+        if next & CLASS_TAG_BIT == 0 {
+            return next < FIELD_WORD_CEILING
+                || (next < DATA_WORD_FLOOR
+                    && (class == MARK_RECORD_CLASS || u32::from(next) < self.counter));
+        }
+        if next == NEW_CLASS_WORD {
+            return skipped_declaration_end(self.b, at + TAG_LEN, self.b.len()).is_some();
+        }
+        self.known.contains_key(&u32::from(next & !CLASS_TAG_BIT))
+            || self.eq(at + TAG_LEN, &CSTRING_MARKER)
+    }
+
+    /// Gives the next map index to the object that the class tag at the read position opens, and moves past the tag,
+    /// whatever word follows it. The caller has shown that the tag opens an object. Stops where the word at the read
+    /// position is not the tag of a class that the map holds.
+    pub(crate) fn take_tagged_object(&mut self) -> Res<()> {
+        let at = self.p;
+        let word = self.pu16(at)?;
+        let class = self
+            .known
+            .get(&u32::from(word & !CLASS_TAG_BIT))
+            .filter(|_| word & CLASS_TAG_BIT != 0 && word != NEW_CLASS_WORD)
+            .cloned()
+            .ok_or_else(|| bad(format!("no class tag at {at}")))?;
+        self.count_skipped_object(class, at)?;
+        self.skip(TAG_LEN);
+        Ok(())
+    }
+
+    /// Takes the next map index for an object of `class` whose tag starts at `at`.
+    fn count_skipped_object(&mut self, class: Arc<str>, at: usize) -> Res<()> {
+        self.ctx
+            .charge_entities(1, "count SLDPRT CArchive skipped object")
+            .map_err(stopped)?;
+        self.objs.insert(self.counter, class);
+        self.positions.insert(self.counter, at);
+        self.bump_counter()
+    }
+
     /// Inflates `compressed` to exactly `declared` bytes, charging the output
     /// against the expansion allowance before it is retained.
     pub(crate) fn zlib_exact(&mut self, compressed: &[u8], declared: u32) -> Res<Vec<u8>> {
@@ -721,6 +992,7 @@ impl<'b> Reader<'b> {
             return Ok(Ptr::Null);
         }
         let at = self.p - 2;
+        self.last_tag = Some((at, w));
         let class: Arc<str> = if w == 0xffff {
             self.u16()?;
             let n = usize::from(self.u16()?);
@@ -775,6 +1047,24 @@ impl<'b> Reader<'b> {
         self.objs.insert(self.counter, class.clone());
         self.positions.insert(self.counter, at);
         self.bump_counter()?;
+        let outcome = self.open_object(class.clone(), at, want);
+        match &outcome {
+            Ok(_) => self.stop_site = None,
+            Err(_) if self.stop_site.is_none() => {
+                self.stop_site = Some(StopSite {
+                    class: Some(class),
+                    at,
+                    tag: w,
+                });
+            }
+            Err(_) => {}
+        }
+        outcome
+    }
+
+    /// Reads the body of an object of `class` whose tag was read: checks the
+    /// wanted classes and runs the class's rule.
+    fn open_object(&mut self, class: Arc<str>, at: usize, want: Option<&[&str]>) -> Res<Ptr> {
         if let Some(want) = want {
             if !want.contains(&&*class) {
                 return Err(bad(format!("{class} where {} expected", want.join("/"))));

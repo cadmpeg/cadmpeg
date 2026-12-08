@@ -1200,13 +1200,35 @@ impl CodecBackend for FcstdCodec {
             );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
+            let pick_witnesses = if ctx.depth() >= DecodeDepth::Design {
+                design::resolve::collect_pick_witnesses(
+                    &ir,
+                    &graph.properties,
+                    &topology_occurrences,
+                )
+            } else {
+                std::collections::HashMap::new()
+            };
+            let mut state_ids = std::collections::HashMap::new();
             design::v11::states::state(
                 ctx,
                 &mut ir,
                 &intermediate,
-                &graph.objects,
-                &graph.properties,
+                &design::v11::states::NameSources {
+                    objects: &graph.objects,
+                    properties: &graph.properties,
+                    element_maps: &element_maps,
+                    occurrences: &topology_occurrences,
+                },
                 &mut transfer_losses,
+                &mut state_ids,
+            )?;
+            design::resolve::resolve_state_picks(
+                &mut ir,
+                &graph.properties,
+                &topology_occurrences,
+                &state_ids,
+                &pick_witnesses,
             )?;
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
@@ -1389,8 +1411,8 @@ impl CodecBackend for FcstdCodec {
 impl EncoderBackend for FcstdCodec {
     const FORMAT: FormatId = <Self as CodecBackend>::FORMAT;
     const NAME: &'static str = "FCStd";
-    /// Writes the feature tree and patches retained sources, so it plans from
-    /// the design records.
+    /// Reads design records for retained-document patches and uses neutral
+    /// topology when no `FCStd` graph is present.
     const REQUEST: DecodeDepth = DecodeDepth::Design;
     const REUSES_SOURCE: bool = true;
     const REPORT_STALE_CURRENT: bool = false;

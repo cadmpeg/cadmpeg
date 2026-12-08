@@ -1586,9 +1586,13 @@ fn offset_plane_reference_frame_matches(
 }
 
 /// Resolve sketch-block definition ownership and placement from typed object records.
+///
+/// `supplemental_lanes` are lanes the caller keeps apart from `lanes`: their
+/// records carry instance placements but no history object names.
 pub(crate) fn enrich_history_sketch_block_references(
     histories: &mut [crate::records::FeatureHistory],
     lanes: &[FeatureInputLane],
+    supplemental_lanes: &[FeatureInputLane],
 ) {
     for history in histories {
         let mut by_source = HashMap::<u32, Option<(usize, NativeClassKind)>>::new();
@@ -1732,6 +1736,51 @@ pub(crate) fn enrich_history_sketch_block_references(
             let properties = &mut history.features[feature_index].properties;
             properties.insert(cadmpeg_core::nonblank_literal!("BlockDefinition"), value);
         }
+        for (source, identity) in &by_source {
+            let Some((feature_index, NativeClassKind::SketchBlockInstance)) = identity else {
+                continue;
+            };
+            let mut placements = lanes
+                .iter()
+                .chain(supplemental_lanes)
+                .flat_map(|lane| {
+                    lane.native_payload
+                        .windows(256)
+                        .enumerate()
+                        .filter_map(|(at, record)| {
+                            let id_at = at.checked_sub(4)?;
+                            (View::u32_le_at(&lane.native_payload, id_at) == Some(*source))
+                                .then(|| block_instance_fields(record))?
+                        })
+                })
+                .collect::<Vec<_>>();
+            placements.dedup();
+            let [fields] = placements.as_slice() else {
+                continue;
+            };
+            let properties = &mut history.features[*feature_index].properties;
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("BlockAxes"),
+                fields[..9]
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("BlockScale"),
+                fields[12].to_string(),
+            );
+            properties.insert(
+                cadmpeg_core::nonblank_literal!("BlockOrigin"),
+                format!(
+                    "{}mm,{}mm,{}mm",
+                    fields[9] * 1000.0,
+                    fields[10] * 1000.0,
+                    fields[11] * 1000.0
+                ),
+            );
+        }
         for (feature_index, origins) in placement_candidates {
             let Some(mut origins) = origins.into_iter().collect::<Option<Vec<_>>>() else {
                 continue;
@@ -1749,9 +1798,57 @@ pub(crate) fn enrich_history_sketch_block_references(
             };
             let value = format!("{}mm,{}mm,{}mm", origin.x, origin.y, origin.z);
             let properties = &mut history.features[feature_index].properties;
-            properties.insert(cadmpeg_core::nonblank_literal!("BlockOrigin"), value);
+            properties
+                .entry(cadmpeg_core::nonblank_literal!("BlockOrigin"))
+                .or_insert(value);
         }
     }
+}
+
+fn block_instance_fields(record: &[u8]) -> Option<[f64; 13]> {
+    const EPS_AXES: f64 = 1.0e-8;
+    if !super::markers::sketch_marker_prefix_at(record, 0)
+        || View::f64_le_at(record, 48)? != 1.0
+        || record.get(56..64)? != [0; 8]
+    {
+        return None;
+    }
+    let mut fields = [0.0; 13];
+    for (index, field) in fields[..9].iter_mut().enumerate() {
+        *field = View::f64_le_at(record, 64 + index * 8)?;
+    }
+    for (index, field) in fields[9..12].iter_mut().enumerate() {
+        *field = View::f64_le_at(record, 144 + index * 8)?;
+    }
+    fields[12] = View::f64_le_at(record, 168)?;
+    if !fields.iter().all(|field| field.is_finite()) || fields[12] <= 0.0 {
+        return None;
+    }
+    let [ux, uy, uz, vx, vy, vz, nx, ny, d, _, _, z, _] = fields;
+    let determinant = ux * vy - uy * vx;
+    let identity_flag = View::u32_le_at(record, 136)?;
+    let identity_rows = (ux - 1.0).abs() <= EPS_AXES
+        && uy.abs() <= EPS_AXES
+        && vx.abs() <= EPS_AXES
+        && (vy - 1.0).abs() <= EPS_AXES;
+    if identity_flag > 1
+        || (identity_flag == 1 && !identity_rows)
+        || uz != 0.0
+        || vz != 0.0
+        || nx != 0.0
+        || ny != 0.0
+        || z != 0.0
+        || (ux * ux + uy * uy - 1.0).abs() > EPS_AXES
+        || (vx * vx + vy * vy - 1.0).abs() > EPS_AXES
+        || (ux * vx + uy * vy).abs() > EPS_AXES
+        || (determinant - d).abs() > EPS_AXES
+        || (d != 1.0 && d != -1.0)
+        || View::u32_le_at(record, 176)? != u32::from(d == -1.0)
+        || View::u32_le_at(record, 180)? != 0
+    {
+        return None;
+    }
+    Some(fields)
 }
 
 fn sketch_block_record_identity(payload: &[u8], start: usize, end: usize) -> Option<(u16, usize)> {
@@ -2489,8 +2586,12 @@ fn offset_plane_reference_source(
         .filter(|source| Some(*source) != self_source && known_sources.contains(source));
     let structured_sources = structured_offset_plane_sources(payload)
         .filter(|source| Some(*source) != self_source && known_sources.contains(source));
-    let classed_sources = classed_offset_plane_sources(payload)
-        .filter(|source| Some(*source) != self_source && known_sources.contains(source));
+    // The u32 before an identity-representation class declaration is a hop
+    // count when the object states a face reference, so only a reference
+    // plane can be the source this form names.
+    let classed_sources = classed_offset_plane_sources(payload).filter(|source| {
+        Some(*source) != self_source && known_reference_plane_sources.contains(source)
+    });
     let mut unique = None;
     for source in typed_sources
         .into_iter()
@@ -2581,6 +2682,20 @@ const DISPLAY_LENGTH_UNITS: [UnitSymbol; 5] = [
 /// The zero bytes that end a reference plane's own bytes before the class
 /// token of its plane-data object in the shorter form (`sldprt.md` §2).
 const PLANE_DATA_TOKEN_ZEROS: usize = 6;
+
+pub(super) fn profile_face_plane_frame(payload: &[u8]) -> Option<PlaneFrame> {
+    const TOKEN: &[u8] = b"\xff\xff\x01\x00\x12\x00moFaceRefPlnData_c";
+    let mut unique = None;
+    for offset in memchr::memmem::find_iter(payload, TOKEN) {
+        let body = offset + TOKEN.len();
+        let frame = fixed_reference_plane_frame(payload.get(body..body + fixed_plane::LEN)?)?;
+        if unique.is_some_and(|existing| existing != frame) {
+            return None;
+        }
+        unique = Some(frame);
+    }
+    unique
+}
 
 pub(super) fn explicit_reference_plane_frame(payload: &[u8]) -> Result<Option<PlaneFrame>, ()> {
     let mut first = None;

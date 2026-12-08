@@ -236,7 +236,12 @@ impl Links<'_> {
                     Some(ReadLink {
                         object: object.to_owned(),
                         target: self.target(object),
-                        subelements: link.subelements().to_vec(),
+                        subelements: link
+                            .subelements()
+                            .iter()
+                            .filter(|name| !name.is_empty())
+                            .cloned()
+                            .collect(),
                     })
                 })
                 .collect(),

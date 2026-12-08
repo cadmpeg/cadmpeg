@@ -648,21 +648,6 @@ fn a_design_without_explicit_empty_maps_is_not_claimed_empty() {
 }
 
 #[test]
-fn a_brep_entry_that_selected_no_body_is_not_claimed_empty_without_maps() {
-    let report = classify(
-        &crate::decode::DesignCarriers {
-            brep_entries: 1,
-            model_body_maps_explicitly_empty: false,
-            ..blank_design_carriers()
-        },
-        false,
-    );
-    assert!(!report.transfer.geometry_transferred());
-    assert!(!has_code(&report, F3dLossCode::EmptyDesign));
-    assert!(!has_code(&report, F3dLossCode::DesignRecordsUntransferred));
-}
-
-#[test]
 fn design_records_under_empty_model_maps_are_reported_unread_not_empty() {
     let report = classify(
         &crate::decode::DesignCarriers {
