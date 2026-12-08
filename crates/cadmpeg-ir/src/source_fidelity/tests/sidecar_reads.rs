@@ -94,12 +94,12 @@ fn sidecar_rejects_damage_and_discards_unknown_root_members() {
         assert!(DecodeSidecar::read(&deep).is_err());
     }
     let mut version = wire;
-    version["ir_version"] = json!("11");
+    version["ir_version"] = json!("12");
     version["fidelity"] = json!({"future": true});
     assert!(DecodeSidecar::read(&version.to_string())
         .unwrap_err()
         .to_string()
-        .contains("11"));
+        .contains("12"));
 }
 
 #[test]

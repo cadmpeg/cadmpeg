@@ -44,59 +44,60 @@ fn a_geometry_split_tool_is_not_one_datum_pick_alone() {
 }
 
 #[test]
-fn split_body_path_requires_sketch_and_curve() {
-    use super::{design_findings, fixture, id, profile_sketch, sketch_entity, sketch_id};
+fn geometry_split_tool_sketch_and_curve_picks_require_existing_preceding_sketch() {
+    use super::{fixture, id, profile_sketch, sketch_entity, sketch_id};
     use crate::design::container::Container;
     use crate::design::feature::OperationFamily;
     use crate::design::ops::sketch::PlanarCurve;
     use crate::design::refs::Member;
 
-    let mut ir = with(split_by(vec![
-        pick(PickTarget::Sketch(sketch_id("missing"))),
-        pick(PickTarget::SketchEntity(id("sketch-entity", "missing"))),
-    ]));
-    let findings = design_findings(&ir);
-    assert_eq!(
-        findings
-            .iter()
-            .filter(|finding| finding.message.contains("a sketch that does not exist"))
-            .count(),
-        1
+    assert_finding(
+        &with(split_by(vec![pick(PickTarget::SketchEntity(id(
+            "sketch-entity",
+            "missing",
+        )))])),
+        "a sketch entity that does not exist",
     );
-    assert!(findings.iter().any(|finding| finding
-        .message
-        .contains("a sketch entity that does not exist")));
+    assert_finding(
+        &with(split_by(vec![pick(PickTarget::Sketch(sketch_id(
+            "missing",
+        )))])),
+        "a sketch that does not exist",
+    );
 
-    let mut owner = fixture::unresolved("sketch-owner", OperationFamily::Sketch);
-    owner.definition.operation = FeatureOperation::Sketch(sketch_id("profile"));
-    ir.design.features.push(owner);
-    ir.design.sketches.push(crate::design::ops::sketch::Sketch {
-        owner: feature("sketch-owner"),
-        ..profile_sketch()
-    });
-    ir.design.sketch_entities.push(sketch_entity(
-        "line",
-        PlanarCurve::Line {
-            start: super::point(0.0, 0.0),
-            end: super::point(1.0, 0.0),
-        },
-        Vec::new(),
-    ));
-    ir.design.features[0].definition.operation = split_by(vec![
-        pick(PickTarget::Sketch(sketch_id("profile"))),
-        pick(PickTarget::SketchEntity(id("sketch-entity", "line"))),
-    ]);
-    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
-    };
-    members.push(Member::Feature(feature("sketch-owner")));
-    let message = "which does not depend-order before its anchor";
-    assert_finding(&ir, message);
-    let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
-        unreachable!()
-    };
-    let owner = members.pop().unwrap();
-    members.insert(0, owner);
-    assert_no_finding_containing(&ir, message);
-    assert_no_finding_containing(&ir, "that does not exist");
+    let depend_order = "which does not depend-order before its anchor";
+    for target in [
+        PickTarget::SketchEntity(id("sketch-entity", "line")),
+        PickTarget::Sketch(sketch_id("profile")),
+    ] {
+        let mut ir = with(split_by(vec![pick(target)]));
+        let mut owner = fixture::unresolved("sketch-owner", OperationFamily::Sketch);
+        owner.definition.operation = FeatureOperation::Sketch(sketch_id("profile"));
+        ir.design.features.push(owner);
+        ir.design.sketches.push(crate::design::ops::sketch::Sketch {
+            owner: feature("sketch-owner"),
+            ..profile_sketch()
+        });
+        ir.design.sketch_entities.push(sketch_entity(
+            "line",
+            PlanarCurve::Line {
+                start: super::point(0.0, 0.0),
+                end: super::point(1.0, 0.0),
+            },
+            Vec::new(),
+        ));
+        let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+            unreachable!()
+        };
+        members.push(Member::Feature(feature("sketch-owner")));
+        assert_finding(&ir, depend_order);
+
+        let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+            unreachable!()
+        };
+        let owner = members.pop().unwrap();
+        members.insert(0, owner);
+        assert_no_finding_containing(&ir, depend_order);
+        assert_no_finding_containing(&ir, "that does not exist");
+    }
 }

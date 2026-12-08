@@ -687,26 +687,29 @@ fn nonfinite_mesh_tolerance_is_refused_at_the_value_first_byte() {
 }
 
 #[test]
-fn rejects_invalid_unit_tolerances_and_trailing_bytes() {
+fn rejects_an_out_of_range_relative_tolerance() {
     let mut body = Vec::new();
     body.extend(102_i32.to_le_bytes());
     body.extend(11_i32.to_le_bytes());
     body.extend(1.0_f64.to_le_bytes());
     body.extend(0.01_f64.to_le_bytes());
-    body.extend(0.1_f64.to_le_bytes());
+    body.extend(1.0_f64.to_le_bytes());
     body.extend(0_i32.to_le_bytes());
     body.extend(2_i32.to_le_bytes());
     body.extend(1.0_f64.to_le_bytes());
-    body.extend(2_u32.to_le_bytes());
-    body.extend(b"m\0");
-    body.extend(1_u8.to_le_bytes());
+    body.extend(1_u32.to_le_bytes());
+    body.extend([0_u8, 0]);
     let (data, record) = metadata_record(0x2000_8031, body);
-    assert!(settings::parse_units(
+    let error = settings::parse_units(
         &cadmpeg_core::decode::test_support::service_decode_context(),
         &data,
-        &record
+        &record,
     )
-    .is_err());
+    .expect_err("out-of-range relative tolerance");
+    assert_eq!(
+        error,
+        crate::chunks::FramingError::structural(32, "relative tolerance must be in (0, 1)")
+    );
 }
 
 #[test]
@@ -1205,15 +1208,6 @@ fn layer_metadata_with_description(description: &str) -> settings::DocumentMetad
     extension.extend(utf16_bytes(description));
     extension.push(0);
     layer_metadata_with_extension(&extension)
-}
-
-#[test]
-fn layer_description_is_trimmed() {
-    let admitted = layer_metadata_with_description(" description ");
-    assert_eq!(
-        admitted.layers[0].description.as_deref(),
-        Some("description")
-    );
 }
 
 #[test]

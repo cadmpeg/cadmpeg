@@ -233,6 +233,26 @@ impl Document {
         self
     }
 
+    pub(in crate::design_v11) fn held_operation(mut self, operation: FeatureOperation) -> Self {
+        self.ir.design.features.push(Feature {
+            id: self.id(),
+            name: None,
+            suppressed: None,
+            definition: FeatureDefinition {
+                operation,
+                assembly: None,
+                refine: None,
+                fuzzy_tolerance: None,
+            },
+            placement: None,
+            component: None,
+            driven_by: None,
+            unstated: None,
+            native_ref: None,
+        });
+        self
+    }
+
     /// Scalar owners of the first scope, each a record and its stored value.
     pub(in crate::design_v11) fn owners(
         mut self,
@@ -357,6 +377,7 @@ impl Document {
                 &self.ir.geometry.subds,
                 &self.ir.geometry.procedural_surfaces,
             ),
+            &self.ir.design.features,
         );
         let read = Read::new(&index, &self.sketches, &ids, scope);
         let mut features = [Feature {
@@ -477,7 +498,7 @@ pub(in crate::design_v11) fn datum(plane: &DesignParameterScope) -> PickTarget {
     }
 }
 
-fn combine_transition(
+pub(in crate::design_v11) fn combine_transition(
     scope: &mut DesignParameterScope,
     delete: bool,
     incomplete: bool,
@@ -806,6 +827,41 @@ fn body_split_names_its_plane_or_its_tool_records() {
     };
     assert_eq!(names(tools), [101]);
     assert_eq!(*extend, Some(ToolExtension::Extended { method: None }));
+}
+
+#[test]
+fn body_split_by_an_origin_plane_alone_is_a_split_by_that_plane() {
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    use cadmpeg_ir::design::selection::PrincipalEntity;
+    let mut document = Document::new([split_scope(false)])
+        .groups([
+            group(0, 100, &[101], DesignOperandRole::ROLE_0X21),
+            group(2, 102, &[103], DesignOperandRole::BODIES_A),
+        ])
+        .entities([entity(101, 44, None)]);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let FeatureOperation::Split(split) = stated.operation else {
+        panic!("expected a split")
+    };
+    let SplitMode::ByTools {
+        tools: SplitTool::Plane(tool),
+        ..
+    } = &split.mode
+    else {
+        panic!("expected a split by a plane")
+    };
+    assert_eq!(
+        picks(reference(&tool.inputs[0]))[0].target,
+        PickTarget::Principal {
+            entity: PrincipalEntity::XzPlane,
+            container: None,
+        }
+    );
 }
 
 #[test]
@@ -1869,6 +1925,7 @@ fn body_split_tool_names_nested_sketch_curves() {
     };
     let SplitMode::ByTools {
         tools: SplitTool::Geometry { tools, extend },
+        kept,
         ..
     } = split.mode
     else {
@@ -1882,4 +1939,10 @@ fn body_split_tool_names_nested_sketch_curves() {
         expected
     );
     assert_eq!(extend, Some(ToolExtension::Off));
+    assert_eq!(
+        kept,
+        Some(Kept::All {
+            form: Some(PieceForm::Bodies),
+        })
+    );
 }

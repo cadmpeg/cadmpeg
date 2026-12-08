@@ -1,6 +1,6 @@
 {
   "ir": {
-    "ir_version": "12",
+    "ir_version": "11",
     "fragment": false,
     "scope": {
       "model": true,
@@ -754,6 +754,10 @@
             "class_tag": "268",
             "feature_ordinal": 1,
             "feature_ordinal_offset": 3422,
+            "flange_side": {
+              "offset": 3133,
+              "value": "side_one"
+            },
             "frame_length": 416,
             "history_state_id_offset": 3394,
             "kind": "BaseFlange",

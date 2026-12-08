@@ -25190,7 +25190,7 @@
     },
     "IrVersion": {
       "type": "string",
-      "const": "12"
+      "const": "11"
     },
     "JetCut": {
       "description": "How a jet operation cuts.",
@@ -34192,6 +34192,10 @@
         },
         "visible": {
           "description": "The instance's display state.",
+          "type": "boolean"
+        },
+        "excluded_from_bom": {
+          "description": "Whether the source leaves the instance out of the bill of materials.",
           "type": "boolean"
         },
         "representation": {
