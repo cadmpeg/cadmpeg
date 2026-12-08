@@ -608,7 +608,6 @@ struct Tally {
     external: usize,
     external_documents: BTreeSet<String>,
     virtual_components: Vec<String>,
-    suppressed: Vec<String>,
     /// Instances without an identity that names an occurrence.
     unnamed: Vec<String>,
     /// Instances whose identity an earlier instance holds.
@@ -653,13 +652,6 @@ impl Tally {
                     named(&self.virtual_components)
                 )),
             );
-        }
-        if !self.suppressed.is_empty() {
-            native.push_loss(SldprtLossCode::AssemblySuppressedComponentsOmitted.note(format!(
-                "{} suppressed component instance(s) are omitted with the instances below them: {}.",
-                self.suppressed.len(),
-                named(&self.suppressed)
-            )));
         }
         if !self.unnamed.is_empty() {
             native.push_loss(SldprtLossCode::AssemblyPlacementUnresolved.note(format!(
@@ -955,9 +947,6 @@ impl<'a> Walk<'_, 'a> {
             self.ctx
                 .charge_entities(1, "visit SolidWorks component instance")?;
             self.note_virtual(reference);
-            if reference.attribute("swSuppressed") == Some("YES") {
-                continue;
-            }
             if let Some((_, occurrence)) = reference
                 .attribute("id")
                 .and_then(NativePlacement::tree_occurrence_id)
@@ -1023,10 +1012,6 @@ impl<'a> Walk<'_, 'a> {
                 .charge_entities(1, "visit SolidWorks component instance")?;
             let name = instance_name(reference);
             self.note_virtual(reference);
-            if reference.attribute("swSuppressed") == Some("YES") {
-                self.tally.suppressed.push(name);
-                continue;
-            }
             let child = reference.attribute("swModelRef");
             let Some(instance) = reference
                 .attribute("id")
@@ -1126,11 +1111,8 @@ impl<'a> Walk<'_, 'a> {
             if reference.attribute("swExcludeFromBOM") == Some("YES") {
                 self.tally.excluded_from_bom.push(name.clone());
             }
-            let visible = match reference.attribute("swHidden") {
-                Some("YES") => Some(false),
-                Some("NO") => Some(true),
-                _ => None,
-            };
+            let visible = flag(reference, "swHidden").map(|hidden| !hidden);
+            let suppressed = flag(reference, "swSuppressed");
             self.occurrences.insert(instance.1.clone());
             let child_definition = match &prototype {
                 NativePrototype::Local(definition) => Some(definition.clone()),
@@ -1138,7 +1120,8 @@ impl<'a> Walk<'_, 'a> {
             };
             self.native.push_placement(
                 NativePlacement::tree_child(instance, prototype, owner.clone())
-                    .placed(ordinal, transform, name, visible),
+                    .placed(ordinal, transform, name, visible)
+                    .with_suppression(suppressed),
             );
             if let (true, Some(child_definition)) = (expands, child_definition) {
                 if self.expanded.insert(child) {
@@ -1149,6 +1132,16 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         Ok(())
+    }
+}
+
+/// A `YES` or `NO` instance flag, or `None` where the attribute states
+/// neither.
+fn flag(reference: roxmltree::Node<'_, '_>, attribute: &str) -> Option<bool> {
+    match reference.attribute(attribute) {
+        Some("YES") => Some(true),
+        Some("NO") => Some(false),
+        _ => None,
     }
 }
 
