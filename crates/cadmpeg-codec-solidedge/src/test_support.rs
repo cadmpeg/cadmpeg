@@ -69,7 +69,7 @@ pub(crate) fn with_cluster(cluster: &[u8]) -> Vec<u8> {
     assert!(cluster.len() <= 4096);
     let mut file = compound();
     let directory = &mut file[512..1024];
-    // PSMroots becomes empty so the cluster owns the data chain.
+    // JGlobal becomes empty so the cluster owns the data chain.
     put_u32(directory, 128 + 116, 0xffff_fffe);
     put_u32(directory, 128 + 120, 0);
     put_u32(directory, 256 + 72, 3);

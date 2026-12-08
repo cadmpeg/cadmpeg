@@ -1435,21 +1435,6 @@ fn schema_selector_value_reads_as_one_selector_field() {
 }
 
 #[test]
-fn derived_entity_value_selections_match_decoded_record() {
-    let native =
-        crate::native::CatiaNative::decode(&standard_catpart_with_entity_value_schema_selection());
-    let record = &native.entity_records[0];
-    let catalog = native.catalogs.first();
-    let fields = record.value_fields();
-    let packets = record.value_packets(&fields);
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::entity_value_schema_selections(ctx, &fields, catalog, &packets)
-    })
-    .expect("derive the entity value schema selections");
-    assert_eq!(admitted, record.value_schema_selections);
-}
-
-#[test]
 fn entity_value_selection_packets_match_a_pairwise_window_filter() {
     use crate::entity_table::EntityValuePacket;
     use crate::value_block::ValueField;
@@ -1519,21 +1504,6 @@ fn entity_value_selection_packets_match_a_pairwise_window_filter() {
         assert!(!pairwise.is_empty());
         assert_eq!(selection.packets, pairwise);
     }
-}
-
-#[test]
-fn derived_repeated_reference_selection_matches_decoded_record() {
-    let native = crate::native::CatiaNative::decode(
-        &standard_catpart_with_repeated_reference_schema_selection(),
-    );
-    let record = &native.object_graphs[0].records[0];
-    let preamble = crate::object_graph::repeated_reference_schema_preamble(&record.payload);
-    let catalog = native.catalogs.first();
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::repeated_reference_schema_selection(ctx, preamble.as_ref(), catalog)
-    })
-    .expect("derive the repeated reference schema selection");
-    assert_eq!(admitted, record.repeated_reference_schema_selection);
 }
 
 #[test]

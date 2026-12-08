@@ -69,7 +69,10 @@ impl PlacementReference {
         })
     }
 
-    #[cfg(test)]
+    pub(crate) fn is_null(&self) -> bool {
+        self.encoding.as_slice() == [0]
+    }
+
     pub(crate) fn local_target(&self) -> Option<u64> {
         take_reference(&self.encoding, &mut 0)?
             .local()

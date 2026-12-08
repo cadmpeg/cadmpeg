@@ -227,6 +227,13 @@ The exact-shape runtime type is `Part::PropertyPartShape`. Other runtime types d
 exact-shape or persistent element-map parsing. Part shape properties reference text or binary
 B-rep entries. Shape records retain native table
 indices, locations, geometry carriers, topology, tolerances, flags, parameter ranges, and pcurves.
+A B-rep payload states each table, pole, knot, node, and triangle count before the records it
+counts, so each record of a count follows it in the payload. The knot multiplicities of a 3D
+curve or a surface sum to at most its pole count plus its degree plus one. A parameter curve may
+store a longer knot vector; the decoder reads one of up to 2,000,000 knots in a text payload and
+1,000,000 in a binary payload as stored, and the transfer refuses the pcurve.
+A text knot multiplicity is at most the degree plus one; a binary knot multiplicity is bounded
+only by the length of the knot vector.
 The direct `Part` carrier is the only exact-shape side-entry admission point. A non-empty `Part
 file` attribute names that property's one text or binary B-rep entry; an inline `brep` or `binary`
 carrier has no side entry. An exact-shape property has at most one `Part` carrier and at most one
@@ -1788,10 +1795,25 @@ other object is one presentation. Each stored property is stated once, by a memb
 
 An annotation lies on what one property names: `References2D` of a dimension, `SourceView` of a
 balloon, `LeaderParent` of a leader, `AnnoParent` of a rich annotation, `Leader` of a weld symbol,
-and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. An
-annotation with no such link lies on the clip, else the page, whose `Views` lists it. A dimension, a
-balloon, a leader, or a weld symbol so listed states no position, since its coordinates are not from
-that page. `App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
+and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. A
+first link that names no such target is unresolved: a link to a missing object, to an object in
+another document, to a template, or to an object that is neither a drawing record nor a TechDraw
+annotation. An unresolved `SourceView`, `LeaderParent`, `AnnoParent`, `Leader`, or `Owner` link
+stays in `native_options`. An annotation with no link or with an unresolved link lies on the clip,
+else the page, whose `Views` lists it.
+
+A picture, a symbol, a note, or a rich annotation with no link is placed on that page or clip, and
+its X/Y are a position in that frame. With an unresolved link, its X/Y were measured from a parent
+that the file does not hold, and the decoder reads them in the page or clip frame. A dimension so
+listed has its X/Y as its text centre in that page or clip frame, since no view anchors it; this
+holds also for a dimension with only `References3D`. X/Y go into the placement position and are not
+kept in `native_options`. `drawing.annotation-position-frame-assumed` (taxonomy
+`decode_diagnostic`) names the frame assumption once for each such dimension, and for each such
+picture, symbol, note, or rich annotation with an unresolved link, that has a position. A balloon,
+a leader, or a weld symbol so listed states no position, since its coordinates are not from that
+page.
+
+`App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
 the model point `Position`, and the second at `BasePosition` plus `TextPosition`, the base being
 where its line starts. An annotation whose parents lead to no drawing record states no placement.
 
@@ -2616,3 +2638,28 @@ rule, and the decoder reads past it:
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
 No other FreeCAD code carries a strict floor.
+
+## 15. Writer
+
+The schema-4 target constructs a new document when the input has no retained FCStd
+archive graph. Each supported body becomes a `Part::Feature`. Its `Shape` property
+requests a text B-rep member. Body placement is stored in the root shape location
+and the `Placement` property. Product definitions become `App::Part` containers;
+occurrences become `App::Link` objects with `LinkedObject` and `LinkPlacement`.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility. RGB channels
+have eight-bit precision; transparency is a percentage.
+
+Construction supports face shells with analytic surfaces, circular cones, and
+non-periodic NURBS surfaces with forward normals. Edge carriers support lines,
+conics, and non-periodic NURBS curves. Lines and open curves need a stated edge
+parameter interval. Closed circles and ellipses use a full turn when the interval
+is absent; `fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names
+unwritten topology and geometry, product fields, face display fields, and reduced
+color precision. The export arena vocabulary reports omitted features, PMI,
+materials, drawings, pcurves, and other unrepresented arenas. Native records from
+other formats are reported through native dispositions.
+
+An input with a retained FCStd archive graph uses the retained-document path. That
+path preserves its target resolution, archive members, property patching, and
+loss accounting. Schema 2 and schema 3 remain retained-document targets.
