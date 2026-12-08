@@ -82,7 +82,7 @@ pub(crate) mod selection;
 pub(crate) mod sheet_metal;
 pub(crate) mod shell_walls;
 pub(crate) mod stored_bodies;
-mod surface_rows;
+pub(crate) mod surface_rows;
 mod topology_cache;
 mod treatment_index;
 
