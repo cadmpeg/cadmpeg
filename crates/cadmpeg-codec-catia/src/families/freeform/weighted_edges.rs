@@ -2385,12 +2385,12 @@ mod tests {
         let end_pt = Point3::new(0.0, 10.0, 2.5);
         ir.geometry.points.push(Point::new(
             p0_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(start_pt).expect("finite p0"),
+            cadmpeg_ir::units::FinitePoint3::new(start_pt).expect("finite p0"),
             None,
         ));
         ir.geometry.points.push(Point::new(
             p1_id.clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(end_pt).expect("finite p1"),
+            cadmpeg_ir::units::FinitePoint3::new(end_pt).expect("finite p1"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {

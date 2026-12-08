@@ -1818,12 +1818,12 @@ fn is_standard_population_owned_id(id: &str) -> bool {
     id.starts_with("catia:standard:") || id.starts_with("catia:consolidated:weighted-")
 }
 
-type SharedProvenanceKey = (String, String, u64, Option<String>);
+type SharedProvenanceKey = (String, String, Option<u64>, Option<String>);
 
 fn shared_provenance_key(
     id: &str,
     stream: &str,
-    offset: u64,
+    offset: Option<u64>,
     tag: Option<&str>,
 ) -> SharedProvenanceKey {
     let prefix = id.split_once('#').map_or(id, |(head, _)| head);

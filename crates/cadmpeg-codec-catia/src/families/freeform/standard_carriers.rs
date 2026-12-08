@@ -3280,7 +3280,7 @@ fn fit_adaptive_rolling_ball_surface(
     let eval_pt = |u: f64, v: f64| -> Option<Point3> {
         eval::rolling_ball_jet_point(definition, u, v)
             .ok()
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+            .map(cadmpeg_ir::units::FinitePoint3::get)
     };
     let param = |[a, b]: [f64; 2], f: f64| -> f64 {
         if f == 0.0 {
@@ -5908,13 +5908,13 @@ mod tests {
     #[test]
     fn fit_adaptive_rolling_ball_surface_handles_high_station_count() {
         use cadmpeg_ir::eval::{self, admission::EvaluationAdmission};
-        use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
         use cadmpeg_ir::geometry::blends::{
             RollingBallJetDerivative, RollingBallJetSite, RollingBallJetStation,
             RollingBallJetStations,
         };
         use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
         use cadmpeg_ir::scalar::FiniteReal;
+        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
         // 120 stations (> MAX_NATIVE_FIT_STATIONS=64) along a winding spine with R=5, theta=1.6 rad
         let count = 120usize;
