@@ -1295,6 +1295,43 @@ mod tests {
         }
     }
     #[test]
+    fn unbounded_plane_decodes_compact_direction_frames() {
+        for (prefix, axes, expected) in [
+            (
+                [8, 0, 0x1a],
+                &[0.0_f64, 1.0, 0.0, 1.0, 0.0][..],
+                Point3::new(6.0, 6.0, 5.0),
+            ),
+            (
+                [8, 0x40, 0x1b],
+                &[1.0, 0.0, 1.0][..],
+                Point3::new(5.0, 4.0, 8.0),
+            ),
+            (
+                [8, 0x50, 0x1b],
+                &[-1.0, 1.0][..],
+                Point3::new(3.0, 2.0, 8.0),
+            ),
+            ([8, 0x58, 0x1b], &[-1.0][..], Point3::new(3.0, 6.0, 2.0)),
+            ([8, 0xd0, 0x1b], &[-1.0][..], Point3::new(3.0, 2.0, 8.0)),
+            ([8, 0xd8, 0x1b], &[][..], Point3::new(3.0, 6.0, 8.0)),
+        ] {
+            let mut bytes = prefix.to_vec();
+            for value in [3.0_f64, 4.0, 5.0].into_iter().chain(axes.iter().copied()) {
+                bytes.extend(value.to_le_bytes());
+            }
+            let plane = SpatialPlane::read(&bytes).expect("unbounded compact frame");
+            assert!(plane.bounds.is_none());
+            let point = Carrier::Plane(plane)
+                .evaluate([2.0, 3.0])
+                .expect("plane point");
+            assert!(point.distance(expected) < 1e-12, "selector {prefix:02x?}");
+            bytes.push(0);
+            assert!(SpatialPlane::read(&bytes).is_none());
+        }
+    }
+
+    #[test]
     fn packed_plane_refuses_trailing_data_for_compact_frames() {
         for (prefix, axes) in [
             ([0x08, 0x00, 0x1a], vec![1.0_f64, 0.0, 0.0, 0.0, 1.0]),
