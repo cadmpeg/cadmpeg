@@ -3881,7 +3881,7 @@ fn decode_result(
     if scan.document_kind.is_non_part() {
         body.losses
             .push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
-                "document kind is {}; the part grammar does not apply",
+                "document kind is {}; the container is not a CATPart",
                 scan.document_kind.as_str()
             )));
     }

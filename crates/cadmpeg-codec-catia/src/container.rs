@@ -1340,16 +1340,16 @@ fn classify_v5_with_outer<S: AsRef<str>>(
         return V5DocumentKind::CatDrawing;
     }
 
-    // 2. Part-specific stream and structural markers.
-    if outer.is_some_and(|dir| {
+    // 2. Authoritative parsed directory evidence before raw prefix scans.
+    let dir_has_part_stream = |dir: &InnerDir| {
         dir.descriptors
             .iter()
             .any(|desc| matches!(desc.name.as_str(), "MainDataStream" | "SurfacicReps"))
-    }) || parse_stream_directory(data).is_some()
-        || find(data, b"MainDataStream").is_some()
-        || find(data, b"SurfacicReps").is_some()
-        || find(data, UTF16_MAIN_DATA).is_some()
-        || find(data, UTF16_SURFACIC_REPS).is_some()
+    };
+    if outer.is_some_and(dir_has_part_stream)
+        || parse_stream_directory(data)
+            .as_ref()
+            .is_some_and(dir_has_part_stream)
     {
         return V5DocumentKind::CatPart;
     }
@@ -1389,6 +1389,16 @@ fn classify_v5_with_outer<S: AsRef<str>>(
                 return V5DocumentKind::CatDrawing;
             }
         }
+        return V5DocumentKind::UnknownV5;
+    }
+
+    // 5. Prefix-only fallback when no outer directory is present in the slice.
+    if find(data, b"MainDataStream").is_some()
+        || find(data, b"SurfacicReps").is_some()
+        || find(data, UTF16_MAIN_DATA).is_some()
+        || find(data, UTF16_SURFACIC_REPS).is_some()
+    {
+        return V5DocumentKind::CatPart;
     }
 
     V5DocumentKind::UnknownV5
@@ -2168,18 +2178,14 @@ pub(crate) fn scan_bytes<'a>(
         outer.as_ref(),
         &outer_container_inventory.declared_classes,
     );
-    let variant = if document_kind.is_non_part() {
-        Variant::Unknown
-    } else {
-        identify_variant(
-            ctx,
-            inner.as_ref(),
-            brep.as_deref(),
-            main_bytes,
-            &census,
-            e5_record_range.is_some(),
-        )?
-    };
+    let variant = identify_variant(
+        ctx,
+        inner.as_ref(),
+        brep.as_deref(),
+        main_bytes,
+        &census,
+        e5_record_range.is_some(),
+    )?;
 
     Ok(ContainerScan {
         data,
@@ -2341,7 +2347,7 @@ pub(crate) fn summarize(scan: &ContainerScan) -> Result<ContainerSummary, CodecE
     if scan.document_kind.is_non_part() {
         losses.push(
             crate::loss::CatiaLossCode::SourceNonPartDocumentKind.note(format!(
-                "document kind is {}; the part grammar does not apply",
+                "document kind is {}; the container is not a CATPart",
                 scan.document_kind.as_str()
             )),
         );

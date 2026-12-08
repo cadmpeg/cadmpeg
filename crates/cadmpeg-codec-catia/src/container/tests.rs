@@ -1672,6 +1672,15 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
     );
     assert!(super::looks_like_catia(&cgr));
 
+    let cgr_with_part_stream_text = synthetic_outer_v5(&[
+        ("Header", b"MainDataStream SurfacicReps"),
+        ("SceneGraph", b"sg-bytes"),
+    ]);
+    assert_eq!(
+        crate::classify_v5_document(&cgr_with_part_stream_text),
+        crate::V5DocumentKind::Cgr
+    );
+
     let shape_data = framed_declaration_payload(&[("CATShapeCont", "CATFeatCont", [5, 6, 7, 8])]);
     let shape = synthetic_outer_v5(&[("Data", &shape_data)]);
     assert_eq!(
@@ -1679,6 +1688,37 @@ fn classify_v5_document_distinguishes_part_product_cgr_and_shape() {
         crate::V5DocumentKind::CatShape
     );
     assert!(super::looks_like_catia(&shape));
+
+    let nested_non_brep_inner = synthetic_outer_v5(&[("FreeformPayload", b"surface-bytes")]);
+    let nested_shape =
+        synthetic_outer_v5(&[("Data", &shape_data), ("Body", &nested_non_brep_inner)]);
+    let nested_shape_scan =
+        crate::test_support::with_service_context(|ctx| super::scan_bytes(ctx, &nested_shape))
+            .expect("scan nested CATShape");
+    assert_eq!(
+        nested_shape_scan.document_kind,
+        crate::V5DocumentKind::CatShape
+    );
+    assert_eq!(nested_shape_scan.variant, Variant::InnerNoDirectory);
+    let nested_shape_decoded = CatiaCodec
+        .decode(
+            &mut Cursor::new(nested_shape.as_slice()),
+            &cadmpeg_ir::codec::DecodeOptions::default(),
+        )
+        .expect("decode nested CATShape");
+    assert!(nested_shape_decoded
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code == crate::loss::CatiaLossCode::SourceNonPartDocumentKind.kind()));
+
+    let nested_cgr =
+        synthetic_outer_v5(&[("Header", b"hdr"), ("SceneGraph", &nested_non_brep_inner)]);
+    let nested_cgr_scan =
+        crate::test_support::with_service_context(|ctx| super::scan_bytes(ctx, &nested_cgr))
+            .expect("scan nested CGR");
+    assert_eq!(nested_cgr_scan.document_kind, crate::V5DocumentKind::Cgr);
+    assert_eq!(nested_cgr_scan.variant, Variant::InnerNoDirectory);
 
     let drawing_data =
         framed_declaration_payload(&[("CATDrwCont", "CATFeatCont", [9, 10, 11, 12])]);
