@@ -26,6 +26,7 @@ pub(crate) struct OperationPose {
     pub(super) frame: Vec<u8>,
     pub(super) carrier: u64,
     source_root_record_index: u64,
+    outer_record_index: Option<u64>,
     /// The path-ordinal value of a version-four table.
     pub(super) path_ordinal: Option<u32>,
     /// The type version of the table.
@@ -37,6 +38,7 @@ pub(super) struct DirectPose {
     pub(super) target_record_index: u64,
     pub(super) matrix: [[f64; 4]; 4],
     source_root_record_index: u64,
+    outer_record_index: Option<u64>,
     pub(super) path_ordinal: Option<u32>,
 }
 
@@ -47,7 +49,7 @@ enum TableForm {
     ShortRun,
     /// A six-byte zero run and a one-reference path.
     LongRun,
-    /// A six-byte zero run, a one-reference path, and the path-ordinal field.
+    /// A six-byte zero run, a one- or two-reference path, and the path-ordinal field.
     PathOrdinals,
 }
 
@@ -113,24 +115,39 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<DirectPose> {
     for _ in 0..deps {
         take_owned_reference(body, &mut at)?;
     }
-    if View::u32_le_at(body, at)? != 1 {
+    let path_count = View::u32_le_at(body, at)?;
+    if path_count != 1 && !(form == TableForm::PathOrdinals && path_count == 2) {
         return None;
     }
     at += 4;
-    let (target, inline) = take_owned_reference(body, &mut at)?.into_local()?;
-    if target == 0
-        || inline
-            .is_some_and(|guid| !guid.eq_ignore_ascii_case(super::OCCURRENCE_PLACEMENT_TYPE_GUID))
-    {
-        return None;
+    let mut target = 0;
+    let mut outer_record_index = None;
+    for ordinal in 0..path_count {
+        let (placement, inline) = take_owned_reference(body, &mut at)?.into_local()?;
+        if placement == 0
+            || inline.is_some_and(|guid| {
+                !guid.eq_ignore_ascii_case(super::OCCURRENCE_PLACEMENT_TYPE_GUID)
+            })
+        {
+            return None;
+        }
+        if ordinal == 0 && path_count == 2 {
+            outer_record_index = Some(placement);
+        }
+        target = placement;
     }
     let mut path_ordinal = None;
     if form == TableForm::PathOrdinals {
-        if body.get(at) != Some(&PATH_ORDINAL_FIELD) || View::u32_le_at(body, at + 1)? != 1 {
+        if body.get(at) != Some(&PATH_ORDINAL_FIELD) || View::u32_le_at(body, at + 1)? != path_count
+        {
             return None;
         }
         path_ordinal = Some(View::u32_le_at(body, at + 5)?);
         at += 9;
+        if path_count == 2 {
+            View::u32_le_at(body, at)?;
+            at += 4;
+        }
     }
     let (source_root_record_index, root_type) =
         take_owned_reference(body, &mut at)?.into_local()?;
@@ -169,6 +186,7 @@ fn parse_form(body: &[u8], form: TableForm) -> Option<DirectPose> {
         target_record_index: target,
         matrix,
         source_root_record_index,
+        outer_record_index,
         path_ordinal,
     })
 }
@@ -287,6 +305,7 @@ fn register(
                 frame,
                 carrier,
                 source_root_record_index: pose.source_root_record_index,
+                outer_record_index: pose.outer_record_index,
                 path_ordinal: pose.path_ordinal,
                 table_version: version,
             }));
@@ -593,9 +612,11 @@ pub(crate) fn project_in_members(
         return Ok(0);
     };
     let mut streams = BTreeMap::new();
+    let mut carriers = BTreeMap::new();
     for r in ns.arena_iter_as_for_decode::<XrefReference>(ctx, "xref_references") {
         let r = r?;
         if let Some(s) = r.placement_source {
+            carriers.insert(r.id.clone(), s.carrier_record_index);
             streams.insert(r.id, s.stream);
         }
     }
@@ -604,6 +625,7 @@ pub(crate) fn project_in_members(
     {
         let r = r?;
         if let Some(s) = crate::ids::native_stream(&r.id) {
+            carriers.insert(r.id.clone(), u64::from(r.record_index));
             streams.insert(r.id.clone(), s.to_owned());
         }
     }
@@ -626,6 +648,7 @@ pub(crate) fn project_in_members(
         protected,
     };
     let mut groups = BTreeMap::<&str, Vec<usize>>::new();
+    let mut unbound = BTreeSet::new();
     for (i, o) in placement.occurrences.iter().enumerate() {
         let Some(key) = o
             .native_ref
@@ -646,6 +669,16 @@ pub(crate) fn project_in_members(
             if !seen.insert(j) {
                 return Err(CodecError::malformed("F3D operation pose owner cycle"));
             }
+            let owner = placement.occurrence(j)?;
+            if pose.outer_record_index.is_some_and(|outer| {
+                owner.native_ref.as_ref().is_some_and(|r| {
+                    carriers.get(r.as_str()) == Some(&outer)
+                        && streams.get(r.as_str()) == Some(stream)
+                })
+            }) {
+                boundary = Some(j);
+                break;
+            }
             if placement
                 .occurrence(j)?
                 .native_ref
@@ -658,6 +691,26 @@ pub(crate) fn project_in_members(
             }
             at = placement.parent(j)?;
         }
+        if let Some(outer) = pose.outer_record_index {
+            let boundary_occurrence = boundary.map(|j| placement.occurrence(j)).transpose()?;
+            let binds = boundary_occurrence
+                .and_then(|o| o.native_ref.as_ref())
+                .is_some_and(|r| {
+                    carriers.get(r.as_str()) == Some(&outer)
+                        && streams.get(r.as_str()) == Some(stream)
+                });
+            if !binds {
+                losses.push(F3dLossCode::OperationPoseNative.note(format!(
+                    "occurrence {}: operation table outer placement is not an ancestor; the definition keeps its stored pose",
+                    o.id
+                )));
+                unbound.insert(key);
+                continue;
+            }
+        }
+        if unbound.contains(key) {
+            continue;
+        }
         groups.entry(key).or_default().push(i);
         placement.candidates.insert(
             i,
@@ -666,6 +719,13 @@ pub(crate) fn project_in_members(
                 crate::design::components::neutral_transform(pose.matrix)?,
             ),
         );
+    }
+    for key in &unbound {
+        if let Some(instances) = groups.remove(key) {
+            for i in instances {
+                placement.candidates.remove(&i);
+            }
+        }
     }
     let mut refused = BTreeSet::new();
     loop {
@@ -746,7 +806,7 @@ pub(crate) fn project_in_members(
     }
     for key in poses
         .keys()
-        .filter(|key| !groups.contains_key(key.as_str()))
+        .filter(|key| !groups.contains_key(key.as_str()) && !unbound.contains(key.as_str()))
     {
         losses.push(F3dLossCode::OperationPoseNative.note(format!(
             "occurrence {key}: operation table names no projected occurrence; it stays native"
@@ -814,7 +874,7 @@ pub(crate) fn project_in_members(
         .count();
     if path_ordinals != 0 {
         losses.push(F3dLossCode::OperationPosePathOrdinalAssumed.note(format!(
-            "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-520)."
+            "{path_ordinals} occurrence definition(s) take the pose of a version-four operation table; the path-ordinal value of the table is assumed to leave that pose unchanged (DR-1253)."
         )));
     }
     let assumed_versions = applied
@@ -827,7 +887,7 @@ pub(crate) fn project_in_members(
         .count();
     if assumed_versions != 0 {
         losses.push(F3dLossCode::OperationPoseVersionAssumed.note(format!(
-            "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-520)."
+            "{assumed_versions} occurrence definition(s) take the pose of a version-two or version-three operation table; these tables are assumed to carry the pose semantics of a version-one table (DR-1253)."
         )));
     }
     if !applied.is_empty() {

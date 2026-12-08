@@ -30,6 +30,8 @@ fn section(records: &[MetadataReference]) -> Result<MetaSectionRecord, std::num:
         .flat_map(|record| record.payload.iter().copied())
         .collect::<Vec<_>>();
     Ok(MetaSectionRecord {
+        long_references: Vec::new(),
+        untyped_payload: None,
         id: "inventor:rse:meta-section#generated-9".into(),
         token: "generated".into(),
         number: MetaSectionNumber::Nine,
