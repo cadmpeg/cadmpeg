@@ -1210,19 +1210,12 @@ impl CodecBackend for FcstdCodec {
                 &mut transfer_losses,
                 &mut state_ids,
             )?;
-            if document
-                .program_version
-                .as_deref()
-                .and_then(design::freecad_program_version)
-                .is_none_or(|version| version < (1, 1))
-            {
-                design::resolve::resolve_state_picks(
-                    &mut ir,
-                    &graph.properties,
-                    &topology_occurrences,
-                    &state_ids,
-                )?;
-            }
+            design::resolve::resolve_state_picks(
+                &mut ir,
+                &graph.properties,
+                &topology_occurrences,
+                &state_ids,
+            )?;
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);
             }

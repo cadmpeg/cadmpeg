@@ -1924,6 +1924,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save a polygon extrusion with each blend operand selected separately. Replace each line handle with a full line record while the profile stays fixed. Compare the side-face identities, next-side fields, and operand paths.
 
+### EV-165. Extrusion profile ownership across intervening objects
+
+**Question.** Which archive pointer or compact selection binds an extrusion to a profile when no explicit profile property, child list, nested profile stream, or supported adjacency relation resolves it?
+
+**Known.** Extrusion and profile objects have separate feature identities. A feature-input lane can contain other named objects between them. The decoder retains these identities and sketch-input records. It leaves the profile selection unread and emits `sldprt/design.extrude-profile-unresolved` when no supported ownership relation resolves the operand. A `moSketchBitmap_c` and its `moSketchBitmapData_c` can stand between a `moProfileFeature_c` name and the point and curve lists of its `sgSketch`. The decoder applies the enclosing feature interval to the geometry and plane support across the picture and emits `sldprt/sketch.bitmap-ownership-assumed`. A count of one sketch does not establish ownership or select its regions.
+
+**Need.** Save an extrusion with a sketch picture and a selected contour. Change the profile sketch and then the contour selection separately. Compare the extrusion archive pointers, compact selections, and sketch object references.
+
 ### EV-160. Extrusion termination without a decoded end spec
 
 **Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
@@ -2148,6 +2156,26 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
 
 **Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
+
+### EV-205. Base-body geometry scope and trailer fields
+
+**Question.** Which records select the stored output bodies of a base-body feature, and what do the first trailer string and trailer word mean?
+
+**Known.** A `moBaseBody_c` object holds a feature-object block, a feature body head and a `moPMarkRecord_c`. Its optional trailer holds a `CString`, a little-endian u32 and a final `CString` with the feature name. The head has a counted list of object pointers and a separate counted list of u32 values. The object back-reference indices belong to the archive map; they are separate from partition body identities. The head scalars include `h`, `n`, `f`, `m`, `t`, `g`, `e` and `x`; the *m* list and trailer word are separate fields.
+
+**Note.** The decoder retains the fields in native feature properties and charges `feature.native-kind-retained` while the output-body scope is unknown. Fields after a read head that stop the reader charge `feature.imported-tail-unread`.
+
+**Need.** Save a part with one imported solid body, then with two imported solid bodies. Change the import link and body names separately. Compare the body-head lists, mark records, trailer fields and partition body identities.
+
+### EV-206. Class maps for standalone imported-head reads
+
+**Question.** Which class-map start and named-header layout establish every object reference and body-head boundary of an imported feature when its resolved-feature stream states no map count?
+
+**Known.** A resolved-feature stream can start with a class declaration or with a u16 followed by a class declaration. The latter form continues the configuration map without its ending count. A class and the object it opens consume separate map entries. A named-object header starts with a `moNodeName_c` object; a base-body head is followed by a `moPMarkRecord_c`. A compact body head can hold a `moAtom_c` in place. The compact atom has a null name pointer, fourteen header bytes and a separate 64-byte data region. Its body-head closing words have ten bytes between them. A base-body head form has `h=1`, `f=0`, `t=0`, `g=0` and `x=0`.
+
+**Note.** A standalone read takes the named-object and mark field classes as its reading, uses the first checked short or compact block tail when the named header is unread, checks these head values and reports `feature.imported-head-layout-assumed`. A unique matching name attaches the fields to the native history feature when its archive readings agree.
+
+**Need.** Save one imported solid body, then insert a datum before it and add a second imported body. Rename the imported features separately. Compare the configuration's class declarations and object count with the resolved-feature class tags, named-object headers and mark records. Repeat with a declared header version and with each count-free stream opening. Compare the atom header and data regions as the imported body and its link change.
 
 ### DR-1168. Exact thickness and bend radius of older sheet-metal templates
 
