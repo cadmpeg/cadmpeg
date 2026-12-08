@@ -116,6 +116,13 @@ const TURNED: [[f64; 4]; 3] = [
     [0.0, -1.0, 0.0, 3.0],
 ];
 
+/// [`STORED`] turned so that its x axis is its z axis: axes (y, z, x).
+const TURNED_X: [[f64; 4]; 3] = [
+    [0.0, 0.0, 1.0, 1.0],
+    [1.0, 0.0, 0.0, 2.0],
+    [0.0, 1.0, 0.0, 3.0],
+];
+
 fn connector(operand: Operand, rows: [[f64; 4]; 3]) -> Connector {
     Connector {
         operand,
@@ -165,6 +172,7 @@ fn unresolved(key: &str, joint: &ScopeJoint) -> Feature {
 fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> DesignJointMotion {
     DesignJointMotion {
         id: format!("{STREAM}:design-joint-motion#{ordinal}"),
+        activation: None,
         joint_record_index: ordinal - 1,
         joint_byte_offset: 0,
         motion_record_index: ordinal + 1,
@@ -174,6 +182,8 @@ fn motion(ordinal: u32, codes: &[u32], lanes: Option<DesignJointLimitLanes>) -> 
             .map(|&value| Located { value, offset: 0 })
             .collect(),
         entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: lanes,
     }
 }
@@ -401,6 +411,70 @@ fn a_revolute_about_y_states_the_stored_frames_and_its_limits_and_rest() {
         assert_eq!(fixed_rows(construction), STORED);
         let resolved = construction.resolved.as_ref().unwrap();
         assert_eq!(Vector3::from(resolved.y_axis), Vector3::new(0.0, 1.0, 0.0));
+    }
+}
+
+#[test]
+fn a_slider_along_x_states_the_stored_frames_and_its_limits() {
+    let joint = joint(
+        "slide",
+        60,
+        JointForm::Slider {
+            offset: [finite(0.0), finite(0.0), finite(4.0)],
+        },
+        [
+            connector(
+                Operand::occurrence(occurrence("a"), "a-origin".to_owned(), Vec::new()),
+                TURNED_X,
+            ),
+            connector(
+                Operand::occurrence(occurrence("c"), "c-origin".to_owned(), Vec::new()),
+                TURNED_X,
+            ),
+        ],
+    );
+    let motion = motion(60, &[6], Some(lanes((1, 1), 0.0, 2.0, None)));
+    let mut features = [unresolved("slide", &joint)];
+    let losses = restate(
+        &mut features,
+        &[joint],
+        &[(
+            60,
+            Source {
+                motion: Some(&motion),
+                ..Source::default()
+            },
+        )],
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    let joint = the_joint(&features[0]);
+    let JointKind::Motion {
+        motion,
+        offset,
+        limits,
+        ..
+    } = &joint.kind
+    else {
+        panic!("a motion")
+    };
+    assert_eq!(motion, &JointMotion::Slider { axis: FrameAxis::X });
+    assert_eq!(
+        offset.z,
+        Some(Dimension::Literal(Length::new(4.0).unwrap()))
+    );
+    assert_eq!(
+        limits,
+        &[AxisLimits::Translation {
+            axis: FrameAxis::X,
+            limits: Some(Bounds {
+                min: Some(Dimension::Literal(Length::new(0.0).unwrap())),
+                max: Some(Dimension::Literal(Length::new(20.0).unwrap())),
+            }),
+            rest: None,
+        }]
+    );
+    for connector in &joint.connectors {
+        assert_eq!(fixed_rows(construction(connector)), STORED);
     }
 }
 
@@ -681,6 +755,9 @@ fn a_group_with_one_occurrence_member_stays_unresolved() {
         "{}",
         loss.message
     );
+    assert!(loss
+        .message
+        .contains("only one distinct rigid-group member resolves"));
 }
 
 /// A feature keeps its component where the connector paths do not start
@@ -1449,6 +1526,7 @@ fn a_joint_without_a_joint_feature_is_named() {
     );
 }
 
+mod motion_suppression;
 mod projection;
 
 #[test]
@@ -1467,4 +1545,42 @@ fn an_unbound_joint_feature_is_reported_by_the_joint_projector() {
         F3dLossCode::AssemblyDesignJointUnprojected.kind()
     );
     assert!(losses[0].message.contains(features[0].id.as_str()));
+}
+
+#[test]
+fn a_group_root_member_names_the_owning_definition() {
+    let stored = joint(
+        "own-root",
+        96,
+        fixed(),
+        [
+            connector(
+                Operand::root(
+                    "00000000-0000-0000-0000-000000000000".to_owned(),
+                    Vec::new(),
+                ),
+                STORED,
+            ),
+            connector(on("c"), TURNED),
+        ],
+    );
+    let mut features = [unresolved("own-root", &stored)];
+    features[0].component = Some(definition("part-a"));
+    let losses = restate(
+        &mut features,
+        &[stored],
+        &[(
+            96,
+            Source {
+                group: true,
+                ..Source::default()
+            },
+        )],
+    );
+    assert!(losses.is_empty(), "{losses:?}");
+    let FeatureOperation::RigidGroup(group) = &features[0].definition.operation else {
+        panic!("rigid group")
+    };
+    assert_eq!(group.members, [path(&[]), path(&["c"])].into());
+    assert_eq!(features[0].component, Some(definition("part-a")));
 }

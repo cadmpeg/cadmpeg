@@ -164,6 +164,58 @@ fn a_line_whose_geometry_is_not_read_does_not_break_the_contour() {
     assert!(records[1].read.is_none());
 }
 
+/// A record whose `+84` word is the direct-form selector.
+fn direct_form(line: Option<([f64; 2], [f64; 2])>) -> Record {
+    Record {
+        sides: LineSides {
+            state: 0,
+            next_side: None,
+        },
+        read: line.map(|(a, b)| (a, b, entity("line"))),
+    }
+}
+
+#[test]
+fn a_direct_form_word_names_side_face_one_where_no_other_record_does() {
+    // A centre rectangle: bottom, left, top, right. The left record stores
+    // `1` beside its identity, and a fillet between faces 1 and 4 rounds the
+    // corner of the top and right lines.
+    let records = [
+        record(0, 2, None),
+        direct_form(None),
+        record(0, 4, None),
+        record(0x20000, 0, None),
+    ];
+    assert_eq!(
+        join(&records, &ids(&[1, 2, 3, 4])),
+        [Some(3), Some(2), Some(1), Some(4)]
+    );
+}
+
+#[test]
+fn a_direct_form_word_names_no_face_where_one_is_no_side_or_is_named() {
+    let records = [
+        record(0, 2, None),
+        direct_form(None),
+        record(0, 4, None),
+        record(0, 0, None),
+    ];
+    assert_eq!(
+        join(&records, &ids(&[2, 3, 4, 5])),
+        [None, Some(2), None, Some(4)]
+    );
+    let records = [
+        record(0, 1, None),
+        direct_form(None),
+        record(0, 4, None),
+        record(0, 0, None),
+    ];
+    assert_eq!(
+        join(&records, &ids(&[1, 2, 3, 4])),
+        [None, Some(1), None, Some(4)]
+    );
+}
+
 #[test]
 fn fewer_than_three_records_are_no_polygon() {
     let records = [record(0, 1, None), record(0, 0, None)];
@@ -262,6 +314,17 @@ fn the_first_inline_identity_of_the_side_class_is_a_side_face() {
 }
 
 #[test]
+fn a_class_with_no_inline_identity_still_takes_its_cell() {
+    // The end-face class holds no inline identity, so the inline identities
+    // are one fewer than the cells; the two declared classes take the two
+    // cells in order.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities.remove(0);
+    let classes = SurfaceClasses::of(&lane).expect("classes");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+}
+
+#[test]
 fn a_cell_with_no_declared_class_states_no_classes() {
     let mut lane = surface_lane(0x814e, 0x814b);
     lane.generated_surface_identities
@@ -308,11 +371,17 @@ fn a_path_settles_when_each_side_face_it_names_has_a_generator() {
         .with_face(45, 2, entity("two"));
     // The edge between sides 4 and 2, ending on the end faces 1 and 0.
     let vertical = path([(0x814e, 4), (0x814e, 2), (0x814b, 1), (0x814b, 0)]);
-    assert!(generators.settle(&vertical, &classes, 45));
-    assert!(!generators.settle(&vertical, &classes, 46));
+    assert!(generators
+        .unresolved_components(&vertical, &classes, 45)
+        .is_empty());
+    assert!(!generators
+        .unresolved_components(&vertical, &classes, 46)
+        .is_empty());
     // Side 3 has no generator.
     let other = path([(0x814e, 4), (0x814e, 3), (0x814b, 1), (0x814b, 0)]);
-    assert!(!generators.settle(&other, &classes, 45));
+    assert!(!generators
+        .unresolved_components(&other, &classes, 45)
+        .is_empty());
 }
 
 #[test]
@@ -320,7 +389,9 @@ fn a_path_entry_of_no_known_class_leaves_the_path_unsettled() {
     let classes = SurfaceClasses::for_test(0x814e, 0x814b);
     let generators = SideGenerators::default().with_face(45, 4, entity("four"));
     let unknown = path([(0x814e, 4), (0x8150, 2), (0x814b, 1), (0x814b, 0)]);
-    assert!(!generators.settle(&unknown, &classes, 45));
+    assert!(!generators
+        .unresolved_components(&unknown, &classes, 45)
+        .is_empty());
 }
 
 #[test]
@@ -395,10 +466,10 @@ fn direct_record() -> Record {
 }
 
 #[test]
-fn a_direct_form_record_in_a_polygon_is_not_read_as_a_side_identifier() {
-    // Side identifier 1 exists and no other record names it. The direct-form
-    // record in the middle names no face for its successor, so the join
-    // leaves two lines unnamed and states nothing for the first.
+fn a_direct_form_record_in_a_polygon_names_side_face_one_for_its_successor() {
+    // Side identifier 1 exists and no other record names it, so the
+    // direct-form record in the middle names it for its successor and the
+    // first line takes the one identifier left.
     let records = [
         record(0, 3, None),
         direct_record(),
@@ -407,9 +478,9 @@ fn a_direct_form_record_in_a_polygon_is_not_read_as_a_side_identifier() {
     ];
     assert_eq!(
         join(&records, &ids(&[1, 2, 3, 4])),
-        [None, Some(3), None, Some(4)]
+        [Some(2), Some(3), Some(1), Some(4)]
     );
-    // As the last record it does not void the join.
+    // As the last record it names no successor and does not void the join.
     let records = [
         record(0, 3, None),
         record(0, 2, None),
@@ -460,4 +531,150 @@ fn a_record_that_repeats_a_sketch_feature_names_its_sketch() {
         HashMap::from([("base", &sketch), ("alias", &sketch)])
     );
     assert!(profile_sketches(&read(Vec::new())).is_empty());
+}
+
+#[test]
+fn unresolved_path_reports_only_the_unresolved_component() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let edge = path([(0x814e, 4), (0x814e, 2), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 1: side face 2 has no unique sketch generator"]
+    );
+}
+
+#[test]
+fn unresolved_path_reports_unknown_class_and_incomplete_path() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let mut edge = path([(0x814e, 4), (0x8150, 2), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 1: unresolved face class or local identifier (instance Some(33104), local Some(2))"]
+    );
+    edge.components.remove(1);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component path does not have four face entries"]
+    );
+}
+
+#[test]
+fn unstated_generator_is_removed_before_path_reporting() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default()
+        .with_face(45, 4, entity("four"))
+        .retain_stated(|_| false);
+    let edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component 0: side face 4 has no unique sketch generator"]
+    );
+    assert!(generators.into_stated(|_| true).is_empty());
+}
+
+#[test]
+fn four_face_entries_with_references_report_references() {
+    let classes = SurfaceClasses::for_test(0x814e, 0x814b);
+    let generators = SideGenerators::default().with_face(45, 4, entity("four"));
+    let mut edge = path([(0x814e, 4), (0x814b, 0), (0x814b, 1), (0x814b, 0)]);
+    edge.references.push(edge.components.clone());
+    assert_eq!(
+        generators.unresolved_components(&edge, &classes, 45),
+        ["component path carries edge references"]
+    );
+}
+
+#[test]
+fn object_links_join_a_polygon_in_creation_order() {
+    let lines = square();
+    let records = [
+        record(0, 4, Some(lines[0])),
+        record(0, 3, Some(lines[2])),
+        record(0, 2, Some(lines[1])),
+        record(0, 0, Some(lines[3])),
+    ];
+    let links = [(1, 2), (2, 3), (3, 4), (4, 0)];
+    // Side identifier 1 is never a stored side word (a +84 value of 1 is the
+    // direct-form selector); the first record takes it as the one left over.
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &links),
+        Some(vec![Some(1), Some(4), Some(3), Some(2)])
+    );
+    let mut broken = links;
+    broken[1].1 = 4;
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &broken),
+        None
+    );
+    let mut open = records.clone();
+    open[3].read = Some(([4.0, 4.0], [5.0, 4.0], entity("open")));
+    assert_eq!(
+        super::linked_polygon_faces(&open, &ids(&[1, 2, 3, 4]), &links),
+        None
+    );
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4, 5]), &links),
+        None
+    );
+}
+
+#[test]
+fn inline_identity_reuse_leaves_one_end_face_cell() {
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities = vec![
+        identity(231, None, 6),
+        identity(300, Some(0x814e), 6),
+        identity(320, Some(0x814e), 2),
+        identity(400, Some(0x814b), 1),
+    ];
+    // The two declared classes pair with the two cells in turn, so the end
+    // cell is stated, not assumed.
+    let classes = SurfaceClasses::of(&lane).expect("declared classes pair with cells");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    assert!(!classes.assumed);
+    lane.generated_surface_identities
+        .push(identity(420, Some(0x8150), 3));
+    assert!(SurfaceClasses::of(&lane).is_none());
+}
+
+#[test]
+fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assumed() {
+    // Four declared classes and two cells do not pair, so the end class,
+    // whose first identity the lane does not hold inline, takes the one cell
+    // no other class binds.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.classes.push(class(500, "moSimpleSurfIdRep_c"));
+    lane.classes.push(class(600, "moFilletSurfIdRep_c"));
+    lane.generated_surface_identities = vec![
+        identity(231, None, 6),
+        identity(300, Some(0x814e), 6),
+        identity(320, Some(0x814e), 2),
+        identity(400, Some(0x814b), 1),
+        identity(527, None, 9),
+        identity(627, None, 10),
+    ];
+    let classes = SurfaceClasses::of(&lane).expect("one unbound end cell");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    assert!(classes.assumed);
+    lane.generated_surface_identities
+        .push(identity(700, Some(0x8150), 3));
+    assert!(SurfaceClasses::of(&lane).is_none());
+}
+
+#[test]
+fn a_direct_form_record_gives_an_object_linked_list_no_side_word() {
+    let direct = LineSides {
+        state: 0,
+        next_side: None,
+    };
+    assert_eq!(super::linked_next_side(Some(direct), Some(1)), None);
+    let stated = LineSides {
+        state: 0,
+        next_side: Some(2),
+    };
+    assert_eq!(super::linked_next_side(Some(stated), Some(2)), Some(2));
+    assert_eq!(super::linked_next_side(None, Some(3)), Some(3));
+    assert_eq!(super::linked_next_side(None, None), None);
 }

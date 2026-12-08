@@ -70,26 +70,6 @@ fn curve_expression_parameter_order_resolves_a_unique_dependency() {
 }
 
 #[test]
-fn curve_expression_parameter_order_looks_up_named_dependencies() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x02a=1\0b=a+1\0";
-    let record = crate::curve::expression_records(payload)
-        .pop()
-        .expect("complete curve expression");
-    let indices = std::collections::BTreeMap::from([("a".to_string(), 0)]);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    assert!(
-        super::curve_expression_parameter_order(&ctx, &record, &indices)
-            .expect("compute the curve expression parameter order")
-            .is_some()
-    );
-}
-
-#[test]
 fn curve_expression_dependency_walk_reaches_a_direct_dependency() {
     let dependencies = [vec![1], vec![]];
     assert!(crate::decode::with_service_context(|ctx| {

@@ -18,12 +18,15 @@ use crate::framed_string::read_framed_string;
 use crate::layout::mate_angle_tail as angle_tail;
 use crate::layout::mate_concentric_tail as concentric_tail;
 use crate::layout::mate_distance_tail as distance_tail;
+use crate::layout::mate_list_compact_header as compact_header;
 use crate::layout::mate_list_header as list_header;
 use crate::layout::mate_name_tail as name_tail;
 use crate::layout::mate_operand_head as operand_head;
 use crate::layout::mate_parameter_value as parameter_value;
 
 use super::METRES_TO_MILLIMETRES;
+
+pub(super) mod sides;
 
 /// The native arena that holds the mate records.
 pub(super) const ARENA: &str = "assembly_mates";
@@ -105,6 +108,9 @@ pub(super) struct MateRecord {
     /// Whether a concentric mate locks the rotation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) lock_rotation: Option<bool>,
+    /// The sides of the record, in stored order.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) sides: Vec<sides::MateSide>,
 }
 
 /// The mates read from the mate lists of a document.
@@ -144,7 +150,6 @@ enum ClassTag {
 struct Operands {
     alignment: u16,
     count: u32,
-    suppressed: u8,
 }
 
 /// Read the mates of the list of configuration `configuration` into `mates`.
@@ -156,16 +161,29 @@ pub(super) fn read_list(
     mates: &mut Mates,
 ) -> Result<(), CodecError> {
     let list = format!("mate list {configuration}");
-    let (Some(base), Some(declared)) = (
-        View::u32_le_at(bytes, list_header::CLASS_MAP_BASE),
-        View::u16_le_at(bytes, list_header::MATE_COUNT),
-    ) else {
+    let heads = heads(ctx, bytes)?;
+    let compact = bytes.len() == compact_header::LEN
+        || bytes.get(compact_header::LEN..compact_header::LEN + NEW_CLASS.len())
+            == Some(NEW_CLASS.as_slice());
+    let (base, declared, header_len) = if compact {
+        (
+            None,
+            View::u16_le_at(bytes, compact_header::MATE_COUNT),
+            compact_header::LEN,
+        )
+    } else {
+        (
+            View::u32_le_at(bytes, list_header::CLASS_MAP_BASE),
+            View::u16_le_at(bytes, list_header::MATE_COUNT),
+            list_header::LEN,
+        )
+    };
+    let Some(declared) = declared else {
         mates
             .unread
             .push(format!("{list}: the header is cut short"));
         return Ok(());
     };
-    let heads = heads(ctx, bytes)?;
     if heads.len() != usize::from(declared) {
         mates.unread.push(format!(
             "{list}: the header counts {declared} mate(s) and {} are found",
@@ -178,14 +196,19 @@ pub(super) fn read_list(
     // or to the one other mate class declared before it.
     let first_reference = heads
         .first()
-        .filter(|head| head.start == list_header::LEN)
+        .filter(|head| head.start == header_len)
         .and_then(|head| match &head.class {
-            ClassTag::Declared(name) => u16::try_from(base)
-                .ok()
+            ClassTag::Declared(name) => base
+                .and_then(|base| u16::try_from(base).ok())
                 .filter(|base| *base < CLASS_REFERENCE - 1)
                 .map(|base| (base | CLASS_REFERENCE, name.clone())),
             ClassTag::Reference(_) => None,
         });
+    // A compact list states no class-map index, so the reader finds and reads
+    // its sides but resolves no class reference to the first wrapper class.
+    let mut sides = heads
+        .first()
+        .and_then(|head| sides::SideReader::new(bytes, base, head));
     let mut later_classes = Vec::<String>::new();
     for (index, head) in heads.iter().enumerate() {
         ctx.charge_entities(1, "read SolidWorks mate record")?;
@@ -212,18 +235,21 @@ pub(super) fn read_list(
         }
 
         let operands = operands(bytes, head.name_end, end);
-        let (mut suppressed, mut alignment, mut operand_count) = (None, None, None);
+        let suppressed = bytes
+            .get(..end)
+            .and_then(|record| record.get(head.name_end + name_tail::SUPPRESSED))
+            .and_then(|value| match value {
+                0 => Some(false),
+                1 => Some(true),
+                _ => None,
+            });
+        if suppressed.is_none() {
+            mates.unread.push(format!("{label}: suppression"));
+        }
+        let (mut alignment, mut operand_count) = (None, None);
         match &operands {
             Some(operands) => {
                 operand_count = Some(operands.count);
-                suppressed = match operands.suppressed {
-                    0 => Some(false),
-                    1 => Some(true),
-                    _ => None,
-                };
-                if suppressed.is_none() {
-                    mates.unread.push(format!("{label}: suppression"));
-                }
                 alignment = match operands.alignment {
                     0 => Some(MateAlignment::None),
                     1 => Some(MateAlignment::Aligned),
@@ -236,7 +262,7 @@ pub(super) fn read_list(
             }
             None => mates
                 .unread
-                .push(format!("{label}: suppression, alignment and operand count")),
+                .push(format!("{label}: alignment and operand count")),
         }
 
         let components = instance_texts(ctx, bytes, head.name_end, end)?
@@ -303,7 +329,20 @@ pub(super) fn read_list(
             _ => {}
         }
         if dimension_flip.is_some() {
-            mates.flips_assumed.push(label);
+            mates.flips_assumed.push(label.clone());
+        }
+
+        let listed = operand_count.and_then(|count| usize::try_from(count).ok());
+        let sides = match (&mut sides, listed) {
+            (Some(reader), Some(listed)) => reader.read(ctx, bytes, head.name_end, end, listed)?,
+            _ => Vec::new(),
+        };
+        for (stored, number) in sides.iter().zip(1..) {
+            if stored.class.is_none() {
+                mates
+                    .unread
+                    .push(format!("{label}: wrapper class of side {number}"));
+            }
         }
 
         let key = IdentityKey::encode_segment(&format!("{configuration}-{ordinal}"));
@@ -322,6 +361,7 @@ pub(super) fn read_list(
             angle,
             dimension_flip,
             lock_rotation,
+            sides,
         });
     }
     Ok(())
@@ -454,9 +494,10 @@ fn declaration_ending_at(bytes: &[u8], end: usize) -> Option<(usize, String)> {
 fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
     let record = bytes.get(..end)?;
     let head = name_end + name_tail::LEN;
-    let marker = head + operand_head::MARKER;
-    if record.get(marker..marker + operand_head::MARKER_VALUE.len())?
-        != operand_head::MARKER_VALUE
+    let zero_pair = head + operand_head::ZERO_PAIR;
+    if record.get(zero_pair..zero_pair + operand_head::ZERO_PAIR_VALUE.len())?
+        != operand_head::ZERO_PAIR_VALUE
+        || *record.get(head + operand_head::FLAG)? > 1
         || View::u32_le_at(record, head + operand_head::ZERO)? != operand_head::ZERO_VALUE
         // The first operand follows the head.
         || record.len() <= head + operand_head::LEN
@@ -471,7 +512,6 @@ fn operands(bytes: &[u8], name_end: usize, end: usize) -> Option<Operands> {
     Some(Operands {
         alignment: View::u16_le_at(record, head + operand_head::ALIGNMENT)?,
         count,
-        suppressed: *record.get(name_end + name_tail::SUPPRESSED)?,
     })
 }
 
@@ -489,17 +529,23 @@ fn instance_texts(
         let Some((text, _)) = string_at(ctx, bytes, offset)? else {
             continue;
         };
-        let Some((instance, assembly)) = text.split_once('@') else {
-            continue;
-        };
-        let numbered = instance.rsplit_once('-').is_some_and(|(name, number)| {
-            !name.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
-        });
-        if numbered && !assembly.is_empty() && !assembly.contains('@') {
+        if is_instance_text(&text) {
             texts.push(text);
         }
     }
     Ok(texts)
+}
+
+/// Whether `text` is `<instance name>@<assembly name>` with an instance name
+/// that ends in `-<number>`.
+fn is_instance_text(text: &str) -> bool {
+    let Some((instance, assembly)) = text.split_once('@') else {
+        return false;
+    };
+    let numbered = instance.rsplit_once('-').is_some_and(|(name, number)| {
+        !name.is_empty() && !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
+    });
+    numbered && !assembly.is_empty() && !assembly.contains('@')
 }
 
 /// The value of the one `D1` parameter of a record.

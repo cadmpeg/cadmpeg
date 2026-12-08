@@ -48,6 +48,7 @@ fn a_pcurve_end_whose_support_point_overflows_is_refused_as_non_finite() {
         direction: UseDirection::traversed(Sense::Forward),
         tolerance: 1.0e-6,
         owner: "edge test",
+        coedge: None,
     };
     let error = context
         .map(&[PcurveUse {
@@ -90,6 +91,7 @@ fn line_pcurve_end_error(surface: &SurfaceGeometry, line: LinePcurve) -> String 
         direction: UseDirection::traversed(Sense::Forward),
         tolerance: 1.0e-6,
         owner: "edge test",
+        coedge: None,
     };
     context
         .map(&[PcurveUse {
@@ -238,6 +240,7 @@ fn a_pcurve_on_an_extrusion_whose_directrix_acceleration_overflows_maps_to_finit
         direction: UseDirection::traversed(Sense::Forward),
         tolerance: 1.0e-6,
         owner: "edge test",
+        coedge: None,
     };
     assert_eq!(
         context

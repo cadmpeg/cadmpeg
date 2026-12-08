@@ -3317,8 +3317,7 @@ pub(super) fn sketch_records<'a>(
             .filter(|candidate| candidate.identity.id() == definition.identity.id())
             .count()
             != 1
-            || (definition.identity.schema_id().is_none()
-                && definition.identity.owner_feature_id().is_none())
+            || definition.identity.id() == 0
         {
             format!("creo:featdefs:sketch#offset:{}", definition.offset)
         } else {
