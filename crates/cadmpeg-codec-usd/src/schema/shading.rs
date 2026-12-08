@@ -149,6 +149,8 @@ pub(crate) struct SurfaceShader {
     /// Authored constant inputs, by input name without the `inputs:`
     /// namespace, each as its components.
     pub(crate) inputs: Vec<(String, Vec<f64>)>,
+    /// The base color has a source color space that is not converted.
+    pub(crate) base_color_unsupported: bool,
     /// Inputs connected to a shader output that is not a texture the
     /// model reads.
     pub(crate) connected: Vec<String>,
@@ -224,6 +226,7 @@ pub(crate) fn material(stage: &Stage<'_>, path: &str, issues: &mut Issues) -> Bo
         name: material.name.clone(),
         shader: own.id.clone(),
         inputs: Vec::new(),
+        base_color_unsupported: false,
         connected: Vec::new(),
         textures: Vec::new(),
         column: own.column,
@@ -268,8 +271,17 @@ fn read_inputs(
                 }
             }
         }
-        match input_value(stage, shader, name, issues) {
-            InputValue::Constant(value) => surface.inputs.push((format!("{prefix}{input}"), value)),
+        let color_input = matches!(
+            input,
+            "base_color" | "diffuseColor" | "diffuse_tint" | "diffuse_color_constant"
+        );
+        let mut unsupported = false;
+        let value = input_value(stage, shader, name, color_input, &mut unsupported, issues);
+        surface.base_color_unsupported |= prefix.is_empty() && unsupported;
+        match value {
+            InputValue::Constant(value) => {
+                surface.inputs.push((format!("{prefix}{input}"), value));
+            }
             InputValue::Connected(fallback) => {
                 // A connected input's own value is its fallback.
                 if let Some(value) = fallback {
@@ -354,18 +366,32 @@ enum InputValue {
 
 /// The value of a shader input: its own value, or the value of the
 /// interface input it connects to.
-fn input_value(stage: &Stage<'_>, prim: &Prim<'_>, name: &str, issues: &mut Issues) -> InputValue {
-    let numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
-        attribute(owner, property, issues).and_then(|value| {
-            value.numbers().or_else(|| {
-                value.bools().map(|flags| {
-                    flags
-                        .iter()
-                        .map(|flag| f64::from(u8::from(*flag)))
-                        .collect()
-                })
+fn input_value(
+    stage: &Stage<'_>,
+    prim: &Prim<'_>,
+    name: &str,
+    color_input: bool,
+    unsupported: &mut bool,
+    issues: &mut Issues,
+) -> InputValue {
+    let mut numeric = |owner: &Prim<'_>, property: &str, issues: &mut Issues| {
+        let value = attribute(owner, property, issues)?;
+        let space = color_input.then(|| crate::color::color_space(stage, owner, property, issues));
+        *unsupported |= space == Some(crate::color::ColorSpace::Unsupported);
+        let mut numbers = value.numbers().or_else(|| {
+            value.bools().map(|flags| {
+                flags
+                    .iter()
+                    .map(|flag| f64::from(u8::from(*flag)))
+                    .collect()
             })
-        })
+        })?;
+        if space == Some(crate::color::ColorSpace::Srgb) && numbers.len() == 3 {
+            let rgb = [numbers[0], numbers[1], numbers[2]]
+                .map(|v| f64::from(crate::text::value::round_f32(v.clamp(0.0, 1.0))));
+            numbers = rgb.map(crate::color::decode).to_vec();
+        }
+        Some(numbers)
     };
     let mut current = (prim, name.to_owned());
     for _ in 0..MAX_CONNECTION_HOPS {

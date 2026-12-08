@@ -28,15 +28,3 @@ pub(crate) mod evaluation_cycles;
 pub(crate) mod evaluation_work;
 pub(crate) mod nurbs;
 pub(crate) mod wire;
-
-/// Run one IR operation under the service decode policy.
-pub(crate) fn with_service_decode_context<T>(
-    operation: impl FnOnce(
-        &cadmpeg_core::decode::DecodeContext<'_>,
-    ) -> Result<T, cadmpeg_core::CodecError>,
-) -> Result<T, cadmpeg_core::CodecError> {
-    let arena = cadmpeg_core::decode::DecodeArena::new();
-    let policy = cadmpeg_core::decode::DecodePolicy::service();
-    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy)?;
-    operation(&ctx)
-}

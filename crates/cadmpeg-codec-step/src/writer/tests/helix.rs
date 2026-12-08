@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Helix curve and surface carriers at STEP export.
-#![allow(clippy::unwrap_used)]
 
 use super::reports::edgeless_doc;
 use crate::{export::write_step, loss::StepLossCode, StepSchema, StepWriteOptions};
@@ -39,7 +38,7 @@ fn helix_edge_doc(cache: bool) -> CadIr {
     .unwrap();
     ir.geometry.points[0] = Point::new(
         ir.geometry.points[0].id.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0)).unwrap(),
         None,
     );
     ir.geometry.edges[0].ends.as_mut().unwrap().end =
@@ -53,7 +52,6 @@ fn helix_edge_doc(cache: bool) -> CadIr {
             cache: cache.then_some(cadmpeg_ir::geometry::SolvedCurveGeometry::Nurbs(fitted)),
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction_id,
@@ -110,7 +108,6 @@ fn an_edge_on_a_subset_of_an_uncached_helix_is_written_on_a_trimmed_fitted_bspli
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.procedural_curves.push(ProceduralCurve::new(
         construction_id,

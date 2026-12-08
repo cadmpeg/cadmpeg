@@ -461,7 +461,6 @@ pub(super) fn appearance_values(ir: &CadIr) -> BTreeMap<String, Value> {
             let mut value = cadmpeg_core::serde_erase::json::to_value(appearance).unwrap();
             let fields = value.as_object_mut().unwrap();
             fields.remove("id");
-            fields.remove("native_ref");
             (appearance.id.as_str().to_owned(), value)
         })
         .collect()

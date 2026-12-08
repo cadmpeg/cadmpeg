@@ -47,6 +47,7 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
             }
         }
     }
+    let unstated = index.members_unstated();
     let records = design
         .features
         .iter()
@@ -59,7 +60,7 @@ pub(super) fn check_containers(index: &DesignRecords<'_>, findings: &mut Vec<Fin
         );
     for key in records {
         let count = listings.get(&key).copied().unwrap_or_default();
-        if count != 1 {
+        if count > 1 || (count == 0 && !unstated) {
             super::error(
                 findings,
                 key.id(),
@@ -126,7 +127,11 @@ fn check_scope_contents(index: &DesignRecords<'_>, findings: &mut Vec<Finding>) 
                 .get(root.as_str())
                 .is_some_and(|container| !members(container).is_empty())
         });
-        if !filled_root && scope.occurrences.is_empty() && !named.contains(definition) {
+        if scope.unstated.is_none()
+            && !filled_root
+            && scope.occurrences.is_empty()
+            && !named.contains(definition)
+        {
             super::error(
                 findings,
                 definition,

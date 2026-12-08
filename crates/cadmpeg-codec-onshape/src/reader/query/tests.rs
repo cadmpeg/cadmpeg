@@ -21,6 +21,7 @@ fn compressed_reference_expansion_has_a_budget_and_a_depth_limit() {
     ));
     assert!(query::resolved(&query)
         .unwrap_err()
+        .reason
         .contains("reference limit"));
     let mut literal = "%A47S1$x".to_owned();
     for i in 0..70 {
@@ -34,6 +35,7 @@ fn compressed_reference_expansion_has_a_budget_and_a_depth_limit() {
     ));
     assert!(query::resolved(&query)
         .unwrap_err()
+        .reason
         .contains("nesting limit"));
 }
 

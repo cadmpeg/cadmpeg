@@ -13,7 +13,13 @@ use cadmpeg_ir::unknown::part::{
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-pub(super) const SCHEMA: &str = "dutchman.onshape-bundle/1";
+pub(super) const SCHEMAS: [&str; 2] = ["dutchman.onshape-bundle/1", "onshape-bundle/1"];
+
+pub(super) fn is_schema_1(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|schema| SCHEMAS.contains(&schema))
+}
 const MEMBERS: usize = 4096;
 const JSON_BYTES: u64 = 32 << 20;
 const EXPANDED_BYTES: u64 = 256 << 20;
@@ -34,26 +40,30 @@ pub(super) struct Bundle<'a> {
 fn failure(detail: impl std::fmt::Display) -> Error {
     Error::Decode(format!("Onshape bundle: {detail}"))
 }
+fn over_limit(detail: impl std::fmt::Display) -> Error {
+    Error::Refused(format!("Onshape bundle: {detail}"))
+}
 impl<'a> Bundle<'a> {
     pub(super) fn open(ctx: &DecodeContext<'a>, root: View<'a>) -> Result<Self, Error> {
-        directory(root).ok_or_else(|| {
-            failure("the ZIP directory exceeds the bundle limits or cannot be read")
-        })?;
+        admit_directory(root)?;
         let snapshot = ArchiveSnapshot::with_repeated_names(ctx, root)?;
-        if snapshot.recovery_reason().is_some() || snapshot.entries().len() > MEMBERS {
+        if snapshot.recovery_reason().is_some() {
             return Err(failure("the ZIP directory is invalid"));
+        }
+        if snapshot.entries().len() > MEMBERS {
+            return Err(over_limit("the member count exceeds the bundle limit"));
         }
         let manifest_entry = snapshot
             .entry("manifest.json")
             .ok_or_else(|| failure("manifest.json is missing"))?;
         if manifest_entry.uncompressed_size > JSON_BYTES {
-            return Err(failure("the expanded data exceeds the bundle limit"));
+            return Err(over_limit("the expanded data exceeds the bundle limit"));
         }
         if !matches!(
             manifest_entry.compression,
             ZipCompression::Stored | ZipCompression::Deflate
         ) {
-            return Err(failure("the manifest compression method is unsupported"));
+            return Err(over_limit("the manifest compression method is unsupported"));
         }
         let manifest_view = snapshot.open(ctx, "manifest.json")?;
         let manifest_text = std::str::from_utf8(manifest_view.window())
@@ -636,9 +646,18 @@ pub(super) fn directory(root: View<'_>) -> Option<()> {
     )
 }
 
+fn admit_directory(root: View<'_>) -> Result<(), Error> {
+    if directory(root).is_some() {
+        return Ok(());
+    }
+    if ArchiveSnapshot::admit_directory(root, u64::MAX, u64::MAX).is_some() {
+        return Err(over_limit("the ZIP directory exceeds the bundle limits"));
+    }
+    Err(failure("the ZIP directory cannot be read"))
+}
+
 pub(super) fn manifest(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Value, Error> {
-    directory(root)
-        .ok_or_else(|| failure("the ZIP directory exceeds the bundle limits or cannot be read"))?;
+    admit_directory(root)?;
     let snapshot = ArchiveSnapshot::with_repeated_names(ctx, root)?;
     let entry = snapshot
         .entry("manifest.json")
@@ -649,7 +668,7 @@ pub(super) fn manifest(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Value,
             ZipCompression::Stored | ZipCompression::Deflate
         )
     {
-        return Err(failure("manifest.json exceeds its admission limit"));
+        return Err(over_limit("manifest.json exceeds its admission limit"));
     }
     let view = snapshot.open(ctx, "manifest.json")?;
     let text =

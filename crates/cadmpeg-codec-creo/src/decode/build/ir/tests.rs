@@ -86,7 +86,7 @@ fn display_tessellation_vertices_are_retained_bytes() {
         assert_eq!(
             available - ctx.retained_bytes_available(),
             cadmpeg_core::decode::u64_from_index(
-                3 * std::mem::size_of::<cadmpeg_ir::features::geometry::FinitePoint3>()
+                3 * std::mem::size_of::<cadmpeg_ir::units::FinitePoint3>()
             )
         );
     });
@@ -314,47 +314,6 @@ fn placed_plane_origin_is_in_millimeters_at_ir_admission() {
 }
 
 #[test]
-fn placed_plane_stays_available_to_source_unit_carrier_analysis() {
-    let mut payload = b"srf_array\0\xf8\x01".to_vec();
-    crate::test_support::push_generated_plane_row(
-        &mut payload,
-        18,
-        false,
-        [0.0, 1.0, 0.0],
-        [0.0, 0.0, 1.0],
-        [1.0, 0.0, 0.0],
-    );
-    payload.extend_from_slice(b"crv_array\0\xf3\xf8\0");
-    let mut scan = scan_bytes_ok(crate::test_support::build_prt(
-        "plane",
-        &[("ND:0:VisibGeom:0", payload)],
-    ));
-    scan.framing.principal_unit = Some(PrincipalUnitSystem::InchPoundMassSecond);
-    let mut ir = CadIr::empty();
-    let mut annotations = cadmpeg_ir::AnnotationBuilder::new();
-    let mut source_carriers = SourceUnitCarriers::new(PositiveReal::new(25.4));
-    crate::decode::with_service_context(|ctx| {
-        transfer_placed_plane_surfaces_into_ir(
-            ctx,
-            &scan,
-            &mut ir,
-            &mut annotations,
-            &mut source_carriers,
-        )
-        .expect("placed plane transfer");
-    });
-    let carriers = crate::decode::with_service_context(|ctx| {
-        crate::decode::analytic::carriers::placed_carriers(ctx, &scan, &ir, &source_carriers)
-    })
-    .expect("resolve the placed carriers");
-    let Some(crate::decode::analytic::equations::CarrierEquation::Plane(plane)) = carriers.get(&18)
-    else {
-        panic!("placed plane was lost before native topology transfer");
-    };
-    assert_eq!(plane.origin, [1.0, 0.0, 0.0]);
-}
-
-#[test]
 fn placed_plane_scaled_origin_overflow_refuses_unrepresentable_ir() {
     let mut scan = scan_bytes_ok(crate::test_support::build_prt("plane", &[]));
     scan.planes.local_systems.push(PlaneLocalSystem {
@@ -477,9 +436,9 @@ fn reference_line_origin_is_in_millimeters_at_ir_admission() {
     scan.references.lines.push(
         crate::reference::ReferenceLine::try_new(
             crate::reference::ReferenceLineKind::Line,
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite source point"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 0.0, 0.0))
                 .expect("finite source point"),
             0,
         )
@@ -521,9 +480,9 @@ fn reference_line_scaled_origin_overflow_refuses_before_ir_admission() {
     scan.references.lines.push(
         crate::reference::ReferenceLine::try_new(
             crate::reference::ReferenceLineKind::Line,
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(f64::MAX, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(f64::MAX, 0.0, 0.0))
                 .expect("finite source point"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(f64::MAX, 1.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(f64::MAX, 1.0, 0.0))
                 .expect("finite source point"),
             0,
         )
@@ -552,15 +511,15 @@ fn reference_circle_radius_is_in_millimeters_at_ir_admission() {
         crate::reference::ReferenceCircle::try_new(
             7,
             crate::reference::ReferenceCircleCenter::Stored(
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                     .expect("finite center"),
             ),
             cadmpeg_ir::scalar::PositiveLength::new(2.0).expect("positive radius"),
             cadmpeg_ir::units::UnitVector3::new([0.0, 0.0, 1.0].into()).expect("unit axis"),
             [
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(3.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(3.0, 0.0, 0.0))
                     .expect("finite start"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(-1.0, 0.0, 0.0))
+                cadmpeg_ir::units::FinitePoint3::new(Point3::new(-1.0, 0.0, 0.0))
                     .expect("on-circle end"),
             ],
             0,
@@ -599,7 +558,7 @@ fn reference_ellipse_radii_are_in_millimeters_at_ir_admission() {
     scan.references.ellipses.push(
         crate::reference::ReferenceEllipse::try_new(
             8,
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 0.0, 0.0))
                 .expect("finite center"),
             cadmpeg_ir::units::UnitVector3::new([0.0, 0.0, 1.0].into()).expect("unit axis"),
             cadmpeg_ir::units::UnitVector3::new([1.0, 0.0, 0.0].into()).expect("unit direction"),

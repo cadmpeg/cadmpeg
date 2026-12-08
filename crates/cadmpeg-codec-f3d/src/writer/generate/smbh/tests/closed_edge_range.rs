@@ -15,7 +15,7 @@ use super::super::closed_edge_traversal;
 
 fn desktop_context() -> DecodeContext<'static> {
     let arena = Box::leak(Box::new(DecodeArena::new()));
-    DecodeContext::new(arena, &DecodePolicy::default(), DecodeDepth::Full)
+    DecodeContext::new(arena, &DecodePolicy::default(), DecodeDepth::Design)
 }
 
 fn solved(geometry: SolvedCurveGeometry) -> CurveGeometry {

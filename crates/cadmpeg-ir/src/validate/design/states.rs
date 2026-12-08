@@ -20,11 +20,10 @@ use crate::topology::EdgeCarrier;
 use super::records::PositionKey;
 use super::resolved::{records, Arena};
 
-/// The nameable entities of one `Topology`, by id.
+/// The records of one `Topology`, by id.
 fn entities(topology: &Topology) -> HashMap<&str, Arena> {
     records(topology)
         .into_iter()
-        .filter(|(arena, ..)| arena.is_entity())
         .map(|(arena, id, _)| (id, arena))
         .collect()
 }
@@ -58,6 +57,8 @@ pub(in crate::validate) struct States<'a> {
     extents_by_scope: HashMap<&'a str, Vec<usize>>,
     extent_by_scope_position: HashMap<(&'a str, PositionKey<'a>), usize>,
     pub(super) instances: Vec<Instance<'a>>,
+    /// The records the unproduced bodies of each scope reach.
+    unproduced: HashMap<&'a str, HashSet<&'a str>>,
 }
 
 /// A stored evaluation's chain of deltas, from its own down.
@@ -101,9 +102,16 @@ impl<'a> States<'a> {
             .any(|scope| !scope.current.is_empty());
         let mut extents: Vec<Rc<Extent<'a>>> = Vec::new();
         let mut instances: Vec<Instance<'a>> = Vec::new();
+        let mut unproduced: HashMap<&'a str, HashSet<&'a str>> = HashMap::new();
         if has_extents {
             let reach = Reach::new(&ir.geometry);
             for scope in &ir.design.scopes {
+                unproduced
+                    .entry(scope.definition.as_str())
+                    .or_default()
+                    .extend(
+                        reach.reached_from(scope.unproduced.iter().map(crate::ids::BodyId::as_str)),
+                    );
                 for state in &scope.current {
                     extents.push(Rc::new(Extent {
                         scope: scope.definition.as_str(),
@@ -140,7 +148,17 @@ impl<'a> States<'a> {
             extents_by_scope,
             extent_by_scope_position,
             instances,
+            unproduced,
         }
+    }
+
+    /// Whether `entity` is a record the unproduced bodies of `scope` reach.
+    pub(super) fn unproduced_holds(&self, scope: &str, entity: &EntityRef) -> bool {
+        self.geometry_holds(entity)
+            && self
+                .unproduced
+                .get(scope)
+                .is_some_and(|records| records.contains(entity.id()))
     }
 
     /// The extent of `scope`'s current state at `at`.
@@ -210,6 +228,82 @@ impl<'a> States<'a> {
                     return Some(
                         extent.records.contains(id) && self.geometry.get(id) == Some(&arena),
                     );
+                }
+            }
+        }
+        None
+    }
+
+    pub(in crate::validate) fn holds_id(
+        &self,
+        evaluation: &str,
+        arena: &str,
+        id: &str,
+    ) -> Option<bool> {
+        let mut at = self.layers.get(evaluation)?;
+        for _ in 0..=self.layers.len() {
+            if at.removed.contains(id) {
+                return Some(false);
+            }
+            if let Some(found) = at.entities.get(id) {
+                return Some(found.label() == arena);
+            }
+            match self.bottom_or_next(at)? {
+                Ok(next) => at = next,
+                Err(Bottom::Empty) => return Some(false),
+                Err(Bottom::Current(extent)) => {
+                    return Some(
+                        extent.records.contains(id)
+                            && self
+                                .geometry
+                                .get(id)
+                                .is_some_and(|found| found.label() == arena),
+                    )
+                }
+            }
+        }
+        None
+    }
+
+    pub(in crate::validate) fn body_of_face(&self, evaluation: &str, id: &str) -> Option<&'a str> {
+        let face = self.record(evaluation, id, |topology, id| {
+            topology.faces.iter().find(|face| face.id.as_str() == id)
+        })?;
+        let shell = self.record(evaluation, face.shell.as_str(), |topology, id| {
+            topology.shells.iter().find(|shell| shell.id.as_str() == id)
+        })?;
+        let region = self.record(evaluation, shell.region.as_str(), |topology, id| {
+            topology
+                .regions
+                .iter()
+                .find(|region| region.id.as_str() == id)
+        })?;
+        Some(region.body.as_str())
+    }
+
+    fn record<T>(
+        &self,
+        evaluation: &str,
+        id: &str,
+        get: impl Fn(&'a Topology, &str) -> Option<&'a T>,
+    ) -> Option<&'a T> {
+        let mut at = self.layers.get(evaluation)?;
+        for _ in 0..=self.layers.len() {
+            if at.removed.contains(id) {
+                return None;
+            }
+            if let Some(record) = get(&at.evaluation.content.as_ref()?.delta.records, id) {
+                return Some(record);
+            }
+            match self.bottom_or_next(at)? {
+                Ok(next) => at = next,
+                Err(Bottom::Empty) => return None,
+                Err(Bottom::Current(extent)) => {
+                    return extent
+                        .records
+                        .contains(id)
+                        .then(|| get(&self.ir.geometry, id))
+                        .flatten()
                 }
             }
         }

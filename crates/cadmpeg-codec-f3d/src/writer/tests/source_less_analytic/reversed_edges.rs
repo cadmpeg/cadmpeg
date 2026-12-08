@@ -100,7 +100,6 @@ fn a_retained_reversed_edge_writes_its_curve_reversed() {
             id: curve.clone(),
             geometry: expected.clone(),
             source_object: None,
-            native_ref: None,
         });
         source_less.geometry.edges[0].carrier = EdgeCarrier::new(Some(curve), Some(range)).unwrap();
         let edge = source_less.geometry.edges[0].id.clone();

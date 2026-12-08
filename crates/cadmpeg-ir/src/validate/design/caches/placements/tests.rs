@@ -19,12 +19,12 @@ use crate::design::selection::{
     StepRef,
 };
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::{Point3, Vector3};
 use crate::products::Occurrence;
 use crate::report::Severity;
 use crate::scalar::{Angle, Length, PositiveLength};
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{design_findings, document, id};
 
@@ -99,7 +99,7 @@ const STEPS: &str = "is not its steps composed";
 fn a_transformation_resolved_is_its_steps_composed() {
     let translate = |direction: Option<UnitVector3>| TransformStep::Translate {
         direction: resolved::<kinds::Direction>(direction),
-        distance: Dimension::Literal(Length::new(5.0).unwrap()),
+        distance: Some(Dimension::Literal(Length::new(5.0).unwrap())),
     };
     let x = Some(unit(1.0, 0.0, 0.0));
     let along = |offset: f64| Some(translation(5.0 + offset, 0.0, 0.0));
@@ -123,7 +123,7 @@ fn a_transformation_resolved_is_its_steps_composed() {
             origin: point(1.0, 0.0, 0.0),
             direction: unit(0.0, 0.0, 1.0),
         })),
-        angle: Dimension::Literal(Angle::new(FRAC_PI_2).unwrap()),
+        angle: Some(Dimension::Literal(Angle::new(FRAC_PI_2).unwrap())),
     };
     let quarter = affine([
         [0.0, -1.0, 0.0, 1.0],
@@ -280,6 +280,19 @@ fn a_mirror_result_is_its_seed_reflected_across_the_plane() {
         warnings(&mirrored(unstated, translation(9.0, 3.0, 0.0)), MIRROR),
         0
     );
+}
+
+#[test]
+fn an_opposite_hand_result_of_another_definition_is_not_checked() {
+    let mut ir = mirrored(None, translation(9.0, 3.0, 0.0));
+    let mut other = ir.model.product_definitions[0].clone();
+    other.id = id("definition", "opposite");
+    let opposite = other.id.clone();
+    ir.model.product_definitions.push(other);
+    assert_eq!(warnings(&ir, MIRROR), 1);
+    let image = ir.model.occurrences.last_mut().unwrap();
+    image.prototype = opposite;
+    assert_eq!(warnings(&ir, MIRROR), 0);
 }
 
 fn contained(body: Option<Transform>) -> CadIr {

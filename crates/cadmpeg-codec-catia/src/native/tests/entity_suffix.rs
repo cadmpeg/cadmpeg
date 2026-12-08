@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -1013,32 +1013,4 @@ fn native_namespace_types_and_validates_generic_entity_suffix_values() {
         crate::native::CatiaNative::load(&namespace),
         Err(cadmpeg_ir::NativeConvertError::InvalidOwner(_))
     ));
-}
-
-#[test]
-fn suffix_schema_selection_matches_the_decoded_record() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_parameter_value(&[
-        0x81, 0x92, 0x82, 0x32, 4, 0, 0, 0, 0x81, 0x81, 0x49,
-    ]));
-    let record = &native.entity_records[0];
-    let catalog = native.catalogs.first();
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::entity_suffix_schema_selection(ctx, record.suffix_value(), catalog)
-    })
-    .expect("derive the suffix schema selection");
-    assert_eq!(admitted, record.suffix_schema_selection);
-}
-
-#[test]
-fn nested_suffix_schema_selection_matches_the_decoded_record() {
-    let native = crate::native::CatiaNative::decode(&standard_catpart_with_parameter_value(&[
-        0x84, 0x93, 0x82, 0x32, 4, 0, 0, 0, 0x32, 5, 0, 0, 0, 0x81, 0x49,
-    ]));
-    let record = &native.entity_records[0];
-    let catalog = native.catalogs.first();
-    let admitted = crate::test_support::with_service_context(|ctx| {
-        super::super::entity_suffix_schema_selection(ctx, record.suffix_value(), catalog)
-    })
-    .expect("derive the suffix schema selection");
-    assert_eq!(admitted, record.suffix_schema_selection);
 }

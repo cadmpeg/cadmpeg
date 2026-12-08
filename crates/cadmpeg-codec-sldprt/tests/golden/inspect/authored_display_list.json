@@ -38,14 +38,14 @@
       },
       "expanded": 68,
       "kind": "deflate",
-      "name": "Contents/Keywords",
+      "name": "swXmlContents/KeyWords",
       "role": "block",
       "stored": 73
     },
     {
       "attributes": {
         "family": "unknown",
-        "offset": "607",
+        "offset": "612",
         "sha256": "a607e8d2c83c2f7280e62dfab609d47a3f5b4b72f22062db57ce0dcbbfc6f870",
         "type_id": "0x00000043"
       },
@@ -57,7 +57,7 @@
     },
     {
       "attributes": {
-        "offset": "809",
+        "offset": "814",
         "type_id": "0x00000020"
       },
       "kind": "none",
@@ -70,7 +70,7 @@
     },
     {
       "attributes": {
-        "offset": "882",
+        "offset": "887",
         "type_id": "0x00000041"
       },
       "kind": "none",
@@ -83,11 +83,11 @@
     },
     {
       "attributes": {
-        "offset": "949",
+        "offset": "954",
         "type_id": "0x00000042"
       },
       "kind": "none",
-      "name": "Contents/Keywords",
+      "name": "swXmlContents/KeyWords",
       "role": "directory-entry",
       "size": {
         "kind": "payload_only",
@@ -96,7 +96,7 @@
     },
     {
       "attributes": {
-        "offset": "1012",
+        "offset": "1022",
         "type_id": "0x00000043"
       },
       "kind": "none",
