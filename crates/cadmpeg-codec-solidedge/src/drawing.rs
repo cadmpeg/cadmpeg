@@ -598,63 +598,217 @@ fn table_curves(body: &[u8], losses: &mut Vec<LossNote>) -> Vec<DrawingCurve> {
     };
     let mut at = ct::LEN;
     for index in 0..count {
-        let size = match body.get(at) {
-            Some(0x67) => cl::LEN,
-            Some(0x73) => cc::LEN,
-            _ => {
-                losses.push(Loss::DrawingCurveUnread.note(format!(
-                    "{} records skipped at unknown or absent kind",
-                    count - index
-                )));
-                break;
-            }
-        };
-        let Some(raw) = body
-            .get(at..)
-            .filter(|b| bounded_len(1, size, b.len()).is_some())
-            .and_then(|b| b.get(..size))
-        else {
+        let Some((size, entries)) = curve_record(body.get(at..).unwrap_or_default()) else {
             losses.push(Loss::DrawingCurveUnread.note(format!(
-                "{} records skipped at truncated record",
+                "{} records skipped at unknown, invalid or truncated record",
                 count - index
             )));
-            break;
+            return curves;
         };
-        let geometry = (|| {
-            let x = View::f64_le_at(raw, cl::X)? * 1000.0;
-            let y = View::f64_le_at(raw, cl::Y)? * 1000.0;
-            if raw[0] == 0x67 {
-                let length = View::f64_le_at(raw, cl::LENGTH)? * 1000.0;
-                Some(DrawingCurveGeometry::Line {
-                    start: FiniteVector::new([x, y])?,
-                    end: FiniteVector::new([
-                        x + View::f64_le_at(raw, cl::DX)? * length,
-                        y + View::f64_le_at(raw, cl::DY)? * length,
-                    ])?,
-                })
-            } else {
-                Some(DrawingCurveGeometry::Circle {
-                    center: FiniteVector::new([x, y])?,
-                    radius: PositiveLength::new(View::f64_le_at(raw, cc::RADIUS)? * 1000.0)?,
-                })
-            }
-        })();
-        if let Some(geometry) = geometry {
-            curves.push(DrawingCurve {
-                geometry,
-                visibility: None,
-                displayed: None,
-                source: None,
-            });
-            let edge = View::u32_le_at(raw, if raw[0] == 0x67 { cl::EDGE } else { cc::EDGE });
-            losses.push(Loss::DrawingCurveEdgeUnread.note(format!(
-                "model edge {edge:?} has no drawing curve identity field"
-            )));
-            losses.push(Loss::DrawingCurveAssumed.note("kind selects line or complete circle; auxiliary scalars and flags have unresolved semantics"));
-        } else {
-            losses.push(Loss::DrawingCurveUnread.note("1 record has invalid geometry"));
-        }
+        curves.extend(entries);
+        losses.push(
+            Loss::DrawingCurveEdgeUnread
+                .note("model identifier has no drawing curve identity field"),
+        );
+        losses.push(Loss::DrawingCurveAssumed.note(
+            "curve flags select geometry and segment display; auxiliary fields remain unresolved",
+        ));
         at += size;
     }
+    if let Some(n) = View::u32_le_at(body, at) {
+        at += 4;
+        if bounded_len(
+            u64::from(n),
+            cl::LEN + 2,
+            body.get(at..).map_or(0, <[u8]>::len),
+        )
+        .is_some()
+        {
+            for _ in 0..n {
+                let Some((size, mut entries)) = curve_record(&body[at..]) else {
+                    losses.push(
+                        Loss::DrawingCurveUnread
+                            .note("secondary curve sequence stops at unread record"),
+                    );
+                    break;
+                };
+                let Some(_selectors) = body.get(at + size..at + size + 2) else {
+                    losses.push(
+                        Loss::DrawingCurveUnread.note("secondary curve selectors are truncated"),
+                    );
+                    break;
+                };
+                for entry in &mut entries {
+                    entry.source = None;
+                    entry.visibility = Some(if body.get(at + cl::FLAG) == Some(&2) {
+                        cadmpeg_ir::drawings::CurveVisibility::Hidden
+                    } else {
+                        cadmpeg_ir::drawings::CurveVisibility::Visible
+                    });
+                }
+                curves.extend(entries);
+                losses.push(Loss::DrawingCurveAssumed.note("secondary curve list selects silhouettes; trailing selector semantics are unresolved"));
+                at += size + 2;
+            }
+        }
+    }
     curves
+}
+
+use crate::layout::{
+    drawing_arc as ca, drawing_conic_header as cp, drawing_segment_header as cs,
+    drawing_spline_header as sp, drawing_spline_tail as st,
+};
+use cadmpeg_ir::scalar::Angle;
+use cadmpeg_ir::units::UnitVector2;
+
+fn curve_record(raw: &[u8]) -> Option<(usize, Vec<DrawingCurve>)> {
+    let f = |at| View::f64_le_at(raw, at);
+    let point = |x, y| FiniteVector::new([x, y]);
+    let mut geometries = Vec::new();
+    let size;
+    match *raw.first()? {
+        0x67 => {
+            size = cl::LEN;
+            let x = f(cl::X)? * 1000.0;
+            let y = f(cl::Y)? * 1000.0;
+            let length = f(cl::LENGTH)? * 1000.0;
+            geometries.push((
+                DrawingCurveGeometry::Line {
+                    start: point(x, y)?,
+                    end: point(x + f(cl::DX)? * length, y + f(cl::DY)? * length)?,
+                },
+                None,
+            ));
+        }
+        kind @ (0x73 | 0x74) => {
+            let x = f(cl::X)? * 1000.0;
+            let y = f(cl::Y)? * 1000.0;
+            let radius = PositiveLength::new(f(cc::RADIUS)? * 1000.0)?;
+            let rotation = f(cp::ROTATION)?;
+            let ratio = f(cp::RATIO)?;
+            if !(0.0 < ratio && ratio <= 1.0) {
+                return None;
+            }
+            let center = point(x, y)?;
+            let make = |range: Option<[f64; 2]>| -> Option<DrawingCurveGeometry> {
+                if ratio == 1.0 {
+                    if let Some([a, b]) = range {
+                        let at = |t: f64| {
+                            point(
+                                x + radius.get() * (t + rotation).cos(),
+                                y + radius.get() * (t + rotation).sin(),
+                            )
+                        };
+                        return Some(DrawingCurveGeometry::Arc {
+                            center,
+                            radius,
+                            start: at(a)?,
+                            middle: at((a + b) / 2.0)?,
+                            end: at(b)?,
+                        });
+                    }
+                    return Some(DrawingCurveGeometry::Circle { center, radius });
+                }
+                Some(DrawingCurveGeometry::Ellipse {
+                    center,
+                    major: UnitVector2::new([rotation.cos(), rotation.sin()])?,
+                    radii: [radius, PositiveLength::new(radius.get() * ratio)?],
+                    range: match range {
+                        Some([a, b]) => Some([Angle::new(a)?, Angle::new(b)?]),
+                        None => None,
+                    },
+                })
+            };
+            if kind == 0x74 {
+                size = ca::LEN;
+                geometries.push((make(Some([f(ca::START)?, f(ca::END)?]))?, None));
+            } else if *raw.get(cp::FORM)? == 6 {
+                let count = bounded_len(
+                    u64::from(View::u32_le_at(raw, cs::COUNT)?),
+                    1,
+                    raw.get(cs::LEN..)?.len(),
+                )?;
+                if count < 2 {
+                    return None;
+                }
+                let angles = cs::LEN.checked_add(count)?;
+                let edge = angles.checked_add((count - 1).checked_mul(8)?)?;
+                size = edge.checked_add(4)?;
+                let mut start = 0.0;
+                for i in 0..count {
+                    let end = if i + 1 == count {
+                        std::f64::consts::TAU
+                    } else {
+                        f(angles + i * 8)?
+                    };
+                    geometries.push((make(Some([start, end]))?, Some(*raw.get(cs::LEN + i)? == 0)));
+                    start = end;
+                }
+            } else if *raw.get(cp::FORM)? <= 1 {
+                size = cc::LEN;
+                geometries.push((make(None)?, None));
+            } else {
+                return None;
+            }
+        }
+        0x7f => {
+            use cadmpeg_ir::geometry::pcurve::{PcurveNurbs, PcurveNurbsPoles};
+            use cadmpeg_ir::math::Point2;
+            let count = bounded_len(
+                u64::from(View::u32_le_at(raw, sp::COUNT)?),
+                16,
+                raw.get(sp::LEN..)?.len(),
+            )?;
+            let end = sp::LEN.checked_add(count.checked_mul(16)?)?;
+            let knot_count_at = end.checked_add(4)?;
+            let knots_at = knot_count_at.checked_add(4)?;
+            let knot_count = bounded_len(
+                u64::from(View::u32_le_at(raw, knot_count_at)?),
+                8,
+                raw.get(knots_at..)?.len(),
+            )?;
+            let tail = knots_at.checked_add(knot_count.checked_mul(8)?)?;
+            size = tail.checked_add(st::LEN)?;
+            raw.get(..size)?;
+            let order = u32::from(*raw.get(tail + st::ORDER)?);
+            if raw[tail + st::POLYNOMIAL] != 1 {
+                return None;
+            }
+            let mut points = Vec::new();
+            for i in 0..count {
+                points.push(Point2::new(
+                    f(sp::LEN + i * 16)? * 1000.0,
+                    f(sp::LEN + i * 16 + 8)? * 1000.0,
+                ));
+            }
+            let mut knots = Vec::new();
+            for i in 0..knot_count {
+                knots.push(f(knots_at + i * 8)?);
+            }
+            let nurbs = PcurveNurbs::new(
+                order.checked_sub(1)?,
+                knots,
+                PcurveNurbsPoles::Polynomial { points },
+                raw[tail + st::CLOSED] != 0,
+            )
+            .ok()?;
+            geometries.push((DrawingCurveGeometry::Nurbs { nurbs }, None));
+        }
+        _ => return None,
+    }
+    raw.get(..size)?;
+    let mut curves = Vec::new();
+    for (geometry, displayed) in geometries {
+        if !geometry.is_valid() {
+            return None;
+        }
+        curves.push(DrawingCurve {
+            geometry,
+            displayed,
+            visibility: None,
+            source: None,
+        });
+    }
+    Some((size, curves))
 }

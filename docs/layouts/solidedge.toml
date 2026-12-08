@@ -2796,14 +2796,14 @@ source = "spec"
 anchor = "The view curve table"
 
 [[record.field]]
-name = "reserved"
+name = "rotation"
 offset = 25
 type = "f64"
 source = "spec"
 anchor = "The view curve table"
 
 [[record.field]]
-name = "normal"
+name = "ratio"
 offset = 33
 type = "f64"
 source = "spec"
@@ -2846,6 +2846,221 @@ note = "Unresolved fields."
 [[record.field]]
 name = "table"
 offset = 307
+type = "u32"
+source = "spec"
+anchor = "The view curve table"
+
+[[record]]
+name = "drawing_conic_header"
+kind = "byte"
+size = 43
+section = "14.6"
+anchor = "The view curve table"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "x"
+offset = 1
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "y"
+offset = 9
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "radius"
+offset = 17
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "rotation"
+offset = 25
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "ratio"
+offset = 33
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "flag"
+offset = 41
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "form"
+offset = 42
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record]]
+name = "drawing_arc"
+kind = "byte"
+size = 63
+section = "14.6"
+anchor = "The view curve table"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[42]"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "start"
+offset = 42
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "end"
+offset = 50
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "flag"
+offset = 58
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "edge"
+offset = 59
+type = "u32"
+source = "spec"
+anchor = "The view curve table"
+
+[[record]]
+name = "drawing_segment_header"
+kind = "byte"
+size = 47
+section = "14.6"
+anchor = "The view curve table"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "prefix"
+offset = 0
+type = "bytes[43]"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "count"
+offset = 43
+type = "u32"
+source = "spec"
+anchor = "The view curve table"
+
+[[record]]
+name = "drawing_spline_header"
+kind = "byte"
+size = 5
+section = "14.6"
+anchor = "The view curve table"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "kind"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "count"
+offset = 1
+type = "u32"
+source = "spec"
+anchor = "The view curve table"
+
+[[record]]
+name = "drawing_spline_tail"
+kind = "byte"
+size = 18
+section = "14.6"
+anchor = "The view curve table"
+parsed_by = "crates/cadmpeg-codec-solidedge/src/drawing.rs"
+
+[[record.field]]
+name = "auxiliary"
+offset = 0
+type = "f64"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "flag"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "order"
+offset = 9
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "polynomial"
+offset = 10
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "flag2"
+offset = 11
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "closed"
+offset = 12
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "flag3"
+offset = 13
+type = "u8"
+source = "spec"
+anchor = "The view curve table"
+
+[[record.field]]
+name = "edge"
+offset = 14
 type = "u32"
 source = "spec"
 anchor = "The view curve table"

@@ -869,8 +869,8 @@ pub(crate) mod drawing_curve_line {
     pub(crate) const DY: usize = 25;
     /// Offset of `length` (`f64`, little-endian). Spec §14.6.
     pub(crate) const LENGTH: usize = 41;
-    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
-    pub(crate) const EDGE: usize = 50;
+    /// Offset of `flag` (`u8`). Spec §14.6.
+    pub(crate) const FLAG: usize = 49;
 }
 
 /// Byte offsets for the `drawing_curve_circle` record.
@@ -881,8 +881,6 @@ pub(crate) mod drawing_curve_circle {
     pub(crate) const LEN: usize = 47;
     /// Offset of `radius` (`f64`, little-endian). Spec §14.6.
     pub(crate) const RADIUS: usize = 17;
-    /// Offset of `edge` (`u32`, little-endian). Spec §14.6.
-    pub(crate) const EDGE: usize = 43;
 }
 
 /// Byte offsets for the `drawing_curve_link` record.
@@ -894,4 +892,62 @@ pub(crate) mod drawing_curve_link {
     pub(crate) const LEN: usize = 311;
     /// Offset of `table` (`u32`, little-endian). Spec §14.6.
     pub(crate) const TABLE: usize = 307;
+}
+
+/// Byte offsets for the `drawing_conic_header` record.
+///
+/// Spec §14.6. Record length 43 B.
+pub(crate) mod drawing_conic_header {
+    /// Offset of `rotation` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const ROTATION: usize = 25;
+    /// Offset of `ratio` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const RATIO: usize = 33;
+    /// Offset of `form` (`u8`). Spec §14.6.
+    pub(crate) const FORM: usize = 42;
+}
+
+/// Byte offsets for the `drawing_arc` record.
+///
+/// Spec §14.6. Record length 63 B.
+pub(crate) mod drawing_arc {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 63;
+    /// Offset of `start` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const START: usize = 42;
+    /// Offset of `end` (`f64`, little-endian). Spec §14.6.
+    pub(crate) const END: usize = 50;
+}
+
+/// Byte offsets for the `drawing_segment_header` record.
+///
+/// Spec §14.6. Record length 47 B.
+pub(crate) mod drawing_segment_header {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 47;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.6.
+    pub(crate) const COUNT: usize = 43;
+}
+
+/// Byte offsets for the `drawing_spline_header` record.
+///
+/// Spec §14.6. Record length 5 B.
+pub(crate) mod drawing_spline_header {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 5;
+    /// Offset of `count` (`u32`, little-endian). Spec §14.6.
+    pub(crate) const COUNT: usize = 1;
+}
+
+/// Byte offsets for the `drawing_spline_tail` record.
+///
+/// Spec §14.6. Record length 18 B.
+pub(crate) mod drawing_spline_tail {
+    /// Record length in bytes. Spec §14.6.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `order` (`u8`). Spec §14.6.
+    pub(crate) const ORDER: usize = 9;
+    /// Offset of `polynomial` (`u8`). Spec §14.6.
+    pub(crate) const POLYNOMIAL: usize = 10;
+    /// Offset of `closed` (`u8`). Spec §14.6.
+    pub(crate) const CLOSED: usize = 12;
 }

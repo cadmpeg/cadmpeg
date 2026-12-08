@@ -1237,11 +1237,30 @@ up to 1e-9. It transfers both vectors to the drawing view. An absent,
 truncated or invalid block charges `drawing.view-direction-unread` and
 `drawing.view-x-direction-unread`.
 A line record has kind `0x67`, start coordinates, unit direction, an auxiliary
-scalar, length, one flag byte and a model edge identifier. Its end is start
-plus direction times length. A circle record has kind `0x73`, centre
-coordinates, radius, two auxiliary scalars, two flag bytes and a model edge
-identifier. Coordinates and lengths use view-local metres before placement
-and scale. IR drawing curves use millimetres.
+scalar, length, one flag byte and a model identifier. Its end is start plus
+direction times length. The line has a fixed length. A secondary counted
+sequence follows the primary sequence. Each secondary entry has a curve
+record and two selector bytes. These bytes can resemble extra line scalars
+when the count and entry boundaries are ignored. Secondary line flag 2
+selects hidden geometry. The model identifier can name a face for a silhouette.
+
+Kind `0x73` stores an ellipse: centre, major radius, major-axis rotation in
+radians, minor/major ratio and flags. Ratio 1 selects a circle. Form 0 or 1
+selects a complete curve. Form 6 stores a segment count, one display byte per
+segment, the internal parameter boundaries, and a model identifier. Parameters
+start at zero and end at one turn. Display byte zero selects a drawn segment.
+Kind `0x74` stores the same conic fields, a flag, start and end parameters,
+a flag and a model identifier. Increasing parameters select counterclockwise
+travel. The intermediate parameter selects the circular arc sweep.
+
+Kind `0x7f` stores a pole count, pairs of pole coordinates, an auxiliary word,
+a knot count and expanded double knots. The tail stores an auxiliary double,
+flags, order, polynomial selector, closed selector and model identifier.
+Degree is order minus one. Polynomial selector 1 selects unweighted poles.
+Other weight forms remain unread. The closed selector selects the periodic
+NURBS admission route with an assumption loss.
+Coordinates and lengths use view-local metres before placement and scale.
+IR drawing curves use millimetres.
 
 A class-qualified direct reference from a drawing view can select a curve
 table. If that reference is absent and document counts match, the decoder
@@ -1251,7 +1270,5 @@ equal the corresponding table vector before curves attach. Unequal counts
 or vectors leave the curves unattached and charge `drawing.curve-owner-unread`.
 The decoder charges an ownership assumption for the direct route. An unknown
 kind ends the readable sequence because its record length is unresolved.
-The remaining declared entries are counted as skipped. Auxiliary scalar and
-flag semantics remain unresolved. The circle kind selects a complete circle
-with an assumption loss. Model edge identifiers have no IR drawing curve
+The remaining declared entries are counted as skipped. Auxiliary fields and selector semantics charge an assumption loss. Model edge identifiers have no IR drawing curve
 identity field and produce a separate loss.

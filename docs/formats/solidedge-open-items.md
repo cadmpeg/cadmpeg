@@ -179,20 +179,19 @@ view table and relation fields to identify each selector.
 
 **Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
 
-### DR-1255. Additional drawing curve kinds and table ownership
+### DR-1255. Drawing curve selectors and table ownership
 
-**Question.** Which records store arcs, ellipses, splines, hidden lines and
-other styles, and which reference routes select their owning view?
+**Question.** Which selectors store weights, closed spline forms, secondary
+curve styles and indirect view ownership?
 
-**Known.** View tables store counted line and circle records. Lines contain
-start, direction and length; circles contain centre and radius. Both retain
-model edge identifiers. Coordinates use view-local metres before placement
-and scale. A direct class-qualified view reference is an ownership candidate.
-Other routes and the auxiliary scalar and flag semantics remain unresolved.
-The bytes after the curve sequence contain additional nonzero fields.
+**Known.** Primary tables store lines, full and segmented conics, circular arcs
+and polynomial splines. A secondary counted list stores silhouette curves,
+model face identifiers and trailing selectors. Hidden secondary lines have
+a distinct flag. Direct class-qualified view references select candidate owners.
+Auxiliary words, secondary selectors and indirect ownership remain unresolved.
 
-**Need.** Save each additional curve kind and each visibility or style change
-separately. Compare entry counts, boundaries, auxiliary fields and references.
-Compare direct and indirect reference routes with separate views that have
-repeated geometry. Change the circle normal and sweep independently to
-resolve its auxiliary scalars and flag bytes.
+**Need.** Keep geometry fixed and change hidden-edge display, line style and
+width separately. Read the complete primary and secondary sequences, their
+selector bytes, and the referenced style objects across all clusters. Change
+only spline closure, then rational weights, and compare pole, knot and tail
+fields. Use separate views with repeated geometry to compare ownership routes.

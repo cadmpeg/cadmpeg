@@ -495,6 +495,7 @@ fn view_table_lines_circle_and_unknown() {
     let at = ct::LEN + 2 * cl::LEN;
     body[at] = 0x73;
     body[at + cc::RADIUS..at + cc::RADIUS + 8].copy_from_slice(&0.025f64.to_le_bytes());
+    body[at + cp::RATIO..at + cp::RATIO + 8].copy_from_slice(&1.0f64.to_le_bytes());
     body[at + cc::LEN] = 0xff;
     let mut losses = Vec::new();
     let curves = super::table_curves(&body, &mut losses);
@@ -673,4 +674,112 @@ fn view_table_orientation_refuses_invalid_frame() {
     assert!(table_orientation(&body[..ct::X_DIRECTION_Z + 7]).is_none());
     body[ct::DIRECTION_X..ct::DIRECTION_X + 8].copy_from_slice(&f64::NAN.to_le_bytes());
     assert!(table_orientation(&body).is_none());
+}
+
+fn synthetic_conic(kind: u8, ratio: f64, size: usize) -> Vec<u8> {
+    let mut raw = vec![0; size];
+    raw[0] = kind;
+    raw[cc::RADIUS..cc::RADIUS + 8].copy_from_slice(&0.032f64.to_le_bytes());
+    raw[cp::RATIO..cp::RATIO + 8].copy_from_slice(&ratio.to_le_bytes());
+    raw
+}
+
+#[test]
+fn conics_preserve_radius_ratio_and_signed_sweep() {
+    let raw = synthetic_conic(0x73, 0.25, cc::LEN);
+    let (_, entries) = curve_record(&raw).expect("ellipse");
+    let DrawingCurveGeometry::Ellipse { radii, range, .. } = entries[0].geometry else {
+        panic!("ellipse")
+    };
+    assert_eq!(radii.map(PositiveLength::get), [32.0, 8.0]);
+    assert!(range.is_none());
+    for end in [1.2f64, -1.2] {
+        let mut raw = synthetic_conic(0x74, 1.0, ca::LEN);
+        raw[ca::END..ca::END + 8].copy_from_slice(&end.to_le_bytes());
+        let (size, entries) = curve_record(&raw).expect("arc");
+        assert_eq!(size, ca::LEN);
+        let DrawingCurveGeometry::Arc {
+            start,
+            middle,
+            end: finish,
+            ..
+        } = entries[0].geometry
+        else {
+            panic!("arc")
+        };
+        assert_eq!(start.get(), [32.0, 0.0]);
+        assert!((middle.get()[1] - 32.0 * (end / 2.0).sin()).abs() < 1e-10);
+        assert!((finish.get()[0] - 32.0 * end.cos()).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn segmented_ellipse_keeps_displayed_and_hidden_halves() {
+    let mut raw = synthetic_conic(0x73, 0.25, cs::LEN + 2 + 8 + 4);
+    raw[cp::FORM] = 6;
+    raw[cs::COUNT..cs::COUNT + 4].copy_from_slice(&2u32.to_le_bytes());
+    raw[cs::LEN + 1] = 1;
+    raw[cs::LEN + 2..cs::LEN + 10].copy_from_slice(&std::f64::consts::PI.to_le_bytes());
+    let (_, entries) = curve_record(&raw).expect("segmented ellipse");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].displayed, Some(true));
+    assert_eq!(entries[1].displayed, Some(false));
+    for entry in entries {
+        assert!(entry.is_valid());
+    }
+    raw.pop();
+    assert!(curve_record(&raw).is_none());
+}
+
+#[test]
+fn spline_reads_expanded_knots_and_millimetre_poles() {
+    let count = 4usize;
+    let knot_count = 7usize;
+    let knot_count_at = sp::LEN + count * 16 + 4;
+    let knots_at = knot_count_at + 4;
+    let tail = knots_at + knot_count * 8;
+    let mut raw = vec![0; tail + st::LEN];
+    raw[0] = 0x7f;
+    raw[sp::COUNT..sp::COUNT + 4].copy_from_slice(&4u32.to_le_bytes());
+    for (i, [x, y]) in [[0.0f64, 0.0], [0.01, 0.02], [0.03, 0.02], [0.04, 0.0]]
+        .into_iter()
+        .enumerate()
+    {
+        raw[sp::LEN + i * 16..sp::LEN + i * 16 + 8].copy_from_slice(&x.to_le_bytes());
+        raw[sp::LEN + i * 16 + 8..sp::LEN + i * 16 + 16].copy_from_slice(&y.to_le_bytes());
+    }
+    raw[knot_count_at..knot_count_at + 4].copy_from_slice(&7u32.to_le_bytes());
+    for (i, knot) in [0.0f64, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0]
+        .into_iter()
+        .enumerate()
+    {
+        raw[knots_at + i * 8..knots_at + i * 8 + 8].copy_from_slice(&knot.to_le_bytes());
+    }
+    raw[tail + st::ORDER] = 3;
+    raw[tail + st::POLYNOMIAL] = 1;
+    let (size, entries) = curve_record(&raw).expect("polynomial spline");
+    assert_eq!(size, raw.len());
+    assert!(matches!(
+        entries[0].geometry,
+        DrawingCurveGeometry::Nurbs { .. }
+    ));
+    raw[tail + st::ORDER] = 0;
+    assert!(curve_record(&raw).is_none());
+}
+
+#[test]
+fn secondary_list_keeps_hidden_silhouette() {
+    let mut body = vec![0; ct::LEN + 4 + cl::LEN + 2];
+    body[ct::LEN..ct::LEN + 4].copy_from_slice(&1u32.to_le_bytes());
+    let at = ct::LEN + 4;
+    body[at] = 0x67;
+    body[at + cl::DX..at + cl::DX + 8].copy_from_slice(&1.0f64.to_le_bytes());
+    body[at + cl::LENGTH..at + cl::LENGTH + 8].copy_from_slice(&0.012f64.to_le_bytes());
+    body[at + cl::FLAG] = 2;
+    let entries = table_curves(&body, &mut Vec::new());
+    assert_eq!(entries.len(), 1);
+    assert_eq!(
+        entries[0].visibility,
+        Some(cadmpeg_ir::drawings::CurveVisibility::Hidden)
+    );
 }
