@@ -189,6 +189,9 @@ pub(super) struct Context<'a> {
     pub(super) stated_features: &'a BTreeSet<FeatureId>,
     /// The features whose own result is in the current state.
     pub(super) current_features: &'a BTreeSet<FeatureId>,
+    /// Top-level sketch features whose shape stays in the current geometry as
+    /// an unproduced scope body.
+    pub(super) unproduced_features: &'a BTreeSet<FeatureId>,
     /// The container of each Body.
     pub(super) bodies: &'a BTreeMap<FeatureId, ContainerId>,
     pub(super) scope: &'a super::sketches::Scope<'a>,
@@ -478,7 +481,10 @@ impl Stating<'_> {
         self.anchor == Anchor::Current
             && selection.links.iter().flatten().all(|link| {
                 let target = link.target.as_ref().map(ReadTarget::feature);
-                target.is_some_and(|target| self.context.current_features.contains(target))
+                target.is_some_and(|target| {
+                    self.context.current_features.contains(target)
+                        || self.context.unproduced_features.contains(target)
+                })
             })
     }
 
@@ -547,6 +553,31 @@ impl Stating<'_> {
             },
             ReadTarget::Feature(_) => result,
         })
+    }
+
+    /// Whether a selection anchored at `self.anchor` may name `target` without
+    /// violating dependency order (§5.3).
+    fn can_reference(&self, target: &FeatureId) -> bool {
+        self.anchor != Anchor::Input
+            || self
+                .context
+                .targets
+                .precedes_in_container(self.feature, target)
+    }
+
+    /// The selection of `read` when every linked target depend-orders before
+    /// `self.anchor`, else unread.
+    fn ordered_selection<O: MemberOrder>(&self, read: &ReadSelection) -> Selection<O> {
+        let valid = !read.links.is_empty()
+            && read.links.iter().all(|link| {
+                link.as_ref()
+                    .and_then(|link| link.target.as_ref())
+                    .is_some_and(|target| self.can_reference(target.feature()))
+            });
+        if !valid {
+            return unread(Some(&read.property), &self.anchor);
+        }
+        self.selection(self.picks(read), read)
     }
 
     /// The selection of `picks`, and unread where there are none.

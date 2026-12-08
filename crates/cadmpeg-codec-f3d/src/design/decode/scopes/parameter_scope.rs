@@ -909,6 +909,20 @@ pub(crate) fn decode_parameter_scopes_for(
                     parameter_owners,
                     &stream_types,
                 )?;
+                if let Some(paths) = construction
+                    .as_ref()
+                    .and_then(|alignment| alignment.operand_path_refs())
+                {
+                    for path in paths {
+                        losses.extend(
+                            super::assembly_operand_paths::version_four_wide_prefix_loss(
+                                bytes,
+                                path,
+                                &stream_types,
+                            ),
+                        );
+                    }
+                }
                 if let scope::DesignScopePayloadMut::Assemble(slot)
                 | scope::DesignScopePayloadMut::AsBuilt(slot) = scope.payload_mut()
                 {

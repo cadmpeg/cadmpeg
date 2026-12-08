@@ -325,4 +325,240 @@ fn intervening_stateless_member_leaves_dress_up_picks_unresolved_and_valid() {
     let edges = dressup_edge_selection(&feature.definition.operation);
     assert_eq!(edges.at, Anchor::Input);
     assert!(first_resolved(&feature.definition.operation).is_none());
+    let Picks::Named(picks) = &edges.picks else {
+        panic!("named edges");
+    };
+    let witness = picks.as_slice()[0]
+        .witness
+        .as_ref()
+        .expect("fallback witness geometry when no stored state enters the dress-up");
+    assert!(witness.endpoints.is_some());
+    assert!(witness.point.is_some());
+    assert!(witness.direction.is_some());
+}
+
+#[test]
+fn body_pipe_spine_and_to_face_limit_resolve_in_entering_state() {
+    use cadmpeg_ir::design::ops::shared::{Limit, Span};
+    use cadmpeg_ir::design::selection::PickTarget;
+    let document = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+<Objects Count="5">
+ <Object type="PartDesign::Body" name="Body" id="1"/>
+ <Object type="Sketcher::SketchObject" name="Profile" id="2"/>
+ <Object type="PartDesign::Pad" name="Pad" id="3"/>
+ <Object type="PartDesign::SubtractivePipe" name="Pipe" id="4"/>
+ <Object type="PartDesign::Pocket" name="Pocket" id="5"/>
+</Objects>
+<ObjectData Count="5">
+ <Object name="Body"><Properties Count="3">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="4"><Link value="Profile"/><Link value="Pad"/><Link value="Pipe"/><Link value="Pocket"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Pocket"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Body.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="Profile"><Properties Count="0"/></Object>
+ <Object name="Pad"><Properties Count="2">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value=""/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Pad.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="Pipe"><Properties Count="5">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value="Pad"/></Property>
+  <Property name="Profile" type="App::PropertyLinkSub"><LinkSub value="Profile" count="0"/></Property>
+  <Property name="Spine" type="App::PropertyLinkSub"><LinkSub value="Pad" count="1"><Sub value="Edge2"/></LinkSub></Property>
+  <Property name="Mode" type="App::PropertyEnumeration"><Integer value="0"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Pipe.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="Pocket"><Properties Count="6">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value="Pipe"/></Property>
+  <Property name="Profile" type="App::PropertyLinkSub"><LinkSub value="Profile" count="0"/></Property>
+  <Property name="Type" type="App::PropertyEnumeration"><Integer value="3"/></Property>
+  <Property name="UpToFace" type="App::PropertyLinkSub"><LinkSub value="Pipe" count="1"><Sub value="Face1"/></LinkSub></Property>
+  <Property name="Direction" type="App::PropertyVector"><PropertyVector valueX="0" valueY="0" valueZ="-1"/></Property>
+  <Property name="UseCustomVector" type="App::PropertyBool"><Bool value="true"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let bytes = archive_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Pipe.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
+    ]);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let pipe = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == "fcstd:design:feature#Pipe")
+        .unwrap();
+    let FeatureOperation::Sweep(sweep) = &pipe.definition.operation else {
+        panic!("expected sweep, got {:?}", pipe.definition.operation);
+    };
+    let Picks::Named(path_picks) = &sweep.path.picks else {
+        panic!("expected named path picks");
+    };
+    assert!(matches!(
+        path_picks.as_slice()[0].resolved.as_deref(),
+        Some([EntityRef::Edge(_)])
+    ));
+    let pocket = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == "fcstd:design:feature#Pocket")
+        .unwrap();
+    let FeatureOperation::Extrude(extrude) = &pocket.definition.operation else {
+        panic!("expected extrude, got {:?}", pocket.definition.operation);
+    };
+    let Some(Span::Between { end, .. }) = &extrude.span else {
+        panic!("expected between span");
+    };
+    let Limit::ToGeometry { target, .. } = end.as_ref() else {
+        panic!("expected ToGeometry limit");
+    };
+    let Picks::Named(face_picks) = &target.picks else {
+        panic!("expected named UpToFace picks");
+    };
+    assert!(matches!(
+        face_picks.as_slice()[0].target,
+        PickTarget::Native { .. }
+    ));
+    assert!(matches!(
+        face_picks.as_slice()[0].resolved.as_deref(),
+        Some([EntityRef::Face(_)])
+    ));
+}
+
+#[test]
+fn same_body_draft_neutral_datum_is_stated_and_resolved() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::selection::PickTarget;
+    let document = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+<Objects Count="4">
+ <Object type="PartDesign::Body" name="Body" id="1"/>
+ <Object type="PartDesign::Plane" name="DatumPlane" id="2"/>
+ <Object type="PartDesign::Pad" name="Pad" id="3"/>
+ <Object type="PartDesign::Draft" name="Draft" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Body"><Properties Count="3">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="DatumPlane"/><Link value="Pad"/><Link value="Draft"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Draft"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Body.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="DatumPlane"><Properties Count="1">
+  <Property name="Placement" type="App::PropertyPlacement"><PropertyPlacement Px="0" Py="0" Pz="5" Q0="0" Q1="0" Q2="0" Q3="1"/></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="2">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value=""/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Pad.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="Draft"><Properties Count="5">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value="Pad"/></Property>
+  <Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Pad" count="1"><Sub value="Face1"/></LinkSub></Property>
+  <Property name="NeutralPlane" type="App::PropertyLinkSub"><LinkSub value="DatumPlane" count="1"><Sub value=""/></LinkSub></Property>
+  <Property name="Angle" type="App::PropertyAngle"><Float value="5"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Draft.Shape.brp"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let bytes = archive_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Draft.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
+    ]);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let draft_feature = ir
+        .design
+        .features
+        .iter()
+        .find(|f| f.id.as_str() == "fcstd:design:feature#Draft")
+        .unwrap();
+    let FeatureOperation::Draft(draft) = &draft_feature.definition.operation else {
+        panic!("expected draft");
+    };
+    let neutral = draft.neutral.as_ref().expect("neutral plane");
+    let plane = neutral.resolved.as_ref().expect("resolved neutral plane");
+    assert!((plane.origin.get().z - 5.0).abs() < 1.0e-12);
+    assert!((plane.normal.as_raw().z - 1.0).abs() < 1.0e-12);
+    let Some(InputReference::Picks(selection)) = &neutral.inputs[0].reference else {
+        panic!("expected picks reference");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named datum pick");
+    };
+    assert!(matches!(
+        &picks.as_slice()[0].target,
+        PickTarget::Datum { feature, part: None } if feature.as_str() == "fcstd:design:feature#DatumPlane"
+    ));
+}
+
+#[test]
+fn sketch_attached_to_body_member_face_resolves_in_entering_state() {
+    use cadmpeg_ir::design::construction::InputReference;
+    use cadmpeg_ir::design::ops::sketch::SketchPlane;
+    let document = r#"<Document SchemaVersion="4" ProgramVersion="1.1" FileVersion="1">
+<Objects Count="4">
+ <Object type="PartDesign::Body" name="Body" id="1"/>
+ <Object type="PartDesign::Pad" name="Pad" id="2"/>
+ <Object type="Sketcher::SketchObject" name="AttachedSketch" id="3"/>
+ <Object type="PartDesign::Fillet" name="Fillet" id="4"/>
+</Objects>
+<ObjectData Count="4">
+ <Object name="Body"><Properties Count="3">
+  <Property name="Group" type="App::PropertyLinkList"><LinkList count="3"><Link value="Pad"/><Link value="AttachedSketch"/><Link value="Fillet"/></LinkList></Property>
+  <Property name="Tip" type="App::PropertyLink"><Link value="Fillet"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Body.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="Pad"><Properties Count="2">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value=""/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Pad.Shape.brp"/></Property>
+ </Properties></Object>
+ <Object name="AttachedSketch"><Properties Count="2">
+  <Property name="MapMode" type="App::PropertyEnumeration"><Integer value="5"/></Property>
+  <Property name="AttachmentSupport" type="App::PropertyLinkSubList"><LinkSubList count="1"><Link obj="Pad" sub="Face1"/></LinkSubList></Property>
+ </Properties></Object>
+ <Object name="Fillet"><Properties Count="4">
+  <Property name="BaseFeature" type="App::PropertyLink"><Link value="Pad"/></Property>
+  <Property name="Base" type="App::PropertyLinkSub"><LinkSub value="Pad" count="1"><Sub value="Edge2"/></LinkSub></Property>
+  <Property name="Radius" type="App::PropertyLength"><Float value="1"/></Property>
+  <Property name="Shape" type="Part::PropertyPartShape"><Part file="Fillet.Shape.brp"/></Property>
+ </Properties></Object>
+</ObjectData></Document>"#;
+    let bytes = archive_entries(&[
+        ("Document.xml", document.as_bytes()),
+        ("Pad.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Fillet.Shape.brp", MINIMAL_SOLID_BREP),
+        ("Body.Shape.brp", MINIMAL_SOLID_BREP),
+    ]);
+    let result = FcstdCodec
+        .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
+        .unwrap();
+    let ir = result.ir();
+    assert_valid_document(ir);
+    let sketch = ir
+        .design
+        .sketches
+        .iter()
+        .find(|s| s.id.as_str() == "fcstd:design:sketch#AttachedSketch")
+        .unwrap();
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("expected placed sketch plane");
+    };
+    let Some(InputReference::Picks(selection)) = &plane.inputs[0].reference else {
+        panic!("expected attachment picks");
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("expected named attachment picks");
+    };
+    assert!(matches!(
+        picks.as_slice()[0].resolved.as_deref(),
+        Some([EntityRef::Face(_)])
+    ));
 }

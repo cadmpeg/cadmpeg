@@ -7,7 +7,9 @@ use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroLength, SlopeAngle};
 use cadmpeg_ir::units::UnitVector3;
 
-use super::operand::{face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile};
+use super::operand::{
+    face_maker_class, face_maker_mode, Links, ReadBoolean, ReadProfile, ReadSelection,
+};
 use super::PropertyRecord;
 
 /// Which extrude the object is.
@@ -59,11 +61,11 @@ pub(super) enum ReadTermination {
     ToFirst,
     ToLast,
     ToFace {
-        property: String,
+        selection: ReadSelection,
         offset: Option<Length>,
     },
     ToShape {
-        property: String,
+        selection: ReadSelection,
     },
 }
 
@@ -164,7 +166,7 @@ pub(super) fn read(
     if kind == "Part::Extrusion" {
         return part_extrusion(ctx, properties, carried);
     }
-    pad(ctx, kind, class, properties, carried)
+    pad(ctx, kind, class, properties, links, carried)
 }
 
 fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) -> ReadProfile {
@@ -357,6 +359,7 @@ fn pad(
     kind: &str,
     class: ExtrudeClass,
     properties: &[&PropertyRecord],
+    links: &Links<'_>,
     carried: Carried,
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let Carried {
@@ -370,23 +373,51 @@ fn pad(
     let extent = match side {
         0 => ReadExtent::OneSided {
             side: ReadSide {
-                termination: required!(termination(ctx, kind, properties, 1, legacy_two_lengths)?),
+                termination: required!(termination(
+                    ctx,
+                    kind,
+                    properties,
+                    links,
+                    1,
+                    legacy_two_lengths
+                )?),
                 draft: drafts.taper,
             },
         },
         1 => ReadExtent::TwoSided {
             first: ReadSide {
-                termination: required!(termination(ctx, kind, properties, 1, legacy_two_lengths)?),
+                termination: required!(termination(
+                    ctx,
+                    kind,
+                    properties,
+                    links,
+                    1,
+                    legacy_two_lengths
+                )?),
                 draft: drafts.taper,
             },
             second: ReadSide {
-                termination: required!(termination(ctx, kind, properties, 2, legacy_two_lengths)?),
+                termination: required!(termination(
+                    ctx,
+                    kind,
+                    properties,
+                    links,
+                    2,
+                    legacy_two_lengths
+                )?),
                 draft: drafts.second,
             },
         },
         2 => ReadExtent::Symmetric {
             side: ReadSide {
-                termination: required!(termination(ctx, kind, properties, 1, legacy_two_lengths)?),
+                termination: required!(termination(
+                    ctx,
+                    kind,
+                    properties,
+                    links,
+                    1,
+                    legacy_two_lengths
+                )?),
                 draft: drafts.taper,
             },
         },
@@ -510,6 +541,7 @@ fn termination(
     ctx: &DecodeContext<'_>,
     kind: &str,
     properties: &[&PropertyRecord],
+    links: &Links<'_>,
     side: u8,
     legacy_two_lengths: bool,
 ) -> Result<Option<ReadTermination>, CodecError> {
@@ -545,21 +577,17 @@ fn termination(
         1 => Some(ReadTermination::ToLast),
         2 => Some(ReadTermination::ToFirst),
         3 => Some(ReadTermination::ToFace {
-            property: required!(super::singular_operand(
+            selection: links.selection(required!(super::singular_operand(
                 properties,
                 &format!("UpToFace{suffix}")
-            ))
-            .id
-            .clone(),
+            ))),
             offset,
         }),
         5 => Some(ReadTermination::ToShape {
-            property: required!(super::singular_operand(
+            selection: links.selection(required!(super::singular_operand(
                 properties,
                 &format!("UpToShape{suffix}")
-            ))
-            .id
-            .clone(),
+            ))),
         }),
         _ => None,
     })

@@ -189,6 +189,7 @@ fn authored_core_operations_keep_feature_operands_and_parameters() {
         resolved_faces.insert(resolved);
     }
     assert_eq!(resolved_faces.len(), 2);
+    assert_eq!(draft["value"]["neutral"]["resolved"]["normal"]["z"], 1.0);
     assert_eq!(draft["value"]["pull"]["resolved"]["z"], -1.0);
     assert_link("Thickness", "Faces", "ThicknessBase", &["Face6"]);
     assert_eq!(
