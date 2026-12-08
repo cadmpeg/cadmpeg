@@ -133,12 +133,6 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })))
 }
 
-/// The vectors of the record span the image about its centre, its width along
-/// `U` and its height against `V`. The image shows unreflected from the side
-/// that the stored normal points away from, so the frame normal opposes the
-/// stored normal. The second flag byte reverses the width and the third the
-/// height. A record whose normal opposes the product of its vectors shows the
-/// image reversed as well.
 fn place(
     stored: &DesignDecalPlacement,
     pixels: Option<[u32; 2]>,
@@ -159,7 +153,7 @@ fn place(
     }
     source.assume(
         F3dLossCode::DecalPlacementOrientationAssumed,
-        "the image is read unreflected from the side that the stored normal points away from (DR-484)",
+        "the stored normal is read as the outward face normal for the image frame (DR-484)",
     );
     if stored.flag_bytes[1..].contains(&1) {
         source.assume(
@@ -187,7 +181,7 @@ fn place(
             None
         }
     };
-    let z_axis = UnitVector3::normalized(z.scale(-1.0))?;
+    let z_axis = UnitVector3::normalized(z)?;
     let x_axis = UnitVector3::normalized(if (turned == Some(true)) ^ against {
         u.scale(-1.0)
     } else {
