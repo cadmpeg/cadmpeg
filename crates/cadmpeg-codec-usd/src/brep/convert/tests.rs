@@ -271,3 +271,71 @@ fn an_edge_with_no_curve_between_two_vertices_is_refused() {
     let refused = nurbs_only(&brep);
     assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
 }
+
+#[test]
+fn an_edge_with_no_curve_whose_pcurve_leaves_its_side_between_samples_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    let last = brep.nurbs_pcurves.len() - 1;
+    brep.nurbs_pcurves[last] = NurbsCurveRecord {
+        order: 2,
+        points: vec![[1.0, 1.0], [0.97, 0.5], [0.94, 1.0], [0.0, 1.0]],
+        weights: vec![1.0; 4],
+        knots: vec![0.0, 0.0, 0.01, 0.02, 1.0, 1.0],
+        form: Form::Open,
+    };
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_on_a_side_that_does_not_collapse_is_refused() {
+    let mut brep = apex_patch(Some([[0.5, 0.0], [0.5, 0.0]]));
+    brep.vertices[2] = [0.5, 0.0, 0.0];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_and_no_oriented_edge_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.oriented_edges[2].edge = 0;
+    brep.loops[0].oriented_edges = vec![0, 1, 3];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_whose_oriented_edge_is_in_no_loop_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.loops[0].oriented_edges = vec![0, 1, 3];
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_and_one_use_that_leaves_its_vertex_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.nurbs_pcurves.push(NurbsCurveRecord {
+        order: 2,
+        points: vec![[1.0, 0.5], [0.0, 0.5]],
+        weights: vec![1.0, 1.0],
+        knots: vec![0.0, 0.0, 1.0, 1.0],
+        form: Form::Open,
+    });
+    brep.oriented_edges.push(OrientedEdgeRecord {
+        edge: 2,
+        orientation: true,
+        pcurve: Some((Catalog::Nurbs, brep.nurbs_pcurves.len() - 1)),
+    });
+    brep.loops[0].oriented_edges.push(4);
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}
+
+#[test]
+fn an_edge_with_no_curve_in_a_brep_with_no_trim_curves_is_refused() {
+    let mut brep = apex_patch(Some([[1.0, 1.0], [0.0, 1.0]]));
+    brep.oriented_edges[0].pcurve = None;
+    let refused = nurbs_only(&brep);
+    assert_eq!(refused.err().as_deref(), Some("edge 2 has no curve"));
+}

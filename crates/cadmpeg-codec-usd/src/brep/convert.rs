@@ -1628,8 +1628,8 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             }
         }
     }
-    for index in degenerate {
-        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, index) {
+    for index in &degenerate {
+        if !stays_at_vertex(brep, &out, &maps, &owners, tolerance, *index) {
             return Err(format!("edge {index} has no curve"));
         }
     }
@@ -1646,6 +1646,10 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
             Some(curve) => pcurves.push(curve),
             None => trimmed = false,
         }
+    }
+    // A degenerate edge reads back as a pole only with its trim curve.
+    if let (false, Some(index)) = (trimmed, degenerate.first()) {
+        return Err(format!("edge {index} has no curve"));
     }
     for (index, oriented) in brep.oriented_edges.iter().enumerate() {
         let mut written = oriented.clone();
@@ -1666,8 +1670,9 @@ pub(crate) fn nurbs_only(brep: &Brep) -> Result<Converted, String> {
 
 /// Whether edge `index` of `brep`, which has no curve and one vertex at both
 /// ends, is degenerate (spec §17.2): it has at least one oriented edge, and
-/// the surface of each one's face maps its pcurve to within the B-rep
-/// tolerance, or the edge's when that is larger, of the vertex.
+/// the pcurve of each one lies on a side of its face surface whose control
+/// points all lie within the B-rep tolerance, or the edge's when that is
+/// larger, of the vertex.
 fn stays_at_vertex(
     brep: &Brep,
     out: &Brep,
@@ -1693,7 +1698,7 @@ fn stays_at_vertex(
         return false;
     }
     uses.all(|(at, oriented)| {
-        let image = || {
+        let on_side = || {
             let face = owners.get(at).copied().flatten()?;
             let (_, surface_maps) = maps.get(face)?;
             let curve = match oriented.pcurve? {
@@ -1704,20 +1709,80 @@ fn stays_at_vertex(
             };
             let curve = mapped_pcurve(&curve, surface_maps, tolerance)?;
             let surface = out.nurbs_surfaces.get(face)?;
-            let low = *curve.knots.get(curve.order - 1)?;
-            let high = *curve.knots.get(curve.points.len())?;
-            (0..=ON_EDGE_SAMPLES)
-                .map(|step| {
-                    let fraction = cadmpeg_core::convert::f64_from_index(step)?
-                        / cadmpeg_core::convert::f64_from_index(ON_EDGE_SAMPLES)?;
-                    let point =
-                        surface_point(surface, evaluate(&curve, low + (high - low) * fraction)?)?;
-                    let gap = sub(point, vertex);
-                    Some(dot(gap, gap).sqrt() <= reach)
-                })
-                .collect::<Option<Vec<bool>>>()
+            Some(on_collapsed_side(surface, &curve, vertex, reach))
         };
-        image().is_some_and(|near| near.iter().all(|near| *near))
+        on_side() == Some(true)
+    })
+}
+
+/// Whether every point of `curve` maps to within `reach` of `vertex` on
+/// `surface`: the curve has positive weights and keeps one parameter at a
+/// clamped end of the surface domain, inside the domain of the other
+/// parameter, and the control points of the surface on that side all lie
+/// within `reach` of `vertex` with positive weights. The surface on that side
+/// is then a convex combination of those control points.
+fn on_collapsed_side(
+    surface: &NurbsSurfaceRecord,
+    curve: &NurbsCurveRecord<2>,
+    vertex: V3,
+    reach: f64,
+) -> bool {
+    let Some(first) = curve.points.first() else {
+        return false;
+    };
+    if !curve.weights.iter().all(|weight| *weight > 0.0) {
+        return false;
+    }
+    let knots = [&surface.u_knots, &surface.v_knots];
+    let orders = [surface.u_order, surface.v_order];
+    let counts = [surface.u_count, surface.v_count];
+    let domain = |axis: usize| {
+        Some([
+            *knots[axis].get(orders[axis].checked_sub(1)?)?,
+            *knots[axis].get(counts[axis])?,
+        ])
+    };
+    let clamped = |axis: usize, at: f64| {
+        let ends = [
+            knots[axis].get(..orders[axis]),
+            knots[axis].get(counts[axis]..),
+        ];
+        ends.into_iter()
+            .map(|end| end.is_some_and(|end| end.iter().all(|knot| *knot == at)))
+            .collect::<Vec<bool>>()
+    };
+    (0..2).any(|axis| {
+        let other = 1 - axis;
+        let value = first[axis];
+        let (Some(span), Some(across)) = (domain(axis), domain(other)) else {
+            return false;
+        };
+        let held = curve.points.iter().all(|point| {
+            point[axis] == value && across[0] <= point[other] && point[other] <= across[1]
+        });
+        let ends = clamped(axis, value);
+        let row = match (value == span[0] && ends[0], value == span[1] && ends[1]) {
+            (true, _) => 0,
+            (false, true) => match counts[axis].checked_sub(1) {
+                Some(row) => row,
+                None => return false,
+            },
+            (false, false) => return false,
+        };
+        held && (0..counts[other]).all(|step| {
+            let at = if axis == 0 {
+                row * surface.v_count + step
+            } else {
+                step * surface.v_count + row
+            };
+            match (surface.points.get(at), surface.weights.get(at)) {
+                (Some(point), Some(weight)) if *weight > 0.0 => {
+                    let gap = sub(*point, vertex);
+                    dot(gap, gap).sqrt() <= reach
+                }
+                _ => false,
+            }
+        })
     })
 }
 
