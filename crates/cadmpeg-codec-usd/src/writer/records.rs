@@ -384,6 +384,31 @@ fn solved_curve(geometry: &SolvedCurveGeometry) -> Option<(CurveRecord, Affine1)
     }
 }
 
+/// The exact NURBS form of a circle, ellipse, parabola, or hyperbola carrier
+/// on the IR parameter range `range`, with its range on that form. A closed
+/// circle or ellipse with no range takes one full turn. A line, a NURBS
+/// curve, another form, or an open curve with no range has none.
+pub(super) fn conic_nurbs(
+    geometry: &SolvedCurveGeometry,
+    range: Option<[f64; 2]>,
+    closed: bool,
+) -> Option<(NurbsCurveRecord<3>, [f64; 2])> {
+    let (CurveRecord::Analytic(curve), map) = solved_curve(geometry)? else {
+        return None;
+    };
+    let periodic = matches!(curve.kind, CurveKind::Circle | CurveKind::Ellipse);
+    let [start, end] = match range {
+        Some(range) => range.map(|value| map.apply(value)),
+        None if closed && periodic => [0.0, std::f64::consts::TAU],
+        None => return None,
+    };
+    if curve.kind == CurveKind::Line || !(start < end) {
+        return None;
+    }
+    let (nurbs, form) = crate::brep::convert::analytic_curve(&curve, start, end).ok()?;
+    Some((nurbs, [form.apply(start), form.apply(end)]))
+}
+
 fn curve_record(geometry: &CurveGeometry) -> Option<(CurveRecord, Affine1)> {
     match geometry {
         CurveGeometry::Solved(solved) => solved_curve(solved),
@@ -1524,3 +1549,6 @@ pub(super) fn pcurve_nurbs(geometry: &PcurveGeometry, range: Option<[f64; 2]>) -
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests;

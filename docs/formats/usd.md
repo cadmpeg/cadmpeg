@@ -960,6 +960,8 @@ When `pointWeights` is authored, it has one entry per point and the curves are r
 
 A closed or periodic NURBS curve is written as an open curve whose first and last points coincide, with the knot vector that gives the required continuity.
 
+This codec writes a wire edge or free curve whose carrier is a circle, ellipse, parabola, or hyperbola as the exact rational form of that curve on its parameter range. A closed circle or ellipse with no parameter range takes one full turn. Another curve of these forms with no parameter range is not written.
+
 ## 14. NurbsPatch
 
 A `NurbsPatch` prim is a tensor-product NURBS surface with optional trim curves.

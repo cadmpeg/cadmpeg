@@ -2495,7 +2495,21 @@ fn curve_nurbs(
                 range: [0.0, 1.0],
             })
         }
-        _ => None,
+        conic => {
+            let closed = ends.is_none_or(|(start, end)| start == end);
+            let (nurbs, range) = records::conic_nurbs(conic, range, closed)?;
+            Some(WireCurve {
+                points: nurbs
+                    .points
+                    .iter()
+                    .map(|[x, y, z]| cadmpeg_ir::math::Point3::new(*x, *y, *z))
+                    .collect(),
+                knots: nurbs.knots,
+                weights: nurbs.weights,
+                degree: u32::try_from(nurbs.order.checked_sub(1)?).ok()?,
+                range,
+            })
+        }
     }
 }
 
