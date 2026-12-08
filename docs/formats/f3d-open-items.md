@@ -4380,3 +4380,16 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Need.** Draw a rectangle with one circle inside it, extrude the region between them, then add a larger concentric circle around the first circle in the same Sketch without editing the Extrude. Save, and record the Extrude's faces and its stored region group. Repeat with the Extrude edited and its profile reselected after the circle is added, and compare the two region groups.
 
 **Conflict.** None.
+
+### DR-1252. Body-map pair of a pasted copy
+
+**Question.** Which pasted copies of a `CopyPasteBodies` operation have a pair in the Design body map, and does a copy that a later feature consumes keep one?
+
+**Known.** `f3d.md` §3.1 "`CopyPasteBodies` uses the same scope framing" gives the relation record and its ordered source/copy body-entity-suffix pairs. A copied suffix names a `BodiesRoot` member or a body binding of the stream that has a solved body or a history-only pair. A copied suffix can be a `BodiesRoot` member with no pair in any body map of the design.
+
+**Need.** Copy and paste one body, save, then consume the pasted copy with a `Combine` and save again. Compare the `BodiesRoot` members and the body-map pairs of the copied suffix in the two saves.
+
+**Conflict.** None.
+
+**Note.** The decoder joins a copied suffix that the active Design body map pairs to its neutral body, and a copied suffix with no pair to no neutral body.
+
