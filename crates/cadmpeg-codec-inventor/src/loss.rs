@@ -383,8 +383,8 @@ pub(crate) enum InventorLossCode {
     /// no class-offset layout, or does not parse without its words; its
     /// stored bytes are retained unread.
     RsePmDcRecordUnread,
-    /// An RSe record selector is outside the paged form, and its low byte is
-    /// read as the type index.
+    /// An RSe record selector has no paged index in its type table, and its
+    /// low byte is read as the type index.
     RseRecordSelectorAssumed,
 }
 }

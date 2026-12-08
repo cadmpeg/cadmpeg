@@ -152,8 +152,8 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) ordinal: u32,
     pub(crate) selector: u32,
     type_index: u32,
-    /// Whether the selector is outside the paged form and its low byte was
-    /// read as the type index.
+    /// Whether the selector has no paged index in the type table and its low
+    /// byte was read as the type index.
     pub(crate) selector_assumed: bool,
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,

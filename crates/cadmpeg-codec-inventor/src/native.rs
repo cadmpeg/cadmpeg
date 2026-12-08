@@ -1409,6 +1409,9 @@ impl RseRecordRecord {
     pub(crate) fn type_index(&self) -> u32 {
         self.type_index
     }
+    pub(crate) fn selector(&self) -> u32 {
+        self.selector
+    }
     pub(crate) fn payload_len(&self) -> u64 {
         self.payload_len
     }

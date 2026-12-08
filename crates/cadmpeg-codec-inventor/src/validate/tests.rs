@@ -613,25 +613,31 @@ fn a_record_type_resolves_by_its_paged_index() -> TestResult {
         type_id: type_id.into(),
         fields: [(0, 0); 2],
     };
-    let unresolved = |data: &super::NativeData| {
+    let count = |data: &super::NativeData, message: &str| {
         let mut findings = Vec::new();
         super::validate_segments(data, &mut findings);
         findings
             .iter()
-            .filter(|finding| {
-                finding
-                    .message
-                    .contains("does not resolve in its metadata table")
-            })
+            .filter(|finding| finding.message.contains(message))
             .count()
     };
+    let unresolved = "does not resolve in its metadata table";
+    let unfollowed = "type index does not follow its selector";
     let mut data = empty_data();
-    data.meta_types = vec![meta(12, "low"), meta(268, "paged")];
+    data.meta_types = (0..300)
+        .map(|index| match index {
+            12 => meta(index, "low"),
+            268 => meta(index, "paged"),
+            _ => meta(index, "other"),
+        })
+        .collect();
     data.records = vec![record(268, "paged")?];
-    assert_eq!(unresolved(&data), 0);
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
     data.records = vec![record(268, "low")?];
-    assert_eq!(unresolved(&data), 1);
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (1, 0));
     data.records = vec![record(12, "low")?];
-    assert_eq!(unresolved(&data), 0);
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 1));
+    data.meta_types.truncate(268);
+    assert_eq!((count(&data, unresolved), count(&data, unfollowed)), (0, 0));
     Ok(())
 }
