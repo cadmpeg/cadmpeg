@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{decode, RIB_TYPE_GUID, WEB_TYPE_GUID};
+use crate::records::feature::rib::DesignRibOperation;
+use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::records::identity::{Located, ReferenceRun};
+use std::collections::HashMap;
+
+const SCOPE: u32 = 369;
+const NULL_LINK: &str = "00000000-0000-0000-0000-000000000000";
+
+struct Prefix {
+    extended: Option<u8>,
+    groups: Vec<u32>,
+    controls: [u8; 5],
+    depth: Option<u32>,
+    owners: [u32; 3],
+    extent: u32,
+    body: u32,
+    link: &'static str,
+}
+
+impl Prefix {
+    fn rib() -> Self {
+        Self {
+            extended: None,
+            groups: vec![370],
+            controls: [0, 0, 0, 1, 0],
+            depth: None,
+            owners: [388, 391, 385],
+            extent: 0,
+            body: 377,
+            link: NULL_LINK,
+        }
+    }
+
+    fn web() -> Self {
+        Self {
+            extended: Some(1),
+            groups: vec![570, 577],
+            owners: [595, 598, 592],
+            body: 584,
+            ..Self::rib()
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let mut bytes = vec![0_u8; 20];
+        bytes.push(1);
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(self.extended);
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(349_u64.to_le_bytes());
+        bytes.push(1);
+        bytes.extend(u32::try_from(self.groups.len()).unwrap().to_le_bytes());
+        for group in &self.groups {
+            marked(&mut bytes, *group);
+        }
+        bytes.extend(self.controls);
+        match self.depth {
+            Some(depth) => marked(&mut bytes, depth),
+            None => bytes.push(0),
+        }
+        for owner in self.owners {
+            marked(&mut bytes, owner);
+        }
+        bytes.extend(self.extent.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        marked(&mut bytes, self.body);
+        bytes.extend(36_u32.to_le_bytes());
+        for unit in self.link.encode_utf16() {
+            bytes.extend(unit.to_le_bytes());
+        }
+        bytes.extend([0; 3]);
+        bytes
+    }
+
+    fn table(&self) -> Vec<u32> {
+        let mut table = self.groups.clone();
+        table.push(self.body);
+        table.extend(self.depth);
+        table.extend(self.owners);
+        table
+    }
+}
+
+fn marked(bytes: &mut Vec<u8>, record: u32) {
+    bytes.push(1);
+    bytes.extend(record.to_le_bytes());
+    bytes.extend([0; 6]);
+}
+
+fn decoded(
+    kind: DesignFeatureKind,
+    prefix: &Prefix,
+    table: Vec<u32>,
+    version: u32,
+) -> Option<DesignRibOperation> {
+    decoded_bytes(kind, &prefix.bytes(), table, version)
+}
+
+fn decoded_bytes(
+    kind: DesignFeatureKind,
+    bytes: &[u8],
+    table: Vec<u32>,
+    version: u32,
+) -> Option<DesignRibOperation> {
+    let end = u64::try_from(bytes.len()).unwrap();
+    let guid = match kind {
+        DesignFeatureKind::Web => WEB_TYPE_GUID,
+        _ => RIB_TYPE_GUID,
+    };
+    let mut scope = DesignParameterScope::empty(
+        &format!("f3d:test:design-parameter-scope#{SCOPE}"),
+        kind,
+        SCOPE,
+    );
+    scope
+        .try_edit(|draft| {
+            draft.byte_offset = 0;
+            draft.reference_count_offset = end;
+            let first = end + 5;
+            let table_end = first + 11 * u64::try_from(table.len()).unwrap() + 7;
+            draft.reference_members = ReferenceRun::located(
+                (first..)
+                    .step_by(11)
+                    .zip(table)
+                    .map(|(offset, value)| Located { value, offset })
+                    .collect(),
+            );
+            draft.kind_offset = table_end;
+            draft.feature_ordinal_offset = end + 300;
+            draft.frame_length = end + 400;
+            draft.paired_byte_offset = end + 400;
+        })
+        .unwrap();
+    let types = HashMap::from([(u64::from(SCOPE), (guid, version))]);
+    decode(bytes, &scope, &types)
+}
+
+fn rib(prefix: &Prefix) -> Option<DesignRibOperation> {
+    decoded(DesignFeatureKind::Rib, prefix, prefix.table(), 5)
+}
+
+#[test]
+fn a_rib_to_the_next_material_reads_its_controls_and_owners() {
+    let rib = rib(&Prefix::rib()).unwrap();
+    assert_eq!(
+        rib.first_curve,
+        Located {
+            value: 349,
+            offset: 29
+        }
+    );
+    assert_eq!(
+        rib.profile_groups,
+        [Located {
+            value: 370,
+            offset: 43
+        }]
+    );
+    assert_eq!(
+        rib.flipped,
+        Located {
+            value: false,
+            offset: 54
+        }
+    );
+    assert_eq!(
+        rib.symmetric,
+        Located {
+            value: true,
+            offset: 56
+        }
+    );
+    assert_eq!(rib.extended, None);
+    assert_eq!(rib.depth_owner, None);
+    assert_eq!(
+        rib.draft_owner,
+        Located {
+            value: 388,
+            offset: 60
+        }
+    );
+    assert_eq!(
+        rib.fillet_owner,
+        Located {
+            value: 391,
+            offset: 71
+        }
+    );
+    assert_eq!(
+        rib.thickness_owner,
+        Located {
+            value: 385,
+            offset: 82
+        }
+    );
+    assert_eq!(
+        rib.body_group,
+        Located {
+            value: 377,
+            offset: 101
+        }
+    );
+}
+
+#[test]
+fn a_rib_by_a_depth_reads_its_depth_owner_and_flip() {
+    let prefix = Prefix {
+        controls: [0, 1, 0, 1, 0],
+        depth: Some(545),
+        owners: [548, 551, 542],
+        extent: 1,
+        ..Prefix::rib()
+    };
+    let rib = rib(&prefix).unwrap();
+    assert_eq!(
+        rib.flipped,
+        Located {
+            value: true,
+            offset: 54
+        }
+    );
+    assert_eq!(
+        rib.depth_owner,
+        Some(Located {
+            value: 545,
+            offset: 59
+        })
+    );
+    assert_eq!(rib.draft_owner.value, 548);
+    assert_eq!(rib.thickness_owner.value, 542);
+    assert_eq!(rib.body_group.offset, 111);
+}
+
+#[test]
+fn a_web_reads_its_extend_byte_and_one_group_per_chain() {
+    let prefix = Prefix::web();
+    let web = decoded(DesignFeatureKind::Web, &prefix, prefix.table(), 2).unwrap();
+    assert_eq!(
+        web.extended,
+        Some(Located {
+            value: true,
+            offset: 25
+        })
+    );
+    assert_eq!(web.first_curve.offset, 30);
+    assert_eq!(
+        web.profile_groups,
+        [
+            Located {
+                value: 570,
+                offset: 44
+            },
+            Located {
+                value: 577,
+                offset: 55
+            }
+        ]
+    );
+    assert_eq!(
+        web.symmetric,
+        Located {
+            value: true,
+            offset: 68
+        }
+    );
+    assert_eq!(
+        web.thickness_owner,
+        Located {
+            value: 592,
+            offset: 94
+        }
+    );
+    assert_eq!(
+        web.body_group,
+        Located {
+            value: 584,
+            offset: 113
+        }
+    );
+    let prefix = Prefix {
+        extended: Some(0),
+        ..Prefix::web()
+    };
+    let web = decoded(DesignFeatureKind::Web, &prefix, prefix.table(), 2).unwrap();
+    assert_eq!(
+        web.extended,
+        Some(Located {
+            value: false,
+            offset: 25
+        })
+    );
+}
+
+#[test]
+fn a_prefix_outside_the_layout_is_refused() {
+    let refused = [
+        Prefix {
+            controls: [1, 0, 0, 1, 0],
+            ..Prefix::rib()
+        },
+        Prefix {
+            controls: [0, 0, 1, 1, 0],
+            ..Prefix::rib()
+        },
+        Prefix {
+            controls: [0, 0, 0, 1, 1],
+            ..Prefix::rib()
+        },
+        Prefix {
+            controls: [0, 2, 0, 1, 0],
+            ..Prefix::rib()
+        },
+        Prefix {
+            controls: [0, 0, 0, 2, 0],
+            ..Prefix::rib()
+        },
+        Prefix {
+            extent: 1,
+            ..Prefix::rib()
+        },
+        Prefix {
+            depth: Some(545),
+            ..Prefix::rib()
+        },
+        Prefix {
+            groups: Vec::new(),
+            ..Prefix::rib()
+        },
+        Prefix {
+            link: "4f1e0c2a-0000-0000-0000-000000000000",
+            ..Prefix::rib()
+        },
+    ];
+    for prefix in &refused {
+        assert_eq!(
+            rib(prefix),
+            None,
+            "controls {:?} extent {}",
+            prefix.controls,
+            prefix.extent
+        );
+    }
+    let prefix = Prefix {
+        extended: Some(2),
+        ..Prefix::web()
+    };
+    assert_eq!(
+        decoded(DesignFeatureKind::Web, &prefix, prefix.table(), 2),
+        None
+    );
+}
+
+#[test]
+fn a_prefix_needs_its_type_version_and_its_references_in_the_table() {
+    let prefix = Prefix::rib();
+    assert_eq!(
+        decoded(DesignFeatureKind::Rib, &prefix, prefix.table(), 4),
+        None
+    );
+    let web = Prefix::web();
+    assert_eq!(decoded(DesignFeatureKind::Web, &web, web.table(), 5), None);
+    assert_eq!(
+        decoded(DesignFeatureKind::Web, &prefix, prefix.table(), 2),
+        None
+    );
+    let mut table = prefix.table();
+    table.retain(|record| *record != 391);
+    assert_eq!(decoded(DesignFeatureKind::Rib, &prefix, table, 5), None);
+}
+
+#[test]
+fn every_fixed_head_and_tail_byte_is_checked() {
+    let prefix = Prefix::rib();
+    let bytes = prefix.bytes();
+    let tail = 92;
+    for at in [11, 19, 20, 21, 25, 37, tail + 4, tail + 95, tail + 97] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x02;
+        assert_eq!(
+            decoded_bytes(DesignFeatureKind::Rib, &changed, prefix.table(), 5),
+            None,
+            "byte {at}"
+        );
+    }
+    let mut longer = bytes;
+    longer.push(0);
+    assert_eq!(
+        decoded_bytes(DesignFeatureKind::Rib, &longer, prefix.table(), 5),
+        None
+    );
+
+    let web = Prefix::web();
+    let bytes = web.bytes();
+    for at in [26, 38] {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x02;
+        assert_eq!(
+            decoded_bytes(DesignFeatureKind::Web, &changed, web.table(), 2),
+            None,
+            "byte {at}"
+        );
+    }
+}

@@ -14,6 +14,7 @@ use cadmpeg_ir::design::ops::shared::{
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions, SymmetricMeasure};
 use cadmpeg_ir::design::parameter::{DesignParameter, ParameterOwner, ParameterValue};
+use cadmpeg_ir::design::selection::{PickTarget, PrincipalEntity};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
@@ -22,11 +23,17 @@ use cadmpeg_ir::units::UnitVector3;
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::parameters::OwnerPlace;
 use super::pattern_layouts::{pattern, seeds};
+use crate::design::feature_project::pattern_seeds::{
+    payload_conflicts, BODY_SEED, FACE_SEED, FEATURE_SEED,
+};
+use crate::loss::F3dLossCode;
 use crate::records::feature::patterns::{
     suppressed_instance_position, DesignRectangularPatternConstruction,
     DesignRectangularPatternDirection, DesignRectangularPatternInstances,
 };
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
+
+const EPS_DIRECTION_AGREEMENT: f64 = 1e-9;
 
 /// Give the parameters that state an instance count of a pattern an integer
 /// value.
@@ -46,7 +53,8 @@ pub(crate) fn type_counts<'a>(
     for feature in features {
         let Some(Some(scope)) = feature
             .native_ref
-            .as_deref()
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str)
             .and_then(|native| by_id.get(native))
         else {
             continue;
@@ -74,7 +82,7 @@ pub(crate) fn type_counts<'a>(
                         && parameter
                             .native_ref
                             .as_ref()
-                            .and_then(|id| places.get(id))
+                            .and_then(|id| places.get(id.as_str()))
                             .is_some_and(|place| {
                                 place.list.0 == stream
                                     && place.list.1 == scope.record_index
@@ -113,7 +121,7 @@ fn type_count(parameter: &mut DesignParameter, places: &HashMap<String, OwnerPla
             let Some(raw) = parameter
                 .native_ref
                 .as_ref()
-                .and_then(|id| places.get(id))
+                .and_then(|id| places.get(id.as_str()))
                 .map(|place| place.evaluated.get())
             else {
                 return false;
@@ -169,7 +177,39 @@ pub(super) fn rectangular(
                 direction
             }
         });
-        let direction = generated.filter(|_| active[axis]).or(direction);
+        if let (false, Some(record)) = (active[axis], record) {
+            source.assume(
+                F3dLossCode::FeatureRectangularPatternDirectionOneRecordAssumed,
+                format_args!(
+                    "direction record {} is read as the record of inactive direction one, because the payload names a record for it",
+                    record.record_index
+                ),
+            );
+        }
+        let generated = generated.filter(|_| active[axis]);
+        if let (Some(generated), Some(record)) = (generated, direction) {
+            if 1.0 - Vector3::from(generated).dot(Vector3::from(record))
+                > EPS_DIRECTION_AGREEMENT
+            {
+                source.assume(
+                    F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
+                    "the direction is that of the generated instances, and the direction record states another one",
+                );
+            }
+        }
+        let direction = generated.or(direction);
+        if stored.distribution().is_none()
+            && active[axis]
+            && record.or_else(|| stored.directions().first()).is_some_and(|record| record.distance_type == 10)
+            && !source.assumed.iter().any(|loss| {
+                loss.code == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind()
+            })
+        {
+            source.assume(
+                F3dLossCode::FeatureRectangularPatternDistanceFormAssumed,
+                "a distance is read as the distance from the seed to the last instance, and no distribution block states its form",
+            );
+        }
         run(stored, axis, record, direction, source)
     });
     let layout = PatternLayout::Linear(LinearLayout {
@@ -200,6 +240,20 @@ pub(super) fn rectangular(
     let mut instances = Vec::new();
     match stored.distribution() {
         Some(distribution) => {
+            let kind = match &seeds {
+                PatternSeeds::Faces(_) => Some(FACE_SEED),
+                PatternSeeds::Features { .. } => Some(FEATURE_SEED),
+                PatternSeeds::Bodies { .. } => Some(BODY_SEED),
+            };
+            if let Some(conflicts) = payload_conflicts(distribution, kind) {
+                source.assume(
+                    F3dLossCode::FeaturePatternPayloadSeedUnconfirmed,
+                    format_args!(
+                        "the seeds are those of the operand groups, and pattern payload record {} {conflicts}",
+                        distribution.record_index
+                    ),
+                );
+            }
             let option = distribution.compute_option.value;
             match (&mut seeds, option) {
                 (PatternSeeds::Features { method, .. }, 1) => {
@@ -296,6 +350,43 @@ fn active(stored: &DesignRectangularPatternConstruction) -> [bool; 2] {
     .map(|(count, extent)| count > 1 && extent != 0.0)
 }
 
+/// The origin axis that the selection of a kind-`8` direction `record` names,
+/// where `direction`, the direction of the run, lies along that axis. An axis
+/// across the direction charges the disagreement of the record.
+fn origin_axis(
+    record: &DesignRectangularPatternDirection,
+    direction: Option<UnitVector3>,
+    source: &mut Source<'_>,
+) -> Option<PrincipalEntity> {
+    if record.selection_kind != 8 {
+        return None;
+    }
+    let axis = source
+        .read
+        .origin_axis(source.scope, record.selection_identity?.value)?;
+    let (entity, name, unit) = [
+        (PrincipalEntity::XAxis, "X", Vector3::new(1.0, 0.0, 0.0)),
+        (PrincipalEntity::YAxis, "Y", Vector3::new(0.0, 1.0, 0.0)),
+        (PrincipalEntity::ZAxis, "Z", Vector3::new(0.0, 0.0, 1.0)),
+    ]
+    .get(axis)
+    .copied()?;
+    let along = direction.is_some_and(|direction| {
+        1.0 - Vector3::from(direction).dot(unit).abs() <= EPS_DIRECTION_AGREEMENT
+    });
+    if !along {
+        source.assume(
+            F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees,
+            format_args!(
+                "the selection of direction record {} names the origin {name} axis, which does not lie along the direction; the direction pick stays native",
+                record.record_index
+            ),
+        );
+        return None;
+    }
+    Some(entity)
+}
+
 fn run(
     stored: &DesignRectangularPatternConstruction,
     axis: usize,
@@ -324,8 +415,27 @@ fn run(
             Dimension::Parameter(parameter.id.clone())
         });
     let selection = match record {
-        Some(record) => Some(source.records([record.selection_record_index], "a direction")),
-        None if direction.is_none() => Some(source.unread("a direction")),
+        Some(record) => {
+            let mut pick = source
+                .read
+                .pick(source.scope, record.selection_record_index);
+            // Only a pick that names nothing and caches no geometry takes the axis.
+            let native = pick.target == PickTarget::Native { within: None }
+                && pick.witness.is_none()
+                && pick.resolved.is_none();
+            if let Some(entity) = native
+                .then(|| origin_axis(record, direction, source))
+                .flatten()
+            {
+                pick.target = PickTarget::Principal {
+                    entity,
+                    container: None,
+                };
+            }
+            Some(source.selection(vec![pick], "a direction"))
+        }
+        None if active(stored)[axis] && direction.is_none() => Some(source.unread("a direction")),
+        None if direction.is_none() => Some(super::selections::unread()),
         None => None,
     };
     let inputs = selection

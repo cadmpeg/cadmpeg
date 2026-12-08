@@ -11,10 +11,10 @@ use crate::design::feature::{Feature, FeatureOperation, Link, OperationFamily};
 use crate::design::ops::datum::{Datum, DatumElement};
 use crate::design::refs::Member;
 use crate::document::{ArenaName, CadIr, ScopeViolation};
-use crate::features::geometry::FinitePoint3;
 use crate::ids::Identity;
 use crate::math::Point3;
 use crate::report::Severity;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture::{
     assert_finding, assert_no_design_finding, configuration, design_findings, document, feature,
@@ -25,7 +25,7 @@ use crate::NativeRecord;
 #[test]
 fn the_baseline_document_breaks_no_rule() {
     let ir = document();
-    let report = crate::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&ir).unwrap();
     assert!(report.findings.is_empty(), "{:#?}", report.findings);
 }
 
@@ -182,7 +182,7 @@ fn a_design_record_shares_no_id_with_a_model_record() {
 /// A datum axis feature whose record and link name native records.
 fn linked_datum(record: &str, link: &str) -> Feature {
     let mut datum = unresolved("datum", OperationFamily::Datum);
-    datum.native_ref = Some(record.to_owned());
+    datum.native_ref = Some(crate::ids::Identity::new(record).unwrap());
     datum.definition.operation = FeatureOperation::Datum(Box::new(Datum {
         element: DatumElement::Axis(Construction {
             inputs: Vec::new(),
@@ -207,7 +207,7 @@ fn linked_datum(record: &str, link: &str) -> Feature {
             scale: None,
             associative: None,
             state: None,
-            native_ref: Some(link.to_owned()),
+            native_ref: Some(crate::ids::Identity::new(link).unwrap()),
         }),
         native_options: BTreeMap::new(),
         source_settings: BTreeMap::new(),
@@ -220,10 +220,13 @@ fn a_datum_link_native_ref_resolves() {
     let mut ir = document();
     ir.native.namespace_mut(crate::codec_id!("sldprt"));
     ir.design.features.push(linked_datum(
-        "sldprt:feature#missing",
-        "sldprt:link#missing",
+        "sldprt:native:feature#missing",
+        "sldprt:native:link#missing",
     ));
-    assert_finding(&ir, "native_ref `sldprt:link#missing` does not resolve");
+    assert_finding(
+        &ir,
+        "native_ref `sldprt:native:link#missing` does not resolve",
+    );
 
     let (record, link) = ("sldprt:native:feature#0", "sldprt:native:link#0");
     ir.native
@@ -251,7 +254,7 @@ fn a_design_native_ref_to_a_missing_record_in_a_held_namespace_is_reported() {
     let mut ir = document();
     ir.native.namespace_mut(crate::codec_id!("sldprt"));
     let mut feature = unresolved("missing-native", OperationFamily::Datum);
-    feature.native_ref = Some("sldprt:native:feature#missing".to_owned());
+    feature.native_ref = Some(crate::ids::Identity::new("sldprt:native:feature#missing").unwrap());
     ir.design.features.push(feature);
     assert!(design_findings(&ir).iter().any(|finding| {
         finding.rule.as_str() == "design.native-ref-does-not-resolve"
@@ -263,7 +266,7 @@ fn a_design_native_ref_to_a_missing_record_in_a_held_namespace_is_reported() {
 fn a_design_native_ref_with_no_held_namespace_is_reported() {
     let mut ir = document();
     let mut feature = unresolved("external-native", OperationFamily::Datum);
-    feature.native_ref = Some("usd:native:feature#external".to_owned());
+    feature.native_ref = Some(crate::ids::Identity::new("usd:native:feature#external").unwrap());
     ir.design.features.push(feature);
     assert!(design_findings(&ir)
         .iter()
@@ -274,11 +277,10 @@ fn a_design_native_ref_with_no_held_namespace_is_reported() {
 fn design_ids_have_a_known_scope_qualifier() {
     let mut ir = document();
     let mut record = unresolved("qualified", OperationFamily::Datum);
-    record.id = crate::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
+    record.id =
+        crate::design::ids::FeatureId::mint("test:missing@design:feature#qualified").unwrap();
     ir.design.features.push(record);
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
@@ -286,9 +288,7 @@ fn design_ids_have_a_known_scope_qualifier() {
     ir.design
         .features
         .push(unresolved("qualified", OperationFamily::Datum));
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(!findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));
@@ -313,11 +313,9 @@ fn design_ids_have_a_known_scope_qualifier() {
         .product_definitions
         .sort_by(|left, right| left.id.cmp(&right.id));
     let mut held = unresolved("held", OperationFamily::Datum);
-    held.id = crate::FeatureId::mint("test:pin@design:feature#held").unwrap();
+    held.id = crate::design::ids::FeatureId::mint("test:pin@design:feature#held").unwrap();
     ir.design.features.push(held);
-    let findings = crate::validate::validate_neutral(&ir, Vec::new())
-        .unwrap()
-        .findings;
+    let findings = crate::validate::validate_neutral(&ir).unwrap().findings;
     assert!(!findings
         .iter()
         .any(|f| f.rule.as_str() == "products.entity-id-scope-key-names-no-file"));

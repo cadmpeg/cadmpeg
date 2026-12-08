@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Feature dimension parameters, relation tables, and transfer.
 
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,7 +16,6 @@ use super::super::sketch_ids::{
     feature_sketch_record_id_in_scan, model_sketch_id, section_owner_feature_id,
     sketch_identity_scope,
 };
-use super::super::uniqueness::exactly_one;
 
 pub(in crate::decode) fn dimension_measurement_value(
     dimension: &crate::feature::definitions::FeatureDimension,
@@ -232,11 +231,7 @@ pub(in super::super) fn transfer_feature_dimensions(
     annotations: &mut AnnotationBuilder,
     source_carriers: &mut crate::decode::source_carriers::SourceUnitCarriers,
 ) -> Result<(usize, BTreeMap<String, ParameterId>), cadmpeg_core::CodecError> {
-    let feature_ids = source_carriers
-        .features()
-        .iter()
-        .map(|feature| feature.id.clone())
-        .collect::<BTreeSet<_>>();
+    let feature_ids = source_carriers.feature_ids();
     let mut candidates = Vec::new();
     for definition in &scan.features.definitions {
         let Some(sketch) = model_sketch_id(scan, definition) else {
@@ -314,8 +309,8 @@ pub(in super::super) fn transfer_feature_dimensions(
             });
         ctx.charge_entities(1, "admit Creo model parameters")?;
         source_carriers.admit_parameter(Parameter {
-            id: id.clone(),
-            owner: owner_id.clone(),
+            id,
+            owner: owner_id,
             ordinal,
             name,
             reading,
@@ -327,14 +322,6 @@ pub(in super::super) fn transfer_feature_dimensions(
             dependencies: Vec::new(),
             native_ref: feature_sketch_record_id_in_scan(scan, definition),
         })?;
-        if let Some(feature) = exactly_one(
-            source_carriers
-                .features_mut()
-                .iter_mut()
-                .filter(|feature| feature.id == owner_id),
-        ) {
-            feature.copy.source_parameters.push(id);
-        }
     }
     Ok((transferred, relation_parameters))
 }

@@ -23,10 +23,11 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, Rollback};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::IdentityKeyTail;
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::operation::{self, Family};
@@ -134,6 +135,7 @@ pub(super) fn project(
             let id = container_id(timeline.id());
             let rollback = rollback(&id, &members, &rolled_back, losses);
             projected.containers.push(Container::Ordered {
+                name: None,
                 id,
                 kind: OrderedKind::Timeline,
                 members,
@@ -148,9 +150,13 @@ pub(super) fn project(
 
 /// The rollback marker of the timeline `id` from the rolled-back flag of each
 /// of its `members` (`None` where the flags are unread): before the first
-/// rolled-back item when no later item is read as built, else after the last
-/// item. A loss names a marker the flags leave open: an unread item before the
-/// first rolled-back item, or after it.
+/// rolled-back item, else after the last item. The marker is one position, so
+/// an unread item that a read built item follows stands before it, and an
+/// unread item after the first rolled-back item stands after it. A loss names
+/// a marker the flags leave open: an unread item after the last read built
+/// item of a timeline with no rolled-back item, a built item after a
+/// rolled-back item, or an unread item directly before the first rolled-back
+/// item.
 fn rollback(
     id: &ContainerId,
     members: &[Member],
@@ -158,7 +164,11 @@ fn rollback(
     losses: &mut Vec<LossNote>,
 ) -> Rollback {
     let Some(first) = rolled_back.iter().position(|flag| *flag == Some(true)) else {
-        if rolled_back.contains(&None) {
+        let built_through = rolled_back
+            .iter()
+            .rposition(|flag| *flag == Some(false))
+            .map_or(0, |last| last + 1);
+        if built_through < rolled_back.len() {
             losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
                 "timeline {id}: rollback marker not read; stated built through its last item"
             )));
@@ -182,11 +192,6 @@ fn rollback(
     {
         losses.push(F3dLossCode::HistoryRollbackBoundUnread.note(format!(
             "timeline {id}: the item before the first rolled-back item is unread; the rollback marker can stand before it"
-        )));
-    }
-    if rolled_back.iter().skip(first).any(Option::is_none) {
-        losses.push(F3dLossCode::HistoryRollbackUnread.note(format!(
-            "timeline {id}: an item after the first rolled-back item is unread; stated rolled back from the first rolled-back item"
         )));
     }
     members
@@ -332,7 +337,7 @@ fn resolved_item(stored: &Stored<'_>) -> Feature {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(stored.scope.id.clone()),
+        native_ref: native_record_id(stored.scope.id.clone()),
     }
 }
 
@@ -365,7 +370,7 @@ fn unprojected_item(
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some(timeline.id().clone()),
+        native_ref: native_record_id(timeline.id().clone()),
     }
 }
 

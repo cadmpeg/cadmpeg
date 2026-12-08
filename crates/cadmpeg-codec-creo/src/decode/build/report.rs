@@ -220,19 +220,19 @@ pub(in super::super) fn build_report(
         );
     }
 
-    Ok(DecodeBody {
-        transfer: if container_only {
+    Ok({
+        let mut body = DecodeBody::new(if container_only {
             cadmpeg_ir::report::decode::DecodeTransfer::ContainerOnly {}
         } else {
             cadmpeg_ir::report::decode::DecodeTransfer::at(
                 cadmpeg_core::decode::DecodeDepth::Design,
                 transferred_geometry,
             )
-        },
-        coverage,
-        losses,
-        notes: container::notes(scan),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        });
+        body.coverage = coverage;
+        body.losses = losses;
+        body.notes = container::notes(scan);
+        body
     })
 }
 

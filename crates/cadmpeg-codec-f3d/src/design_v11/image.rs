@@ -10,12 +10,13 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::dressup::{Decal, DecalPlacement};
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Fraction, Length, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::body::{construction, Source, MM_PER_CM};
+use crate::loss::F3dLossCode;
 use crate::records::decal::DesignDecalPlacement;
 
 /// A canvas states its image, its frame and its opacity as options.
@@ -132,15 +133,40 @@ pub(super) fn decal(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })))
 }
 
-/// The vectors of the record span the image about its centre. The second flag
-/// byte reverses its width and the third its height. A record whose normal
-/// opposes the product of its vectors shows the image reversed as well.
+/// The vectors of the record span the image about its centre, its width along
+/// `U` and its height against `V`. The image shows unreflected from the side
+/// that the stored normal points away from, so the frame normal opposes the
+/// stored normal. The second flag byte reverses the width and the third the
+/// height. A record whose normal opposes the product of its vectors shows the
+/// image reversed as well.
 fn place(
     stored: &DesignDecalPlacement,
     pixels: Option<[u32; 2]>,
     source: &mut Source<'_>,
 ) -> Option<DecalPlacement> {
     let [u, v, normal] = [stored.u_axis, stored.v_axis, stored.normal].map(Vector3::from);
+    if !stored.has_stated_layout() {
+        source.assume(
+            F3dLossCode::DecalPlacementLayoutAssumed,
+            "the frame is read at the one position that closes the placement record (DR-484)",
+        );
+    }
+    if !stored.normal_is_parallel_to_axes() {
+        source.assume(
+            F3dLossCode::DecalPlacementNormalAssumed,
+            "the stored normal is not parallel to the product of the stored axes, and the axes are read as stored (DR-484)",
+        );
+    }
+    source.assume(
+        F3dLossCode::DecalPlacementOrientationAssumed,
+        "the image is read unreflected from the side that the stored normal points away from (DR-484)",
+    );
+    if stored.flag_bytes[1..].contains(&1) {
+        source.assume(
+            F3dLossCode::DecalPlacementOrientationAssumed,
+            "the second and third bytes after the height vector are read as reversals of the width and the height (DR-484)",
+        );
+    }
     let product = u.cross(v);
     let against = product.dot(normal) < 0.0;
     let z = if against {
@@ -161,7 +187,7 @@ fn place(
             None
         }
     };
-    let z_axis = UnitVector3::normalized(z)?;
+    let z_axis = UnitVector3::normalized(z.scale(-1.0))?;
     let x_axis = UnitVector3::normalized(if (turned == Some(true)) ^ against {
         u.scale(-1.0)
     } else {

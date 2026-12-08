@@ -4,9 +4,9 @@
 use std::fmt;
 use std::hash::Hash;
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::chunks::{checked_count_bytes, BoundedReader, FramingError};
 use crate::curves::GeometryError;

@@ -299,12 +299,12 @@ fn an_old_root_repro_member_is_ignored_and_reported() {
 #[test]
 fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let mut ir = unit_cube().unwrap();
-    ir.model.product_definitions[0].native_ref = Some("ab".into());
+    ir.model.product_definitions[0].part_number = Some("ab".into());
     let text = json::to_string(&ir).unwrap();
-    let marker = "\"native_ref\":\"ab\"";
+    let marker = "\"part_number\":\"ab\"";
     assert_eq!(text.matches(marker).count(), 1);
     let bytes = text
-        .replace(marker, "\"native_ref\":\"a\u{1}b\"")
+        .replace(marker, "\"part_number\":\"a\u{1}b\"")
         .into_bytes()
         .into_iter()
         .map(|byte| if byte == 1 { 0xFF } else { byte })
@@ -312,7 +312,7 @@ fn an_invalid_utf8_sequence_in_a_string_is_replaced() {
     let read = read(&bytes);
     assert_eq!(
         read.document.model.product_definitions[0]
-            .native_ref
+            .part_number
             .as_deref(),
         Some("a\u{FFFD}b")
     );
@@ -807,7 +807,7 @@ fn a_record_past_the_expression_bound_is_given_up() {
     let shallow: crate::design::expr::Neutral =
         json::from_value(json!({"text": "1", "refs": [], "measures": []})).unwrap();
     let parameter = |id: &str| DesignParameter {
-        id: crate::features::ParameterId::mint(id).unwrap(),
+        id: crate::design::ids::ParameterId::mint(id).unwrap(),
         scope: crate::ids::ProductDefinitionId::mint("synthetic:test:product-definition#root")
             .unwrap(),
         owner: None,

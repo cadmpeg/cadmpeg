@@ -163,7 +163,7 @@ fn map_record(bytes: &[u8], record: &ConsolidatedRecord) -> Option<class25::Clas
     let bytes = payload(bytes, record)?;
     match (record.family(), record.class()) {
         (Family::B, 0x23..=0x25) => class25::parse(bytes),
-        (Family::A, 0x25) => class25::parse_a(bytes),
+        (Family::A, 0x23..=0x25) => class25::parse_a(bytes),
         _ => None,
     }
 }
@@ -487,6 +487,13 @@ pub(super) fn spline_first_arc(bytes: &[u8], knots: &[f64]) -> Option<usize> {
         return Some(1);
     }
     let mut at = 0;
+    if compact_int(bytes, &mut at).is_some()
+        && View::u32_le_at(bytes, at) == Some(5)
+        && View::u32_le_at(bytes, at.checked_add(4)?) == u32::try_from(knots.len()).ok()
+    {
+        return Some(1);
+    }
+    let mut at = 0;
     for _ in 0..3 {
         compact_int(bytes, &mut at)?;
     }
@@ -589,6 +596,22 @@ fn incidence_parameter(
     let valid = |t: f64| {
         t.is_finite() && (line || (t >= min - STATION_TOLERANCE && t <= max + STATION_TOLERANCE))
     };
+    if tail.len() == 12 * count {
+        let local = View::f64_le_at(tail, 12 * lane)?;
+        let arc = usize::try_from(View::u32_le_at(tail, 12 * lane + 8)?).ok()?;
+        let t = if let Some((knots, first_arc, extrapolation_sites)) = knots {
+            let span = arc
+                .checked_add(extrapolation_sites)?
+                .checked_sub(first_arc)?;
+            parameter_on_arc(local, knots, span)?
+        } else {
+            (arc == 1).then_some(local)?
+        };
+        if !valid(t) {
+            return None;
+        }
+        return Some((if line { t } else { t.clamp(min, max) }, knots.is_some()));
+    }
     let mut inferred = None;
     let t = match (count, lane, tail) {
         (2, 1, [0x84]) => hi,
@@ -970,6 +993,50 @@ mod tests {
         assert_eq!(
             incidence_parameter(&bytes, 0, 1, domain, &resolve, &mut LaneRefusals::new(),),
             None
+        );
+    }
+
+    #[test]
+    fn uncompressed_incidence_reads_f64_and_u32_arc_lanes() {
+        let resolve =
+            |_: usize, reference: AllocationReference| usize::try_from(reference.value).ok();
+        let mut bytes = vec![0x82, 3, 7];
+        bytes.extend(1.25_f64.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(0.5_f64.to_le_bytes());
+        bytes.extend(2_u32.to_le_bytes());
+        let knots = [0.0, 2.0, 4.0];
+        let line_domain = Domain {
+            range: [0.0, 5.0],
+            knots: None,
+            line: true,
+        };
+        assert_eq!(
+            incidence_parameter(
+                &bytes,
+                0,
+                0,
+                line_domain,
+                &resolve,
+                &mut LaneRefusals::new(),
+            ),
+            Some((1.25, false))
+        );
+        let spline_domain = Domain {
+            range: [0.0, 4.0],
+            knots: Some((&knots, 1, 0)),
+            line: false,
+        };
+        assert_eq!(
+            incidence_parameter(
+                &bytes,
+                0,
+                1,
+                spline_domain,
+                &resolve,
+                &mut LaneRefusals::new(),
+            ),
+            Some((2.5, true))
         );
     }
 }

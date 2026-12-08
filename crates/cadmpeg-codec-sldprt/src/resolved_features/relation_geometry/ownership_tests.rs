@@ -3,13 +3,14 @@ use super::{
     RELATION_PARAMETER_ID_PROPERTY, RELATION_PARAMETER_ROLE_PROPERTY,
     RELATION_PARAMETER_ROLE_REFERENCE,
 };
+use crate::design_read::nodes::{Node, Role};
 use crate::design_read::parameters::Parameter;
 use crate::records::relation_scalars::RelationScalars;
 use crate::records::{
     FeatureInputLane, FeatureInputName, FeatureInputRelationFamily, FeatureInputRelationInstance,
     FeatureInputScalar, FeatureInputScalarRole,
 };
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use std::collections::{BTreeMap, HashMap};
 
 pub(super) fn relation_lane() -> FeatureInputLane {
@@ -74,9 +75,9 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                 feature_ref: None,
                 ordinal,
                 offset: u64::from(ordinal),
-                object_id: 1,
+                object_id: Some(1),
                 name: format!("name-{}", next(5)),
-                value: cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar"),
+                value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).expect("finite test scalar")),
                 role: FeatureInputScalarRole::Display,
                 operands: Vec::new(),
                 archive_class: None,
@@ -124,24 +125,20 @@ fn indexed_relation_lookups_match_the_linear_scans() {
         }
 
         let features = (0..6)
-            .map(|ordinal| Feature {
-                product_definition: None,
+            .map(|_| Node {
                 id: FeatureId::mint(format!("synthetic:test:id#feature-{}", next(4)))
                     .expect("identity grammar"),
-                ordinal,
                 name: None,
-                suppressed: Some(false),
-                dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-                source_properties: BTreeMap::new(),
-                source_tag: None,
-                source_text: None,
-                source_content: cadmpeg_ir::features::FeatureContent::default(),
-                evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-                    FeatureDefinition::Operation(FeatureOperation::Sketch {
-                        sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-                    }),
-                ),
-                native_ref: (next(4) != 0).then(|| format!("feature-{}", next(3))),
+                suppressed: false,
+                native_ref: if next(4) != 0 {
+                    format!("feature-{}", next(3))
+                } else {
+                    String::new()
+                },
+                role: Role::Sketch(None),
+                component: None,
+                references: Vec::new(),
+                repeats: None,
             })
             .collect::<Vec<_>>();
         let parameters = (0..30)
@@ -178,8 +175,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
                 }
             })
             .collect::<Vec<_>>();
-        let nodes = crate::test_support::design_read::nodes(&features);
-        let indexed = RelationParameters::new(&nodes, &parameters);
+        let indexed = RelationParameters::new(&features, &parameters);
         for index in 0..6 {
             let relation = FeatureInputRelationInstance {
                 id: format!("relation-{index}"),
@@ -189,9 +185,7 @@ fn indexed_relation_lookups_match_the_linear_scans() {
             for name in ["D0", "D1", "D2", "D3"] {
                 let linear = features
                     .iter()
-                    .find(|feature| {
-                        feature.native_ref.as_deref() == Some(relation.feature_ref.as_str())
-                    })
+                    .find(|feature| feature.native_ref == relation.feature_ref)
                     .map(|owner| {
                         parameters
                             .iter()

@@ -210,11 +210,11 @@ fn process_native_refs_resolve() {
     let record = "sldprt:native:setup#0";
     let missing = "sldprt:native:setup#missing";
     let mut ir = with_native_record(record);
-    ir.process.setups[0].native_ref = Some(record.to_owned());
-    ir.process.operations[0].native_ref = Some(record.to_owned());
+    ir.process.setups[0].native_ref = Some(crate::ids::Identity::new(record).unwrap());
+    ir.process.operations[0].native_ref = Some(crate::ids::Identity::new(record).unwrap());
     assert_no_process_finding(&ir);
 
-    ir.process.operations[0].native_ref = Some(missing.to_owned());
+    ir.process.operations[0].native_ref = Some(crate::ids::Identity::new(missing).unwrap());
     assert_error(
         &ir,
         "native_ref `sldprt:native:setup#missing` does not resolve",
@@ -226,7 +226,7 @@ fn process_native_refs_resolve() {
         steps: vec![ProgramStep::Function(FunctionStep {
             function: NcFunction::Stop,
             suppressed: None,
-            native_ref: Some(missing.to_owned()),
+            native_ref: Some(crate::ids::Identity::new(missing).unwrap()),
         })],
     });
     assert_error(
@@ -240,7 +240,7 @@ fn process_native_refs_resolve() {
         .push(Step::Function(FunctionStep {
             function: NcFunction::Stop,
             suppressed: None,
-            native_ref: Some(missing.to_owned()),
+            native_ref: Some(crate::ids::Identity::new(missing).unwrap()),
         }));
     assert_error(
         &ir,

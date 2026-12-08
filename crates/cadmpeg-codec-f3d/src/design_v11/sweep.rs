@@ -8,15 +8,17 @@ use cadmpeg_ir::design::ops::swept::{
     SweepOrientation, SweepSection, Twist,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, NativeOption, NativeOptions, Targets, Thickness, ThinWall, WallSide,
+    BodyForm, NativeOption, NativeOptions, Thickness, ThinWall, WallSide,
 };
-use cadmpeg_ir::design::selection::{Anchor, OrderedSelection};
+use cadmpeg_ir::design::selection::OrderedSelection;
 use cadmpeg_ir::design::units::Quantity;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Fraction, PositiveLength};
 
 use super::body::{output, Source, MM_PER_CM};
+use crate::loss::F3dLossCode;
 use crate::records::feature::path_features::{
-    DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape,
+    DesignPipeConstruction, DesignPipeSection, DesignPipeSectionShape, DesignSweepOrientation,
+    DesignSweepOrientationKind,
 };
 use crate::records::feature::scope::DesignSweepScope;
 use crate::records::topology::extrude_selection::DesignOperandRole;
@@ -106,8 +108,18 @@ pub(super) fn sweep(
         .next()
         .filter(|_| profiles.next().is_none())
         .and_then(|group| source.read.profile(source.scope, group, carrier));
-    let orientation = guide
-        .map(|guide| SweepOrientation::Surface(source.members(Some(guide), "the guide surface")));
+    let orientation = match guide {
+        Some(guide) => Some(SweepOrientation::Surface(
+            source.members(Some(guide), "the guide surface"),
+        )),
+        None => construction
+            .orientation
+            .and_then(DesignSweepOrientation::kind)
+            .map(|kind| match kind {
+                DesignSweepOrientationKind::Parallel => SweepOrientation::Fixed,
+                DesignSweepOrientationKind::Perpendicular => SweepOrientation::FollowPath,
+            }),
+    };
     if orientation.is_none() {
         source.unstated("the orientation");
     }
@@ -116,6 +128,7 @@ pub(super) fn sweep(
         (value != 0.0).then_some(())?;
         Some(source.owned(Angle::new(value)?, value, Quantity::ANGLE, record))
     };
+    let targets = source.unread_targets(construction.operation);
     Some(FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Profile(match profile {
             Some(profile) => profile,
@@ -148,7 +161,7 @@ pub(super) fn sweep(
             end: None,
         },
         transition: None,
-        output: output(construction.operation, body, Targets::unread(Anchor::Input)),
+        output: output(construction.operation, body, targets),
         native_options: NativeOptions::new(),
         source_settings: NativeOptions::new(),
     })))
@@ -157,7 +170,7 @@ pub(super) fn sweep(
 pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> FeatureOperation {
     let [along, against, size, thickness] = stored.record_indexes;
     let mut native_options = NativeOptions::new();
-    let length = |record, source: &Source<'_>| {
+    let length = |record, source: &mut Source<'_>| {
         source.scalar(record, Quantity::LENGTH, |value| {
             PositiveLength::new(value * MM_PER_CM)
         })
@@ -206,7 +219,21 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
     if along.is_none() || against.is_none() {
         source.unstated("a fraction of the path");
     }
+    let unit = stored.record_indexes[..2].iter().all(|record| {
+        let owner = source.read.scalar_owner(source.scope, *record);
+        owner.is_some_and(|owner| owner.evaluated_value().get() == 1.0)
+    });
+    if (along.is_some() || against.is_some()) && !(unit && stored.point_selection.is_none()) {
+        source.assume(
+            F3dLossCode::FeaturePipePathParameterizationAssumed,
+            "its forward and reverse fractions are assumed to be the fractions along and against the path",
+        );
+    }
+    if stored.point_selection.is_some() {
+        source.unread.push("the point that places the section");
+    }
     let [path, _] = paths(source);
+    let targets = source.unread_targets(stored.operation);
     FeatureOperation::Sweep(Box::new(Sweep {
         section: SweepSection::Generated { shape, turn: None },
         path: match path {
@@ -229,7 +256,7 @@ pub(super) fn pipe(stored: &DesignPipeConstruction, source: &mut Source<'_>) -> 
         output: output(
             stored.operation,
             Some(wall.unwrap_or(BodyForm::Solid)),
-            Targets::unread(Anchor::Input),
+            targets,
         ),
         native_options,
         source_settings: NativeOptions::new(),

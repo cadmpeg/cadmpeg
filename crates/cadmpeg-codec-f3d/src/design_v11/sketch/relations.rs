@@ -4,6 +4,8 @@
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{
     AngleOperands, DistanceAxis, Operand, Planar, RadialMeasure, SketchOffset, SketchRelation,
@@ -12,9 +14,7 @@ use cadmpeg_ir::design::ops::sketch::{
 use cadmpeg_ir::design::options::{BlankText, NativeOption, NativeOptions};
 use cadmpeg_ir::design::selection::{Anchor, PickTarget, Picked, Selection};
 use cadmpeg_ir::design::units::Quantity;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
-use cadmpeg_ir::sketches::SketchEntityId;
 
 use super::points::{named, Named, Points};
 use crate::design::sketches::{
@@ -77,7 +77,9 @@ pub(super) fn measure(
         | Kind::HorizontalDistance { parameter, .. }
         | Kind::VerticalDistance { parameter, .. }
         | Kind::Radius { parameter, .. }
-        | Kind::Diameter { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
+        | Kind::Diameter { parameter, .. }
+        | Kind::MajorRadius { parameter, .. }
+        | Kind::MinorRadius { parameter, .. } => Measure::Parameter(parameter, Quantity::LENGTH),
         Kind::Angle { parameter, .. } => Measure::Parameter(parameter, Quantity::ANGLE),
         Kind::Offset {
             parameter: Some(parameter),
@@ -228,6 +230,8 @@ pub(super) fn operands(kind: &Kind) -> (&str, Vec<Named<'_>>) {
         Kind::Radius { entity, .. } => ("radius", vec![(entity, None)]),
         Kind::RepeatedRadius { entities: ids, .. } => ("repeated_radius", entities(ids)),
         Kind::Diameter { entity, .. } => ("diameter", vec![(entity, None)]),
+        Kind::MajorRadius { entity, .. } => ("major_radius", vec![(entity, None)]),
+        Kind::MinorRadius { entity, .. } => ("minor_radius", vec![(entity, None)]),
         Kind::RepeatedDiameter { entities: ids, .. } => ("repeated_diameter", entities(ids)),
         Kind::Native {
             native_kind,
@@ -396,6 +400,8 @@ pub(super) fn dimension(
         }
         Kind::Radius { entity, .. } => radial(entity, RadialMeasure::Radius),
         Kind::Diameter { entity, .. } => radial(entity, RadialMeasure::Diameter),
+        Kind::MajorRadius { entity, .. } => radial(entity, RadialMeasure::MajorRadius),
+        Kind::MinorRadius { entity, .. } => radial(entity, RadialMeasure::MinorRadius),
         Kind::Angle { first, second, .. } => Some(SketchRelation::Angle {
             between: AngleOperands::Between([points.entity(first), points.entity(second)]),
             sector: None,

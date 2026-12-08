@@ -134,7 +134,7 @@
             }
           },
           "id": "fcstd:design:feature#BracketPrototype",
-          "name": "BracketPrototype",
+          "name": "Bracket",
           "native_ref": "fcstd:native:object#BracketPrototype"
         },
         {
@@ -274,7 +274,7 @@
             }
           },
           "id": "fcstd:design:feature#PinPrototype",
-          "name": "PinPrototype",
+          "name": "Pin",
           "native_ref": "fcstd:native:object#PinPrototype"
         },
         {
