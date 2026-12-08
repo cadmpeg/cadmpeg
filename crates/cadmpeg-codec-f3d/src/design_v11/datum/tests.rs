@@ -379,6 +379,7 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
         values: Vec<PlacementReference>,
         extra: Option<PlacementReference>,
         owned: Vec<(u32, &'static str, Option<f64>)>,
+        extra_kind: Option<ValueKind>,
         flip: bool,
         second_placement: bool,
         expect: Expect,
@@ -404,6 +405,7 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
             (ALONG, ALONG_ROLE, Some(5.0)),
             (EXTRA, EXTRA_ROLE, Some(0.0)),
         ],
+        extra_kind: None,
         flip: false,
         second_placement: false,
         expect: Expect::Offset,
@@ -452,6 +454,48 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
                 (ALONG, ALONG_ROLE, Some(5.0)),
                 (EXTRA, EXTRA_ROLE, Some(1.0)),
             ],
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
+            ..base()
+        },
+        Case {
+            extra: Some(PlacementReference::null()),
+            owned: vec![
+                (ALONG, ALONG_ROLE, Some(5.0)),
+                (EXTRA, EXTRA_ROLE, Some(1.0)),
+            ],
+            extra_kind: Some(ValueKind::Native(
+                cadmpeg_core::text::NonBlankString::new("furlong").unwrap(),
+            )),
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
+            ..base()
+        },
+        Case {
+            extra: Some(PlacementReference::null()),
+            owned: vec![
+                (ALONG, ALONG_ROLE, Some(5.0)),
+                (EXTRA, EXTRA_ROLE, Some(1.0)),
+            ],
+            extra_kind: Some(ValueKind::Quantity(Quantity::REAL)),
+            expect: Expect::Reason(
+                "an ExtraOffset parameter of the plane is not an evaluated zero",
+            ),
+            ..base()
+        },
+        Case {
+            extra: Some(PlacementReference::null()),
+            extra_kind: Some(ValueKind::Quantity(Quantity::REAL)),
+            ..base()
+        },
+        Case {
+            extra: Some(PlacementReference::null()),
+            owned: vec![(ALONG, ALONG_ROLE, Some(5.0)), (EXTRA, EXTRA_ROLE, None)],
+            extra_kind: Some(ValueKind::Native(
+                cadmpeg_core::text::NonBlankString::new("furlong").unwrap(),
+            )),
             expect: Expect::Reason(
                 "an ExtraOffset parameter of the plane is not an evaluated zero",
             ),
@@ -545,9 +589,13 @@ fn an_offset_work_plane_states_its_along_distance_as_the_offset_from_its_parent(
             .push(placement);
         for (record, role, value) in &case.owned {
             let ordinal = document.parameters.len();
+            let kind = match &case.extra_kind {
+                Some(kind) if *role == EXTRA_ROLE => kind.clone(),
+                _ => length.clone(),
+            };
             document = document.parameter(
                 role,
-                length.clone(),
+                kind,
                 ParameterValue::Number(FiniteReal::new(value.unwrap_or(0.0)).unwrap()),
             );
             if value.is_none() {

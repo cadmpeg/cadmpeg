@@ -132,7 +132,7 @@ fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static 
             .filter(|parameter| value(parameter).is_some())
             .ok_or("its placement value names no evaluated AlongDistance parameter of the plane")?;
         if source
-            .roles("ExtraOffset", &length)
+            .held("ExtraOffset")
             .into_iter()
             .any(|extra| value(extra) != Some(0.0))
         {
