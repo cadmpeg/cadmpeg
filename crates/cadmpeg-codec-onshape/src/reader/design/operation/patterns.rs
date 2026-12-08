@@ -52,7 +52,7 @@ pub(super) fn project(source: &Source<'_>, context: &Context<'_, '_>) -> Reading
                 let id =
                     cadmpeg_ir::design::ids::FeatureId::mint(crate::reader::id("feature", native))
                         .map_err(|_| "instanceFunction has an invalid feature id")?;
-                if !context.preceding.contains(id.as_str()) {
+                if !context.seeds.contains(id.as_str()) {
                     return Err(
                         "instanceFunction selects a feature outside the preceding timeline".into(),
                     );

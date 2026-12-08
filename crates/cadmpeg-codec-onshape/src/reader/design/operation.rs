@@ -58,6 +58,8 @@ pub(super) struct Context<'c, 'a> {
     pub(super) entities: &'c std::collections::BTreeMap<&'c str, &'c str>,
     /// The sketches of the earlier timeline members.
     pub(super) preceding: &'c BTreeSet<String>,
+    /// The earlier projected features that are not suppressed.
+    pub(super) seeds: &'c BTreeSet<String>,
     /// The parameter each feature owns for an input, by the feature and the
     /// input's `FeatureScript` role.
     pub(super) owned: &'c std::collections::BTreeMap<(&'c str, &'c str), &'c ParameterId>,

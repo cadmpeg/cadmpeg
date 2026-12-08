@@ -327,6 +327,31 @@ fn feature_pattern_seeds_require_projected_unsuppressed_timeline_members() {
 }
 
 #[test]
+fn a_suppressed_profile_sketch_still_precedes_its_extrude() {
+    for flag in ["suppressed", "parentSuppressed"] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"][0][flag] = json!(true);
+            }
+        });
+        let result = review::decode(&bytes);
+        assert_eq!(
+            review::design_operation(result.ir(), "Plate")["kind"],
+            "extrude",
+            "{flag}"
+        );
+        assert!(
+            !result
+                .report()
+                .losses
+                .iter()
+                .any(|loss| loss.message.contains("does not precede")),
+            "{flag}"
+        );
+    }
+}
+
+#[test]
 fn linear_pattern_binds_both_runs_and_encodes_direction_once() {
     for kind in ["linearPattern", "circularPattern"] {
         for reversed in [false, true] {

@@ -513,6 +513,7 @@ pub(super) fn project(
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(sources.features.len());
     let mut preceding = BTreeSet::new();
+    let mut seeds = BTreeSet::new();
     for source in &sources.features {
         let name = source.name.as_str();
         let feature = FeatureId::mint(source.id.as_str())
@@ -521,6 +522,7 @@ pub(super) fn project(
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,
+            seeds: &seeds,
             owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
@@ -592,11 +594,11 @@ pub(super) fn project(
         {
             source.usage.report(name, notes);
         }
+        if let FeatureOperation::Sketch(sketch) = &operation {
+            preceding.insert(sketch.as_str().to_owned());
+        }
         if projected && source.suppressed != Some(true) {
-            if let FeatureOperation::Sketch(sketch) = &operation {
-                preceding.insert(sketch.as_str().to_owned());
-            }
-            preceding.insert(source.id.clone());
+            seeds.insert(source.id.clone());
         }
         let typed_operation = !matches!(
             operation,
