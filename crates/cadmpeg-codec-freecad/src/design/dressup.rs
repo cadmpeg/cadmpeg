@@ -4,9 +4,9 @@
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::{FiniteReal, InteriorAngle, NonZeroLength, PositiveLength, SlopeAngle};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
-use super::operand::{Links, ReadEdges, ReadFaces};
+use super::operand::{Links, ReadEdges, ReadFaces, ReadSelection};
 use super::{
     axis_reference, bool_property, bool_selector, enumeration_selector, nonempty_link,
     plane_reference, property, scalar_named, scalar_value, DesignReferenceGraph, PropertyRecord,
@@ -103,15 +103,17 @@ pub(super) enum ReadPullSource {
     /// Along the normal of the neutral plane.
     NeutralPlane,
     /// Along the line the `PullDirection` property links.
-    Link(String),
+    Link(ReadSelection),
 }
 
 /// One draft of one angle about a neutral plane.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ReadDraft {
     pub(super) faces: ReadFaces,
-    /// The `NeutralPlane` property.
-    pub(super) neutral: String,
+    /// The `NeutralPlane` selection.
+    pub(super) neutral: ReadSelection,
+    /// The resolved neutral plane origin and normal, when read from the linked datum.
+    pub(super) neutral_plane: Option<(FinitePoint3, UnitVector3)>,
     pub(super) pull_source: ReadPullSource,
     /// The pull direction before `Reversed`.
     pub(super) pull: Option<UnitVector3>,
@@ -355,9 +357,15 @@ pub(super) fn read_draft(
             .iter()
             .any(|link| nonempty_link(link.as_ref()))
     });
+    let neutral_plane = plane_reference(
+        properties,
+        "NeutralPlane",
+        references.objects,
+        references.properties_by_owner,
+    );
     let (pull_source, pull) = match linked {
         Some(property) => (
-            ReadPullSource::Link(property.id.clone()),
+            ReadPullSource::Link(links.selection(property)),
             axis_reference(
                 ctx,
                 properties,
@@ -366,20 +374,14 @@ pub(super) fn read_draft(
                 references.properties_by_owner,
             )?,
         ),
-        None => (
-            ReadPullSource::NeutralPlane,
-            plane_reference(
-                properties,
-                "NeutralPlane",
-                references.objects,
-                references.properties_by_owner,
-            ),
-        ),
+        None => (ReadPullSource::NeutralPlane, neutral_plane),
     };
     let angle = required!(scalar_named(ctx, properties, "Angle")?);
     Ok(Some(ReadDraft {
         faces: ReadFaces::unresolved(links.selection(faces)),
-        neutral: neutral.id.clone(),
+        neutral: links.selection(neutral),
+        neutral_plane: neutral_plane
+            .and_then(|(origin, normal)| Some((FinitePoint3::new(origin)?, normal))),
         pull_source,
         pull: pull.map(|(_, direction)| direction),
         reversed: bool_property(ctx, properties, "Reversed")?.unwrap_or(false),

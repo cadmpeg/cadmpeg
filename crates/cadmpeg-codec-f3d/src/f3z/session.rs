@@ -74,10 +74,11 @@ pub struct F3zDecodedMember {
     trace: DecodeTrace,
 }
 
-/// What the decode of the root member keeps for the walk of its stored
-/// states. Another member keeps none.
+/// What the decode of a member keeps for the stored states of its scopes.
 #[derive(Debug, Default)]
 pub(super) struct RootWalk {
+    /// The native ids of the ASM history states that hold a body.
+    pub(super) body_states: std::collections::BTreeSet<String>,
     /// The ASM history of each parameter scope that binds one, by scope id.
     pub(super) scope_histories: std::collections::HashMap<String, String>,
     /// The owner that the component-ownership rule gives each history-only
@@ -88,6 +89,7 @@ pub(super) struct RootWalk {
 
 /// Definition-local operation poses collected from one member document.
 pub(super) type OperationPoses = BTreeMap<String, crate::xref::operation_pose::OperationPose>;
+
 type MemberDecoded = (
     Decoded,
     OperationPoses,
@@ -119,6 +121,22 @@ impl F3zDecodedMember {
         for key in self.scene_sources.keys() {
             bytes.add(key.len())?;
             bytes.add(16)?;
+        }
+        for state in &self.walk.body_states {
+            bytes.add(state.len())?;
+        }
+        for (scope, history) in &self.walk.scope_histories {
+            bytes.add(scope.len())?;
+            bytes.add(history.len())?;
+        }
+        for (pair, owner) in &self.walk.history_owners {
+            bytes.add(pair.len())?;
+            for peer in &owner.peers {
+                bytes.add(peer.as_str().len())?;
+            }
+            if let Some(definition) = &owner.definition {
+                bytes.add(definition.as_str().len())?;
+            }
         }
         bytes.add(self.id.len())?;
         bytes.add_u64(self.trace.retained_bytes_estimate())?;
@@ -463,13 +481,10 @@ impl<'a> F3zSession<'a> {
                 let poses = std::mem::take(&mut decoded.operation_poses);
                 let sources = std::mem::take(&mut decoded.scene_sources);
                 let joints = std::mem::take(&mut decoded.joints);
-                let walk = if id == self.model_root {
-                    RootWalk {
-                        scope_histories: std::mem::take(&mut decoded.scope_histories),
-                        history_owners: std::mem::take(&mut decoded.history_owners),
-                    }
-                } else {
-                    RootWalk::default()
+                let walk = RootWalk {
+                    body_states: std::mem::take(&mut decoded.records.body_states),
+                    scope_histories: std::mem::take(&mut decoded.scope_histories),
+                    history_owners: std::mem::take(&mut decoded.history_owners),
                 };
                 Ok((decoded.into_decoded(), poses, sources, joints, walk))
             })
