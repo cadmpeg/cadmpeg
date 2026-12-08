@@ -2436,21 +2436,6 @@ pub(crate) fn mesh_wrapper_tail_losses(
         })
 }
 
-pub(crate) fn mesh_body_identity_losses(
-    features: &[DesignMeshFeature],
-) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
-    features
-        .iter()
-        .flat_map(DesignMeshFeature::all_bodies)
-        .filter(|body| body.placement.identity_assumed())
-        .map(|body| {
-            crate::loss::F3dLossCode::MeshBodyIdentityAssumed.note(format!(
-                "mesh-body record {} reads a compact matrix as identity",
-                body.placement.record().record_index(),
-            ))
-        })
-}
-
 pub(crate) fn mesh_owner_frame_losses(
     features: &[DesignMeshFeature],
 ) -> impl Iterator<Item = cadmpeg_ir::report::loss::LossNote> + '_ {
