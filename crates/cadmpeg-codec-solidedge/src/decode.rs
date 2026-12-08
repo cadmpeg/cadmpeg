@@ -12,7 +12,10 @@ use cadmpeg_ir::report::decode::DecodeTransfer;
 use cadmpeg_ir::unknown::part::{Cause, DecodeParts, GivenUpRecord, Part};
 use cadmpeg_ir::{CadIr, SourceFidelity};
 
-use crate::{brep, container, dialect, loss::SolidEdgeLossCode, partition, settings};
+use crate::{
+    assembly, brep, container, dialect, features, loss::SolidEdgeLossCode, partition, parts_lite,
+    settings,
+};
 use cadmpeg_container::compound::CompoundEntry;
 use cadmpeg_parasolid::precision;
 use cadmpeg_parasolid::records::PrimaryRecords;
@@ -33,32 +36,62 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     );
     let mut stored_resolutions = std::collections::BTreeMap::new();
     if !ctx.container_only() {
-        let mut product = ProductDefinition::root(root_definition(), ExternalDocument::default());
-        product.units = match snapshot.stream(settings::CLUSTER_STREAM) {
+        let definition = root_definition();
+        let mut product = ProductDefinition::root(definition.clone(), ExternalDocument::default());
+        let cluster = match snapshot.stream(settings::CLUSTER_STREAM) {
             Some(entry) => match snapshot.open(ctx, entry) {
-                Ok(cluster) => {
-                    let sets = settings::property_sets(ctx, cluster.window());
-                    settings::unit_system(&sets, &mut body.losses)
-                }
+                Ok(cluster) => Ok(cluster),
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
-                Err(error) => {
-                    body.losses.push(SolidEdgeLossCode::UnitsUnread.note(format!(
-                        "the {} stream could not be read: {error}; the document unit system is not transferred",
-                        settings::CLUSTER_STREAM
-                    )));
-                    None
-                }
+                Err(error) => Err(format!(
+                    "the {} stream could not be read: {error}",
+                    settings::CLUSTER_STREAM
+                )),
             },
-            None => {
+            None => Err(format!(
+                "the document has no {} stream",
+                settings::CLUSTER_STREAM
+            )),
+        };
+        product.units = match &cluster {
+            Ok(cluster) => {
+                let sets = settings::property_sets(ctx, cluster.window());
+                settings::unit_system(&sets, &mut body.losses)
+            }
+            Err(reason) => {
                 body.losses
                     .push(SolidEdgeLossCode::UnitsUnread.note(format!(
-                    "the document has no {} stream; the document unit system is not transferred",
-                    settings::CLUSTER_STREAM
-                )));
+                        "{reason}; the document unit system is not transferred"
+                    )));
                 None
             }
         };
         ir.model.product_definitions.push(product);
+        if let Ok(cluster) = cluster {
+            assembly::project(
+                ctx,
+                &snapshot,
+                cluster,
+                &definition,
+                &mut ir,
+                &mut body.losses,
+            )?;
+            features::project(
+                ctx,
+                &snapshot,
+                cluster,
+                &definition,
+                &mut ir,
+                &mut body.losses,
+            )?;
+        }
+        let displays = match snapshot.stream(parts_lite::STREAM) {
+            Some(entry) => match snapshot.open(ctx, entry) {
+                Ok(stream) => parts_lite::display_states(stream.window()),
+                Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
+                Err(_) => std::collections::BTreeMap::new(),
+            },
+            None => std::collections::BTreeMap::new(),
+        };
         let mut found = false;
         let mut kernels = Vec::new();
         let mut given_up = Vec::new();
@@ -127,8 +160,14 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                     cause = Cause::Undecoded;
                     CodecError::Malformed("too many partition streams".into())
                 })?;
-                let (mut candidate, resolutions) =
-                    brep::project(ctx, &records, stream, &origin, &mut partition_losses)?;
+                let (mut candidate, resolutions) = brep::project(
+                    ctx,
+                    &records,
+                    stream,
+                    &origin,
+                    &displays,
+                    &mut partition_losses,
+                )?;
                 candidate.finalize();
                 // A partition is admitted as a document of its own; the decoded
                 // document states one root over the bodies of every partition.
@@ -214,12 +253,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
             body.losses.push(part.commit(ctx, &mut ir, &mut fidelity)?);
         }
         body.losses.push(
-            SolidEdgeLossCode::AttributesPending
-                .note("body names, colours, and visibility remain undecoded"),
-        );
-        body.losses.push(
-            SolidEdgeLossCode::FeaturesPending
-                .note("feature records and assembly placements remain undecoded"),
+            SolidEdgeLossCode::AttributesPending.note("body names and colours remain undecoded"),
         );
     }
     let mut precisions = Vec::new();
