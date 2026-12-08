@@ -35,6 +35,8 @@ pub(super) struct Out {
     /// record states that they merge.
     sweep_merges: Vec<FeatureId>,
     sweep_options: Vec<FeatureId>,
+    /// The addressed Drafts whose operand roles come from the wrapper order.
+    draft_roles: Vec<FeatureId>,
     /// Records whose lane disagrees with a history attribute.
     pub(super) configuration_conflicts: std::collections::HashSet<String>,
     /// The kind of each parameter that an operand binds.
@@ -74,6 +76,18 @@ impl Out {
                 self.sweep_merges.len(),
                 listed(features.map(|feature| feature.as_str().to_owned()))
             )));
+        }
+        if !self.draft_roles.is_empty() {
+            let features = self.draft_roles.iter();
+            notes.push(
+                SldprtLossCode::FeatureDraftAddressedRolesAssumed.note(format!(
+                "{} Drafts store addressed face-reference wrappers, whose fields do not tell a \
+                 neutral-plane Draft from a step or parting-line Draft; the first wrapper is \
+                 read as the neutral plane and the rest as the drafted faces: {}",
+                self.draft_roles.len(),
+                listed(features.map(|feature| feature.as_str().to_owned()))
+            )),
+            );
         }
         if !self.native.is_empty() {
             let features = self.native.iter();

@@ -827,6 +827,46 @@ fn body_split_names_its_plane_or_its_tool_records() {
     };
     assert_eq!(names(tools), [101]);
     assert_eq!(*extend, Some(ToolExtension::Extended { method: None }));
+
+    let unnamed = Document::new([split_scope(true)]).groups(groups()).stated();
+    assert!(unnamed.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+    let planed = Document::new([split_scope(true), work_plane(601)])
+        .entities([entity(101, 600, None)])
+        .groups(groups())
+        .stated();
+    assert!(!planed.noted(F3dLossCode::FeatureSplitToolFaceUnresolved));
+}
+
+#[test]
+fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_is_unresolved() {
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
+    let curve =
+        cadmpeg_ir::design::ids::SketchEntityId::mint("synthetic:test:sketch-entity#line").unwrap();
+    let pick = |target| super::super::read::named(target, 101);
+    for target in [
+        PickTarget::SketchEntity(curve),
+        PickTarget::Native {
+            within: Some(NativeOwner::Sketch(sketch)),
+        },
+    ] {
+        let reason = super::unresolved_split_tool(&[pick(target)]).unwrap();
+        assert!(reason.contains("select a Sketch curve"), "{reason}");
+        assert!(reason.contains("DR-1075"), "{reason}");
+    }
+    let reason =
+        super::unresolved_split_tool(&[pick(PickTarget::Native { within: None })]).unwrap();
+    assert!(
+        reason.contains("name no face, Work Plane or Sketch curve"),
+        "{reason}"
+    );
+    assert_eq!(
+        super::unresolved_split_tool(&[pick(PickTarget::Principal {
+            entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,
+            container: None,
+        })]),
+        None
+    );
 }
 
 #[test]

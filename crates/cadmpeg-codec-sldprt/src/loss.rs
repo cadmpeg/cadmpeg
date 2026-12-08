@@ -241,6 +241,9 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// An addressed Draft takes its operand roles from the wrapper order
+    /// alone.
+    FeatureDraftAddressedRolesAssumed,
     /// A loft keeps sections unread: the loft record has no object identifier,
     /// its section records are unreadable or its configurations disagree on
     /// them, or a section names no unique preceding sketch of the design.
@@ -501,6 +504,9 @@ pub(crate) enum SldprtLossCode {
     /// The dimension flip of a distance or angle mate is read on an assumed
     /// meaning of its word.
     AssemblyMateFlipAssumed,
+    /// A joint picks a face by the surface string its mate stores, and no face
+    /// of a decoded body is resolved.
+    AssemblyJointFacesUnresolved,
     /// Assembly occurrences reference component documents that the decoder
     /// does not open.
     AssemblyComponentsExternal,
@@ -774,6 +780,7 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureDraftAddressedRolesAssumed => "feature.draft-addressed-roles-assumed",
             Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
             Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
             Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
@@ -903,6 +910,7 @@ impl SldprtLossCode {
             Self::AssemblyMatesNotTransferred => "assembly.mates-not-transferred",
             Self::AssemblyMateUnread => "assembly.mate-unread",
             Self::AssemblyMateFlipAssumed => "assembly.mate-flip-assumed",
+            Self::AssemblyJointFacesUnresolved => "assembly.joint-faces-unresolved",
             Self::AssemblyComponentsExternal => "assembly.components-external",
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
@@ -1091,6 +1099,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1157,6 +1166,7 @@ impl SldprtLossCode {
             Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
+            | Self::AssemblyJointFacesUnresolved
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
             | Self::AssemblyMirrorNotTyped
@@ -1289,6 +1299,7 @@ impl SldprtLossCode {
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
+            | Self::AssemblyJointFacesUnresolved
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyFlexiblePlacementsNotTransferred => {
@@ -1462,6 +1473,7 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureDraftAddressedRolesAssumed
             | Self::FeatureLoftSectionsUnresolved
             | Self::FeatureLoftSectionOrderAssumed
             | Self::FeatureLoftGuidesUnresolved
@@ -1740,6 +1752,7 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.draft-addressed-roles-assumed",
                 "feature.loft-sections-unresolved",
                 "feature.loft-section-order-assumed",
                 "feature.loft-guides-unresolved",
@@ -1841,6 +1854,7 @@ mod tests {
                 "assembly.mates-not-transferred",
                 "assembly.mate-unread",
                 "assembly.mate-flip-assumed",
+                "assembly.joint-faces-unresolved",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
                 "assembly.placement-unresolved",

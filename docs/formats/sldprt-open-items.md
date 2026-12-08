@@ -1191,11 +1191,11 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 ### AS-01. Mate operand geometry
 
-**Question.** How does each mate operand (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
+**Question.** How does each mate side (`sldprt.md` §11.3) bind to the face, edge, vertex or reference feature of its component, and where does a mate record store a reference to geometry of the assembly itself?
 
-**Known.** An operand wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w`, `moPointRef_w`. A component operand holds an instance name and `SurfIdRep` references. A line operand and a point operand on a body can hold one `SurfIdRep` string, that of one face, and the string can be equal for two different edges of that face. An origin operand is a `moPointRef_w` over a `moCompSketchEntHandle_c`. A reference to a plane of the assembly is not in the operand list. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates. No offsets of the operand records are known.
+**Known.** The side mark, the wrapper classes and the component, face and feature strings of a side are read (§11.3). A face side holds one `SurfIdRep` string and no feature string. A line side and a point side on a body can hold the `SurfIdRep` string of one face, and the string can be equal for two different edges of that face. A side after the listed ones holds geometry of the assembly itself, and the record of the plane that it names is not known. No side of an axis or of a sketch line is known. It is not known whether two faces of one part can share a `SurfIdRep` string. `Contents/3DExperienceExchange2` can hold a MessagePack map for a mate, with `Ref0`, `Ref1` and per-reference entries `target` and `uda0`; it holds no such map for some symmetric and width mates.
 
-**Need.** We must know the operand records to transfer a mate as an assembly joint. Without them, the mates stay in native records.
+**Need.** We must know how the string selects a face, and the records of the other sides, to transfer a joint that picks an edge, a vertex, an axis, a plane or a reference feature, and to resolve a picked face to a face of a decoded body. Without them, such mates stay in native records.
 
 ### AS-02. Component placements of a compound-file assembly
 
@@ -1260,6 +1260,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 **Known.** `sldprt.md` §11.7 gives the declared record of a component mirror, its orientation codes for a copy, and the record of the component it makes. The seed array has a count. A class declaration occurs once in a stream; a later object of the class writes a class tag. The data object of an opposite-hand mirror holds the orientation code field and a document path or a configuration name. A u16 of unknown meaning precedes the orientation code. The plane reference has other bytes before and after the plane. Which stored value selects the bounding-box centre, the centre of mass, or the component origin as the centre of a copy is not known.
 
 **Need.** We must read these forms to state the operands of each mirror. Save an assembly with two Mirror Components features and one feature with two seed parts that have no symmetry, and compare the seed arrays and the made components. Save one part copy for each mirror type, with a part whose three centres differ, and compare the data objects. Save a copy of a turned seed across a plane that does not hold the assembly origin, and compare the plane reference. Save an opposite-hand mirror and compare the geometry of the new model with the seed model.
+
+### AS-10. Flag byte of the mate operand-list head
+
+**Question.** What does the flag byte of the operand-list head of a mate record (`sldprt.md` §11.3) state?
+
+**Known.** The byte is at +2 of the head. It is `1` in most records and `0` in some. The alignment, the operand count and the sides of a record with `0` read as they do for a record with `1`.
+
+**Need.** Save pairs of one assembly that differ in one mate control, for example a concentric mate made first and the same mate made after other mates, and compare the byte.
 
 ### EV-25. Turn sense of a partial revolution
 
@@ -1414,6 +1422,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Read each class that follows the reference planes in a stream below 10000, starting with the sketch classes and the extrusion classes. Compare its bytes with the layout of a stream from 10000 and list each class whose length differs.
 
+### EV-45. The own word of a live-section folder
+
+**Question.** What does the little-endian u32 `1` that a `moLiveSectionFolder_c` object writes after its feature-object block hold, and what follows it when the folder owns items?
+
+**Known.** Parts of `swVersion` 10000 write the folder before the `moDocsFolder_c`. In every part read, the word is `1` and the next object follows at once. The reader accepts only that word and refuses another.
+
+**Need.** Save a part with one section view and again with two. Compare the folder's bytes and the objects that follow it.
+
 ### EV-106. Bounding-box component-body continuation
 
 **Question.** What selection role do the component bodies, identifiers and trailing words have after `moBBoxCenterData_c`?
@@ -1460,6 +1476,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 **Known.** The word is `0` in every sketch that the reader accepted before; in some parts of `swVersion` 10000 it is `1` and the point records, curves and tail read as in other sketches.
 
 **Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
+
+### EV-58. Operations of classes that keep a native kind in an old part
+
+**Question.** Which operation family and which operands do a `moNetBlend_c` feature and a `moSketchBlockInst_c` feature state, and which tree role does a classless node hold in a part whose folder and light identifiers fit none of the layouts?
+
+**Known.** `sldprt.md` §2 "A complete native-class roster selects one feature-manager allocation layout" gives the roles of the classless nodes of a part that matches a layout, and §8 gives the scene-class binding of a light. A `moNetBlend_c` and a `moSketchBlockInst_c` feature decode with no parameters and keep a native kind; the design states no operation for them. A part of `swVersion` 4700 whose folder and light identifiers fit none of the layouts keeps its lights-and-cameras container, its annotations container and its sheet-metal node as native features.
+
+**Need.** A part with one net blend and a part with one sketch block instance, each saved with the feature suppressed and active, to compare the feature's block with its dimensions. A part of that old form whose tree nodes carry a native class, to give the roles of those nodes.
 
 ### EV-55. The shortened face support block of a part of swVersion 10000
 
@@ -1851,6 +1875,22 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The compact header holds a u16 mate count. A new-class tag follows it. It carries no initial class-map count. Declared mate classes and their parameters remain readable. Class references need the preceding archive map.
 
 **Need.** Save an assembly with two coincident mates, add a distance mate, and compare the class declarations and references in the configuration and its mate list.
+
+### EV-145. Addressed Draft wrapper roles
+
+**Question.** Which wrapper fields distinguish step and parting-line Draft operands from neutral-plane operands?
+
+**Known.** The addressed face-reference prefix contains a duplicated identity, a nonzero address, a component selector, and a component path. A bounded plane frame between the first two wrappers carries bounds, origin, and normal. Incomplete operands retain the named `design.operand-unread` loss. The decoder reads the first addressed wrapper as the neutral plane, the following wrappers as the drafted faces, and the frame between the first two wrappers as the pull direction, and charges `feature.draft-addressed-roles-assumed` for each such Draft; a step or parting-line Draft that stores its wrappers in the same order reads the same way.
+
+**Need.** Save neutral-plane, parting-line, and step drafts with the same face selections. Change each mode independently and compare wrapper roles and plane frames.
+
+### EV-146. Draft component paths without surface identity hops
+
+**Question.** Which identity records bind a Draft component path to a face when no surface selection with the same path supplies a face-identity hop?
+
+**Known.** The addressed neutral-plane form stores separate neutral and drafted component paths. Each component stores an instance, a twelve-byte type signature, and a local identifier. A surface selection with the same complete path supplies a face-identity hop. Conflicting hops leave the path native.
+
+**Need.** Save a neutral-plane Draft on each face of a rectangular extrusion. Change the neutral face and drafted face separately. Compare the component paths, surface selections, and face identity records before and after each change.
 
 ### EV-105. Detail cabinet scalar and link semantics
 
