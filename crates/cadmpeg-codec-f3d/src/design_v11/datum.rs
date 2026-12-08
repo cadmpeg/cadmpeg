@@ -88,8 +88,70 @@ pub(super) fn joint_origin(
     ))
 }
 
-/// A work plane: the three vertices that construct it, else the record that
-/// its frame refers to, whose part in the construction is unread.
+/// Placement `refType` of a plane offset from its parent plane.
+const OFFSET_REF_TYPE: u32 = 2;
+
+/// The offset of a work plane whose placement has `refType` 2 from its parent
+/// plane: the `AlongDistance` parameter that the placement's one value names,
+/// where the placement is in its checked solved form and names no
+/// `ExtraOffset` owner or one whose `ExtraOffset` parameter is zero. `None`
+/// for a plane with another `refType` or no unique placement; otherwise why
+/// the offset is not stated, where it is not.
+fn plane_offset(source: &Source<'_>) -> Option<Result<ScalarDimension, &'static str>> {
+    use cadmpeg_ir::design::parameter::ParameterValue;
+
+    let length = ValueKind::Quantity(Quantity::LENGTH);
+    let placement = crate::design::decode::placement_construction::work_planes::unique_placement(
+        source.scope,
+        source.read.index.placements,
+    )?;
+    if placement.fields.ref_type.value != OFFSET_REF_TYPE {
+        return None;
+    }
+    let owned = |reference: &crate::records::placement_construction::PlacementReference,
+                 role: &str| {
+        let record = u32::try_from(reference.local_target()?).ok()?;
+        source
+            .owner(record, &length)
+            .filter(|parameter| super::pattern::has_role(parameter, role))
+    };
+    let value = |parameter: &cadmpeg_ir::design::parameter::DesignParameter| match parameter.value {
+        Some(ParameterValue::Number(value)) => Some(value.get()),
+        _ => None,
+    };
+    Some((|| {
+        if crate::design::decode::placement_construction::checked_solved_frame(placement).is_none()
+        {
+            return Err("its placement stores a flip or a periodic-face mode");
+        }
+        let [along] = placement.fields.values.members.as_slice() else {
+            return Err("its placement names no single AlongDistance owner");
+        };
+        let distance = owned(along, "AlongDistance")
+            .filter(|parameter| value(parameter).is_some())
+            .ok_or("its placement value names no evaluated AlongDistance parameter of the plane")?;
+        if let Some(extra) = placement
+            .fields
+            .extra_offset
+            .as_ref()
+            .filter(|extra| !extra.is_null())
+        {
+            let extra = owned(extra, "ExtraOffset")
+                .and_then(value)
+                .ok_or("its extraOffset names no evaluated ExtraOffset parameter of the plane")?;
+            if extra != 0.0 {
+                return Err("its ExtraOffset is not zero");
+            }
+        }
+        Ok(ScalarDimension::Length(Dimension::Parameter(
+            distance.id.clone(),
+        )))
+    })())
+}
+
+/// A work plane: the three vertices that construct it, else its offset from
+/// an unread parent plane, else the record that its frame refers to, whose
+/// part in the construction is unread.
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
     let resolved = work_plane(scope);
@@ -107,19 +169,42 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 )
             })
             .collect(),
-        None => {
-            source.assume(
-                F3dLossCode::WorkPlaneConstructionUnread,
-                "the plane states its solved frame and no relation of its construction",
-            );
-            vec![body::input(
-                match scope.work_plane_reference() {
+        None => match plane_offset(source) {
+            Some(Ok(distance)) if scope.work_plane_reference().is_none() => {
+                source.assume(
+                    F3dLossCode::WorkPlaneOffsetParentUnread,
+                    "the plane states its offset from its parent plane and leaves that parent unread; for a planar-face parent it assumes that a positive offset points along the face's outward normal, and for a sketch-profile parent along the normal of the profile's sketch plane, which DR-1004 keeps open",
+                );
+                vec![ConstructionInput {
+                    value: Some(distance),
+                    ..body::input(
+                        selections::unread(),
+                        Some((Subject::Whole, Relation::Offset)),
+                    )
+                }]
+            }
+            outcome => {
+                let reference = match scope.work_plane_reference() {
                     Some(record) => source.records([record], "the reference of the plane"),
                     None => selections::unread(),
-                },
-                None,
-            )]
-        }
+                };
+                let reason = match outcome {
+                    Some(Err(reason)) => format!("; its offset is not stated because {reason}"),
+                    Some(Ok(_)) => {
+                        "; its offset is not stated because its frame names a reference record"
+                            .to_owned()
+                    }
+                    None => String::new(),
+                };
+                source.assume(
+                    F3dLossCode::WorkPlaneConstructionUnread,
+                    format_args!(
+                        "the plane states its solved frame and no relation of its construction{reason}"
+                    ),
+                );
+                vec![body::input(reference, None)]
+            }
+        },
     };
     Some(datum(
         DatumElement::Plane(built(inputs, resolved)),
