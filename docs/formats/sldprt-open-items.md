@@ -319,9 +319,9 @@ image in field data can therefore be classified as a new stream.
 
 **Question.** What native field identifies the role of each optional classless feature-manager node that does not satisfy a defined layout-scoped identity?
 
-**Known.** `sldprt.md` §2 "An `moCurvePattern_c` feature-input object is immediately preceded by its seed feature object" through `sldprt.md` §2 "An `moLPattern_c` interval without a line-reference record carries each displayed translation" identify the annotations container, principal planes, model origin, lights-and-cameras container, ambient and directional lights, sheet-metal node, and exploded-views container. The identities depend on a complete native-class roster. Other source identifiers are allocation positions and are not role codes. `sldprt.md` §2 "A classless Keywords `Feature` whose `Type` token is `EquationDriven` is the equation" identifies the equation container by its operation-family token, which is a role code and needs neither a native class nor a reserved source identifier. `sldprt.md` §8 defines the explicit DisplayLists scene-object source binding. Anonymous scene-object counts do not identify Keywords records.
+**Known.** A classless Keywords `Feature` can carry a source identifier and type token without parameters, properties, text or children. A positive source identifier is an allocation position. A complete native-class roster identifies annotations, principal planes, the model origin, lights and cameras, ambient and directional lights, sheet metal and exploded views. The `EquationDriven` type token identifies the equations container independently of the roster. An explicit DisplayLists scene-object source binding identifies an individual light. Anonymous scene-object counts leave Keywords record identities unresolved. The type token and source identifier are independent stored fields.
 
-**Need.** We must distinguish the remaining binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets, and markups.
+**Need.** Save a part with added and removed feature-manager containers and scene lights. Compare each node's source identifier, type token and explicit scene bindings with the feature-manager layout roster. Include binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets and markups.
 
 ### DI-02. Relation-manager settings boundary
 
@@ -1147,6 +1147,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
 
+### EV-175. Split operands after the surface-reference prefix
+
+**Question.** Which surface references select tools, which body records select targets, and which operands assign the resulting bodies?
+
+**Known.** `moSplit_c` holds a u16 count followed by surface-identity references. The count can occupy the common tail's word-60 position or follow four zero bytes. A reference can declare `moEndFace3IntSurfIdRep_c` or repeat a surface-identity class. The short first surface identity holds a leading word, `moFR_c` class and producer tokens, a feature identifier, a stamp and three identity words. The decoder retains up to eight scalar words in `SplitFirstSurfaceIdentityWords`; an extended reference contributes its full u32 tag value. It retains the count, first token and bound class as native properties and charges `feature.split-surface-prefix-assumed`. It retains the remaining operands in the native payload and charges `feature.split-operands-unread`.
+
+**Need.** A part with one solid and one splitting plane, saved before and after a Split, then saved with a second splitting tool and with each resulting body selected in turn. Compare the reference lists, body records and result assignments.
+
 ### DR-1173. Count in a flat pattern's 269-byte block
 
 **Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
@@ -1183,7 +1191,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
 
-**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
+**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. The net-blend reader tries the preferred length first and then 60, 64 and 68, and takes the one after which the reference prefix follows. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
 
 **Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
 
@@ -1418,9 +1426,9 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Which native field states whether the draft angle of an extrusion tapers its sides outward, and whether the offset of its end from a face lies before or beyond the face?
 
-**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
+**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The drafted block can hold an additional display pointer before its tail, at `swVersion` 10000 and at 16000; which version or second-direction state decides it is not established. At `swVersion` 10000, the compact tail holds 20 zero bytes, u32 `1` and eight zero bytes. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
 
-**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
+**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid. Save a two-direction extrusion after a change to only its second draft angle, and compare the display pointers and the tail flag.
 
 ### EV-44. Object layouts of a stream whose `swVersion` is below 10000
 
@@ -1653,7 +1661,7 @@ The design reads a built circle in this order. A built circle that has the cente
 
 **Question.** Which plane holds a profile sketch whose profile object holds no `moCompRefPlane_c` record that the decoder reads as a plane? Does a component reference-plane record of the profile's own object with `3` or `2` at +122, or with the byte `fb` at +126, place the profile?
 
-**Known.** The object pointer at the end of a profile's `sgSketch` names its plane (`sldprt.md` §2.3). Where the profile writes that object in full, the record lies inside the profile object: a principal-plane component record names Top or Right by its selector, and the declared record with selector `3` names Front (`sldprt.md` §2). A profile object holds, of its own, a declared Front record, a principal-plane component record, a component reference-plane record (`sldprt.md` §2), a selector-0 record with a transform (below), several of these, or no record of this family. The component reference-plane record also has selector `0` and a transform; the two forms differ at +0, where the component reference-plane record stores the feature number of a datum plane and the selector-0 record stores `0`, `1` or `0x100ff`. The first three bind the profile (`sldprt.md` §2): the declared Front record and the principal-plane component record by the plane they name, and the component reference-plane record by its placement. Records of the component reference-plane layout also occur with `3` or `2` at +122, and with the byte `fb` or `f9` at +126 in place of the first `ff`. The decoder reads only component reference-plane records whose u32 at +122 is `4` and whose four bytes at +126 are `ff`, and places a profile by such a record of its own object. The profiles that hold a record with `3` or `2` at +122 are not consumed by a feature, and for most of them the B-rep holds no vertex at their points on either the record's frame or the frame the decoder gives. For the profiles that hold a record with `fb` at +126, the record's frame fits the B-rep of some better and of others worse than the frame the decoder gives. Whether such records place their profiles is open. The decoder reads no declared record in a feature-input lane that holds no class name `moCompRefPlane_c` (`sldprt.md` §2), and none whose object-kind byte is less than `0x65`; some declared Front records hold a smaller byte. The decoder places a profile whose own object holds only records it does not read, or none, by the record of the preceding object or the lane default. In the profiles whose stream an archive walk reads to the profile's end, each plane pointer the walk reads is a record of the profile's own object or a plane written in place (feature number `-1`). Counted by B-rep vertices at the sketch points, shifted along the normal by the lengths of the features that consume the sketch, some sketches placed on the Front plane by the record of the preceding object or the lane default lie on more vertices on the Top or the Right plane. For a revolved profile whose axis lies in both the Front and the Top plane, the revolved faces are the same on either plane, and the vertex count does not decide the plane.
+**Known.** A profile-local declared `moFaceRefPlnData_c` fixed frame supplies its face support before an inherited plane reference. Class-reference forms remain open (EV-130). The object pointer at the end of a profile's `sgSketch` names its plane (`sldprt.md` §2.3). Where the profile writes that object in full, the record lies inside the profile object: a principal-plane component record names Top or Right by its selector, and the declared record with selector `3` names Front (`sldprt.md` §2). A profile object holds, of its own, a declared Front record, a principal-plane component record, a component reference-plane record (`sldprt.md` §2), a selector-0 record with a transform (below), several of these, or no record of this family. The component reference-plane record also has selector `0` and a transform; the two forms differ at +0, where the component reference-plane record stores the feature number of a datum plane and the selector-0 record stores `0`, `1` or `0x100ff`. The first three bind the profile (`sldprt.md` §2): the declared Front record and the principal-plane component record by the plane they name, and the component reference-plane record by its placement. Records of the component reference-plane layout also occur with `3` or `2` at +122, and with the byte `fb` or `f9` at +126 in place of the first `ff`. The decoder reads only component reference-plane records whose u32 at +122 is `4` and whose four bytes at +126 are `ff`, and places a profile by such a record of its own object. The profiles that hold a record with `3` or `2` at +122 are not consumed by a feature, and for most of them the B-rep holds no vertex at their points on either the record's frame or the frame the decoder gives. For the profiles that hold a record with `fb` at +126, the record's frame fits the B-rep of some better and of others worse than the frame the decoder gives. Whether such records place their profiles is open. The decoder reads no declared record in a feature-input lane that holds no class name `moCompRefPlane_c` (`sldprt.md` §2), and none whose object-kind byte is less than `0x65`; some declared Front records hold a smaller byte. The decoder places a profile whose own object holds only records it does not read, or none, by the record of the preceding object or the lane default. In the profiles whose stream an archive walk reads to the profile's end, each plane pointer the walk reads is a record of the profile's own object or a plane written in place (feature number `-1`). Counted by B-rep vertices at the sketch points, shifted along the normal by the lengths of the features that consume the sketch, some sketches placed on the Front plane by the record of the preceding object or the lane default lie on more vertices on the Top or the Right plane. For a revolved profile whose axis lies in both the Front and the Top plane, the revolved faces are the same on either plane, and the vertex count does not decide the plane.
 
 The selector-0 record matches the principal-plane component record of `sldprt.md` §2 from +4 through its transform: the u32 at +4 is `0`, the selector is `0`, the matrix-present byte is `1`, and a row-major f64 matrix, a translation and the homogeneous scale `1` follow. The u32 at +0 is `0`, `1` or `0x100ff`; that it is a feature number is open. The byte at +126 is `fb`, the byte of the declared record's trailer, where the principal-plane component record has the sentinel `ffffffff`, in every such record whose u32 at +0 is `1` or `0x100ff` and in some whose u32 at +0 is `0`; whether that trailer belongs to this record is open. Its extent is open: 138 bytes by the extent of the principal-plane component record, 139 by that of the declared record. Read as the frame whose axes are the columns of the matrix `M` and whose origin is `-M * t` for the translation `t`, the inverse of the transform as for the component transform of `sldprt.md` §2, the record's frame fits more B-rep vertices or faces than the Front plane for more sketches than it fits fewer; with `t` read as the origin, it fits fewer for more sketches than it fits more. Whether the record names the profile's plane is open.
 
@@ -1766,6 +1774,14 @@ The other axis-parallel support frames include the frames of those families whos
 **Known.** A `moPMarkRecord_c` head gives the PMARK identifier at offset +0. A feature can hold two records whose heads name distinct PMARK identifiers on the linked main line. The marks of the records follow the main line in stream order (`sldprt.md` §3.4).
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
+
+### DI-112. Crossing segments of a compact line profile
+
+**Question.** Does a closed compact line profile whose stored segments cross state a different profile, or does the record state a profile that crosses?
+
+**Known.** The segments and their join order are what the record states. A closed loop of at least three segments whose segments cross keeps its profile in that join order, and the decoder charges `sketch.profile-crossing-kept`. Two segments cross when each has endpoints on opposite sides of the other at a perpendicular distance greater than `1e-8` mm. The dimensioned-rectangle path and the marker profile reader also state loops that cross as profiles. No sample states a crossing profile, and the specification gives no rule that two segments must not cross.
+
+**Need.** A compact sketch with a crossing loop, saved, with its sketch shown in the application, to settle whether the stored coordinates or the join order are the intended reading.
 
 ### EV-125. End-face class cells without an inline identity
 
@@ -1900,6 +1916,46 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-195. Blend edge operands and mark references
+
+**Question.** Which edge vectors select the operands of a blend when every vector lies inside a mark record?
+
+**Known.** An edge vector lists the two faces beside its edge and the faces at its ends. Each entry carries an instance cell and a local identifier. Mark records also carry edge vectors. The decoder uses vectors outside mark records as operands when these are present. When all vectors lie inside mark records, it retains them as operands and charges `feature.blend-mark-references-assumed`.
+
+**Need.** A rectangular extrusion with one vertical edge filleted, saved before and after adding a second edge to the selection; compare the edge vectors inside and outside the mark records. Repeat with one top edge chamfered.
+
+### EV-196. Complete generator joins for blend operands
+
+**Question.** How does a blend operand name a sketch generator when a side-face local identifier has no unique profile-line join?
+
+**Known.** An extrusion edge path stores its adjacent faces followed by its endpoint faces. The side-face and end-face classes distinguish equal local identifiers. A class-83 side face stores two integers after its local identifier, and two such faces can store the same local identifier with different integers; the role of those integers is not established, so the decoder gives the faces one name and assigns no index. A side-face local identifier joins to a profile line through the line record's next-side field. An unread line handle supplies no typed sketch entity. The decoder retains the face identifier and reports the selection and unresolved component position with `feature.blend-edge-generator-unstated`.
+
+**Need.** Save a polygon extrusion with each blend operand selected separately. Replace each line handle with a full line record while the profile stays fixed. Compare the side-face identities, next-side fields, and operand paths.
+
+### EV-165. Extrusion profile ownership across intervening objects
+
+**Question.** Which archive pointer or compact selection binds an extrusion to a profile when no explicit profile property, child list, nested profile stream, or supported adjacency relation resolves it?
+
+**Known.** Extrusion and profile objects have separate feature identities. A feature-input lane can contain other named objects between them. The decoder retains these identities and sketch-input records. It leaves the profile selection unread and emits `sldprt/design.extrude-profile-unresolved` when no supported ownership relation resolves the operand. A `moSketchBitmap_c` and its `moSketchBitmapData_c` can stand between a `moProfileFeature_c` name and the point and curve lists of its `sgSketch`. The decoder applies the enclosing feature interval to the geometry and plane support across the picture and emits `sldprt/sketch.bitmap-ownership-assumed`. A count of one sketch does not establish ownership or select its regions.
+
+**Need.** Save an extrusion with a sketch picture and a selected contour. Change the profile sketch and then the contour selection separately. Compare the extrusion archive pointers, compact selections, and sketch object references.
+
+### EV-160. Extrusion termination without a decoded end spec
+
+**Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
+
+**Known.** An extrusion without an `EndCondition` property, an owned `Depth` or `D1` scalar, or a decoded compact end spec retains an unread end limit (§2). Compact end specs carry a class identity, direction count, reversal flag and termination codes. A face or vertex end also requires a reference child. The decoder reports this limit with `design.extrude-termination-unread` and retains the independent profile, direction and Boolean operation.
+
+**Need.** Save a cut extrusion with each end condition in turn. Compare its archive object references, end-spec children and compact selection vectors. For face and vertex ends, compare the selected topology identity with the referenced feature result.
+
+### EV-180. Construction order outside the resolved object roster
+
+**Question.** Which record gives construction order for Keywords features with no unique object-name record in the active configuration’s ResolvedFeatures?
+
+**Known.** Keywords stores feature elements with identifiers and parent links. ResolvedFeatures stores object names with object identities in byte order. A source identity selects a unique object name; a unique display name supplies a secondary match. Features outside this roster keep their Keywords sibling slots. Sibling features follow roster order; a parent and its nested features occupy one contiguous ordinal run. An absent or conflicting active configuration roster retains Keywords order and charges history.construction-order-assumed for histories with at least two features. Unmatched features without a fixed metadata slot, and all shared roster claims, retain their sibling slots and charge the count. The active configuration index selects the roster. A non-empty roster admits fixed Keywords sibling slots for established lights-and-cameras folder, ambient light, directional light, and exploded-view metadata roles with no object-name candidate. The equivalence of Config-0 to an unresolved active configuration is unknown.
+
+**Need.** A part with a suppressed feature and two configurations, saved with each configuration active, with the Keywords order and the object-name rosters compared.
+
 ### EV-80. CAM member record dispatch
 
 **Question.** Which record schemas delimit the machine, stock, setup, tool, operation, and motion fields of the CAM members?
@@ -1972,6 +2028,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.
 
+### EV-88. Compact mate-list class map
+
+**Question.** Which class-map count precedes a compact mate list?
+
+**Known.** The compact header holds a u16 mate count. A new-class tag follows it. It carries no initial class-map count. Declared mate classes and their parameters remain readable. Class references need the preceding archive map.
+
+**Need.** Save an assembly with two coincident mates, add a distance mate, and compare the class declarations and references in the configuration and its mate list.
+
 ### EV-60. Wrap scalar meaning and operands
 
 **Question.** Which wrap control supplies the scalar, and which records identify its effect, sketch, and face?
@@ -1981,6 +2045,69 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Need.** Save a cylindrical face and one sketch with emboss, deboss, and scribe effects. Change the depth and document length unit separately. Compare the scalar and operand records.
 
 **Note.** The decoder retains the scalar as the native `StoredWrapScalar` property and charges `feature.wrap-scalar-retained`. An unmatched record or ambiguous owner charges `feature.wrap-inputs-unread`.
+### EV-95. Attribute operation
+
+**Question.** How do attribute records bind their definition and values to a design target?
+
+**Known.** A Keywords feature can carry the `Attribute` type without a source identifier or a bound input class. Its native feature record retains its attributes and child content.
+
+**Need.** Create an attribute with one integer, real, and text field. Attach it to a face, change one field, and compare the Keywords records and input objects.
+
+### EV-96. Sketch picture operation
+
+**Question.** Which references complete the sketch picture placement and image binding?
+
+**Known.** The `moSketchBitmapData_c` object carries six f64 values, two pixel dimensions, a name, and checked constant words. The `moSketchBitmap_c` object links the feature to that data object; further references follow.
+
+**Need.** Insert a picture in a sketch. Change its origin, scale, angle, and image separately. Compare the data object and following references.
+
+### EV-97. Classless annotations container
+
+**Question.** Which stored relation identifies an annotations container without its native class?
+
+**Known.** The `moDetailCabinet_c` class identifies the annotations container. A Keywords `Annotations` type alone does not state that class or its child ownership.
+
+**Need.** Save a part with one annotation and one user folder. Change the annotation folder membership and compare the Keywords identifiers, native classes, and parent links.
+
+### EV-98. Weldment operation
+
+**Question.** Which records bind the weldment root to its members and settings?
+
+**Known.** The `moWeldmentFeature_c` record contains the common feature and checked u32 words `0` and `1`. Those words do not specify member profiles or member paths.
+
+**Need.** Create a weldment with one member. Change the member profile and path separately and compare the root and child records.
+
+### EV-99. Coincident operation
+
+**Question.** Which stored references and flags define the coincident feature operands?
+
+**Known.** A Keywords `Coincident` feature can bind to `moMateCoincident`. The type token does not specify the operand geometry, alignment, or coordinate frame.
+
+**Need.** Create a coincident relation between two planar faces. Reverse alignment, change one operand, and compare the operand references and flags.
+
+### EV-100. Imported reference surface operation
+
+**Question.** Which face and edge identities define the imported surface result?
+
+**Known.** The `moRefSurface_c` record contains face and edge identity-hop lists, a fixed byte region, and a `moPMarkRecord_c`. The lists do not establish a complete design operation without a result binding.
+
+**Need.** Create an imported surface with two faces. Change one source face and compare the identity hops, result-body binding, and mark record.
+
+### EV-150. Hole Wizard end condition
+
+**Question.** Which fields state the Hole Wizard end condition independently of the generated profile?
+
+**Known.** The catalogue group has two parameter names, three control words, and the standard, fastener type and size strings. The profile sketch supplies diameter and depth parameters. A profile depth states an amount. The catalogue designation does not establish Blind, Through All, Up To Next or Up To Surface. The typed hole retains the profile amount or inferred Through All value with losses for the inferred extent and unread end condition.
+
+**Need.** A part with one plain Hole Wizard hole, saved with Blind, Through All, Up To Next and Up To Surface at the same diameter and position. Compare the data groups, profile dimensions and terminating references with one control changed per save.
+
+### EV-152. Hole Wizard start face
+
+**Question.** Which reference identifies the start face of a Hole Wizard operation?
+
+**Known.** The operation owns a position sketch and a generated profile sketch. Position-sketch points and a placement frame locate the hole axes. The catalogue group supplies standard, fastener type and size strings. These fields do not identify a start face. The typed hole retains its positions and direction with a loss for the unread start face.
+
+**Need.** A part with one plain Hole Wizard hole, saved on each of two parallel planar faces with the same diameter and end condition. Compare operation references and position-sketch support references. Repeat on two nonparallel faces.
 
 ### EV-135. Datum identity of a mirror plane outside the compact forms
 
@@ -1989,6 +2116,22 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** A mirror has an independent plane operand. The compact plane-reference forms provide a source identifier. A unique source that selects an earlier reference-plane feature supplies a coincident construction input. A plane frame without a resolved source retains the frame and charges the unread-operand loss.
 
 **Need.** A mirror about a principal plane and a mirror about an offset datum plane, each saved before and after a change of the selected plane; compare the plane operands and the datum source identifiers.
+
+### EV-130. Profile face-plane class references
+
+**Question.** Which class-reference records supply a profile face frame when the profile has no local `moFaceRefPlnData_c` class declaration?
+
+**Known.** A local `moFaceRefPlnData_c` declaration can precede a 97-byte frame with an origin in metres, a unit normal, marker byte `1`, and two orthogonal unit in-plane axes. The frame supplies the profile support before an inherited principal-plane reference. The decoder reads this declared form. A class reference requires the archive class table to identify the frame body.
+
+**Need.** Save face-supported sketches with repeated face-plane data classes, change the support face, and compare the class references and frame bodies.
+
+### EV-170. Net-blend input roles
+
+**Question.** Which cells define counts and modes, and which operation and constraints do the `moNetBlend_c` reference prefix and control cells state?
+
+**Known.** The compact body after the versioned named feature-object block has a zero u16, two eight-byte reference cells and six control cells. Each reference cell has the four-byte marker `01 00 00 00`, u16 `1` and a positive u16 archive back-reference. The control cells have widths 2, 4, 4, 4, 4 and 2 bytes. Contact, direction, compound-profile and loft-synchronization objects follow. The prefix stores archive object references and native control words.
+
+**Need.** Save a boundary feature with two profiles in each direction. Add one profile in each direction separately, change each contact and direction control, and compare the reference cells, control cells and nested objects.
 
 ### EV-145. Addressed Draft wrapper roles
 
@@ -2021,6 +2164,26 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The `00 28` chart stores a point count, attribute, base parameter, parameter scale, repeated count and chordal error. The chordal error is a finite nonnegative length or the null sentinel `-3.14158e13`. The `00 26` composite references two supports, the chart and two terminators. The chart supplies a degree-one positional cache. A null chordal error supplies no numeric bound for that cache.
 
 **Need.** Save the same intersection with two curve accuracy settings. Compare the chart error, support records and terminators, including a save with a null chart error.
+
+### EV-205. Base-body geometry scope and trailer fields
+
+**Question.** Which records select the stored output bodies of a base-body feature, and what do the first trailer string and trailer word mean?
+
+**Known.** A `moBaseBody_c` object holds a feature-object block, a feature body head and a `moPMarkRecord_c`. Its optional trailer holds a `CString`, a little-endian u32 and a final `CString` with the feature name. The head has a counted list of object pointers and a separate counted list of u32 values. The object back-reference indices belong to the archive map; they are separate from partition body identities. The head scalars include `h`, `n`, `f`, `m`, `t`, `g`, `e` and `x`; the *m* list and trailer word are separate fields.
+
+**Note.** The decoder retains the fields in native feature properties and charges `feature.native-kind-retained` while the output-body scope is unknown. Fields after a read head that stop the reader charge `feature.imported-tail-unread`.
+
+**Need.** Save a part with one imported solid body, then with two imported solid bodies. Change the import link and body names separately. Compare the body-head lists, mark records, trailer fields and partition body identities.
+
+### EV-206. Class maps for standalone imported-head reads
+
+**Question.** Which class-map start and named-header layout establish every object reference and body-head boundary of an imported feature when its resolved-feature stream states no map count?
+
+**Known.** A resolved-feature stream can start with a class declaration or with a u16 followed by a class declaration. The latter form continues the configuration map without its ending count. A class and the object it opens consume separate map entries. A named-object header starts with a `moNodeName_c` object; a base-body head is followed by a `moPMarkRecord_c`. A compact body head can hold a `moAtom_c` in place. The compact atom has a null name pointer, fourteen header bytes and a separate 64-byte data region. Its body-head closing words have ten bytes between them. A base-body head form has `h=1`, `f=0`, `t=0`, `g=0` and `x=0`.
+
+**Note.** A standalone read takes the named-object and mark field classes as its reading, uses the first checked short or compact block tail when the named header is unread, checks these head values and reports `feature.imported-head-layout-assumed`. A unique matching name attaches the fields to the native history feature when its archive readings agree.
+
+**Need.** Save one imported solid body, then insert a datum before it and add a second imported body. Rename the imported features separately. Compare the configuration's class declarations and object count with the resolved-feature class tags, named-object headers and mark records. Repeat with a declared header version and with each count-free stream opening. Compare the atom header and data regions as the imported body and its link change.
 
 ### DR-1168. Exact thickness and bend radius of older sheet-metal templates
 

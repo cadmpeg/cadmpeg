@@ -187,7 +187,7 @@ pub(in crate::design_v11) struct Document {
     pub(in crate::design_v11) ir: cadmpeg_ir::CadIr,
     pub(in crate::design_v11) sketches: super::super::sketch::Sketches,
     definitions: Vec<ProductDefinition>,
-    occurrences: Vec<Occurrence>,
+    pub(in crate::design_v11) occurrences: Vec<Occurrence>,
 }
 
 pub(in crate::design_v11) struct Stated {
@@ -398,6 +398,20 @@ impl Document {
                 self.records.design_parameter_scopes[0].id.clone(),
             ),
         }];
+        let mut joined = super::super::place::creations(
+            &mut features,
+            &[],
+            &BTreeMap::new(),
+            &self.records,
+            &places,
+            &spanned,
+        );
+        joined.extend(
+            transfers
+                .iter()
+                .map(|(feature, occurrence)| (feature.clone(), occurrence.clone())),
+        );
+        let transfers = &joined;
         let mut losses = Vec::new();
         let (marks, _) = crate::test_support::with_decode_context(|ctx| {
             project(
@@ -1892,4 +1906,18 @@ fn a_scope_with_no_reference_records_still_reports_an_unstated_operation() {
         panic!("one omission: {losses:?}");
     };
     assert!(loss.message.contains(feature_id.as_str()));
+}
+
+#[test]
+fn extrude_without_prologue_reports_its_unstated_controls() {
+    let stated = Document::new([scope(DesignFeatureKind::Extrude)]).stated();
+    assert!(matches!(
+        stated.operation,
+        FeatureOperation::Unresolved { .. }
+    ));
+    assert!(stated.lost("the Extrude prologue controls"));
+    assert!(!stated
+        .losses
+        .iter()
+        .any(|loss| { loss.code == F3dLossCode::FeatureNativeValueOmitted.kind() }));
 }
