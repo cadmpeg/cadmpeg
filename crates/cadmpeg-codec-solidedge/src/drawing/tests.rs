@@ -130,7 +130,17 @@ fn reordered_group_sets_tab_numbers() {
 }
 
 fn transfer_view(length: usize, sheets: &[u32], scale: f64) -> (CadIr, Vec<LossNote>) {
-    transfer_view_form(length, sheets, scale, if length == 639 { 14 } else { 16 })
+    transfer_view_at(length, sheets, scale, 0.2)
+}
+
+fn transfer_view_at(length: usize, sheets: &[u32], scale: f64, x: f64) -> (CadIr, Vec<LossNote>) {
+    transfer_view_form_at(
+        length,
+        sheets,
+        scale,
+        if length == 639 { 14 } else { 16 },
+        x,
+    )
 }
 
 fn transfer_view_form(
@@ -139,13 +149,23 @@ fn transfer_view_form(
     scale: f64,
     shift: usize,
 ) -> (CadIr, Vec<LossNote>) {
+    transfer_view_form_at(length, sheets, scale, shift, 0.2)
+}
+
+fn transfer_view_form_at(
+    length: usize,
+    sheets: &[u32],
+    scale: f64,
+    shift: usize,
+    x: f64,
+) -> (CadIr, Vec<LossNote>) {
     let mut body = vec![0; length];
     body[34..38].copy_from_slice(&8_u32.to_le_bytes());
     if ![593, 595, 619, 639, 675].contains(&length) {
         for at in [50, 82, 114] {
             body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
         }
-        for (at, value) in [(122, 0.2_f64), (130, 0.15), (146, scale)] {
+        for (at, value) in [(122, x), (130, 0.15), (146, scale)] {
             body[at..at + 8].copy_from_slice(&value.to_le_bytes());
         }
     }
@@ -162,7 +182,7 @@ fn transfer_view_form(
             (50, 1.0_f64),
             (82, 1.0),
             (114, 1.0),
-            (122, 0.2),
+            (122, x),
             (130, 0.15),
             (146, scale),
         ] {
@@ -445,4 +465,36 @@ fn absent_and_multiple_sheet_owners_keep_views() {
             assert_ne!(sheet.items[0].drawing, id(4));
         }
     }
+}
+
+#[test]
+fn invalid_scale_is_reported_and_position_is_kept() {
+    for scale in [0.0, -1.0, f64::NAN] {
+        let (ir, losses) = transfer_view(623, &[1], scale);
+        let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
+            panic!("view");
+        };
+        assert!(view.scale.is_none());
+        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
+            panic!("sheet");
+        };
+        assert_eq!(sheet.items[0].position, FiniteVector::new([200.0, 150.0]));
+        assert_eq!(loss_count(&losses, "drawing.view-scale-unread"), 1);
+        assert_eq!(loss_count(&losses, "drawing.view-position-unread"), 0);
+    }
+}
+
+#[test]
+fn non_finite_position_is_reported_and_scale_is_kept() {
+    let (ir, losses) = transfer_view_at(623, &[1], 0.5, f64::INFINITY);
+    let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
+        panic!("view");
+    };
+    assert_eq!(view.scale, PositiveReal::new(0.5));
+    let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
+        panic!("sheet");
+    };
+    assert!(sheet.items[0].position.is_none());
+    assert_eq!(loss_count(&losses, "drawing.view-position-unread"), 1);
+    assert_eq!(loss_count(&losses, "drawing.view-scale-unread"), 0);
 }
