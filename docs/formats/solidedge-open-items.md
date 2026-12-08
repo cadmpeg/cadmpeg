@@ -153,3 +153,25 @@ with each sheet active. Compare all changed bytes and resolve candidate
 references to sheet rank and tab position. Compare the collection header
 across view-section counts. Change each sheet property separately to assign
 the opaque prefix and name-extension fields.
+
+### Drawing view frame and document reference (ID allocation pending)
+
+**Question.** Which fields store view scale, sheet position, direction,
+x direction, projection angle, derivation, sheet ownership and model reference?
+
+**Known.** `CLSID_JDrawingView3d` is the drawing view class. Its 623-byte
+body has changed spans at body offsets 152 and 289 when only scale changes
+to one half. A scale of one fifth changes spans at 146 through 152 and 283
+through 289. A sheet-position change changes spans at 122 through 128 and
+267 through 273. These offsets exclude the eight-byte PSM frame. Numeric
+reads at four-byte strides do not establish the values of these fields.
+`CLSID_ViewDefinitionRelation` and `CLSID_ViewTable` are companion classes.
+Their counts need not equal the drawing view count.
+
+**Need.** Save a single view at scales one, one half and one fifth, then
+move only its sheet x position by 0.05 metres. Read little-endian doubles at
+every byte alignment in each view and its companion records. Save projected,
+isometric, section and detail views, then change only the projection angle.
+Compare object bytes before stream bytes. Resolve references from each view
+through its companion records to the sheet and model document. Match reference
+GUIDs to link streams without exporting reference text.

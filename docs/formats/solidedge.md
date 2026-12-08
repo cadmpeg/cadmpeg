@@ -1093,8 +1093,7 @@ Its drawing classes include `JSheets Object`, `JSheet Object`, `SheetView`,
 
 A `JSheet Object` stores sheet data. Its object references include drawing
 content: background wrappers, drawing views, lines, text boxes, and balloons.
-The drawing view class is `CLSID_JDrawingView3d`. Sheet objects also represent
-backgrounds, the 2D model, and view sections.
+Sheet objects also represent backgrounds, the 2D model, and view sections.
 
 The sheet dimension pair stores height followed by width as little-endian
 `f64` values in metres. The pair occupies 16 bytes. Relative to the start of
@@ -1162,3 +1161,7 @@ a sheet reference at offset 8, a zero word at offset 12, a word with value
 little-endian `u32`.
 
 The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collection_prefix).
+
+### 14.4 Drawing views
+
+The drawing view class is `CLSID_JDrawingView3d`.
