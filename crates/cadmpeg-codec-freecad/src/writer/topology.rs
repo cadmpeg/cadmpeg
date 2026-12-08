@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Neutral topology to text B-rep construction.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+
+use cadmpeg_core::CodecError;
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::{
+    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry, SurfaceGeometry,
+};
+use cadmpeg_ir::math::Vector3;
+use cadmpeg_ir::topology::{Body, BodyKind, LoopBoundary, Sense};
+use cadmpeg_ir::units::OrthonormalFrame3;
+
+#[derive(Default)]
+struct Shapes {
+    records: Vec<(String, Vec<(usize, Sense)>)>,
+    ids: BTreeMap<String, usize>,
+    held: BTreeSet<String>,
+    curves: Vec<String>,
+    surfaces: Vec<String>,
+}
+
+fn unsupported(message: &str) -> CodecError {
+    CodecError::NotImplemented(message.to_owned())
+}
+
+impl Shapes {
+    fn add(&mut self, id: &str, data: String, children: Vec<(usize, Sense)>) -> usize {
+        let index = self.records.len();
+        self.records.push((data, children));
+        self.ids.insert(id.to_owned(), index);
+        self.held.insert(id.to_owned());
+        index
+    }
+
+    fn vertex(&mut self, ir: &CadIr, id: &str) -> Result<usize, CodecError> {
+        if let Some(index) = self.ids.get(id) {
+            return Ok(*index);
+        }
+        let vertex = ir
+            .geometry
+            .vertices
+            .iter()
+            .find(|v| v.id.as_str() == id)
+            .ok_or_else(|| unsupported("missing vertex"))?;
+        let point = ir
+            .geometry
+            .points
+            .iter()
+            .find(|p| p.id == vertex.point)
+            .ok_or_else(|| unsupported("missing point"))?;
+        self.held.insert(point.id.to_string());
+        let p = point.position().get();
+        let tolerance = vertex.tolerance.unwrap_or(ir.tolerances.linear).get();
+        Ok(self.add(
+            id,
+            format!("Ve\n{tolerance} {} {} {}\n0 0\n", p.x, p.y, p.z),
+            vec![],
+        ))
+    }
+
+    fn edge(&mut self, ir: &CadIr, id: &str) -> Result<usize, CodecError> {
+        if let Some(index) = self.ids.get(id) {
+            return Ok(*index);
+        }
+        let edge = ir
+            .geometry
+            .edges
+            .iter()
+            .find(|e| e.id.as_str() == id)
+            .ok_or_else(|| unsupported("missing edge"))?;
+        let curve_id = edge
+            .curve()
+            .ok_or_else(|| unsupported("edge has no curve"))?;
+        let curve = ir
+            .geometry
+            .curves
+            .iter()
+            .find(|c| c.id == *curve_id)
+            .ok_or_else(|| unsupported("missing curve"))?;
+        let CurveGeometry::Solved(geometry) = &curve.geometry else {
+            return Err(unsupported("procedural edge curve"));
+        };
+        let (text, default_range) = match geometry {
+            SolvedCurveGeometry::Line(line) => {
+                let p = line.origin().get();
+                let d = Vector3::from(line.direction());
+                (
+                    format!("1 {} {} {} {} {} {}\n", p.x, p.y, p.z, d.x, d.y, d.z),
+                    None,
+                )
+            }
+            SolvedCurveGeometry::Circle(circle) => (
+                format!(
+                    "2 {} {}\n",
+                    frame(circle.center().get(), circle.frame()),
+                    circle.radius().get()
+                ),
+                Some([0.0, std::f64::consts::TAU]),
+            ),
+            SolvedCurveGeometry::Ellipse(c) => (
+                format!(
+                    "3 {} {} {}\n",
+                    frame(c.center().get(), c.frame()),
+                    c.major_radius().get(),
+                    c.minor_radius().get()
+                ),
+                Some([0.0, std::f64::consts::TAU]),
+            ),
+            SolvedCurveGeometry::Parabola(c) => (
+                format!(
+                    "4 {} {}\n",
+                    frame(c.vertex().get(), c.frame()),
+                    c.focal_distance().get()
+                ),
+                None,
+            ),
+            SolvedCurveGeometry::Hyperbola(c) => (
+                format!(
+                    "5 {} {} {}\n",
+                    frame(c.center().get(), c.frame()),
+                    c.major_radius().get(),
+                    c.minor_radius().get()
+                ),
+                None,
+            ),
+            SolvedCurveGeometry::Nurbs(curve) if !curve.periodic() => {
+                let (knots, count) = knots(curve.knots().as_slice());
+                let weights = curve.weights();
+                let points = curve.control_points();
+                let mut text = format!(
+                    "7 {} 0 {} {} {count}\n",
+                    u8::from(weights.is_some()),
+                    curve.degree(),
+                    points.len()
+                );
+                for (index, point) in points.iter().enumerate() {
+                    let p = point.get();
+                    write!(text, "{} {} {} ", p.x, p.y, p.z)
+                        .map_err(|_| unsupported("BREP text"))?;
+                    if let Some(weights) = &weights {
+                        write!(text, "{} ", weights[index].get())
+                            .map_err(|_| unsupported("BREP text"))?;
+                    }
+                }
+                text.push_str(&knots);
+                text.push('\n');
+                (text, None)
+            }
+            _ => return Err(unsupported("edge curve family")),
+        };
+        if edge.carrier.param_range().is_none()
+            && edge
+                .ends
+                .as_ref()
+                .is_some_and(|ends| ends.start != ends.end)
+        {
+            return Err(unsupported("open edge parameter interval is absent"));
+        }
+        let range = edge
+            .carrier
+            .param_range()
+            .map(cadmpeg_ir::units::FiniteVector::get)
+            .or(default_range)
+            .ok_or_else(|| unsupported("edge parameter interval is absent"))?;
+        self.curves.push(text);
+        self.held.insert(curve.id.to_string());
+        let mut children = Vec::new();
+        if edge.ends.is_none() {
+            return Err(unsupported("edge has no endpoint vertices"));
+        }
+        if let Some(ends) = &edge.ends {
+            children.push((self.vertex(ir, ends.start.as_str())?, Sense::Forward));
+            children.push((self.vertex(ir, ends.end.as_str())?, Sense::Reversed));
+        }
+        let tolerance = edge.tolerance.unwrap_or(ir.tolerances.linear).get();
+        Ok(self.add(
+            id,
+            format!(
+                "Ed\n{tolerance} 1 1 0\n1 {} 0 {} {}\n0\n",
+                self.curves.len(),
+                range[0],
+                range[1]
+            ),
+            children,
+        ))
+    }
+
+    fn shell(&mut self, ir: &CadIr, id: &str, reversed: bool) -> Result<usize, CodecError> {
+        let shell = ir
+            .geometry
+            .shells
+            .iter()
+            .find(|s| s.id.as_str() == id)
+            .ok_or_else(|| unsupported("missing shell"))?;
+        if shell.unstated.is_some() || !shell.members.is_empty() {
+            return Err(unsupported("partial shell or non-face shell members"));
+        }
+        let mut faces = Vec::new();
+        for face in ir.geometry.faces.iter().filter(|f| f.shell == shell.id) {
+            if face.loops.is_partial() {
+                return Err(unsupported("partial face boundary"));
+            }
+            let surface = ir
+                .geometry
+                .surfaces
+                .iter()
+                .find(|s| s.id == face.surface)
+                .ok_or_else(|| unsupported("missing surface"))?;
+            let text = match &surface.geometry {
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(p)) => {
+                    format!("1 {}\n", frame(p.origin().get(), p.frame()))
+                }
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cylinder(c)) => format!(
+                    "2 {} {}\n",
+                    frame(c.origin().get(), c.frame()),
+                    c.radius().get()
+                ),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Cone(c))
+                    if c.ratio().get() == 1.0 =>
+                {
+                    format!(
+                        "3 {} {} {}\n",
+                        frame(c.origin().get(), c.frame()),
+                        c.radius().get(),
+                        c.half_angle().get()
+                    )
+                }
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Sphere(c)) => format!(
+                    "4 {} {}\n",
+                    frame(c.center().get(), c.frame()),
+                    c.radius().get()
+                ),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Torus(c)) => format!(
+                    "5 {} {} {}\n",
+                    frame(c.center().get(), c.frame()),
+                    c.major_radius().get(),
+                    c.minor_radius().get()
+                ),
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface))
+                    if !surface.u_periodic()
+                        && !surface.v_periodic()
+                        && !surface.normal_reversed() =>
+                {
+                    let (u_knots, u_count) = knots(surface.u_knots().as_slice());
+                    let (v_knots, v_count) = knots(surface.v_knots().as_slice());
+                    let rational = surface.weight(0, 0).is_some();
+                    let mut text = format!(
+                        "9 {} {} 0 0 {} {} {} {} {u_count} {v_count}\n",
+                        u8::from(rational),
+                        u8::from(rational),
+                        surface.u_degree(),
+                        surface.v_degree(),
+                        surface.u_count(),
+                        surface.v_count()
+                    );
+                    for u in 0..surface.u_count() {
+                        for v in 0..surface.v_count() {
+                            let p = surface
+                                .pole(u, v)
+                                .ok_or_else(|| unsupported("missing surface pole"))?
+                                .get();
+                            write!(text, "{} {} {} ", p.x, p.y, p.z)
+                                .map_err(|_| unsupported("BREP text"))?;
+                            if let Some(weight) = surface.weight(u, v) {
+                                write!(text, "{} ", weight.get())
+                                    .map_err(|_| unsupported("BREP text"))?;
+                            }
+                        }
+                    }
+                    text.push_str(&u_knots);
+                    text.push_str(&v_knots);
+                    text.push('\n');
+                    text
+                }
+                _ => return Err(unsupported("surface family")),
+            };
+            self.surfaces.push(text);
+            self.held.insert(surface.id.to_string());
+            let surface_index = self.surfaces.len();
+            let mut wires = Vec::new();
+            for loop_id in face.loops.stated() {
+                let boundary = ir
+                    .geometry
+                    .loops
+                    .iter()
+                    .find(|l| l.id == *loop_id)
+                    .ok_or_else(|| unsupported("missing loop"))?;
+                let LoopBoundary::Ring(ring) = &boundary.boundary else {
+                    return Err(unsupported("vertex loop"));
+                };
+                if !ring.vertex_uses().is_empty() {
+                    return Err(unsupported("anchored pole"));
+                }
+                let mut edges = Vec::new();
+                for id in ring.coedges() {
+                    let coedge = ir
+                        .geometry
+                        .coedges
+                        .iter()
+                        .find(|c| c.id == *id)
+                        .ok_or_else(|| unsupported("missing coedge"))?;
+                    if coedge.use_curve.is_some() {
+                        return Err(unsupported("coedge-local curve"));
+                    }
+                    edges.push((self.edge(ir, coedge.edge.as_str())?, coedge.sense));
+                    self.held.insert(coedge.id.to_string());
+                }
+                wires.push((
+                    self.add(loop_id.as_str(), "Wi\n".to_owned(), edges),
+                    face.sense,
+                ));
+            }
+            let tolerance = face.tolerance.unwrap_or(ir.tolerances.linear).get();
+            faces.push((
+                self.add(
+                    face.id.as_str(),
+                    format!("Fa\n0 {tolerance} {surface_index} 0\n"),
+                    wires,
+                ),
+                if reversed {
+                    opposite(face.sense)
+                } else {
+                    face.sense
+                },
+            ));
+        }
+        Ok(self.add(id, "Sh\n".to_owned(), faces))
+    }
+}
+
+fn opposite(sense: Sense) -> Sense {
+    match sense {
+        Sense::Forward => Sense::Reversed,
+        Sense::Reversed => Sense::Forward,
+    }
+}
+
+fn knots(values: &[f64]) -> (String, usize) {
+    let mut text = String::new();
+    let mut count = 0;
+    let mut index = 0;
+    while index < values.len() {
+        let start = index;
+        let value = values[index];
+        while index < values.len() && values[index] == value {
+            index += 1;
+        }
+        text.push_str(&value.to_string());
+        text.push(' ');
+        text.push_str(&(index - start).to_string());
+        text.push(' ');
+        count += 1;
+    }
+    (text, count)
+}
+
+fn frame(point: cadmpeg_ir::math::Point3, frame: &OrthonormalFrame3) -> String {
+    let normal = frame.axis().as_raw();
+    let reference = frame.reference().as_raw();
+    let second = Vector3::new(
+        normal.y * reference.z - normal.z * reference.y,
+        normal.z * reference.x - normal.x * reference.z,
+        normal.x * reference.y - normal.y * reference.x,
+    );
+    format!(
+        "{} {} {} {} {} {} {} {} {} {} {} {}",
+        point.x,
+        point.y,
+        point.z,
+        normal.x,
+        normal.y,
+        normal.z,
+        reference.x,
+        reference.y,
+        reference.z,
+        second.x,
+        second.y,
+        second.z
+    )
+}
+
+pub(super) fn body(ir: &CadIr, body: &Body) -> Result<(Vec<u8>, BTreeSet<String>), CodecError> {
+    if body.unstated.is_some() {
+        return Err(unsupported("partial body"));
+    }
+    let mut shapes = Shapes::default();
+    let mut regions = Vec::new();
+    for region in ir.geometry.regions.iter().filter(|r| r.body == body.id) {
+        if region.unstated.is_some() {
+            return Err(unsupported("partial region"));
+        }
+        let mut shells = Vec::new();
+        for (index, id) in region.stated_shells().enumerate() {
+            shells.push((
+                shapes.shell(ir, id.as_str(), index != 0)?,
+                if index == 0 {
+                    Sense::Forward
+                } else {
+                    Sense::Reversed
+                },
+            ));
+        }
+        let index = if body.kind == BodyKind::Solid {
+            shapes.add(region.id.as_str(), "So\n".to_owned(), shells)
+        } else {
+            shapes.add(region.id.as_str(), "Co\n".to_owned(), shells)
+        };
+        regions.push((index, Sense::Forward));
+    }
+    if regions.is_empty() {
+        return Err(unsupported("body has no regions"));
+    }
+    let root = if regions.len() == 1 {
+        regions[0].0
+    } else {
+        shapes.add(body.id.as_str(), "Co\n".to_owned(), regions)
+    };
+    shapes.held.insert(body.id.to_string());
+    let count = shapes.records.len();
+    let (locations, root_location) = body.transform.map_or_else(
+        || ("0\n".to_owned(), 0),
+        |transform| {
+            let values = transform
+                .affine_rows()
+                .into_iter()
+                .flatten()
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>()
+                .join(" ");
+            (format!("1\n1 {values}\n"), 1)
+        },
+    );
+    let mut text = format!("CASCADE Topology V3, (c) Open Cascade\nLocations {locations}Curve2ds 0\nCurves {}\n{}Polygon3D 0\nPolygonOnTriangulations 0\nSurfaces {}\n{}Triangulations 0\nTShapes {count}\n",shapes.curves.len(),shapes.curves.concat(),shapes.surfaces.len(),shapes.surfaces.concat());
+    for (data, children) in shapes.records {
+        text.push_str(&data);
+        text.push_str("0101000\n");
+        for (index, sense) in children {
+            text.push(if sense == Sense::Forward { '+' } else { '-' });
+            text.push_str(&(count - index).to_string());
+            text.push_str(" 0 ");
+        }
+        text.push_str("*\n");
+    }
+    text.push('+');
+    text.push_str(&(count - root).to_string());
+    text.push(' ');
+    text.push_str(&root_location.to_string());
+    text.push('\n');
+    Ok((text.into_bytes(), shapes.held))
+}

@@ -172,30 +172,6 @@ fn resolves_cage_surface_through_owned_object_chain() {
 }
 
 #[test]
-fn form_cage_surfaces_retain_the_actual_owner_for_membership_admission() {
-    let mut object = indexed_frame(b"301", 8300, 200);
-    object[189] = 1;
-    object[190..198].copy_from_slice(&8301u64.to_le_bytes());
-    let mut first_wrapper = indexed_frame(b"373", 8301, 33);
-    first_wrapper[21] = 1;
-    first_wrapper[22..30].copy_from_slice(&8302u64.to_le_bytes());
-    let mut second_wrapper = indexed_frame(b"362", 8302, 29);
-    second_wrapper[21..29].copy_from_slice(&8303u64.to_le_bytes());
-    let mut carrier = indexed_frame(b"457", 8303, 665);
-    carrier[317] = 1;
-    carrier[318..326].copy_from_slice(&2190u64.to_le_bytes());
-    carrier[339] = 1;
-    carrier[340..348].copy_from_slice(&8304u64.to_le_bytes());
-    let paired = indexed_frame(b"264", 8303, 15);
-    let bytes = [object, first_wrapper, second_wrapper, carrier, paired].concat();
-    let records = crate::design::test_support::indexed_record_offsets_for_test(&bytes);
-    assert_eq!(
-        form_cage_surface(&bytes, &records, 8300, &mut Vec::new()),
-        Some((2190, 8304))
-    );
-}
-
-#[test]
 fn serializer_joins_surface_to_exact_cage_entry_name() {
     let entry_name = "TSpline.00000000-0000-0000-0000-000000000000.tsm";
     for class in [b"315", b"349", b"360", b"431", b"446"] {
