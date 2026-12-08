@@ -17,6 +17,7 @@ use crate::validate::design::fixture::{
 fn grouped() -> CadIr {
     let mut ir = document();
     ir.design.containers[0] = Container::Unordered {
+        name: None,
         id: id("container", "timeline"),
         kind: UnorderedKind::Group,
         members: [
@@ -111,6 +112,7 @@ fn after_an_unordered_container_names_no_state() {
 
     let mut ir = document();
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id("container", "group"),
         kind: UnorderedKind::Group,
         members: std::collections::BTreeSet::new(),

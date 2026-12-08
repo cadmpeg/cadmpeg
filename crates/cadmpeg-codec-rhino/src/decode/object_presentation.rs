@@ -292,7 +292,7 @@ fn presentation_layers(
             description: layer.description.clone(),
             visible: Some(layer.visible),
             items: items.into_iter().map(Into::into).collect(),
-            native_ref: Some(format!(
+            native_ref: cadmpeg_ir::native::native_record_id(format!(
                 "rhino:presentation:layer#{}",
                 crate::presentation::layer_record_key(layer, unique_id(layer).is_some())
             )),

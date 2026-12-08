@@ -92,6 +92,10 @@ pub(super) fn joint_origin(
 /// its frame refers to, whose part in the construction is unread.
 pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
     let scope = source.scope;
+    let resolved = work_plane(scope);
+    if resolved.is_none() && scope.work_plane_construction().is_none() {
+        return None;
+    }
     let inputs = match scope.work_plane_construction() {
         Some(construction) => construction
             .inputs()
@@ -103,18 +107,20 @@ pub(super) fn plane(source: &mut Source<'_>) -> Option<FeatureOperation> {
                 )
             })
             .collect(),
-        None => vec![body::input(
-            match scope.work_plane_reference() {
-                Some(record) => source.records([record], "the reference of the plane"),
-                None => selections::unread(),
-            },
-            None,
-        )],
+        None => {
+            source.assume(
+                F3dLossCode::WorkPlaneConstructionUnread,
+                "the plane states its solved frame and no relation of its construction",
+            );
+            vec![body::input(
+                match scope.work_plane_reference() {
+                    Some(record) => source.records([record], "the reference of the plane"),
+                    None => selections::unread(),
+                },
+                None,
+            )]
+        }
     };
-    let resolved = work_plane(scope);
-    if resolved.is_none() && scope.work_plane_construction().is_none() {
-        return None;
-    }
     Some(datum(
         DatumElement::Plane(built(inputs, resolved)),
         NativeOptions::new(),
@@ -126,8 +132,7 @@ pub(super) fn axis(
     ctx: &DecodeContext<'_>,
     source: &mut Source<'_>,
 ) -> Result<Option<FeatureOperation>, CodecError> {
-    // The axis record charges its losses where the timeline reads it.
-    let axis = axis::read(ctx, source.scope, &mut Vec::new())?;
+    let axis = axis::read(ctx, source.scope, &mut source.assumed)?;
     if axis.line.is_none() && axis.inputs.is_empty() {
         return Ok(None);
     }

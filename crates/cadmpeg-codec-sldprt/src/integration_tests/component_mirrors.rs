@@ -38,7 +38,7 @@ fn untyped_messages(decoded: &DecodeResult) -> Vec<String> {
 }
 
 fn assert_valid(decoded: &DecodeResult) {
-    let report = cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate");
+    let report = cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate");
     assert!(report.findings.is_empty(), "{:?}", report.findings);
 }
 

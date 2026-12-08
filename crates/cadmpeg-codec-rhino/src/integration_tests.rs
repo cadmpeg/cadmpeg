@@ -54,8 +54,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("rhino").is_some());
 }
@@ -234,10 +233,8 @@ fn writer_pipeline_round_trips_supported_versions_and_connected_source_less_topo
         .points
         .push(cadmpeg_ir::topology::Point::new(
             cadmpeg_ir::ids::PointId::mint("rhino:integration:point#0").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.25, -2.5, 3.75,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+                .expect("a finite position is a point"),
             None,
         ));
     for version in [
@@ -1396,7 +1393,6 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
 
     // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
-    assert!(result.ir().model.features.is_empty());
     for kind in ["hatch", "polyedge_reference"] {
         crate::test_support::native_feature(result.ir(), kind);
     }
@@ -1465,15 +1461,19 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
     let text_point = [2.0, 3.0];
     let result = decode(dimension_archive([0; 16], Some(text_point)));
     assert_eq!(result.ir().model.pmi.len(), 2);
-    assert!(result.ir().model.parameters.is_empty());
-    assert!(result.ir().model.features.is_empty());
 
     let record = &result
         .ir()
         .native_unknowns("rhino")
         .expect("required invariant")[0];
     for annotation in &result.ir().model.pmi {
-        assert_eq!(annotation.native_ref.as_deref(), Some(record.id.as_str()));
+        assert_eq!(
+            annotation
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(record.id.as_str())
+        );
         assert!(record
             .links
             .iter()
@@ -1682,8 +1682,8 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
             eprintln!("  {}: {}", loss.code, loss.message);
         }
     }
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !matches!(
             finding.severity,
@@ -1812,7 +1812,7 @@ fn opennurbs_object_walk_and_transfer_floor() {
             .push(cadmpeg_ir::topology::Point::new(
                 cadmpeg_ir::ids::PointId::mint("integration:writer:point#0")
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     1.25, -2.5, 3.75,
                 ))
                 .expect("a finite position is a point"),

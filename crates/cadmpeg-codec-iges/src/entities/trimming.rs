@@ -19,7 +19,6 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::draft::{CommitSession, ModelDraft};
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsError, NurbsPoles3};
 use cadmpeg_ir::geometry::pcurve::PcurveMetadata;
 use cadmpeg_ir::geometry::pcurve::{
@@ -37,6 +36,7 @@ use cadmpeg_ir::topology::{
     Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense, Shell, Vertex,
 };
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 use cadmpeg_ir::CadIr;
 use std::cmp::Ordering;
@@ -647,7 +647,7 @@ fn surface_parameter_bound_intervals(
 }
 
 fn source_curve_control_intervals(
-    ir: &CadIr,
+    index: &ModelIndex<'_>,
     curve_id: &CurveId,
     tables: (
         &BTreeMap<u32, &DirectoryEntry>,
@@ -666,12 +666,7 @@ fn source_curve_control_intervals(
     let active_id = curve_id.clone();
     active.insert(active_id);
     let result = (|| -> Result<Option<Vec<[DeclaredInterval; 3]>>, CodecError> {
-        let Some(curve) = ir
-            .geometry
-            .curves
-            .iter()
-            .find(|curve| curve.id == *curve_id)
-        else {
+        let Some(curve) = index.curves(curve_id.as_str(), cadmpeg_ir::index::StandardIndex) else {
             return Ok(None);
         };
         if let Some(sequence) = native_sequence_from_id(curve_id.as_str(), "iges:model:curve#D") {
@@ -704,7 +699,7 @@ fn source_curve_control_intervals(
                 let mut controls = Vec::new();
                 for child_id in child_ids {
                     let Some(child) = source_curve_control_intervals(
-                        ir, &child_id, tables, precision, factor, active, ctx,
+                        index, &child_id, tables, precision, factor, active, ctx,
                     )?
                     else {
                         return Ok(None);
@@ -720,7 +715,7 @@ fn source_curve_control_intervals(
                 let mut controls = Vec::new();
                 for segment in segments {
                     let Some(child) = source_curve_control_intervals(
-                        ir,
+                        index,
                         &segment.curve,
                         tables,
                         precision,
@@ -846,7 +841,7 @@ fn source_curve_control_polygon_within_bounds(
         return Ok(false);
     };
     let Some(controls) = source_curve_control_intervals(
-        index.ir(),
+        index,
         curve_id,
         tables,
         precision,

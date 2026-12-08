@@ -47,8 +47,7 @@
       },
       "additionalProperties": false,
       "required": [
-        "stream",
-        "offset"
+        "stream"
       ]
     },
     "Annotations": {

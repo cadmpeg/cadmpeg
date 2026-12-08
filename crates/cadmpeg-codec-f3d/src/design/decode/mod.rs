@@ -19,6 +19,7 @@ pub(crate) mod joint_motion;
 pub(crate) mod mesh;
 pub(crate) mod mesh_operations;
 pub(crate) mod meta;
+pub(crate) mod new_component;
 pub(crate) mod operands;
 pub(crate) mod parameters;
 mod patch;

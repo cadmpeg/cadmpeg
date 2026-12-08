@@ -131,7 +131,7 @@ fn a_lost_face_of_a_directed_location_is_not_a_pmi_finding() {
         panic!("dimension");
     };
     assert!(dimension.first_side.is_none());
-    let pmi: Vec<_> = crate::validate::validate_neutral(&ir, Vec::new())
+    let pmi: Vec<_> = crate::validate::validate_neutral(&ir)
         .expect("validation runs")
         .findings
         .into_iter()

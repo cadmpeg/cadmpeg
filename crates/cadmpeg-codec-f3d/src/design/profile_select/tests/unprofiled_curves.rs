@@ -9,9 +9,9 @@ use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::test_support::extrusion::new_body;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::procedural_curves::DirectedParameterRange;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 fn line(sketch: &SketchId, id: &str) -> SketchEntity {
     SketchEntity::new(

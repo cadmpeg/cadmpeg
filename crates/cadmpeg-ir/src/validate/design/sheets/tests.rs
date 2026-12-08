@@ -114,6 +114,7 @@ fn two_rules_applied_in_one_unordered_container_govern_no_body_together() {
         ir.design.features.push(apply("apply-a", "a", 0));
         ir.design.features.push(apply("apply-b", second, body));
         ir.design.containers.push(Container::Unordered {
+            name: None,
             id: id("container", "rules"),
             kind: UnorderedKind::Group,
             members: BTreeSet::from([
@@ -204,6 +205,7 @@ fn grouped(first: FeatureOperation, second: FeatureOperation) -> CadIr {
     add(&mut ir, "first", first);
     add(&mut ir, "second", second);
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id("container", "rules"),
         kind: UnorderedKind::Group,
         members: BTreeSet::from([
