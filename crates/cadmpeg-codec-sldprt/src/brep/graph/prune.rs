@@ -273,8 +273,6 @@ pub(super) fn prune_rejected_topology(out: &mut Brep, unbuilt_uses: &[(EdgeId, C
 pub(super) enum RingLoss {
     /// The walk reaches a FIN that complete records claim in conflict.
     AmbiguousFin,
-    /// The ring closes, and a forward link has no reciprocal backward link.
-    NonReciprocal,
     /// The ring ends before it returns to its first FIN.
     Open,
 }
@@ -283,9 +281,6 @@ impl RingLoss {
     pub(super) const fn why(self) -> &'static str {
         match self {
             Self::AmbiguousFin => "the ring of the loop holds an ambiguous FIN",
-            Self::NonReciprocal => {
-                "a FIN forward link of the loop names no reciprocal backward link"
-            }
             Self::Open => "the FIN ring of the loop does not close",
         }
     }

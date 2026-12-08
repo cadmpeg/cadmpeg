@@ -1865,6 +1865,7 @@ fn merge_brep(target: &mut Brep, mut source: Brep) -> Result<(), CodecError> {
     target.stats.unresolved_topology_fins += source.stats.unresolved_topology_fins;
     target.stats.unresolved_topology_vertices += source.stats.unresolved_topology_vertices;
     target.stats.withheld_fin_partners += source.stats.withheld_fin_partners;
+    target.stats.unpaired_fin_link_loops += source.stats.unpaired_fin_link_loops;
     target.stats.unclaimed_faces += source.stats.unclaimed_faces;
     target.stats.synthetic_body_grouping |= source.stats.synthetic_body_grouping;
     let (into, from) = (&mut target.stats.derived_kind, source.stats.derived_kind);
@@ -3611,6 +3612,12 @@ fn append_topology_record_losses(
         losses.push(SldprtLossCode::TopologyFinPartnerUnresolved.note(format!(
             "{} edge(s) with no edge record were withheld because an unwalked boundary-dummy canonical FIN lacks reciprocal partner corroboration of both ring-order endpoints or a mutual twin FIN contradicts the ring-order endpoint; no dummy enters a public face loop.",
             stats.withheld_fin_partners,
+        )));
+    }
+    if stats.unpaired_fin_link_loops > 0 {
+        losses.push(SldprtLossCode::TopologyFinLinkUnpairedAssumed.note(format!(
+            "{} loop(s) hold a FIN forward link that names no reciprocal same-loop backward link; each ring follows its closed backward links, the loop is forward linked when every FIN stores a forward link, and the unpaired forward link is not read.",
+            stats.unpaired_fin_link_loops,
         )));
     }
 }
