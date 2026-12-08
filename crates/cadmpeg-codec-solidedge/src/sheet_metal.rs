@@ -14,7 +14,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
-use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::ids::{FeatureId, SheetMetalRuleId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sheet_metal::{
     BendAllowance, BendSpec, NormalSide, Relief, SheetMetal, SheetMetalKind, SheetMetalRule,
@@ -23,7 +23,7 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{FiniteReal, Length, PositiveLength};
+use cadmpeg_ir::scalar::{FiniteReal, Length, NonNegativeLength, PositiveLength};
 
 use crate::extents::{
     double_slot, is, profile_of, profile_selection, MM_PER_M, PART_CLASS, SIDE_AFTER_NAME,
@@ -176,7 +176,10 @@ fn rule(
     };
     let thickness = positive(thickness)
         .ok_or_else(|| format!("the material thickness {thickness} is not positive"))?;
-    let radius = values[BEND_RADIUS].filter(|v| *v > 0.0).and_then(positive);
+    let radius = values[BEND_RADIUS]
+        .filter(|v| *v > 0.0)
+        .and_then(|metres| PositiveLength::new(metres * MM_PER_M))
+        .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)));
     let relief = values[RELIEF_WIDTH]
         .filter(|v| *v > 0.0)
         .and_then(positive)
@@ -261,7 +264,10 @@ fn rule(
         allowance,
         native_options,
         source_settings,
-        native_ref: Some(STREAM.to_owned()),
+        native_ref: Some(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
+            cadmpeg_ir::ids::IdentityKey::encode_key_text(STREAM),
+        )),
     }))
 }
 
@@ -300,7 +306,7 @@ fn wall(
     object: &crate::psm::Object<'_>,
     end: usize,
     ir: &CadIr,
-    id: &cadmpeg_ir::features::FeatureId,
+    id: &FeatureId,
 ) -> Result<FeatureOperation, String> {
     let profile =
         profile_of(ir, id).ok_or_else(|| "the profile is not a stated sketch".to_owned())?;

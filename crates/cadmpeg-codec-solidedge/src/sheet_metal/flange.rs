@@ -138,6 +138,12 @@ fn positive_length(metres: f64, what: &str) -> Result<Dimension<PositiveLength>,
     positive(metres).ok_or_else(|| format!("the {what} {metres} is not positive"))
 }
 
+fn bend_radius(metres: f64) -> Result<Dimension<NonNegativeLength>, String> {
+    PositiveLength::new(metres * MM_PER_M)
+        .map(|radius| Dimension::Literal(NonNegativeLength::from(radius)))
+        .ok_or_else(|| format!("the bend radius {metres} is not positive"))
+}
+
 fn setback(metres: f64, what: &str) -> Result<Dimension<NonNegativeLength>, String> {
     NonNegativeLength::new(metres * MM_PER_M)
         .map(Dimension::Literal)
@@ -308,8 +314,8 @@ fn offset_width(
     let setbacks = NonNegativeLength::new(first)
         .zip(NonNegativeLength::new(second))
         .map(|(first, second)| FlangeWidth::FromEnds {
-            first: Dimension::Literal(first),
-            second: Dimension::Literal(second),
+            first: Some(Dimension::Literal(first)),
+            second: Some(Dimension::Literal(second)),
         });
     if setbacks.is_none() {
         unread(
@@ -353,7 +359,7 @@ fn flange(
             object,
             slots
                 .double(RADIUS_AFTER_NAME, "bend radius")
-                .and_then(|metres| positive_length(metres, "bend radius")),
+                .and_then(bend_radius),
         )
     };
     let mut overrides = Vec::new();
@@ -421,7 +427,7 @@ fn flange(
                 .jdim(PARTIAL_WIDTH_AFTER_NAME, "partial width")
                 .and_then(|metres| positive_length(metres, "partial width")),
         )
-        .map(|width| FlangeWidth::Centered { width }),
+        .map(|width| FlangeWidth::Centered { width: Some(width) }),
         Some(kind) if is(kind, EXTENT_OFFSET_FROM_START) || is(kind, EXTENT_OFFSET_FROM_END) => {
             offset_width(slots, is(kind, EXTENT_OFFSET_FROM_END), object, losses)
         }
@@ -442,7 +448,10 @@ fn flange(
             );
             first
                 .zip(second)
-                .map(|(first, second)| FlangeWidth::FromEnds { first, second })
+                .map(|(first, second)| FlangeWidth::FromEnds {
+                    first: Some(first),
+                    second: Some(second),
+                })
         }
         Some(kind) => {
             unread(

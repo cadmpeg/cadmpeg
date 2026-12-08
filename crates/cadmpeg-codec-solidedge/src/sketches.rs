@@ -13,18 +13,17 @@ use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{kinds, Construction, FrameValue};
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, Planar, PlanarCurve, Sketch, SketchEntity, SketchPlane, SketchSolve,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::extents::profile_selection;
@@ -111,7 +110,7 @@ pub(crate) fn sketch_id(profile: u32) -> SketchId {
 /// The error names `what` as the profile that is not a stated sketch.
 pub(crate) fn stated_sketch(
     ir: &CadIr,
-    owner: &cadmpeg_ir::features::FeatureId,
+    owner: &FeatureId,
     profile: u32,
     what: &str,
 ) -> Result<SketchId, String> {

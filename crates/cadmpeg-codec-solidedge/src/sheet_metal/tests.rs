@@ -105,8 +105,11 @@ fn twelve_records_state_a_rule() {
     assert_eq!(rules.len(), 1);
     let rule = &rules[0];
     assert_eq!(
-        rule.native_ref.as_deref(),
-        Some("CustomPropertyVariableInfo")
+        rule.native_ref,
+        Some(cadmpeg_ir::ids::Identity::compose(
+            &cadmpeg_ir::identity_namespace!("solidedge", "container", "stream"),
+            cadmpeg_ir::ids::IdentityKey::encode_key_text("CustomPropertyVariableInfo"),
+        ))
     );
     let Some(Dimension::Literal(thickness)) = &rule.thickness else {
         panic!("expected a literal thickness");
