@@ -102,22 +102,26 @@ fn object_inputs(bytes: &[u8], preferred: usize) -> Option<(Inputs, usize)> {
     found
 }
 
+/// The tail length the declared `swVersion` prefers.
+fn preferred_tail(version: Option<&str>) -> usize {
+    let Some(version) = version.and_then(|value| value.parse::<u32>().ok()) else {
+        return tail::LEN;
+    };
+    if version >= EXTENDED_TAIL_VERSION {
+        tail::LEN + TAIL_STEP
+    } else if version >= FULL_TAIL_VERSION {
+        tail::LEN
+    } else {
+        tail::LEN - TAIL_STEP
+    }
+}
+
 pub(crate) fn enrich(
     histories: &mut [FeatureHistory],
     lanes: &[FeatureInputLane],
     version: Option<&str>,
 ) -> Vec<LossNote> {
-    let preferred = version
-        .and_then(|value| value.parse::<u32>().ok())
-        .map_or(tail::LEN, |version| {
-            if version >= EXTENDED_TAIL_VERSION {
-                tail::LEN + TAIL_STEP
-            } else if version >= FULL_TAIL_VERSION {
-                tail::LEN
-            } else {
-                tail::LEN - TAIL_STEP
-            }
-        });
+    let preferred = preferred_tail(version);
     let mut losses = Vec::new();
     let mut records = BTreeMap::new();
     for lane in lanes {
