@@ -183,6 +183,7 @@ pub(crate) const F3D_ARENA_NAMES: &[&str] = &[
     "cam_setup_definitions",
     "cam_setups",
     "cam_tool_definitions",
+    "cam_tool_documents",
     "cam_tools",
     "construction_recipes",
     "creation_timestamps",
@@ -888,6 +889,20 @@ const F3D_FAMILIES: &[F3dFamilyRow] = &[
             }
         },
         len: |model| model.cam_setup_definitions.len(),
+        counts_toward_emptiness: true,
+    },
+    F3dFamilyRow {
+        arena: "cam_tool_documents",
+        exactness: (),
+        phase: Phase::ArenaOnly,
+        emit: |ctx, model, row, namespace| {
+            if model.cam_tool_documents.is_empty() {
+                namespace.arenas_mut().remove(row.arena);
+                return Ok(());
+            }
+            namespace.set_arena(ctx, row.arena, &model.cam_tool_documents)
+        },
+        len: |model| model.cam_tool_documents.len(),
         counts_toward_emptiness: true,
     },
     F3dFamilyRow {
@@ -1821,7 +1836,8 @@ pub(crate) struct F3dNative {
     pub(crate) cam_operation_definitions: Vec<serde_json::Value>,
     #[serde(default)]
     pub(crate) cam_setup_definitions: Vec<serde_json::Value>,
-
+    #[serde(default)]
+    pub(crate) cam_tool_documents: Vec<crate::records::cam::CamToolDocument>,
     /// Fusion ACT change-tracking table entities.
     #[serde(default)]
     pub(crate) act_entities: Vec<ActEntity>,
@@ -2447,6 +2463,7 @@ impl F3dNative {
             cam_tool_definitions: read_arena!("cam_tool_definitions"),
             cam_operation_definitions: read_arena!("cam_operation_definitions"),
             cam_setup_definitions: read_arena!("cam_setup_definitions"),
+            cam_tool_documents: read_arena!("cam_tool_documents"),
             act_entities: read_arena!("act_entities"),
             act_guids: read_arena!("act_guids"),
             act_registry_channels: read_arena!("act_registry_channels"),

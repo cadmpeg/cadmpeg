@@ -167,6 +167,7 @@ const UNWRITTEN_ARENAS: &[&str] = &[
     "cam_operation_definitions",
     "cam_tool_definitions",
     "cam_parameters",
+    "cam_tool_documents",
     "mesh_surface_sentinels",
 ];
 
