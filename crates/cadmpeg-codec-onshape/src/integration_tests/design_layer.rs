@@ -834,8 +834,10 @@ fn linear_pattern_directions_and_unprojected_controls() {
                 layout[key]["run"]["spacing"],
                 json!({
                     "kind":"pitch",
-                    "count":{"kind":"literal","value":count},
-                    "pitch":{"kind":"literal","value":pitch}
+                    "value":{
+                        "count":{"kind":"literal","value":count},
+                        "pitch":{"kind":"literal","value":pitch}
+                    }
                 })
             );
         }
