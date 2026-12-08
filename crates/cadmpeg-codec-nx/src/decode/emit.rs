@@ -363,6 +363,21 @@ pub(super) fn emit_topology(
                     ),
                 ));
             }
+            let parts = graph.body_child_parts(body_xmt);
+            if !parts.is_empty() {
+                let members = parts
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                topology_losses.push(crate::loss::NxLossCode::TopologyBodyChildPartsAssumed.note(
+                    format!(
+                        "parasolid#{stream_index} BODY {body_xmt} lists child BODY {members}; \
+                         the decoder reads each as the part of BODY {body_xmt} in the REGION \
+                         that names it as owner and projects no child body."
+                    ),
+                ));
+            }
         } else {
             annotations.note(
                 &id,

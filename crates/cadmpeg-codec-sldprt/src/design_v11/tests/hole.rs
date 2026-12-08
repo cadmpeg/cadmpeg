@@ -128,15 +128,17 @@ fn hole(
         sketch
     };
     let feature = timeline_feature(&timeline, "Hole1");
-    unread(feature, &typed);
+    let unread_operands = unread(feature, &typed);
     let FeatureOperation::Hole(hole) = &feature.definition.operation else {
         panic!("expected hole")
     };
     let inferred = |path: &str| typed.inferred.contains(&(feature.id.clone(), path));
     assert_eq!(
         inferred("definition.operation.value.extent"),
-        hole.extent == Some(Limit::ThroughAll)
+        hole.extent.is_some()
     );
+    assert!(unread_operands.contains("the end condition of a hole"));
+    assert!(unread_operands.contains("the start face of a hole"));
     let bottom = match &hole.shape {
         HoleShape::Bore(bore) => bore.bottom.as_ref(),
         _ => None,
@@ -1113,6 +1115,24 @@ fn a_planar_hole_position_ignores_an_unindexed_anchor() {
     assert!(
         matches!(&points.picks, Picks::Named(picks) if matches!(&picks.as_slice()[0].target, PickTarget::Sketch(sketch) if sketch == &id))
     );
+}
+
+#[test]
+fn an_unknown_hole_end_condition_does_not_use_the_depth_as_its_limit() {
+    let history = br#"<Keywords Name="Part"><Hole Name="Drill" id="9" EndCondition="UpToSurface"><Dimension Name="Diameter">4mm</Dimension><Dimension Name="Depth">5mm</Dimension></Hole></Keywords>"#;
+    let ir = part_with_history(history, &[("moHoleWzd_c", "Drill", 9)]);
+    let feature = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| feature.name.as_deref() == Some("Drill"))
+        .unwrap();
+    let FeatureOperation::Hole(hole) = &feature.definition.operation else {
+        panic!("hole")
+    };
+    assert!(hole.extent.is_none());
+    assert!(hole.start.is_none());
+    assert!(matches!(&hole.shape, HoleShape::Bore(bore) if bore.diameter.is_some()));
 }
 
 #[test]
