@@ -35,16 +35,31 @@ declaration. Each later declaration charges `assembly.record-repeated`
 (Warning).
 The ID consists of ASCII letters, digits, underscores and hyphens. A Part
 Studio ID forms the member prefix `partstudios/<id>`. An assembly ID forms
-`assemblies/<id>`. `external` entries store `documentId`, `elementId`, and
-`microversionId` for references into other documents.
+`assemblies/<id>`. Each `external` entry stores `documentId`, `elementId`,
+optional `microversionId` and `versionId`. One entry selects each distinct
+(document, element, version or microversion, configuration) state.
 
-The optional manifest field `external_format` is an integer. Value 1 adds two
-optional fields to each `external` entry: `versionId` and `configuration`
-select the referenced Part Studio state, and `fetched` is a member prefix
-`external/<n>`. An entry with `fetched` carries that Part Studio's
-`features.json`, `bodydetails.json` (final bodies) and `export.step` under the
-prefix. An absent or empty `configuration` selects the default configuration.
-A reader that does not read `external_format` reads the bundle as before.
+The optional integer `external_format` selects external member semantics.
+Value 1 adds optional string `configuration` and member prefix `fetched`.
+The prefix is `external/<n>`, where zero-based `n` counts all entries in
+manifest order, including entries without `fetched`. A fetched prefix contains
+`features.json`, final `bodydetails.json` and `export.step`.
+
+A configuration is a map from parameter ID to value string. Its stored string
+is base64 of URL-encoded `id=value` pairs joined by `;`. Omission, the empty
+string and `default` select the empty map. Map equality ignores pair order
+and compares value strings directly, with no unit conversion.
+
+An assembly instance or `parts` record binds to a fetched entry when its
+`documentId`, `elementId` and configuration map equal the entry's values.
+Its `documentVersion` equals the entry's `versionId`; when the entry has no
+version, its `documentMicroversion` equals the entry's `microversionId`.
+The record's `partId` selects a final body under that prefix. External member
+admission uses the bounds in §5. A missing member or an identity mismatch
+charges a named loss and retains the unresolved reference. Entries without
+`fetched` retain a reference without geometry. Readers without format 1
+retain the prior bundle interpretation. Derived `importDerived` references
+resolve through nested `references/` bundles.
 
 | Member | Value |
 | --- | --- |

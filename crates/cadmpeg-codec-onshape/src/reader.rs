@@ -7,6 +7,7 @@ mod assembly;
 mod derived;
 mod design;
 pub(super) mod expression;
+pub(super) mod external;
 mod features;
 mod history;
 mod intersection;
@@ -601,15 +602,20 @@ fn studio_in(
         session.root,
         session.step_decoder,
     );
-    if !eid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    if !eid.starts_with("external/")
+        && !eid
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
     {
         return Err(Error::Decode(
             "Onshape element id cannot name a bundle folder; fetch a new bundle".into(),
         ));
     }
-    let prefix = format!("{folder}partstudios/{eid}");
+    let prefix = if eid.starts_with("external/") {
+        eid.to_owned()
+    } else {
+        format!("{folder}partstudios/{eid}")
+    };
     let history_path = format!("{prefix}/features.json");
     let (features, bar) = match bundle.json(&history_path) {
         Ok(response) => match rows(response, "features") {

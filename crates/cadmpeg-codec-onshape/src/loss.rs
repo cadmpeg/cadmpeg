@@ -31,6 +31,8 @@ pub(super) enum OnshapeLossCode {
     EdgeGeometryUnsampled,
     StepUnreadable,
     RollbackUnread,
+    ExternalMemberMissing,
+    ExternalReferenceMismatch,
     AssemblyReferenceUnresolved,
     AssemblyRecordUnsupported,
     AssemblyRecordRepeated,
@@ -73,6 +75,8 @@ impl OnshapeLossCode {
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
             Self::RollbackUnread => "history.rollback-unread",
+            Self::ExternalMemberMissing => "external.member-missing",
+            Self::ExternalReferenceMismatch => "external.reference-mismatch",
             Self::AssemblyReferenceUnresolved => "assembly.reference-unresolved",
             Self::AssemblyRecordUnsupported => "assembly.record-unsupported",
             Self::AssemblyRecordRepeated => "assembly.record-repeated",
@@ -111,5 +115,22 @@ impl OnshapeLossCode {
             ),
             message,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn external_loss_codes_are_pinned() {
+        assert_eq!(
+            OnshapeLossCode::ExternalMemberMissing.code(),
+            "external.member-missing"
+        );
+        assert_eq!(
+            OnshapeLossCode::ExternalReferenceMismatch.code(),
+            "external.reference-mismatch"
+        );
     }
 }
