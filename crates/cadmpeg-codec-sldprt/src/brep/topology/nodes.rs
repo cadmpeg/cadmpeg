@@ -257,7 +257,8 @@ fn bridge(node: &impl NodeFields, offset: usize) -> Option<Bridge> {
         attr: node.index(),
         refs: node.pointers(["next", "previous", "loop", "shell", "surface"])?,
         sequence: node.integer("node_id")?,
-        sense: parse_sense(node.char("sense")?)?,
+        sense_valid: parse_sense(node.char("sense")?).is_some(),
+        sense: parse_sense(node.char("sense")?).unwrap_or(cadmpeg_ir::topology::Sense::Forward),
         attributes_head: (attributes > 1).then_some(attributes),
         offset,
     })

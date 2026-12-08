@@ -1009,6 +1009,30 @@ fn operation_surface_selection_candidates(
     object_source: Option<u32>,
     generated_identities: &mut GeneratedIdentityCache,
 ) -> Result<Vec<(usize, Vec<FeatureInputComponentPathEntry>)>, CodecError> {
+    if operation == FeatureClass::Shell {
+        let payload = &lane.native_payload[..end.min(lane.native_payload.len())];
+        let mut candidates = Vec::new();
+        for relative in memchr::memmem::find_iter(
+            &payload[start.min(payload.len())..],
+            &COMPACT_EDGE_VECTOR_MARKER,
+        ) {
+            let marker = start + relative;
+            let Some(selector) = marker.checked_sub(8).and_then(|at| payload.get(at..at + 4))
+            else {
+                continue;
+            };
+            if !is_component_vector_selector_for_role(selector, 3) {
+                continue;
+            }
+            if let Some(components) = component_vector_path_at(payload, marker) {
+                candidates.push((marker, components));
+            }
+        }
+        order_surface_candidates(&mut candidates);
+        if !candidates.is_empty() {
+            return Ok(candidates);
+        }
+    }
     if operation == FeatureClass::CutWithSurface {
         let mut candidates = Vec::new();
         if let Some(scan_end) = end.checked_sub(COMPACT_EDGE_VECTOR_MARKER.len()) {
