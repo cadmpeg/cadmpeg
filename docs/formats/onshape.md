@@ -246,6 +246,20 @@ A sketch-plane creation query with operation suffix `.planeOp` selects the
 created datum plane. The sketch's stored attachment frame remains coplanar
 with that datum plane.
 
+Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
+`LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
+and `TANGENT_PLANE`. The common `entities` query list stores the
+construction references. `PLANE_POINT` defines a plane parallel to the
+selected plane through the selected point. `LINE_POINT` defines a plane
+perpendicular to the selected line through the selected point.
+`THREE_POINT` defines incidence with three selected points.
+`MID_PLANE` defines the plane midway between two selected planes.
+`CURVE_POINT` defines a plane perpendicular to a selected curve at a
+selected point. `angle` is an angle quantity; its default is zero degrees.
+`flipNormal` and `flipAlignment` default to false.
+`width` and `height` are display length quantities with defaults of
+0.15 metres.
+
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.
 `operationType: "NEW"` creates a body; `ADD` joins the swept volume to the
@@ -304,12 +318,11 @@ and presentation. `tipAngle` states the blind drill-point angle;
 Boolean `depthToTip` selects the tip rather than the shoulder as the depth
 reference.
 
-Explicit feature and operation provenance refers to the producer of the
-selected geometry revision. Rollback transitions establish that revision's
-producer interval. A query with `historyType: "CREATION"` names the feature
-that created the operand; a later feature may have re-identified the operand,
-and the deterministic ID then belongs to that later feature. The operand
-depends on both features. The final consumed selection includes edges reached by
+With `historyType: "CREATION"`, explicit feature and operation provenance
+refers to the creating feature. A later body feature can produce the selected
+geometry revision. The operand depends on both features. Other history
+queries name the selected revision producer. Rollback transitions establish
+that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 
@@ -357,6 +370,15 @@ form, which has no removed faces. A `false` `oppositeDirection` grows the
 wall into the input body and keeps its original outer boundary. A `true` value
 grows the wall outward and keeps the original boundary as the inner boundary.
 A removed face leaves an opening in either direction.
+
+An unresolved feature retains its operation family and its stored parameters
+as native options. Parameter `items` retain their stored order. Each item's
+`parameters` retain value order within that item. Query lists retain their
+stored order. Quantity expressions remain text when no typed quantity is
+projected. A loft with unresolved section references, guide references or
+end conditions retains these parameters with `loft.not-supported`.
+An unresolved `cPlane` definition reports its `cplaneType` value with
+`plane.not-supported`.
 
 ## 5. Admission bounds
 
@@ -524,6 +546,58 @@ later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
 
+### Loft parameters
+
+A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
+`parameters` containing `sheetProfileEntities`. Surface and thin sections use
+`wireProfilesArray` and `wireProfileEntities`. Array order is section order.
+`bodyType` selects `SOLID`, `SURFACE` or `THIN`. Solid `operationType` selects
+`NEW`, `ADD`, `REMOVE` or `INTERSECT`; `surfaceOperationType` selects `NEW` or
+`ADD`. `makePeriodic` closes the loft. `trimEnds` ends it at its end sections.
+
+`startCondition` and `endCondition` select `DEFAULT`, `NORMAL_TO_PROFILE`,
+`TANGENT_TO_PROFILE`, `MATCH_TANGENT`, `MATCH_CURVATURE`, `NORMAL_DIRECTION` or
+`TANGENT_DIRECTION`. `startMagnitude` and `endMagnitude` store scalar derivative
+magnitudes. `addGuides` enables `guidesArray.items`; each item contains
+`guideEntities`, `guideDerivativeType` and `guideDerivativeMagnitude`.
+`trimGuidesByProfiles` trims guides at the profiles.
+
+The `cplaneType` values are `OFFSET`, `PLANE_POINT`, `LINE_ANGLE`, `LINE_POINT`,
+`THREE_POINT`, `MID_PLANE`, `CURVE_POINT` and `TANGENT_PLANE`. `entities` stores
+the construction selections. `offset` stores a length and `angle` stores an
+angle. `oppositeDirection` reverses the offset distance.
+
+### Pattern parameters
+
+`linearPattern` and `circularPattern` use `patternType` values `PART`,
+`FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
+`faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
+`reapplyFeatures` selects regeneration of feature instances.
+
+A linear pattern stores `direction`, `distance`, and `instanceCount`.
+`hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
+`oppositeDirection` and `isCentered` control the first run.
+`oppositeDirectionTwo` and `isCenteredTwo` control the second run.
+A circular pattern stores `axis`, `angle`, and `instanceCount`.
+`equalSpace: true` makes `angle` the total angular extent;
+a full turn distributes the instances around the axis without a repeated
+endpoint. With `equalSpace` false, `angle` is the increment between instances.
+`oppositeDirection` reverses the angular sense.
+
+Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
+`INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
+
+### Split and face deletion parameters
+
+For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
+by `targets` with the `tool` query. `keepTools` retains the tool, and
+`extendToCompletion` extends the tool through the targets.
+
+For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
+closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
+`LEAVE_OPEN` leaves an open sheet. `includeFillet` expands the selection to
+adjacent fillets.
+
 ### Surface feature parameters
 
 `offsetSurface` stores the query list `surfacesAndFaces`, the length `offset`,
@@ -549,3 +623,38 @@ distance controls. `cornerType` selects the corner treatment.
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
 `defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+### Solid feature parameter forms
+
+`deleteBodies` stores its body query in `entities`. The
+`compositePartOption` value `DELETE` removes the selected bodies;
+`DISSOLVE` is a distinct composite-part operation. `nonCompositeEntities`
+is a separate query list.
+
+`transform` stores its body query in `entities` and its mode in
+`transformType`. `TRANSLATION_3D` stores the three length components in
+`dx`, `dy`, and `dz`. `ROTATION` stores the axis query in
+`transformAxis` and the angle in `angle`; `oppositeDirection` reverses
+the angle. `makeCopy` leaves the selected bodies and adds one transformed
+copy.
+
+`mirror` stores `patternType` as `PART` or `FACE`. The seed query is
+`entities` for parts and `faces` for faces. `mirrorPlane` selects the
+reflection plane. A part mirror with `operationType=NEW` creates separate
+bodies.
+
+`thicken` stores its surface query in `entities`. With `midplane=true`,
+`thickness` is the total symmetric thickness. Otherwise `thickness1`
+and `thickness2` are the normal and opposite-normal offsets;
+`oppositeDirection` exchanges their sides. `keepTools` retains the source
+sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
+result Boolean.
+
+`draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
+`pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
+`rib` stores `profiles`, `parts`, `thickness`,
+`ribExtrusionDirection`, `oppositeDirection`, `hasDraft`,
+`draftAngle`, `draftOpposite`, `extendProfilesUpToPart`, and `mergeRibs`.
+`enclose` stores its boundary query in `entities`, its result Boolean in
+`operationType`, `defaultScope`, and `booleanScope`, and tool retention
+in `keepTools`.

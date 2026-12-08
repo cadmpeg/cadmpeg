@@ -35,6 +35,7 @@ use crate::loader;
 use crate::measure::geometry_diff::{GeometryArgs, GeometryBody, GeometryDiff};
 use crate::DecodeArgs;
 use cadmpeg_measure::compare::Verdict;
+use cadmpeg_registry::GeometryFindings;
 
 type CommandResult<T> = std::result::Result<T, ApplicationError>;
 
@@ -47,6 +48,9 @@ pub(crate) struct ConversionArgs {
     pub(crate) missing_states: cadmpeg_ir::codec::write::MissingStateForm,
     /// Decode at full depth whatever depth the output format needs.
     pub(crate) full_decode: bool,
+    /// Add the measurement findings that are warnings or information to the
+    /// check, as `check` does.
+    pub(crate) geometry_findings: bool,
     /// CAD output destination and its overwrite policy.
     pub(crate) destination: DestinationPolicy,
     /// Optional path for the JSON command report.
@@ -437,6 +441,7 @@ pub(crate) fn check_cmd(
             &loaded,
             &args.options().policy,
             args.policy.limits.work_profile(),
+            GeometryFindings::All,
         )
         .map_err(|error| error.with_load(&loaded))?;
         let check_refusal = (!report.is_ok()).then(|| ConversionRefusal::CheckFailed {
@@ -503,6 +508,11 @@ pub(crate) fn convert(
                 ..args.options_at(depth)
             },
             work: args.policy.limits.work_profile(),
+            geometry: if conversion.geometry_findings {
+                GeometryFindings::All
+            } else {
+                GeometryFindings::Declared
+            },
         };
         let prepared = transcoder::prepare(inputs, &source, target, &policy)?;
         let planned = prepared.plan()?;
