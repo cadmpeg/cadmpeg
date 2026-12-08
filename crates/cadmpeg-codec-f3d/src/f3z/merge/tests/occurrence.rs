@@ -514,6 +514,7 @@ fn occurrence_key_preserves_authored_roles() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: "f3d:xref:reference#1".into(),
         ordinal,
         occurrence_ordinal: 0,
@@ -549,6 +550,7 @@ fn occurrence_key_separates_same_role_references_with_reset_ordinals() {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: format!("f3d:xref:reference#{ordinal}"),
         ordinal,
         occurrence_ordinal: 0,
@@ -598,6 +600,35 @@ fn external_placement_source_keeps_its_local_owner_and_scopes_its_stream() {
         fields["placement_source"]["owner"]["type_guid"],
         "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
     );
+}
+
+#[test]
+fn hidden_occurrence_native_stream_is_scoped_with_its_member() {
+    let mut fields = cadmpeg_core::json!({
+        "stream": "f3d:Design/BulkStream.dat",
+        "record_index": 11,
+        "target": 30,
+        "ancestors": [10, 20]
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    crate::test_support::with_decode_context(|ctx| {
+        super::super::rescope_native_reference_fields(
+            ctx,
+            "design_hidden_occurrences",
+            &mut fields,
+            &|text| super::super::rescope(text, "part/occurrence-2"),
+        )
+        .unwrap();
+    });
+    assert_eq!(
+        fields["stream"],
+        "f3d:part/occurrence-2@Design/BulkStream.dat"
+    );
+    assert_eq!(fields["record_index"], 11);
+    assert_eq!(fields["target"], 30);
+    assert_eq!(fields["ancestors"], cadmpeg_core::json!([10, 20]));
 }
 
 #[test]
@@ -759,6 +790,7 @@ fn a_repeated_member_states_its_joints_once() {
             transform: Some(Transform::identity()),
             suppressed: None,
             visible: None,
+            excluded_from_bom: None,
             representation: None,
             overrides: Vec::new(),
             name: None,

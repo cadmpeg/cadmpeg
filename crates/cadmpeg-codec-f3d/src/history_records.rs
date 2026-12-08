@@ -283,6 +283,9 @@ pub(crate) struct AsmHistoricalTopology {
     /// Exact plane carriers in this historical state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) surface_planes: Vec<AsmHistoricalPlane>,
+    /// Exact circular cone carriers in this historical state.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) surface_cones: Vec<AsmHistoricalCone>,
     /// Model-space axes of axis-bearing analytic surface carriers in this state.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) surface_axes: Vec<AsmHistoricalSurfaceAxis>,
@@ -446,6 +449,18 @@ pub(crate) struct AsmHistoricalCylinder {
     pub(crate) origin: Point3,
     pub(crate) axis: Vector3,
     pub(crate) radius: f64,
+}
+
+/// Stable geometry of one circular cone carrier with a nonzero half angle.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct AsmHistoricalCone {
+    pub(crate) surface: i64,
+    /// The apex, which a motion of the surface carries with it.
+    pub(crate) apex: Point3,
+    /// The unit axis along which the signed half angle opens the cone.
+    pub(crate) axis: Vector3,
+    /// The signed half angle in radians.
+    pub(crate) half_angle: f64,
 }
 
 /// Stable geometry of one plane carrier.
@@ -1403,6 +1418,8 @@ pub(crate) struct AsmHistoricalRowsDelta {
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) surface_planes: AsmHistoricalRowDelta<AsmHistoricalPlane>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
+    pub(crate) surface_cones: AsmHistoricalRowDelta<AsmHistoricalCone>,
+    #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) surface_axes: AsmHistoricalRowDelta<AsmHistoricalSurfaceAxis>,
     #[serde(default, skip_serializing_if = "AsmHistoricalRowDelta::is_empty")]
     pub(crate) curve_axes: AsmHistoricalRowDelta<AsmHistoricalCurveAxis>,
@@ -1474,6 +1491,13 @@ impl AsmHistoricalRow for AsmHistoricalCurveAxis {
     const SHARED_KEYS: bool = true;
     fn key(&self) -> i64 {
         self.curve
+    }
+}
+
+impl AsmHistoricalRow for AsmHistoricalCone {
+    const SHARED_KEYS: bool = true;
+    fn key(&self) -> i64 {
+        self.surface
     }
 }
 

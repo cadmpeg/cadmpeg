@@ -13,6 +13,8 @@ use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+mod hidden;
+
 use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
@@ -420,7 +422,7 @@ impl MergeSession<'_, '_> {
                     reference.relative_path.as_str(),
                     self.decoded,
                 ) {
-                    Ok((component, component_poses, component_sources, component_joints)) => {
+                    Ok((component, component_poses, component_sources, component_joints, _)) => {
                         for (key, pair) in component_sources {
                             let key = rescope(&key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z scene source identity")
@@ -519,6 +521,7 @@ impl MergeSession<'_, '_> {
                         child_table
                     },
                 };
+                crate::cam::project::merge_native(&mut parent_ir.native, &mut component_ir.native);
                 extend_native(
                     self.ctx,
                     &mut parent_ir.native,
@@ -570,8 +573,14 @@ impl MergeSession<'_, '_> {
                     .insert(reference.relative_path.as_str().to_owned(), member.clone());
                 member
             };
-            let (instance, joints) =
+            let (mut instance, joints) =
                 member.instantiate(self.ctx, &occurrence, &placement.parent)?;
+            hidden::hide_contained(
+                self.ctx,
+                &parent_ir.native,
+                reference,
+                &mut instance.occurrences,
+            )?;
             self.joints.extend(joints);
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
             // Each instance's occurrences sit in the definitions that hold
@@ -2497,7 +2506,7 @@ fn rescope_native_reference_fields(
         "design_mesh_features" => {
             scope_named_fields(ctx, fields, &["tessellation_id"], scope)?;
         }
-        "xref_references" => {
+        "xref_references" | "design_hidden_occurrences" => {
             scope_named_fields(ctx, fields, &["stream"], scope)?;
         }
         "design_parameter_scopes" => {

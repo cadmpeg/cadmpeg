@@ -186,12 +186,19 @@ pub(super) fn keep_faces_and_carriers(
         // cache. Exact cacheless constructions own their nested surface blocks
         // as supports, not as evaluated face caches.
         if !exact_cacheless_construction && !surface_geo.contains_key(&surf_ref) {
-            if let Some(ns) = decodes.surface_cache(ctx, &surf_rec.tokens) {
+            let untyped =
+                surf_rec.head() == "spline" && !procedural_surface_defs.contains_key(&surf_ref);
+            let cache = if untyped {
+                decodes.untyped_surface_cache(ctx, &surf_rec.tokens)
+            } else {
+                decodes.surface_cache(ctx, &surf_rec.tokens)
+            };
+            if let Some(ns) = cache {
                 surface_geo.insert(
                     surf_ref,
                     SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(ns?)),
                 );
-                if surf_rec.head() == "spline" && !procedural_surface_defs.contains_key(&surf_ref) {
+                if untyped {
                     cached_unknown_procedural_surfaces.insert(
                         surf_ref,
                         nurbs::core::surface_cache_fit_tolerance_resolving_refs(
@@ -499,15 +506,18 @@ pub(super) fn walk_reachable_topology(
                                                 .cacheless_curve(ctx, &crec.tokens)
                                                 .transpose()?
                                                 .and_then(|definition| {
-                                                    definition.into_definition().ok()
-                                                })
-                                                .and_then(|mut definition| {
+                                                    let axis_assumed =
+                                                        definition.stores_zero_axis();
+                                                    let mut definition =
+                                                        definition.into_definition().ok()?;
                                                     if record_reversed(crec) {
                                                         reverse_procedural_curve_definition(
                                                             &mut definition,
                                                         )
                                                         .ok()?;
                                                     }
+                                                    out.stats.helix_axes_assumed +=
+                                                        usize::from(axis_assumed);
                                                     Some(definition)
                                                 })
                                             {
@@ -824,11 +834,13 @@ fn keep_wire_edge(
         } else if let Some(definition) = decodes
             .cacheless_curve(ctx, &curve_record.tokens)
             .transpose()?
-            .and_then(|definition| definition.into_definition().ok())
-            .and_then(|mut definition| {
+            .and_then(|definition| {
+                let axis_assumed = definition.stores_zero_axis();
+                let mut definition = definition.into_definition().ok()?;
                 if record_reversed(curve_record) {
                     reverse_procedural_curve_definition(&mut definition).ok()?;
                 }
+                out.stats.helix_axes_assumed += usize::from(axis_assumed);
                 Some(definition)
             })
         {
