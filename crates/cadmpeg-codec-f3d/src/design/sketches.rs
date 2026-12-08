@@ -507,6 +507,14 @@ pub(crate) enum SketchConstraintDefinition {
         entity: SketchEntityId,
         parameter: ParameterId,
     },
+    MajorRadius {
+        entity: SketchEntityId,
+        parameter: ParameterId,
+    },
+    MinorRadius {
+        entity: SketchEntityId,
+        parameter: ParameterId,
+    },
     RepeatedDiameter {
         entities: Vec<SketchEntityId>,
         parameter: ParameterId,
@@ -590,7 +598,9 @@ impl SketchConstraintDefinition {
             | Self::Angle { .. }
             | Self::AngleToAxis { .. }
             | Self::Radius { .. }
-            | Self::Diameter { .. } => true,
+            | Self::Diameter { .. }
+            | Self::MajorRadius { .. }
+            | Self::MinorRadius { .. } => true,
         };
         consistent.then_some(self)
     }

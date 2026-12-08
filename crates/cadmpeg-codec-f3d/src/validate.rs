@@ -10,7 +10,7 @@
 //! generic IR validation report.
 
 use crate::{history, ids, native, records};
-use assembly::validate_component_occurrences;
+use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -441,6 +441,7 @@ fn validate_loaded(
     images::validate_decal_images(&ctx, &mut findings);
     validate_mesh_features(&ctx, &mut findings);
     validate_component_occurrences(&ctx, &mut findings);
+    validate_joint_activations(&ctx, &mut findings);
     validate_xref_placement_sources(&ctx, &mut findings)?;
     validate_configurations(&ctx, &mut findings);
     validate_design_intent_failures(&ctx, &mut findings);

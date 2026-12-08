@@ -1,7 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Absence spellings of the flattened scope-record readers.
+//! Absence spellings of the flattened scope-record readers, and the
+//! suppression a scope tail states.
 
 use cadmpeg_core::serde_erase::json;
+
+#[test]
+fn clear_state_bytes_of_an_assemble_scope_state_no_suppression() {
+    use super::{DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags};
+
+    let stated = |kind, suppression| {
+        let mut scope = DesignParameterScope::empty("f3d:test:design-parameter-scope#11", kind, 11);
+        scope.tail_flags = Some(DesignScopeTailFlags {
+            suppression,
+            unevaluated: false,
+            wide_state: None,
+            state_offset: 0,
+            no_result: false,
+            rolled_back: false,
+            no_result_offset: 3,
+            envelope_offset: None,
+        });
+        scope.stated_suppression()
+    };
+    assert_eq!(stated(DesignFeatureKind::Assemble, [false, false]), None);
+    assert_eq!(
+        stated(DesignFeatureKind::Assemble, [true, false]),
+        Some(true)
+    );
+    assert_eq!(
+        stated(DesignFeatureKind::Assemble, [false, true]),
+        Some(true)
+    );
+    assert_eq!(
+        stated(DesignFeatureKind::Extrude, [false, false]),
+        Some(false)
+    );
+}
 
 #[test]
 fn named_scope_reference_fields_use_omission_for_absence() {

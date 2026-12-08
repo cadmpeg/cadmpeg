@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -2656,6 +2657,8 @@ pub(crate) fn decode_scanned(
                 records: &decoded.records,
                 sketches: &decoded.sketches,
                 parameters: &decoded.parameters,
+            };
+            let walk = crate::design_v11::Walk {
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -2673,7 +2676,10 @@ pub(crate) fn decode_scanned(
                         depth,
                         &decoded.joints,
                         &std::collections::HashMap::new(),
-                        Some(&sources),
+                        crate::design_v11::Reads {
+                            document: Some(&sources),
+                            walk: Some(&walk),
+                        },
                         losses,
                     )?;
                     Ok(())
@@ -4018,6 +4024,7 @@ fn decode_result(
         admitted_entities,
         "admit F3D entities",
     )?;
+    cam::capture(ctx, scan, &mut ir)?;
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
         retained.annotations,
@@ -4810,6 +4817,16 @@ fn geometry_losses(decoded: &Brep) -> Vec<cadmpeg_ir::report::loss::LossNote> {
             ),
         );
     }
+    if s.helix_axes_assumed > 0 {
+        push_loss_vec(
+            &mut losses,
+            F3dLossCode::HelixAxisAssumed,
+            format_args!(
+                "{} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                s.helix_axes_assumed
+            ),
+        );
+    }
     if s.other_records() > 0 {
         push_loss_vec(
             &mut losses,
@@ -4958,6 +4975,24 @@ fn container_losses(
                  built from the text-encoded carrier(s) `{text_names}`."),
             )
         }
+        (0, _) if !scan.breps.is_empty() => {
+            let names = scan
+                .breps
+                .iter()
+                .map(|brep| brep.name.as_str())
+                .collect::<Vec<_>>()
+                .join("`, `");
+            (
+                format!(
+                    "ASM BREP geometry was not transferred: the selected Design asset declares no ASM \
+                     BREP stream; the container holds {} stream(s) outside it (`{names}`).",
+                    scan.breps.len()
+                ),
+                "B-rep topology graph (body/region/shell/face/loop/coedge/edge/vertex) was not built: \
+                 no BREP stream belongs to the selected Design asset."
+                    .to_string(),
+            )
+        }
         (0, _) => (
             "ASM BREP geometry was not transferred: the container declares no ASM BREP stream, so \
              no surfaces, curves, or points were produced."
@@ -5001,8 +5036,14 @@ fn container_losses(
                     "{text_count} ASM BREP stream(s) are present in the text encoding (.sat/.smt) and \
                      produced no geometry; no binary stream (.smb/.smbh) was found"
                 )
-            } else if brep_count == 0 {
+            } else if brep_count == 0 && scan.breps.is_empty() {
                 "no ASM BREP stream (.smb/.smbh) was found in the container".to_string()
+            } else if brep_count == 0 {
+                format!(
+                    "the selected Design asset declares no ASM BREP stream (.smb/.smbh); the container \
+                     holds {} stream(s) outside it",
+                    scan.breps.len()
+                )
             } else {
                 format!(
                     "{brep_count} ASM BREP stream(s) are present, but none of them was selected as \
