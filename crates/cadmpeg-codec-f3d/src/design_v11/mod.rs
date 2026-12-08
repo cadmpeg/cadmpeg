@@ -24,9 +24,9 @@
 //! members, and whose bodies are unproduced (§5.2, §5.5). A document with
 //! neither has no scope.
 //!
-//! A scope spans its definition and the embedded component definitions below
-//! it; where it spans several, each feature names the component the decoder
-//! lists it under. The scope holds the parameters (§5.12) and configurations
+//! Scope spans use the validator lookup (§5.1) after component settlement;
+//! where a scope spans several definitions, each feature names its component.
+//! The scope holds the parameters (§5.12) and configurations
 //! (§5.11) of its document, and its current state, at the rollback marker of
 //! its first timeline, holds the bodies of the definitions it spans. The user
 //! parameters and configuration rows of a referenced design without a scope
@@ -398,9 +398,9 @@ pub(crate) fn project_with_states(
         &records.design_body_bindings,
         &ir.model.product_definitions,
     );
-    settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
-    let mut spans = span(ir, &scopes);
-    restrict_group_spans(ir, &owners, &scopes, &mut spans, losses);
+    let spanned = settle_projected_components(ir, &mut scopes, &owners, &unstated, losses);
+    let mut spans = span(&ir.model.product_definitions, &spanned, &scopes);
+    restrict_group_spans(ir, &placers, &owners, &scopes, &mut spans, losses);
     let joints = joint_inputs(records, &ir.model, scope_joints);
     let component_places = joint::Places::new(
         &ir.model.product_definitions,
@@ -989,7 +989,7 @@ fn settle_projected_components(
     owners: &HashMap<FeatureId, ProductDefinitionId>,
     unstated: &BTreeSet<&str>,
     losses: &mut Vec<LossNote>,
-) {
+) -> BTreeMap<String, BTreeSet<String>> {
     let first_scope = ir.design.scopes.len();
     let mut ranges = Vec::new();
     let mut scoped = Vec::new();
@@ -1017,6 +1017,7 @@ fn settle_projected_components(
         ir.design.containers.append(&mut projected.containers);
     }
     settle_components(ir, &scoped, owners, unstated, losses);
+    let spanned = ir.spanned_definitions_of_scopes();
     for ((_, projected), (features, containers)) in
         scopes.values_mut().rev().zip(ranges.into_iter().rev())
     {
@@ -1024,6 +1025,7 @@ fn settle_projected_components(
         projected.containers = ir.design.containers.split_off(containers);
     }
     ir.design.scopes.truncate(first_scope);
+    spanned
 }
 
 fn settle_components(
@@ -1219,74 +1221,49 @@ struct Span {
     bodies: BTreeSet<BodyId>,
 }
 
-/// The definitions and owned bodies reached by each scope's occurrence walk.
-fn span(
-    ir: &mut CadIr,
-    scopes: &BTreeMap<String, (ProductDefinitionId, timeline::Projected)>,
+/// The settled validator spans, keyed by document prefix, and their bodies.
+fn span<T>(
+    definitions: &[ProductDefinition],
+    spanned: &BTreeMap<String, BTreeSet<String>>,
+    scopes: &BTreeMap<String, (ProductDefinitionId, T)>,
 ) -> BTreeMap<String, Span> {
-    let first_scope = ir.design.scopes.len();
-    let first_feature = ir.design.features.len();
-    let first_container = ir.design.containers.len();
-    for (definition, projected) in scopes.values() {
-        ir.design
-            .features
-            .extend(projected.features.iter().cloned());
-        ir.design
-            .containers
-            .extend(projected.containers.iter().cloned());
-        ir.design.scopes.push(DesignScope {
-            definition: definition.clone(),
-            roots: projected.roots(),
-            active_configuration: None,
-            active_arrangements: BTreeSet::new(),
-            occurrences: BTreeMap::new(),
-            current: Vec::new(),
-            unproduced: BTreeSet::new(),
-            unstated: None,
-        });
-    }
-    let mut spans = ir.spanned_definitions_of_scopes();
-    ir.design.scopes.truncate(first_scope);
-    ir.design.features.truncate(first_feature);
-    ir.design.containers.truncate(first_container);
     scopes
         .iter()
         .map(|(prefix, (definition, _))| {
-            let definitions = spans.remove(definition.as_str()).unwrap_or_default();
-            let bodies = ir
-                .model
-                .product_definitions
+            let reached = definitions
                 .iter()
-                .filter(|definition| definitions.contains(definition.id.as_str()))
-                .flat_map(|definition| {
-                    definition.bodies.iter().chain(
-                        definition
-                            .instance_bodies
-                            .iter()
-                            .flat_map(|entry| &entry.bodies),
-                    )
+                .filter(|candidate| {
+                    spanned
+                        .get(definition.as_str())
+                        .is_some_and(|ids| ids.contains(candidate.id.as_str()))
                 })
-                .cloned()
-                .collect();
-            (
-                prefix.clone(),
-                Span {
-                    definitions: ir
-                        .model
-                        .product_definitions
-                        .iter()
-                        .filter(|definition| definitions.contains(definition.id.as_str()))
-                        .map(|definition| definition.id.clone())
-                        .collect(),
-                    bodies,
-                },
-            )
+                .collect::<Vec<_>>();
+            let span = Span {
+                definitions: reached
+                    .iter()
+                    .map(|definition| definition.id.clone())
+                    .collect(),
+                bodies: reached
+                    .iter()
+                    .flat_map(|definition| {
+                        definition.bodies.iter().chain(
+                            definition
+                                .instance_bodies
+                                .iter()
+                                .flat_map(|entry| &entry.bodies),
+                        )
+                    })
+                    .cloned()
+                    .collect(),
+            };
+            (prefix.clone(), span)
         })
         .collect()
 }
 
 fn restrict_group_spans(
     ir: &CadIr,
+    placers: &Placers,
     owners: &HashMap<FeatureId, ProductDefinitionId>,
     scopes: &BTreeMap<String, (ProductDefinitionId, timeline::Projected)>,
     spans: &mut BTreeMap<String, Span>,
@@ -1341,7 +1318,7 @@ fn restrict_group_spans(
             probe.design.features.push(feature);
         }
     }
-    let placers = Placers::new(&ir.model.product_definitions);
+    let held = held_definitions(&ir.model.product_definitions, placers, scopes);
     for (prefix, (definition, projected)) in scopes {
         if !grouped(projected) {
             continue;
@@ -1387,7 +1364,9 @@ fn restrict_group_spans(
                     .instance_bodies
                     .iter()
                     .any(|entry| !entry.bodies.is_empty()))
-                && previous.contains(&record.id)
+                && held
+                    .get(prefix)
+                    .is_some_and(|held| held.contains(&record.id))
             {
                 losses.push(F3dLossCode::DesignScopeBodyUnspanned.note(format!(
                     "definition {} retains its bodies in the model: sketch group scope {definition} does not span it", record.id
@@ -1395,4 +1374,34 @@ fn restrict_group_spans(
             }
         }
     }
+}
+
+/// The definitions each scope holds by storage: its own definition and the
+/// `Embedded` definitions of every document it is the nearest scope of. A
+/// grouped scope can hold a definition it does not reach.
+fn held_definitions<T>(
+    definitions: &[ProductDefinition],
+    placers: &Placers,
+    scopes: &BTreeMap<String, (ProductDefinitionId, T)>,
+) -> BTreeMap<String, BTreeSet<ProductDefinitionId>> {
+    let mut held = BTreeMap::<String, BTreeSet<ProductDefinitionId>>::new();
+    for definition in definitions {
+        let own = scopes
+            .iter()
+            .find(|(_, (scoped, _))| scoped == &definition.id)
+            .map(|(prefix, _)| prefix.clone());
+        let prefix = match &definition.storage {
+            _ if own.is_some() => own,
+            Storage::Embedded => {
+                placers.nearest(crate::ids::document_prefix(definition.id.as_str()), scopes)
+            }
+            Storage::File { .. } | Storage::External(_) => None,
+        };
+        if let Some(prefix) = prefix {
+            held.entry(prefix)
+                .or_default()
+                .insert(definition.id.clone());
+        }
+    }
+    held
 }
