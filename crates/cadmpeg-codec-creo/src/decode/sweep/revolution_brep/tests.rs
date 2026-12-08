@@ -3,10 +3,10 @@ use super::{push_revolution_loss, revolution_identity, transfer_resolved_revolut
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::SectionGeometry;
 use crate::decode::source_carriers::SourceUnitCarriers;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 
 fn definition() -> crate::feature::definitions::FeatureDefinition {

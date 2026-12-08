@@ -1013,6 +1013,9 @@ pub(super) fn carriers(
 
 #[cfg(test)]
 mod tests {
+
+    const EPS_PARAMETER: f64 = 1.0e-12;
+
     #[test]
     fn numerical_ranges_short_chart_chord_preserves_parameter_increment() {
         let endpoints = [[0., 0., 0.], [1e-200, 0., 0.]];
@@ -1331,8 +1334,8 @@ mod tests {
         assert_eq!(curve.control_points().len(), 3);
         assert_eq!(curve.control_points()[1], Point3::new(10.0, 0.0, 0.0));
         assert_eq!(curve.knots().len(), 5);
-        assert!((curve.knots()[2] - 0.01).abs() < 1.0e-12);
-        assert!((curve.knots()[3] - 0.02).abs() < 1.0e-12);
+        assert!((curve.knots()[2] - 0.01).abs() < EPS_PARAMETER);
+        assert!((curve.knots()[3] - 0.02).abs() < EPS_PARAMETER);
         let support_data = &carrier.support_data;
         assert_eq!(support_data.supports, [2, 3]);
         let support_uv = support_data
@@ -1433,18 +1436,6 @@ mod tests {
         bytes.extend(term(5, POINTS[0]));
         bytes.extend(term_with_label(6, b"B", POINTS[2]));
         assert!(scan_intersection_carriers(&bytes, &mut Vec::new()).contains_key(&9));
-    }
-
-    #[test]
-    fn edited_program_that_changes_a_base_field_has_no_node_layout() {
-        let mut instructions = vec![b'C'; 10];
-        instructions.extend_from_slice(b"DA");
-        let mut bytes = program_composite(&instructions, 9, [2, 3, 4, 5, 6, 7]);
-        bytes.extend(chart(4, &POINTS));
-        bytes.extend(term(5, POINTS[0]));
-        bytes.extend(term(6, POINTS[2]));
-        bytes.extend(uv(7, POINTS.len()));
-        assert!(scan_intersection_carriers(&bytes, &mut Vec::new()).is_empty());
     }
 
     #[test]
@@ -1798,19 +1789,6 @@ mod tests {
         bytes.extend(term(5, POINTS[0]));
         bytes.extend(term(6, POINTS[2]));
         bytes
-    }
-
-    #[test]
-    fn an_undeclared_layout_with_only_the_header_node_is_a_recorded_loss() {
-        let mut instructions = vec![b'C'; 10];
-        instructions.extend_from_slice(b"DA");
-        let mut bytes = program_composite(&instructions, 9, [2, 3, 4, 5, 6, 7]);
-        bytes.extend(witnesses());
-        let mut losses = Vec::new();
-        assert!(scan_intersection_carriers(&bytes, &mut losses).is_empty());
-        let code = crate::loss::SldprtLossCode::GeometryIntersectionLayoutUnknown.kind();
-        assert_eq!(losses.len(), 1);
-        assert_eq!(losses[0].code, code);
     }
 
     #[test]

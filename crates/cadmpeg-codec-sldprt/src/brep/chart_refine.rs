@@ -584,6 +584,10 @@ mod tests {
 
     use super::Support;
 
+    const EPS_COORD: f64 = 1.0e-9;
+    const EPS_ORTHO: f64 = 1.0e-12;
+    const EPS_SAME_POINT: f64 = 1.0e-9;
+
     #[test]
     fn a_closed_chart_refines_to_a_curve_with_one_closure_point() {
         let floor = SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
@@ -683,10 +687,10 @@ mod tests {
                 .unwrap()
                 .get();
             assert!(
-                point.x.abs() < 1.0e-9 && point.z.abs() < 1.0e-9,
+                point.x.abs() < EPS_COORD && point.z.abs() < EPS_COORD,
                 "{point:?}"
             );
-            assert!((point.y - s).abs() < 1.0e-9, "{point:?}");
+            assert!((point.y - s).abs() < EPS_COORD, "{point:?}");
         }
     }
 
@@ -700,7 +704,7 @@ mod tests {
             Some(Vector3::new(0.0, 1.0, 0.0)),
         )
         .unwrap();
-        assert!(tangent.cross(Vector3::new(-1.0, 0.0, 0.0)).norm() < 1.0e-12);
+        assert!(tangent.cross(Vector3::new(-1.0, 0.0, 0.0)).norm() < EPS_ORTHO);
     }
 
     fn floor() -> SurfaceGeometry {
@@ -774,8 +778,8 @@ mod tests {
         .unwrap();
         assert!(refined.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
         let [start, end] = assert_on_circle(refined.curve, 64, super::REFINED_CHORD_TOLERANCE_MM);
-        assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < 1.0e-9);
-        assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < 1.0e-9);
+        assert!(start.distance(Point3::new(10.0, 0.0, 0.0)) < EPS_SAME_POINT);
+        assert!(end.distance(Point3::new(0.0, 10.0, 0.0)) < EPS_SAME_POINT);
     }
 
     /// Departure a refined curve may keep between the points at which it is
@@ -790,8 +794,8 @@ mod tests {
         let traced = super::trace(supports, ends).unwrap().unwrap();
         assert!(traced.chord_error_mm <= super::REFINED_CHORD_TOLERANCE_MM);
         let [start, end] = assert_on_circle(traced.curve, 64, SAMPLED_DEPARTURE_ALLOWANCE_MM);
-        assert!(start.distance(ends[0]) < 1.0e-9);
-        assert!(end.distance(ends[1]) < 1.0e-9);
+        assert!(start.distance(ends[0]) < EPS_SAME_POINT);
+        assert!(end.distance(ends[1]) < EPS_SAME_POINT);
         assert!(super::trace(supports, [ends[0], ends[0]])
             .unwrap()
             .is_none());

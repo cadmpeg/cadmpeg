@@ -209,7 +209,7 @@ fn concatenation_preserves_degree_zero_spans() {
                     parameter
                 )
                 .ok()
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+                .map(cadmpeg_ir::units::FinitePoint3::get),
                 Some(point)
             );
         }
@@ -502,7 +502,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[0]
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(Point3::new(5.0, 0.0, 0.0))
     );
     assert_eq!(
@@ -512,7 +512,7 @@ fn reversing_a_subrange_reflects_the_active_nurbs_domain() {
             range[1]
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(Point3::new(2.0, 0.0, 0.0))
     );
 }
@@ -563,12 +563,11 @@ fn decode_concatenates_ordered_composite_curve_children() {
             1.5
         )
         .ok()
-        .map(cadmpeg_ir::features::geometry::FinitePoint3::get),
+        .map(cadmpeg_ir::units::FinitePoint3::get),
         Some(cadmpeg_ir::math::Point3::new(1.0, 0.5, 0.0))
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -618,11 +617,8 @@ fn composite_join_uses_global_resolution_and_reports_degradation() {
         loss.code == IgesLossCode::CompositeCarrierDegraded.kind()
             && loss.message.contains("Global minimum resolution")
     }));
-    let validation = cadmpeg_ir::validate_neutral(
-        outside_resolution.ir(),
-        outside_resolution.report().losses.clone(),
-    )
-    .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(outside_resolution.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 
     let at_or_beyond_resolution = IgesCodec
@@ -702,8 +698,7 @@ fn decode_concatenates_exact_circular_arc_and_line_children() {
         std::f64::consts::FRAC_1_SQRT_2
     );
     assert!(result.report().losses.is_empty());
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -733,8 +728,7 @@ fn decode_converts_heterogeneous_composite_curve_children_to_an_exact_carrier() 
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -792,8 +786,7 @@ fn decode_projects_mixed_degree_composite_pcurve() {
         "{:#?}",
         result.report().losses
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -840,8 +833,7 @@ fn decode_projects_a_composite_curve_with_an_inconsistent_parametric_spline_chil
             .count(),
         1
     );
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

@@ -65,8 +65,7 @@ fn assert_owned_mesh(source: &str) {
         .losses
         .iter()
         .any(|loss| loss.code == StepLossCode::TessellationItemUndeclared.kind()));
-    let validation = cadmpeg_ir::validate_neutral(ir, decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

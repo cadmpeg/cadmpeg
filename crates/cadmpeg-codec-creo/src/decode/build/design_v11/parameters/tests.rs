@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchConstraint};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use super::*;
 use crate::curve::CurveExpressionQuantity;
@@ -174,13 +174,21 @@ fn a_section_dimension_is_the_literal_of_its_stored_number() {
 /// and no tree.
 #[test]
 fn a_dimension_of_a_type_with_no_unit_states_no_kind() {
-    let projected = project_one(&read(5, 99, real(3.0)));
+    let parameter = read(5, 99, real(3.0));
+    let (projected, losses) = project_all(std::slice::from_ref(&parameter), UnitSymbol::Mm);
+    let projected = &projected[0];
     assert_eq!(projected.kind, None);
     assert_eq!(
         projected.value,
         Some(ParameterValue::Number(FiniteReal::new(3.0).expect("value")))
     );
-    assert!(source_tokens(&projected).is_empty());
+    assert!(source_tokens(projected).is_empty());
+    let note = losses
+        .iter()
+        .find(|loss| loss.code == CreoLossCode::DesignParameterKindUnresolved.kind())
+        .expect("unresolved kind loss");
+    assert!(note.message.contains(parameter.id.as_str()));
+    assert!(note.message.contains("type 99"));
 
     let unread = project_one(&read(6, 99, None));
     assert_eq!((unread.kind, unread.value), (None, None));
@@ -466,7 +474,7 @@ fn the_names_a_relation_leaves_out_as_a_cycle_are_named_in_the_note() {
     let result = crate::CreoCodec
         .decode(&mut std::io::Cursor::new(data), &DecodeOptions::default())
         .expect("decode");
-    let [r, a, _, _] = result.ir().model.parameters.as_slice() else {
+    let [r, a, _, _] = result.ir().design.parameters.as_slice() else {
         panic!("four curve-expression parameters");
     };
     let notes = result
@@ -525,4 +533,35 @@ fn a_section_dimension_is_placed_by_its_table_row() {
         [Some(1), Some(0)]
     );
     assert_eq!(positions(&[placed(1, 7, 1), placed(2, 8, 0)]), [None, None]);
+}
+
+#[test]
+fn curve_assignments_keep_source_order_not_dependency_order() {
+    let placed = |key, offset, ordinal| {
+        let mut parameter = assignment(key, &format!("p{key}"), "1", real(1.0));
+        parameter.ordinal = ordinal;
+        if let ParameterSource::Assignment { assignment, .. } = &mut parameter.source {
+            assignment.offset = offset;
+        }
+        parameter
+    };
+    let positions = |parameters: &[Parameter]| {
+        let (projected, _) = project_all(parameters, UnitSymbol::Mm);
+        projected
+            .iter()
+            .map(|parameter| parameter.position)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        positions(&[placed(1, 20, 0), placed(2, 10, 1)]),
+        [Some(1), Some(0)]
+    );
+    assert_eq!(
+        positions(&[placed(1, 10, 0), placed(2, 10, 1)]),
+        [None, None]
+    );
+    assert_eq!(
+        positions(&[placed(1, 10, 0), read(2, 1, length(1.0))]),
+        [None, None]
+    );
 }

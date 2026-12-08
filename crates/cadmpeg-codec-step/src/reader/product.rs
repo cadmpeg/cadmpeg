@@ -57,6 +57,9 @@ const DRAWING_ITEM_OWNER_TYPES: &[&str] = &[
 pub(super) struct ProductData {
     pub(super) product_definition_ids_by_source: BTreeMap<u64, Vec<ProductDefinitionId>>,
     pub(super) product_definition_ids_by_shape: BTreeMap<u64, ProductDefinitionId>,
+    /// The product definition that each read `PRODUCT_DEFINITION` record
+    /// stands for.
+    pub(super) prototypes_by_definition: BTreeMap<u64, ProductDefinitionId>,
 }
 
 /// How far the walk from the roots has reached a product definition.
@@ -119,7 +122,7 @@ pub(super) fn decode(
             let start = |definition: &u64| {
                 exchange
                     .records()
-                    .get(definition)
+                    .get(*definition)
                     .map(|record| record.span.start)
             };
             let left = start(left);
@@ -173,6 +176,12 @@ pub(super) fn decode(
 
     let mut definition_prototypes = BTreeMap::<u64, ProductDefinitionId>::new();
     let mut product_definition_ids_by_source = BTreeMap::<u64, Vec<ProductDefinitionId>>::new();
+    let committed_bodies = ir
+        .geometry
+        .bodies
+        .iter()
+        .map(|body| body.id.clone())
+        .collect::<HashSet<BodyId>>();
 
     for (step_id, record) in exchange.entities("PRODUCT") {
         let Some(parameters) = record
@@ -261,21 +270,11 @@ pub(super) fn decode(
                 .unwrap_or_default();
             let missing = bodies
                 .iter()
-                .filter(|body| {
-                    !ir.geometry
-                        .bodies
-                        .iter()
-                        .any(|candidate| candidate.id == **body)
-                })
+                .filter(|body| !committed_bodies.contains(*body))
                 .map(cadmpeg_ir::ids::BodyId::as_str)
                 .collect::<Vec<_>>()
                 .join(", ");
-            bodies.retain(|body| {
-                ir.geometry
-                    .bodies
-                    .iter()
-                    .any(|candidate| candidate.id == *body)
-            });
+            bodies.retain(|body| committed_bodies.contains(body));
             bodies.sort_by(Ord::cmp);
             bodies.dedup();
             let owner = definition.map_or_else(
@@ -297,8 +296,6 @@ pub(super) fn decode(
             }
 
             ir.model.product_definitions.push(ProductDefinition {
-                sketches: Vec::default(),
-
                 id: product_definition_id.clone(),
                 kind: Some(ProductDefinitionKind::Part),
                 source_name: name.as_deref().map(std::borrow::ToOwned::to_owned),
@@ -467,7 +464,7 @@ pub(super) fn decode(
         }
         let records = join_product_references(source_ids.iter().copied());
         let context_dependent = source_ids.iter().all(|id| {
-            exchange.records().get(id).is_some_and(|record| {
+            exchange.records().get(*id).is_some_and(|record| {
                 record
                     .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
                     .is_some()
@@ -673,6 +670,7 @@ pub(super) fn decode(
         value: ProductData {
             product_definition_ids_by_source,
             product_definition_ids_by_shape,
+            prototypes_by_definition: definition_prototypes,
         },
         claims: typed,
         losses,
@@ -820,7 +818,7 @@ fn drawing_owned_items(
             continue;
         }
         visited.insert(id);
-        let Some(record) = exchange.records().get(&id) else {
+        let Some(record) = exchange.records().get(id) else {
             continue;
         };
         if record.partial("MAPPED_ITEM").is_some() {
@@ -839,7 +837,7 @@ fn drawing_owned_items(
             )
         }) {
             let Some(values) = partial.parameters.iter().find_map(|value| match value {
-                Value::List(values) => Some(values.as_slice()),
+                Value::List(values) => Some(&values[..]),
                 _ => None,
             }) else {
                 continue;
@@ -1061,14 +1059,14 @@ fn occurrence_placements(
         };
         let mut candidates = Vec::new();
         for &(source_id, representation) in representations {
-            let Some(record) = exchange.records().get(&representation) else {
+            let Some(record) = exchange.records().get(representation) else {
                 continue;
             };
             let Some(items) = super::representation::items(record) else {
                 continue;
             };
             for item_id in items {
-                let Some(item) = exchange.records().get(&item_id) else {
+                let Some(item) = exchange.records().get(item_id) else {
                     continue;
                 };
                 if item.partial("MAPPED_ITEM").is_none() {
@@ -1151,14 +1149,14 @@ fn occurrence_placements(
         };
         let mut placements = Vec::new();
         for &parent_representation in parent_representations {
-            let Some(record) = exchange.records().get(&parent_representation) else {
+            let Some(record) = exchange.records().get(parent_representation) else {
                 continue;
             };
             let Some(items) = super::representation::items(record) else {
                 continue;
             };
             for item_id in items {
-                let Some(item) = exchange.records().get(&item_id) else {
+                let Some(item) = exchange.records().get(item_id) else {
                     continue;
                 };
                 if item.partial("MAPPED_ITEM").is_none() {
@@ -1248,7 +1246,7 @@ fn mapped_item_transform(
 
 fn is_two_dimensional_mapping(origin: u64, target: u64, exchange: &Exchange) -> bool {
     [origin, target].into_iter().all(|id| {
-        exchange.records().get(&id).is_some_and(|record| {
+        exchange.records().get(id).is_some_and(|record| {
             record.partial("AXIS2_PLACEMENT_2D").is_some()
                 || record
                     .partial("CARTESIAN_TRANSFORMATION_OPERATOR_2D")
@@ -1260,12 +1258,17 @@ fn is_two_dimensional_mapping(origin: u64, target: u64, exchange: &Exchange) -> 
 fn mapped_item_definition(item: &RawRecord, exchange: &Exchange) -> Option<(u64, u64, u64)> {
     let map = named_parameter(item, "MAPPED_ITEM", 1)
         .and_then(ValueExt::reference)
-        .and_then(|map| exchange.records().get(&map))?;
+        .and_then(|map| exchange.records().get(map))?;
     let origin = named_parameter(map, "REPRESENTATION_MAP", 0).and_then(ValueExt::reference)?;
     let representation =
         named_parameter(map, "REPRESENTATION_MAP", 1).and_then(ValueExt::reference)?;
     let target = named_parameter(item, "MAPPED_ITEM", 2).and_then(ValueExt::reference)?;
     Some((representation, origin, target))
+}
+
+enum OccurrencePlacementSource {
+    ItemDefined { from_id: u64, to_id: u64 },
+    FunctionalOperator { operator_id: u64, invert: bool },
 }
 
 fn occurrence_placement(
@@ -1276,12 +1279,31 @@ fn occurrence_placement(
     usages: &BTreeMap<u64, Usage>,
     definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
 ) -> Result<Option<(u64, Transform)>, TransformError> {
-    let Some((usage, from_id, to_id)) =
+    let Some((usage, source)) =
         occurrence_placement_definition(record, exchange, pds, usages, definition_representations)
     else {
         return Ok(None);
     };
-    Ok(mapped_item_transform(from_id, to_id, geometry)?.map(|transform| (usage, transform)))
+    let transform = match source {
+        OccurrencePlacementSource::ItemDefined { from_id, to_id } => {
+            mapped_item_transform(from_id, to_id, geometry)?
+        }
+        OccurrencePlacementSource::FunctionalOperator {
+            operator_id,
+            invert,
+        } => {
+            let Some(operator) = geometry.transformation_operators.get(&operator_id).copied()
+            else {
+                return Ok(None);
+            };
+            if invert {
+                Some(operator.try_inverse_affine()?)
+            } else {
+                Some(operator)
+            }
+        }
+    };
+    Ok(transform.map(|transform| (usage, transform)))
 }
 
 fn occurrence_placement_definition(
@@ -1290,9 +1312,9 @@ fn occurrence_placement_definition(
     pds: &BTreeMap<u64, u64>,
     usages: &BTreeMap<u64, Usage>,
     definition_representations: &BTreeMap<u64, BTreeSet<u64>>,
-) -> Option<(u64, u64, u64)> {
+) -> Option<(u64, OccurrencePlacementSource)> {
     let relation = exchange.records().get(
-        &named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
+        named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
             .and_then(ValueExt::reference)?,
     )?;
     let usage = *pds.get(
@@ -1308,21 +1330,44 @@ fn occurrence_placement_definition(
         .parameters
         .first()?
         .reference()?;
-    let transform = exchange.records().get(&transform_id)?;
-    let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
-        .and_then(ValueExt::reference)?;
-    let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
-        .and_then(ValueExt::reference)?;
+    let transform = exchange.records().get(transform_id)?;
     let child_to_parent = child_representations.contains(&relation_representations.0)
         && parent_representations.contains(&relation_representations.1);
     let parent_to_child = parent_representations.contains(&relation_representations.0)
         && child_representations.contains(&relation_representations.1);
-    let (from_id, to_id) = match (child_to_parent, parent_to_child) {
-        (true, false) => (item_one, item_two),
-        (false, true) => (item_two, item_one),
-        _ => return None,
-    };
-    Some((usage, from_id, to_id))
+    if transform.partial("ITEM_DEFINED_TRANSFORMATION").is_some() {
+        let item_one = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 2)
+            .and_then(ValueExt::reference)?;
+        let item_two = named_parameter(transform, "ITEM_DEFINED_TRANSFORMATION", 3)
+            .and_then(ValueExt::reference)?;
+        let (from_id, to_id) = match (child_to_parent, parent_to_child) {
+            (true, false) => (item_one, item_two),
+            (false, true) => (item_two, item_one),
+            _ => return None,
+        };
+        return Some((
+            usage,
+            OccurrencePlacementSource::ItemDefined { from_id, to_id },
+        ));
+    }
+    if transform
+        .partial("CARTESIAN_TRANSFORMATION_OPERATOR_3D")
+        .is_some()
+    {
+        let invert = match (child_to_parent, parent_to_child) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => return None,
+        };
+        return Some((
+            usage,
+            OccurrencePlacementSource::FunctionalOperator {
+                operator_id: transform_id,
+                invert,
+            },
+        ));
+    }
+    None
 }
 
 fn transformation_item(id: u64, geometry: &GeometryData) -> Option<Transform> {

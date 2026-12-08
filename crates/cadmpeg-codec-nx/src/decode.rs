@@ -38,13 +38,15 @@ pub(crate) mod emit;
 mod geometry_work;
 pub(crate) mod ids;
 pub(crate) mod jpeg;
+mod lanes;
 mod nurbs_fit;
 mod offset;
 pub(crate) mod pcurves;
+pub(crate) mod procedural_owners;
 pub(crate) mod report;
 mod support_uv;
 
-use build::try_decode_geometry;
+use build::{retain_live_annotations, try_decode_geometry};
 use emit::{source_meta, unknown_stream};
 
 const MISSING_TOLERANCE: f64 = -31_415_800_000_000.0;
@@ -243,7 +245,7 @@ fn decoded(
         unknowns,
         history,
     } = read;
-    let annotations = if ctx.depth() >= DecodeDepth::Geometry {
+    let mut annotations = if ctx.depth() >= DecodeDepth::Geometry {
         let (definition, minted) = design_v11::root_definition(&mut ir)?;
         let mut builder = AnnotationBuilder::resume(annotations);
         if ctx.depth() >= DecodeDepth::Design {
@@ -258,6 +260,7 @@ fn decoded(
     } else {
         annotations
     };
+    retain_live_annotations(&ir, &unknowns, &mut annotations);
     ctx.admit_entities(
         cadmpeg_core::decode::u64_from_index(ir.entity_count()),
         admitted_entities,
@@ -376,7 +379,7 @@ fn report_untransferred_streams(scan: &Scan, body: &mut DecodeBody, typed_native
     }
     for entry in &scan.container.entries {
         let content = entry.content();
-        if content.retains_opaque_payload()
+        if content.retains_opaque_payload_at(typed_native == TypedNative::ContainerOnly)
             && !(typed_native == TypedNative::Available
                 && content == EntryContent::SaveToggleInfo
                 && crate::native::toggle::has_complete_saved_toggle_stream(&scan.container))
@@ -557,15 +560,13 @@ fn build_container_body(
         )
     };
 
-    let mut body = DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
             cadmpeg_core::decode::DecodeDepth::Design,
             false,
-        ),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes,
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+        ));
+        body.notes = notes;
+        body
     };
     body.losses.push(loss);
     body.losses.extend(dialect_losses);

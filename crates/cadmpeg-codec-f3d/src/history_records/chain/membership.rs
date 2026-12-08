@@ -27,6 +27,7 @@ pub(super) struct Memberships {
     surface_cylinders: HashSet<i64>,
     surface_planes: HashSet<i64>,
     surface_axes: HashSet<i64>,
+    surface_cones: HashSet<i64>,
     curve_axes: HashSet<i64>,
     persistent_subentity_tags: HashSet<i64>,
     body_regions: HashSet<i64>,
@@ -180,6 +181,7 @@ impl Memberships {
         apply_rows(&mut self.surface_cylinders, &rows.surface_cylinders)?;
         apply_rows(&mut self.surface_planes, &rows.surface_planes)?;
         apply_rows(&mut self.surface_axes, &rows.surface_axes)?;
+        apply_rows(&mut self.surface_cones, &rows.surface_cones)?;
         apply_rows(&mut self.curve_axes, &rows.curve_axes)?;
         apply_rows(
             &mut self.persistent_subentity_tags,

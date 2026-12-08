@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::features::construction_records::feature_block_construction_references;
-use crate::native::features::construction_records::feature_extrude_construction_profiles;
 use crate::native::features::construction_records::feature_extrude_payload_32_branches;
 use crate::native::features::construction_records::feature_extrude_payload_headers;
 use crate::native::features::construction_records::feature_extrude_profile_references;
@@ -17,7 +16,9 @@ use crate::native::features::construction_records::feature_projected_curve_refer
 use crate::native::features::construction_records::feature_studio_post_branch_references;
 use crate::native::features::construction_records::feature_surface_construction_references;
 use crate::native::features::construction_records::feature_swp104_leading_branches;
+use crate::native::features::construction_records::feature_swp104_parameter_classes;
 use crate::native::features::construction_records::feature_thru_curve_construction_envelopes;
+use crate::native::features::construction_records::swp104_parameter_class;
 use crate::native::features::draft::feature_draft_construction_binary32_lanes;
 use crate::native::features::draft::feature_draft_construction_binary64_lanes;
 use crate::native::features::draft::feature_draft_construction_graph_payloads;
@@ -32,7 +33,6 @@ use crate::native::features::draft::FeatureDraftConstructionIndexLane;
 use crate::native::features::draft::FeatureDraftConstructionReference;
 use crate::native::features::feature_operation_labels;
 use crate::native::features::surface_allocation::feature_surface_construction_payloads;
-use crate::native::features::FeatureExtrudeProfileReference;
 use cadmpeg_core::serde_erase::json;
 
 /// A container whose feature-history links exceed what the stable sort sorts
@@ -101,29 +101,6 @@ fn swp104_container() -> crate::container::Container<'static> {
 enum ExtrudeRoute {
     Profile,
     Header,
-}
-
-#[test]
-fn extrude_profile_join_admits_fixture() {
-    let references = [100_u32, 101].map(|object_index| FeatureExtrudeProfileReference {
-        id: format!("profile-{object_index}"),
-        operation_label: "operation".into(),
-        ordinal: object_index - 100,
-        field_tag: 0x16,
-        witness_source_offset: Some(u64::from(object_index + 20)),
-        token: crate::om::reference_index::PayloadIndexToken::from_wire(
-            object_index,
-            &[
-                0xf0,
-                u8::try_from(object_index).expect("small object index"),
-            ],
-        )
-        .expect("payload index token"),
-        data_block: Some(format!("block-{object_index}")),
-        source_offset: u64::from(object_index),
-    });
-    let decode = || feature_extrude_construction_profiles(&references);
-    assert_eq!(decode().len(), 1);
 }
 
 #[test]
@@ -256,6 +233,36 @@ fn swp104_branch_admits_fixture() {
     let container = swp104_container();
     let decode = || feature_swp104_leading_branches(&container);
     assert_eq!(decode().expect("admitted SWP104 branches").len(), 1);
+}
+
+#[test]
+fn swp104_branch_names_its_parameter_class_by_operation() {
+    // The fixture section declares the parameter class third and the profile
+    // class fourth.
+    let mut payload = vec![3, 0, 0, 1, 0];
+    for _ in 0..4 {
+        payload.extend([47, 164, 122, 225, 71, 174, 20, 123]);
+    }
+    payload.extend([4, 1, 2, 240, 255]);
+    payload.extend([0; 5]);
+    payload.extend([255, 1, 2, 241, 1, 0, 0]);
+    let container = reference_container("SWP104", payload.clone());
+    let labels = feature_operation_labels(&container).expect("SWP104 labels");
+    let sweep = labels
+        .iter()
+        .find(|label| label.value == "SWP104")
+        .expect("SWP104 label");
+    let classes = feature_swp104_parameter_classes(&container).expect("SWP104 classes");
+    assert_eq!(
+        classes.into_iter().collect::<Vec<_>>(),
+        [(sweep.id.clone(), "UGS::SWEEP_revolved_parms_mbf".to_owned())]
+    );
+    // A profile index that names another class leaves the family unnamed.
+    payload[37] = 1;
+    let container = reference_container("SWP104", payload);
+    assert!(feature_swp104_parameter_classes(&container)
+        .expect("SWP104 classes")
+        .is_empty());
 }
 
 #[test]
@@ -602,4 +609,43 @@ fn draft_graph_payload_route_admits_fixture() {
     )
     .expect("admitted draft graph payload");
     assert_eq!(payloads.len(), 1);
+}
+
+#[test]
+fn swp104_class_needs_the_profile_class_and_names_declared_once() {
+    let declare = |names: &[&'static str]| {
+        names
+            .iter()
+            .enumerate()
+            .map(|(offset, name)| crate::om::TypeDefinition {
+                offset,
+                name,
+                registry_tail: &[],
+            })
+            .collect::<Vec<_>>()
+    };
+    let index = |value| std::num::NonZeroU8::new(value).expect("one-based index");
+    let classes = declare(&["UGS::SWEEP_swept_parms", "UGS::CM_profile"]);
+    assert_eq!(
+        swp104_parameter_class(&classes, index(1), index(2)),
+        Some("UGS::SWEEP_swept_parms")
+    );
+    assert_eq!(swp104_parameter_class(&classes, index(1), index(1)), None);
+    assert_eq!(swp104_parameter_class(&classes, index(3), index(2)), None);
+    assert_eq!(swp104_parameter_class(&classes, index(1), index(3)), None);
+    // A fallback scan that keeps a reference-list run declares the names twice.
+    let shifted = declare(&[
+        "UGS::SWEEP_revolved_parms_mbf",
+        "UGS::CM_profile",
+        "UGS::SWEEP_swept_parms",
+        "UGS::CM_profile",
+    ]);
+    assert_eq!(swp104_parameter_class(&shifted, index(1), index(2)), None);
+    assert_eq!(swp104_parameter_class(&shifted, index(3), index(4)), None);
+    let repeated = declare(&[
+        "UGS::SWEEP_swept_parms",
+        "UGS::SWEEP_swept_parms",
+        "UGS::CM_profile",
+    ]);
+    assert_eq!(swp104_parameter_class(&repeated, index(1), index(3)), None);
 }

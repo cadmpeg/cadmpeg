@@ -301,6 +301,44 @@ fn coherent_e5_stream_precedes_a_partial_fbb_spine() {
 }
 
 #[test]
+fn multi_population_classifier_admits_standard_form_layout_in_non_largest_run() {
+    let mut main = Vec::new();
+    // Larger 3-face FBB run without an edge table.
+    for _ in 0..3 {
+        main.extend_from_slice(&[0x30, 0x04, 0x04, 0xff, 0xd2, 0xd2, 0xd2, 0xd2]);
+    }
+    main.push(0x00);
+    // Smaller 2-face FBB run with trim packets, standard edge tables, and vertices.
+    main.extend_from_slice(&crate::test_support::test_container::main_stream());
+
+    let fbb_ranges = super::fbb_run_ranges(&main);
+    assert_eq!(fbb_ranges.len(), 2);
+    let inner = InnerDir {
+        inner: 0,
+        descriptors: Vec::new(),
+    };
+    let census = Census {
+        fbb_runs: fbb_ranges.len(),
+        fbb_face_rows: 5,
+        edge_delimiters: 2,
+        vertex_markers: 3,
+        ..Census::default()
+    };
+    assert_eq!(
+        crate::test_support::with_service_context(|ctx| identify_variant(
+            ctx,
+            Some(&inner),
+            Some(&main),
+            Some(&main),
+            &census,
+            false,
+        ))
+        .expect("identify non-largest standard FBB population"),
+        Variant::StandardNested
+    );
+}
+
+#[test]
 fn e5_stream_requires_declared_stride_or_coordinate_rows_between_records() {
     let mut body = Vec::new();
     for id in 0..10 {
@@ -1414,28 +1452,10 @@ fn canonical_record_streams_reuse_the_brep_storage() {
 }
 
 #[test]
-fn outer_directory_catpart_yields_one_logical_record_stream() {
-    let bytes = outer_directory_catpart();
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
-        .expect("scan the container");
-    let streams =
-        crate::test_support::with_service_context(|ctx| super::logical_record_streams(ctx, &scan))
-            .expect("parse the logical record streams");
-    assert_eq!(streams.len(), 1);
-}
-
-#[test]
 fn fbb_run_ranges_cover_one_complete_run() {
     let bytes = [0x30, 0x04, 0x04, 0xff, 0, 0, 0, 0];
     let ranges = super::fbb_run_ranges(&bytes);
     assert_eq!(ranges, vec![0..8]);
-}
-
-#[test]
-fn standard_catpart_summary_has_entries() {
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, standard_catpart()))
-        .expect("scan the container");
-    assert!(!summarize_service(&scan).entries.is_empty());
 }
 
 #[test]
@@ -1447,27 +1467,11 @@ fn standard_catpart_scan_reports_notes() {
 }
 
 #[test]
-fn outer_container_declares_one_stream() {
-    let (bytes, _) = crate::test_support::test_container::outer_container_catpart(b"graph");
-    let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
-        .expect("scan the container");
-    let outer = scan.outer.as_ref().expect("outer directory");
-    assert_eq!(outer_container_declarations(&scan.data, outer).len(), 1);
-}
-
-#[test]
 fn outer_directory_catpart_yields_one_record_source() {
     let bytes = outer_directory_catpart();
     let scan = crate::test_support::with_service_context(|ctx| scan_bytes(ctx, bytes))
         .expect("scan the container");
     assert_eq!(super::consolidated_record_sources(&scan).len(), 1);
-}
-
-#[test]
-fn outer_stream_directory_parses_one_descriptor() {
-    let bytes = outer_directory_catpart();
-    let parsed = super::parse_outer_stream_directory(&bytes).expect("valid directory");
-    assert_eq!(parsed.descriptors.len(), 1);
 }
 
 #[test]

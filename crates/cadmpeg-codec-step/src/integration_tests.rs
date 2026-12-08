@@ -9,13 +9,16 @@ mod csg_solids;
 mod declared_measures;
 mod general_tolerance;
 mod header_attributes;
+mod item_names;
 mod partial_geometry;
 mod plant_units;
 mod pmi_scope;
+mod presentation_units;
 mod schema_module_edition;
 mod spindle_sheets;
 mod tessellated_parts;
 mod tolerance_zones;
+mod user_attributes;
 
 use cadmpeg_test_support::{wire, EditableDecodeResult};
 
@@ -82,10 +85,10 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 
 mod measured_geometry;
 mod nist_pmi_conformance;
+mod validation_properties;
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("step").is_some());
 }
@@ -274,3 +277,4 @@ mod dimension_limits;
 mod tolerance_order;
 
 mod near_coincident_edges;
+mod reflected_and_visibility;

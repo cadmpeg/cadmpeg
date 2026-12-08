@@ -127,7 +127,7 @@ fn supertypes(name: &'static str, found: &mut BTreeSet<&'static str>) {
 
 fn string(value: &Parameter) -> String {
     match value {
-        Parameter::String(text) => String::from_utf8(text.clone()).expect("text"),
+        Parameter::String(text) => String::from_utf8(text.to_vec()).expect("text"),
         value => panic!("{value:?}"),
     }
 }
@@ -161,7 +161,7 @@ pub(super) fn aspect(record: &RawRecord) -> Option<&[Parameter]> {
 
 /// The shape of which the record `id` is an aspect.
 fn shape(exchange: &Exchange, id: u64) -> Option<u64> {
-    let parameters = aspect(exchange.records().get(&id)?)?;
+    let parameters = aspect(exchange.records().get(id)?)?;
     references(&parameters[2]).first().copied()
 }
 

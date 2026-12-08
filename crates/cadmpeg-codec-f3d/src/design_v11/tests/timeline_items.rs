@@ -115,14 +115,23 @@ fn each_item_of_a_listing_timeline_is_one_feature_in_item_order() {
         extrude.definition.operation,
         FeatureOperation::unresolved(OperationFamily::Extrude)
     );
-    assert_eq!(extrude.native_ref.as_deref(), Some(scopes[0].id.as_str()));
+    assert_eq!(
+        extrude
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
+        Some(scopes[0].id.as_str())
+    );
     assert!(matches!(
         &ground.definition.operation,
         FeatureOperation::Native { kind, .. } if kind.as_str() == "f3d:Ground"
     ));
     assert_eq!(ground.suppressed, None);
     assert_eq!(
-        ground.native_ref.as_deref(),
+        ground
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(timelines[1].id().as_str())
     );
 }
@@ -172,9 +181,27 @@ fn an_unread_item_before_the_rolled_back_items_charges_the_marker_bound_loss() {
 }
 
 #[test]
-fn an_unread_item_after_the_first_rolled_back_item_charges_the_rollback_loss() {
+fn an_unread_item_after_the_first_rolled_back_item_stands_after_the_marker() {
     let (rollback, members, losses) = rollback_of(&[10, 20], &[(10, true)]);
     assert_eq!(rollback, Rollback::Before(members[0].clone()));
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn an_unread_item_before_a_read_built_item_stands_before_the_marker() {
+    let (rollback, _, losses) = rollback_of(&[10, 20, 30], &[(10, false), (30, false)]);
+    assert_eq!(rollback, Rollback::End);
+    assert!(losses.is_empty(), "{losses:?}");
+    let (rollback, members, losses) =
+        rollback_of(&[10, 20, 30, 40], &[(10, false), (30, false), (40, true)]);
+    assert_eq!(rollback, Rollback::Before(members[3].clone()));
+    assert!(losses.is_empty(), "{losses:?}");
+}
+
+#[test]
+fn an_unread_item_after_the_last_read_built_item_leaves_the_marker_open() {
+    let (rollback, _, losses) = rollback_of(&[10, 20], &[(10, false)]);
+    assert_eq!(rollback, Rollback::End);
     assert_eq!(
         losses,
         [crate::loss::F3dLossCode::HistoryRollbackUnread.kind()]
@@ -358,7 +385,7 @@ fn an_item_after_a_hole_with_a_thread_companion_takes_no_feature_of_another_reco
     let native_refs = documents[""]
         .features
         .iter()
-        .map(|feature| feature.native_ref.as_deref().unwrap())
+        .map(|feature| feature.native_ref.as_ref().unwrap().as_str())
         .collect::<Vec<_>>();
     let timeline = timeline(STREAM, 0, &[]);
     assert_eq!(

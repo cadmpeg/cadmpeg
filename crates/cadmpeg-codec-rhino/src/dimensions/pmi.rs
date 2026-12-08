@@ -127,7 +127,7 @@ impl Projection<'_, '_, '_> {
                 PmiDefinition::Dimension(dimension),
             );
             annotation.name = self.name();
-            annotation.native_ref = Some(self.site.record.to_owned());
+            annotation.native_ref = cadmpeg_ir::native::native_record_id(self.site.record);
             semantics.push(dimension_id);
             annotations.push(annotation);
         }
@@ -147,7 +147,7 @@ impl Projection<'_, '_, '_> {
             PmiDefinition::Presentation(presentation),
         );
         shown.visible = self.site.visible;
-        shown.native_ref = Some(self.site.record.to_owned());
+        shown.native_ref = cadmpeg_ir::native::native_record_id(self.site.record);
         shown.native_options = self.shown.into_map();
         match annotations.first_mut() {
             Some(dimension) => dimension.native_options = self.measured.into_map(),

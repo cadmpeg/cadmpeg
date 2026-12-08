@@ -22,6 +22,36 @@ pub(crate) struct DesignBaseFlangeOperation {
     pub(crate) settings_record_index: u32,
 }
 
+/// Side of the sketch plane that a sheet-metal `Face` or `BaseFlange` scope
+/// gives its material.
+///
+/// Two Boolean bytes encode the side: the second byte of the pair selects
+/// `SideTwo`, the first selects `Centered`. A frame that sets both bytes, or
+/// stores another value, has no side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignFlangeSide {
+    /// The material lies along the positive normal of the sketch plane.
+    SideOne,
+    /// The material lies along the negative normal of the sketch plane.
+    SideTwo,
+    /// The material straddles the sketch plane in equal halves.
+    Centered,
+}
+
+impl DesignFlangeSide {
+    /// Decode the two stored Boolean bytes.
+    #[must_use]
+    pub(crate) fn from_bytes(side_two: u8, centered: u8) -> Option<Self> {
+        match (side_two, centered) {
+            (0, 0) => Some(Self::SideOne),
+            (1, 0) => Some(Self::SideTwo),
+            (0, 1) => Some(Self::Centered),
+            _ => None,
+        }
+    }
+}
+
 /// Bend position used by sheet-metal edge operations.
 ///
 /// The position places the bend region against the selected edge: `Outside` and
@@ -750,7 +780,7 @@ pub(crate) enum DesignHemParameterOwners {
 #[serde(try_from = "DesignHemOperationWire", into = "DesignHemOperationWire")]
 pub(crate) struct DesignHemOperation {
     /// Placement of the bend against the selected edge.
-    pub(crate) bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition,
+    pub(crate) bend_position: SheetMetalHemBendPosition,
     /// Native Flip flag; false is forward, true is reverse.
     pub(crate) flipped: bool,
     /// Selection-wrapper record for the hem edge.
@@ -784,7 +814,7 @@ cadmpeg_core::named_optional_field!(deserialize_gap_form, DesignHemGapForm, "gap
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DesignHemOperationWire {
-    bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition,
+    bend_position: SheetMetalHemBendPosition,
     flipped: bool,
     /// Selection-wrapper record for the hem edge.
     edge_wrapper_record_index: u32,
@@ -826,9 +856,7 @@ impl TryFrom<DesignHemOperationWire> for DesignHemOperation {
     type Error = String;
 
     fn try_from(wire: DesignHemOperationWire) -> Result<Self, Self::Error> {
-        if wire.bend_position
-            != cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent
-        {
+        if wire.bend_position != SheetMetalHemBendPosition::Adjacent {
             return Err("unsupported native Hem bend position".into());
         }
         if Some(wire.edge_operand_record_index) != wire.edge_group_record_index.checked_add(3) {
@@ -874,6 +902,17 @@ impl From<DesignHemOperation> for DesignHemOperationWire {
             gap_form: record.gap_form,
         }
     }
+}
+
+/// Placement of a sheet-metal hem bend against its selected edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeName)]
+#[serde(rename_all = "snake_case")]
+#[serde(deny_unknown_fields)]
+pub(crate) enum SheetMetalHemBendPosition {
+    /// The bend starts at the selected edge.
+    Adjacent,
+    /// The bend is tangent to the source sheet face.
+    Tangent,
 }
 
 #[cfg(test)]

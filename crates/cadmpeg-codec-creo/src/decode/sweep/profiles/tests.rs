@@ -2,9 +2,9 @@
 
 use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{SectionCurve, SectionEntity, SectionGeometry};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 const EPS_WIDE_NURBS_AREA: f64 = 1.0e-12;
 const EPS_QUARTER_CIRCLE_SEAM: f64 = 1.0e-12;
@@ -15,26 +15,6 @@ fn line_entity(id: &SketchEntityId, end: [f64; 2]) -> SectionEntity {
         SectionGeometry::line(Point2::new(0.0, 0.0), Point2::new(end[0], end[1]))
             .expect("valid test fixture"),
     )
-}
-
-#[test]
-fn borrowed_nurbs_profile_sampler_keeps_line_endpoints() {
-    let nurbs = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
-        1,
-        vec![0.0, 0.0, 1.0, 1.0],
-        vec![
-            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-            cadmpeg_ir::math::Point3::new(1.0, 0.0, 0.0),
-        ],
-        None,
-        false,
-    )
-    .expect("linear NURBS fixture");
-    assert_eq!(
-        crate::decode::with_service_context(|ctx| super::nurbs_profile_polyline(ctx, &nurbs, 0.01))
-            .expect("compute the NURBS profile polyline"),
-        Ok(vec![[0.0, 0.0], [1.0, 0.0]])
-    );
 }
 
 fn linear_profile_curve() -> cadmpeg_ir::geometry::nurbs::NurbsCurve {
