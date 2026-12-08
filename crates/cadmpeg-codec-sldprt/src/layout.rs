@@ -4506,6 +4506,16 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const WORD: usize = 24;
 }
 
+/// Byte offsets for the `mate_list_compact_header` record.
+///
+/// Spec §11.3. Record length 2 B.
+pub(crate) mod mate_list_compact_header {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const MATE_COUNT: usize = 0;
+}
+
 /// Byte offsets for the `split_surface_prefix` record.
 ///
 /// Spec §Split surface-reference prefix. Record length 64 B.

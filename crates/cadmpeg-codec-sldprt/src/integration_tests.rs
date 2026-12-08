@@ -2,6 +2,7 @@
 //! End-to-end contracts over synthesized SLDPRT compound-document images.
 
 mod cam;
+mod construction_order;
 mod scan;
 mod sheet_metal;
 

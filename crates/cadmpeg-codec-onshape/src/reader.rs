@@ -36,8 +36,6 @@ use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
 pub(super) const ROWS: usize = 10_000;
-/// The refusal of a bundle whose manifest states `"consistent": false`.
-pub(super) const INCONSISTENT: &str = "Onshape bundle is marked inconsistent: its files do not reflect one microversion; fetch it again, or use a version link";
 /// Nesting limit of referenced Part Studios.
 // resource-cap: MAX_REFERENCE_DEPTH = 2
 pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
@@ -425,7 +423,11 @@ pub(super) fn read(
     crate::dialect::validate(manifest)?;
     report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
-        Some(Value::Bool(false)) => return Err(Error::Refused(INCONSISTENT.into())),
+        Some(Value::Bool(false)) => report.push_coded(
+            "manifest.json",
+            OnshapeLossCode::RecordMalformed,
+            "bundle consistency is false; each response is admitted against the pin of its owning manifest",
+        ),
         Some(Value::Bool(true)) | None => {}
         Some(_) => {
             return Err(Error::Decode(
@@ -668,9 +670,10 @@ fn studio_in(
         }
     } else {
         if features.is_empty() {
-            return Err(Error::Refused(
-                "Onshape bundle has no history or final geometry".into(),
-            ));
+            return Err(Error::Refused {
+                message: "Onshape bundle has no history or final geometry".into(),
+                schema: report.schema.clone(),
+            });
         }
         if features.iter().any(|feature| {
             suppression(feature) != Ok(true)
@@ -1048,14 +1051,14 @@ fn studio_in(
 /// Project the design layer of the Part Studio `ir` as one part. A thin
 /// extrude whose design feature the projection refuses keeps its family, and
 /// its note names the refusal.
-fn project_design(
+fn project_design<'a>(
     ctx: &DecodeContext<'_>,
     ir: &mut cadmpeg_ir::CadIr,
     report: &mut Report,
     bar: &RollbackBar,
-    sources: &design::Sources<'_>,
+    sources: &design::Sources<'a>,
     history: &history::History,
-    inputs: &topology::Inputs<'_>,
+    inputs: &topology::Inputs<'a>,
 ) -> Result<(), Error> {
     let mut refused = Vec::new();
     cadmpeg_ir::design::projection::project_layer(
