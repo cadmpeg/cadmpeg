@@ -17,7 +17,9 @@ A schema selects the manifest and member semantics together.
 The optional `consistent` field is Boolean. `true` identifies a pinned
 snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
-microversion across all responses that declare a microversion.
+microversion across all responses that declare a microversion. A
+`consistent` value of `false` charges `record.malformed`; each response then
+uses its own pinned microversion for admission.
 
 ## 2. Manifest and members
 
@@ -35,8 +37,15 @@ declaration. Each later declaration charges `assembly.record-repeated`
 (Warning).
 The ID consists of ASCII letters, digits, underscores and hyphens. A Part
 Studio ID forms the member prefix `partstudios/<id>`. An assembly ID forms
-`assemblies/<id>`. `external` entries store `documentId`, `elementId`, and
-`microversionId` for references into other documents.
+`assemblies/<id>`. In an assembly bundle, the decoder gives up a `PARTSTUDIO`
+element without a nonblank `id`, and the give-up reason names
+`assembly.reference-unresolved`. It gives up an element whose ID has another
+character, and the reason names `assembly.record-unsupported`. It gives up a
+Part Studio element that does not decode, and the reason names
+`assembly.reference-unresolved`; when the decode stops at a resource bound, the
+element charges `assembly.reference-unresolved` without a give-up. `external`
+entries store `documentId`, `elementId`, and `microversionId` for references
+into other documents.
 
 | Member | Value |
 | --- | --- |
@@ -52,8 +61,13 @@ Studio ID forms the member prefix `partstudios/<id>`. An assembly ID forms
 
 The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists
-require the STEP member. Configuration and variable response members are
-optional. Additional members carry opaque data.
+require the STEP member. An absent STEP member charges `step.unreadable` when
+the feature list has a feature that is not suppressed and is not a sketch or a
+variable assignment. An absent `features.json` member charges
+`history.not-supported`, and the Part Studio has no feature history. These two
+charges do not apply to a member that the decoder gave up (section 5).
+Configuration and variable response members are optional. Additional members
+carry opaque data.
 
 The optional manifest field `root_element` is a nonblank element ID. A manifest
 with several elements has a `root_element`. When `root_element` is present it
@@ -70,12 +84,19 @@ The feature response has a `features` array in timeline order and can have
 a `defaultFeatures` array. Each feature has a unique nonblank `featureId`.
 `featureType` selects the operation. `name` carries its display label; a blank or
 absent `name` leaves the `featureId` as the label.
+A feature that repeats an earlier feature with the same `featureId` and the same
+content charges `record.malformed`; the earlier feature stands. The decoder
+gives up a feature whose `featureId` repeats with other content and a feature
+without a nonblank `featureId`; the give-up reason names `record.malformed`.
 `parameters` is an array with unique `parameterId` keys; `btType` names each
 REST record class. `suppressed` and `parentSuppressed` are Boolean fields
 that mark inactive features. Either can be absent; a feature with neither
 does not state its suppression. `rollbackIndex` is the number of features before the
 rollback bar, from zero to the length of `features`. The bar stands before
 the feature at that position, or after the last feature at the length.
+An absent `rollbackIndex` in a nonempty feature list, or a value that is not
+such a position, charges `history.rollback-unread`; the decoder puts the bar
+after the last feature.
 
 A declared `sourceMicroversion` equals `document.microversion`. A
 microversion declaration is either the string or an object with string
@@ -92,11 +113,35 @@ vertex IDs bind selections within that state. Body properties can carry a
 part name. A created part binds a final body through a unique name claim
 between adjacent rollback states.
 
+A rollback index that the decoder cannot read charges `record.malformed`;
+features that need rollback topology keep the final STEP geometry. An edge
+whose geometry the decoder cannot sample charges
+`topology.edge-geometry-unsampled`, and the decoder omits that sample. When a
+Part Studio has more than one final body and a name claim does not bind each
+body to the `extrude`, `revolve` or `sweep` feature that made it, the decoder
+charges `history.part-not-matched`; the unbound parts keep no part identity or
+colour. In a Part Studio with an `importDerived` feature, a created part whose
+rollback body has a name and has no matched final body charges
+`history.intermediate-part-name-untransferred`.
+
 Final STEP topology describes final geometry. Historical selections use
 the rollback response for their consuming feature. A deterministic ID must
 resolve uniquely in that response. Tangent chains follow the response's
 vertex connectivity and edge tangents. A next-face termination requires a
 common first intersection across the complete selected profile.
+
+A feature that the decoder does not map charges one code and keeps the final
+STEP geometry, or the supported sketch geometry when the STEP member is absent.
+A custom feature, with a namespaced feature type, charges
+`history.not-supported`. A thin `extrude` charges `extrude.thin-not-supported`.
+A valid `sweep` record charges `sweep.not-supported`. A `cPlane` whose
+`cplaneType` is not `OFFSET`, whose `oppositeDirection`, `flipNormal` or
+`flipAlignment` is `true` (ONSHAPE-008), or whose form the decoder refuses,
+charges `plane.not-supported`. A valid `shell` record in a form that section 4
+excludes charges `shell.not-supported`. When the region recovery work bound
+stops the decode, a thin extrusion or a sweep charges `history.not-supported`.
+Each other feature that the decoder does not map charges
+`history.not-supported`.
 
 ### 3.1 Referenced Part Studios
 
@@ -155,6 +200,29 @@ parameters `offset`, `offsetAll`, `entitiesToOffset`, `offsetDistance`,
 disjoint tool bodies, each present in the rollback state before the feature.
 Each body resolves to the single feature that made it in the rollback history.
 
+### 3.2 Design projection
+
+The decoder projects each feature into the design layer. A feature that the
+projection cannot state as a typed operation becomes an unresolved operation of
+its family with the stored parameters, and charges
+`history.design-operation-unresolved`. When its feature type has no family, the
+feature becomes a native operation and charges
+`history.design-operation-native`. A feature that the decoder reads and for
+which no typed projection exists, such as an `importDerived` feature, also
+becomes a native operation and charges `history.design-operation-native`. A
+form refusal of a solid feature in section "Solid feature parameter forms"
+charges the code of that feature instead. A feature that already charged a
+code for the same refusal does not charge a second code.
+
+Each stored parameter of a projected feature or a variable assignment that has
+no design field, or only a partial design field, charges
+`history.parameter-not-projected`. A design
+parameter whose expression has no neutral translation keeps the Onshape source
+text and charges `parameter.expression-text`. A `chamfer` with two setbacks, or
+with a setback and an angle, puts the first setback on the face whose loop runs
+along the edge direction; a `true` `oppositeDirection` exchanges the faces. This
+chamfer charges `history.chamfer-side-assumed` (ONSHAPE-013).
+
 ## 4. Sketches, quantities and selections
 
 Sketch entity coordinates and body-detail coordinates use metres. Angles
@@ -164,6 +232,8 @@ elliptical curves use their centre, axes and angular interval. Spline
 records carry their degree, controls and knot data. Omitted coordinate
 fields have value zero. Omitted constraint and optional entity arrays have
 value empty. Present fields keep their declared JSON types.
+A sketch entity whose geometry the decoder cannot read or admit charges
+`sketch.geometry-not-supported`; the entity keeps a native geometry record.
 
 Sketch plane queries can name built-in planes, created geometry or a
 historical face. A built-in plane has a conventional frame. A selected
@@ -179,6 +249,10 @@ equations hold at once inside both parameter intervals. A parameter interval
 of a curved boundary arc is positive and at most one turn. A `TANGENT`
 constraint between two sketch entities states one contact point of their
 carriers, at the single position where the carriers touch.
+A constraint that the decoder does not type charges
+`sketch.constraint-not-supported`, and the solved sketch geometry stays. A
+constraint that the design states only as a native relation also charges
+`sketch.constraint-not-supported`.
 
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is
 `query = qSketchRegion(id + "<featureId>", <filterInnerLoops>);` selects
@@ -196,6 +270,9 @@ stored origin retains tangential translation. The stored x axis retains
 in-plane rotation. The normal carries the attachment sense.
 A sketch without a `plane` object on a created datum plane takes its frame
 from its `sketchMatrix` row, which is coplanar with that datum plane.
+When that row is absent or does not give a frame on the datum plane, the decoder
+takes the in-plane frame of the datum plane and charges `sketch.plane-assumed`.
+A sketch feature that the decoder does not map does not keep this charge.
 The top-level `sketches` array in `sketches.json` contains sketch rows.
 Each row identifies its sketch through `featureId`.
 Its `sketchMatrix` stores a row-major homogeneous 4 by 4 transform.
@@ -231,6 +308,8 @@ store query lists. `hasTwist` and `hasScale` enable twist and scale controls.
 the scale quantity. `trimEnds` stores a Boolean end-trim control.
 `pathOppositeDirection` reverses path travel; `extendToFullPath` extends
 travel to the full path.
+A sweep with a scale control states the scale as a linear ramp from unity to
+the stored end scale, and charges `sweep.scale-interpolation-assumed`.
 A sketch-edge path query has `queryType: "SKETCH_ENTITY"`,
 `historyType: "CREATION"`, `entityType: "EDGE"`, one `operationId` with the
 suffix `.wireOp`, and a `sketchEntityId`. The operation prefix identifies
@@ -243,9 +322,13 @@ placement. `midplane` selects a symmetric `thickness`. Otherwise,
 `thickness1` lies on the directed curve's right and `thickness2` on its left;
 `flipWall` exchanges the sides. A line with an increasing parameter interval
 is directed along its stored direction. The direction of a line with
-`endParam < startParam` is open (ONSHAPE-007). A closed circular or elliptical carrier's
+`endParam < startParam` is open (ONSHAPE-007). A one-sided thin wall on such a
+line takes its side from the stored line direction and charges
+`extrude.thin-not-supported`. A closed circular or elliptical carrier's
 `clockwise` field establishes its sense. The `MODEL` domain binds the
-feature to its Part Studio model.
+feature to its Part Studio model. A thin extrusion whose design feature the
+projection refuses, or which is in a Part Studio without a design layer, also
+charges `extrude.thin-not-supported`.
 
 `UP_TO_NEXT` ends on the first stored planar face that every ray of the profile
 meets. The Boolean operation does not select the face. The profile is a closed
@@ -277,7 +360,8 @@ Explicit `hand`, `modeled` and `cosmetic` fields state thread construction
 and presentation. `tipAngle` states the blind drill-point angle;
 `tipAngleStyle` can select `FLAT`, `DEGREE118` or `DEGREE135` instead.
 Boolean `depthToTip` selects the tip rather than the shoulder as the depth
-reference.
+reference. A `pitch` value that does not give a finite positive pitch charges
+`record.malformed`; the thread stays without a pitch.
 
 With `historyType: "CREATION"`, explicit feature and operation provenance
 refers to the creating feature. A later body feature can produce the selected
@@ -323,6 +407,11 @@ name the bindings in scope at the consuming feature. Expressions represent
 literal computation. A numeric quantity with a supported explicit `units`
 string uses that unit. A feature dependency identifies a consumed earlier
 feature in source operand order. Feature ordinals give timeline order.
+A parameter expression that contains `#` refers to a Part Studio variable. When
+no design parameter drives that value and the feature uses the parameter, the
+decoder keeps the evaluated value and charges `history.variable-evaluated`. A
+feature quantity that the decoder cannot prepare, or a variable reference that
+it cannot check, charges `record.malformed`.
 
 A `shell` feature stores `entities`, the faces to remove, as deterministic
 IDs in the consuming rollback state, `thickness` as a quantity, and
@@ -330,7 +419,9 @@ IDs in the consuming rollback state, `thickness` as a quantity, and
 form, which has no removed faces. A `false` `oppositeDirection` grows the
 wall into the input body and keeps its original outer boundary. A `true` value
 grows the wall outward and keeps the original boundary as the inner boundary.
-A removed face leaves an opening in either direction.
+A removed face leaves an opening in either direction. The decoder does not map
+the hollow form, a `true` `oppositeDirection`, or another shell form that it
+refuses; a valid record in such a form charges `shell.not-supported`.
 
 ## 5. Admission bounds
 
@@ -365,17 +456,29 @@ or the parse of its JSON stops at a resource bound, the part keeps only the
 digest of the stored bytes. Two directory records that name one stored span are
 one part with one give-up. A later member with the name of an
 earlier member adds no record when its method and stored bytes are equal to
-those of the earlier member. The decoder gives up each other later member with
-a repeated name.
+those of the earlier member; it charges `member.unreadable`. The decoder gives
+up each other later member with a repeated name. The give-up reason of a
+member names `member.unreadable` for an invalid name, a repeated name,
+encryption, an unsupported method, a failed open, JSON that does not parse, or
+a microversion that differs. For a failed open of an `export.step` member, the
+reason names `step.unreadable`. A member of a referenced studio whose captured
+manifest has no microversion is given up, and the reason names
+`member.unreadable`. The give-up of a member over a size bound or a part
+resource bound names no Onshape code.
 
-A member that the decoder reads stays an asset with its note. The decoder also
+A member that the decoder reads stays an asset with its note. A member with no
+bytes stays no asset and charges `container.empty-member`. The decoder also
 gives up such a member as an `archive-entry` part over its stored bytes when
 the `features` array of a feature history is absent, is not an array, or is
 longer than its bound, when the topology rows of a body details table are over
 their bound, or when the nested decode of `export.step` fails. The decoder then
 reads no feature history, topology table, or final geometry from the member.
 When the member is stored without compression, the part keeps only the digest
-of the stored bytes, because the asset holds the same bytes. When a part studio
+of the stored bytes, because the asset holds the same bytes. The reason of a `features.json`
+give-up for its `features` array names `history.not-supported`, and the reason
+of a give-up for a failed nested decode of `export.step` names
+`step.unreadable`.
+When a part studio
 has no feature history and its `export.step` fails, the part studio fails.
 The give-up of a member is the one loss for the feature history, final
 geometry, or assembly definition that the member holds.
@@ -456,16 +559,64 @@ gives aligned or opposed sense. A zero dot product leaves the sense unstated.
 CADIR decision: a decoder names each assembly record that it gives up by its
 source address, the definition member path and the JSON pointer of the record
 (`assemblies/<id>/definition.json#/rootAssembly/instances/1`). It gives up an
-instance without an `id`, an instance that it cannot map, and an instance
-whose `id` repeats at its level with different content. An instance whose
-`id` repeats with the same content drops nothing; the first instance stands.
+instance without an `id` and an instance that it cannot map; the give-up
+reason names `assembly.record-unsupported`. It gives up an instance whose `id`
+repeats at its level with different content; the reason names
+`assembly.record-repeated`. An instance whose `id` repeats with the same
+content drops nothing and charges `assembly.record-repeated`; the first
+instance stands. An occurrence whose `path` repeats with the same placement
+charges `assembly.record-repeated`. The decoder gives up an occurrence whose
+`path` repeats with a different placement, and the reason names
+`assembly.record-repeated`; the first placement stands. It gives up an
+occurrence that it cannot read, and the reason names
+`assembly.record-unsupported`; an occurrence `path` longer than the assembly
+path depth bound charges `assembly.record-unsupported` without a give-up.
 A mate whose connector path passes through a given-up instance drops with
 that instance; the give-up names the joint that the mate maps to. A mate
-whose `id` repeats at its level with different content is given up; the
-first joint stands. An `instances`, `features`, `occurrences`,
-`subAssemblies`, or `parts` field that holds no array is given up as one
-record. A field that holds more rows than the row limit is a bound, and the
-rows are not read.
+whose `id` repeats at its level with different content is given up, and the
+reason names `assembly.record-repeated`; the first joint stands. A mate whose
+`id` repeats with the same content charges `assembly.mate-unsupported`. An
+`instances`, `features`, `occurrences`, `subAssemblies`, or `parts` field that
+holds no array is given up as one record. The reason names
+`assembly.mate-unsupported` for `features` and `assembly.record-unsupported`
+for each other field. A field that holds more rows than the row limit is a
+bound, and the rows are not read; the field charges the same code.
+
+A `subAssemblies` record without an `instances` field decodes as an empty
+subassembly and charges `assembly.instances-missing`. The decoder gives up a
+`root_element` that is not a string or an object with a string `id`, a root
+assembly ID with a character outside the ID set, a subassembly element ID with
+such a character, and a definition without a readable `rootAssembly`; each
+give-up reason names `assembly.record-unsupported`. An absent definition member
+that the decoder did not give up charges `assembly.record-unsupported`. Each of
+these conditions charges `assembly.record-unsupported` without a give-up: expanded instances
+over their bound, subassembly expansion at the assembly path depth bound, an
+occurrence without a resolved `transform`, and an unresolved ancestor
+placement. In the last two cases the local placement stays unstated.
+
+An assembly feature whose `featureType` is not `mate` keeps its native response
+and charges `assembly.feature-unsupported`. A mate charges
+`assembly.mate-unsupported` and keeps its native response when it has no
+`featureData`, does not have two evaluated connectors, has a connector path or
+`mateType` that the decoder cannot read, or has a `mateType` outside the table.
+A `PLANAR` mate with an unstated sense charges `assembly.mate-frame-unresolved`
+and keeps its native response. Each other mapped mate with an unstated sense
+charges `assembly.mate-frame-unresolved`. A connector frame whose axes are not
+orthonormal within the document tolerance states no resolved frame and charges
+`assembly.mate-frame-unresolved`. A mate whose connector path passes through a
+subassembly reads `matedCS` in the coordinates of the placed part and charges
+`assembly.mate-frame-assumed` (ONSHAPE-011). A mate with mate parameters that
+are enabled or that the decoder does not classify keeps those parameters in
+its native response and charges `assembly.mate-limits-unresolved`. A
+`parameters` value of a mate that is not an array charges
+`assembly.record-unsupported`.
+
+The mate diagnostics bounds of section 5 apply to these mate notes. The
+decoder counts the notes that the bounds omit and charges one
+`assembly.mate-diagnostics-aggregated` with that count. When the expanded mate
+and parameter work reaches the row limit, the decoder charges
+`assembly.mate-work-limited` once and reads no further mates; the remaining
+feature responses stay assets.
 
 ### Part identity and final geometry
 
@@ -485,6 +636,12 @@ product definition. An `Assembly` instance resolves against the `subAssemblies`
 record with the same reference. External reference entries supply an omitted
 `documentMicroversion` through their `microversionId` when the document and
 element identify one microversion.
+
+A part that binds no final body charges `assembly.reference-unresolved`, and
+its definition leaves its members unstated. An instance whose product
+reference does not resolve, or a `Part` instance whose part record the decoder
+cannot read, charges `assembly.reference-unresolved`; the instance keeps the
+reference.
 
 A part definition lists the final bodies its instances bind. The definition of
 the Part Studio lists the bodies that no part instance binds. A body belongs to
@@ -550,6 +707,14 @@ magnitude, a reference, and a direction. `ruledSurface` stores `edges`,
 `ruledType`, direction and angle controls, `distance`, `referenceFaces`, and
 `vertexOverrides`. Overrides carry a vertex, direction, angle, boundary, and
 distance controls. `cornerType` selects the corner treatment.
+The design projection (section 3.2) does not type these three features and
+keeps their stored parameters. A `fill` charges
+`surface.fill-boundary-unresolved`, because its edge groups do not state the
+boundary traversal and the support-side conditions. A `boundarySurface` charges
+`surface.boundary-network-unsupported`, because its two profile arrays have no
+admitted CADIR surface network form. A `ruledSurface` charges
+`surface.ruled-frame-unsupported`, because its station frames, corner treatment
+and vertex overrides have no admitted line-section form.
 
 Surface extrusion and revolution use `bodyType: SURFACE` and
 `surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
@@ -560,26 +725,30 @@ Surface extrusion and revolution use `bodyType: SURFACE` and
 `deleteBodies` stores its body query in `entities`. The
 `compositePartOption` value `DELETE` removes the selected bodies;
 `DISSOLVE` is a distinct composite-part operation. `nonCompositeEntities`
-is a separate query list.
+is a separate query list. A `compositePartOption` other than `DELETE` charges
+`delete-bodies.form-unsupported`.
 
 `transform` stores its body query in `entities` and its mode in
 `transformType`. `TRANSLATION_3D` stores the three length components in
 `dx`, `dy`, and `dz`. `ROTATION` stores the axis query in
 `transformAxis` and the angle in `angle`; `oppositeDirection` reverses
 the angle. `makeCopy` leaves the selected bodies and adds one transformed
-copy.
+copy. A `transformType` other than `TRANSLATION_3D` or `ROTATION` charges
+`transform.form-unsupported`.
 
 `mirror` stores `patternType` as `PART` or `FACE`. The seed query is
 `entities` for parts and `faces` for faces. `mirrorPlane` selects the
 reflection plane. A part mirror with `operationType=NEW` creates separate
-bodies.
+bodies. A `patternType` other than `PART` or `FACE`, or a part mirror with
+another `operationType`, charges `mirror.form-unsupported`.
 
 `thicken` stores its surface query in `entities`. With `midplane=true`,
 `thickness` is the total symmetric thickness. Otherwise `thickness1`
 and `thickness2` are the normal and opposite-normal offsets;
 `oppositeDirection` exchanges their sides. `keepTools` retains the source
 sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
-result Boolean.
+result Boolean. A `true` `keepTools` has no typed thicken disposition and
+charges `thicken.form-unsupported`.
 
 `draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
 `pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
@@ -589,3 +758,10 @@ result Boolean.
 `enclose` stores its boundary query in `entities`, its result Boolean in
 `operationType`, `defaultScope`, and `booleanScope`, and tool retention
 in `keepTools`.
+
+The design projection (section 3.2) does not type `draft`, `rib` or `enclose`. A
+`draft` charges `draft.form-unsupported`, because the sign of the draft angle
+and the pull-side convention are unresolved. A `rib` charges
+`rib.form-unsupported`, because the rib merge scope and the wall-side
+convention are unresolved. An `enclose` charges `enclose.cells-unresolved`,
+because the enclosed cells have no containing-point selections.
