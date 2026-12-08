@@ -167,7 +167,14 @@ fn linear(source: &Source<'_>, context: &Context<'_, '_>, second: bool) -> Readi
         )
     } else {
         (
-            "direction",
+            if crate::reader::rows(source.record, "parameters")?
+                .iter()
+                .any(|row| row.get("parameterId").and_then(Value::as_str) == Some("directionOne"))
+            {
+                "directionOne"
+            } else {
+                "direction"
+            },
             "distance",
             "instanceCount",
             "oppositeDirection",

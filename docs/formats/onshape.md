@@ -574,7 +574,9 @@ angle. `oppositeDirection` reverses the offset distance.
 `faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
 `reapplyFeatures` selects regeneration of feature instances.
 
-A linear pattern stores `direction`, `distance`, and `instanceCount`.
+A linear pattern stores `directionOne`, `distance`, and `instanceCount`.
+Older stored features use `direction` for the first direction.
+When both parameters are present, `directionOne` selects the first direction.
 `hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
 `oppositeDirection` and `isCentered` control the first run.
 `oppositeDirectionTwo` and `isCenteredTwo` control the second run.
