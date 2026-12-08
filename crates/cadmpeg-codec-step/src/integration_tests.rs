@@ -85,6 +85,7 @@ use crate::{StepCodec, StepSchema, StepWriteOptions};
 
 mod measured_geometry;
 mod nist_pmi_conformance;
+mod validation_properties;
 
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
@@ -276,3 +277,4 @@ mod dimension_limits;
 mod tolerance_order;
 
 mod near_coincident_edges;
+mod reflected_and_visibility;

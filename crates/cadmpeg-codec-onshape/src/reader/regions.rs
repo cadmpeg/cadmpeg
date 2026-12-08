@@ -279,6 +279,29 @@ pub(super) fn profile(queries: &[Value], inputs: &topology::Inputs<'_>) -> Mappi
     })
 }
 
+pub(super) fn single_region(sketch: &SketchId, inputs: &topology::Inputs<'_>) -> Mapping<bool> {
+    let sketches = inputs.sketches.borrow();
+    let mut recovery = inputs
+        .regions
+        .try_borrow_mut()
+        .map_err(|_| "the sketch-region recovery state is already in use")?;
+    let Recovery { budget, loops } = &mut *recovery;
+    let topology = loops
+        .entry(sketch.as_str().to_owned())
+        .or_insert_with(|| source_loops(sketch.as_str(), &sketches, budget))
+        .as_ref()
+        .map_err(Clone::clone)?;
+    if topology.rings.len() != 1 {
+        return Ok(false);
+    }
+    for edge in &topology.open {
+        if !isolated(edge, topology, budget)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// The regions `qSketchRegion(sketch, true)` selects: every region not contained in another
 /// region, each with the loops directly inside it as holes. The whole sketch when no loop is
 /// contained. Two crossing loops keep the whole sketch; crossing loops among three or more, and

@@ -38,6 +38,21 @@ pub(crate) struct DesignHiddenOccurrence {
     /// Record indexes of the carriers that the path names before the target,
     /// in record order without repeats.
     pub(crate) ancestors: Vec<u32>,
+    /// What the record hides.
+    pub(crate) part: HiddenPart,
+}
+
+/// What a hidden-occurrence record hides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum HiddenPart {
+    /// The target occurrence.
+    Target,
+    /// The occurrence of this placement record of the design that the
+    /// target, an external occurrence, places; the target stays displayed.
+    Contained(u64),
+    /// An occurrence in a design that the target's design places in turn;
+    /// the target stays displayed.
+    Nested,
 }
 
 /// Decode every hidden-occurrence record of every Design `BulkStream`.
@@ -128,6 +143,32 @@ fn decode_stream_with_records(
         let Some(body) = bytes.get(start + 11..end) else {
             continue;
         };
+        // A path that reaches into the design an external occurrence places
+        // hides an occurrence there, not the external occurrence.
+        if let Some(path) = crate::xref::contained_component_path(&bytes[start..end]) {
+            let (Ok(target), Ok(ancestors)) = (
+                u32::try_from(path.placement_record_index),
+                path.owner_record_indices
+                    .iter()
+                    .map(|&owner| u32::try_from(owner))
+                    .collect::<Result<Vec<_>, _>>(),
+            ) else {
+                continue;
+            };
+            if occurrences.contains(&target) {
+                out.push(DesignHiddenOccurrence {
+                    id: format!("{stream}:design-hidden-occurrence#{entity}"),
+                    stream: stream.to_owned(),
+                    record_index: entity,
+                    target,
+                    ancestors,
+                    part: path
+                        .contained_record_index
+                        .map_or(HiddenPart::Nested, HiddenPart::Contained),
+                });
+            }
+            continue;
+        }
         let Some(path) = occurrence_path(body, occurrences) else {
             continue;
         };
@@ -146,6 +187,7 @@ fn decode_stream_with_records(
             record_index: entity,
             target,
             ancestors: distinct,
+            part: HiddenPart::Target,
         });
     }
     out
@@ -172,6 +214,34 @@ fn occurrence_path(body: &[u8], occurrences: &BTreeSet<u32>) -> Option<Vec<u32>>
         at += 1;
     }
     (!path.is_empty()).then_some(path)
+}
+
+/// Record on each external occurrence the placement records of its design
+/// whose occurrences a hidden-occurrence record hides inside it. A record
+/// that also names local owners of the external occurrence is left out: it
+/// hides the occurrence only inside some instances of those owners.
+pub(crate) fn record_contained(
+    references: &mut [XrefReference],
+    hidden: &[DesignHiddenOccurrence],
+) {
+    for entry in hidden {
+        let HiddenPart::Contained(record) = entry.part else {
+            continue;
+        };
+        if !entry.ancestors.is_empty() {
+            continue;
+        }
+        for reference in references.iter_mut().filter(|reference| {
+            reference.placement_source.as_ref().is_some_and(|source| {
+                source.stream == entry.stream
+                    && source.carrier_record_index == u64::from(entry.target)
+            })
+        }) {
+            if !reference.hidden_contained.contains(&record) {
+                reference.hidden_contained.push(record);
+            }
+        }
+    }
 }
 
 /// Mark each occurrence that a hidden-occurrence record names. An occurrence
@@ -277,9 +347,10 @@ pub(crate) fn apply_hidden_occurrences(
         }
         let mut named = false;
         for (index, entry) in hidden.iter().enumerate() {
-            if identities
-                .iter()
-                .any(|&(stream, record)| entry.stream == stream && entry.target == record)
+            if entry.part == HiddenPart::Target
+                && identities
+                    .iter()
+                    .any(|&(stream, record)| entry.stream == stream && entry.target == record)
                 && entry
                     .ancestors
                     .iter()

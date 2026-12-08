@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Validate line-fragment ordinals against the participating curve graph.
+//! Validate line and arc fragment ordinals against the participating curve graph.
 
 use super::super::{
     analytic_segment_intersections, arrangement_circle_angles, arrangement_node,
@@ -24,7 +24,9 @@ pub(super) fn validate(
     if entities.iter().any(|entity| {
         !matches!(
             &entity.geometry,
-            SketchGeometry::Curve(PlanarCurve::Line { .. })
+            SketchGeometry::Curve(
+                PlanarCurve::Line { .. } | PlanarCurve::Arc { .. } | PlanarCurve::Circle { .. }
+            )
         )
     }) {
         return Ok(false);
@@ -38,7 +40,7 @@ pub(super) fn validate(
     };
     Ok(pieces.iter().all(|piece| {
         let ProfileBoundarySegment::Line { start: a, end: b } = piece else {
-            return false;
+            return is_arc_edge(piece, &edges, tolerance);
         };
         edges.iter().any(|edge| {
             let ProfileBoundarySegment::Line { start: c, end: d } = edge else {
@@ -48,6 +50,57 @@ pub(super) fn validate(
                 || (point_distance(*a, *d) <= tolerance && point_distance(*b, *c) <= tolerance)
         })
     }))
+}
+
+/// Whether `piece` is an arc with the extent of one arc edge on its circle,
+/// in either traversal direction. A full-turn piece is an edge when the arc
+/// edges on its circle together make one turn.
+fn is_arc_edge(
+    piece: &ProfileBoundarySegment,
+    edges: &[ProfileBoundarySegment],
+    tolerance: f64,
+) -> bool {
+    use std::f64::consts::TAU;
+    let ProfileBoundarySegment::Arc {
+        center,
+        radius,
+        start_angle,
+        end_angle,
+    } = piece
+    else {
+        return false;
+    };
+    let angular = tolerance / radius.get();
+    let extent = |from: f64, to: f64| (from.min(to).rem_euclid(TAU), (to - from).abs());
+    let (start, sweep) = extent(*start_angle, *end_angle);
+    let on_circle = edges
+        .iter()
+        .filter_map(|edge| {
+            let ProfileBoundarySegment::Arc {
+                center: other,
+                radius: other_radius,
+                start_angle: from,
+                end_angle: to,
+            } = edge
+            else {
+                return None;
+            };
+            (point_distance(*center, *other) <= tolerance
+                && (radius.get() - other_radius.get()).abs() <= tolerance)
+                .then(|| extent(*from, *to))
+        })
+        .collect::<Vec<_>>();
+    if sweep >= TAU - angular {
+        let turn = on_circle
+            .iter()
+            .map(|(_, other_sweep)| other_sweep)
+            .sum::<f64>();
+        return (turn - TAU).abs() <= angular;
+    }
+    on_circle.iter().any(|(other_start, other_sweep)| {
+        let offset = (start - other_start).rem_euclid(TAU);
+        (sweep - other_sweep).abs() <= angular && (offset <= angular || TAU - offset <= angular)
+    })
 }
 
 /// Whether the piece that each member names lies on the boundary: the

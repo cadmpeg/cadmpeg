@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Preserve a complete exterior loop across subdivisions by other sketch lines.
+//! Preserve a complete exterior loop across subdivisions by other sketch curves.
 
 use super::{
     bounds_meet, curve_arrangement_faces, CodecError, DecodeContext, ExcludedIsland, Point2,
@@ -87,40 +87,57 @@ pub(in crate::design) fn resolve_rings(
         }
         ring_faces.extend(faces);
     }
-    let cost = ring_faces
+    let Some(boxes) = ring_faces
         .iter()
-        .try_fold(0usize, |count, face| count.checked_add(face.polyline.len()))
-        .and_then(|count| count.checked_mul(count))
-        .and_then(|count| count.checked_mul(4));
-    if !cost.is_some_and(|cost| work.arrangement.charge_by(cost)) {
-        work.arrangement_skipped.set(true);
+        .map(|face| super::polyline_bounds(&face.polyline))
+        .collect::<Option<Vec<_>>>()
+    else {
         return Ok(None);
-    }
-    let exteriors = ring_faces
+    };
+    let Some(loops) = ring_faces
         .iter()
-        .enumerate()
-        .filter(|(index, outer)| {
-            ring_faces.iter().enumerate().all(|(other, inner)| {
-                index == &other
-                    || super::polygon_strictly_contains(&outer.polyline, &inner.polyline)
-            })
-        })
-        .map(|(index, _)| index)
-        .collect::<Vec<_>>();
+        .map(|face| super::CertifiedProfileLoop::new(face.pieces.clone()))
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Ok(None);
+    };
+    let mut exteriors = Vec::new();
+    for (index, outer) in ring_faces.iter().enumerate() {
+        let others = || (0..ring_faces.len()).filter(move |other| *other != index);
+        if !others().all(|other| box_holds(boxes[index], boxes[other])) {
+            continue;
+        }
+        for other in others() {
+            if !charge_pair(work, &outer.polyline, &ring_faces[other].polyline, 2) {
+                return Ok(None);
+            }
+        }
+        if others().all(|other| loops[index].strictly_contains(&loops[other])) {
+            exteriors.push(index);
+        }
+    }
     let [exterior] = exteriors.as_slice() else {
         return Ok(None);
     };
     let holes = ring_faces
         .iter()
+        .zip(&boxes)
+        .zip(&loops)
         .enumerate()
         .filter(|(index, _)| index != exterior)
+        .map(|(_, ((face, bounds), loop_))| (face, *bounds, loop_))
         .collect::<Vec<_>>();
-    for (index, (_, left)) in holes.iter().enumerate() {
-        for (_, right) in &holes[index + 1..] {
-            if super::polygon_edges(&left.polyline).any(|a| {
-                super::polygon_edges(&right.polyline).any(|b| super::segments_intersect(a, b))
-            }) || super::polygon_strictly_contains(&left.polyline, &right.polyline)
-                || super::polygon_strictly_contains(&right.polyline, &left.polyline)
+    for (index, (left, left_box, left_loop)) in holes.iter().enumerate() {
+        for (right, right_box, right_loop) in &holes[index + 1..] {
+            if !boxes_meet(*left_box, *right_box) {
+                continue;
+            }
+            if !charge_pair(work, &left.polyline, &right.polyline, 5) {
+                return Ok(None);
+            }
+            if !super::certified_pieces_separated(&left_loop.pieces, &right_loop.pieces)
+                || left_loop.strictly_contains(right_loop)
+                || right_loop.strictly_contains(left_loop)
             {
                 return Ok(None);
             }
@@ -156,7 +173,7 @@ pub(in crate::design) fn resolve_rings(
         ctx,
         true
     )?);
-    for (_, hole) in holes {
+    for (hole, _, hole_loop) in holes {
         let mut owners = Vec::new();
         for (index, region) in regions.iter().enumerate() {
             let SketchProfileRegion::Trimmed { outer_boundary, .. } = region else {
@@ -177,7 +194,10 @@ pub(in crate::design) fn resolve_rings(
                 work.arrangement_skipped.set(true);
                 return Ok(None);
             }
-            if super::polygon_strictly_contains(&face.polyline, &hole.polyline)
+            let Some(face_loop) = super::CertifiedProfileLoop::new(face.pieces.clone()) else {
+                return Ok(None);
+            };
+            if face_loop.strictly_contains(hole_loop)
                 && hole
                     .polyline
                     .iter()
@@ -233,30 +253,30 @@ pub(in crate::design) fn resolve(
     let selected_faces = geometric!(curve_arrangement_faces(
         sketch, &selected, tolerance, work, ctx, true
     )?);
-    let mut matching = selected_faces
+    let mut selection = None;
+    for face in selected_faces
         .iter()
-        .filter(|face| face.ring.has_curves(&members));
-    let selection = geometric!(matching.next());
-    if matching.next().is_some()
-        || !selection.ring.matches_members(&members)
-        || selection
-            .holes
-            .as_ref()
-            .is_none_or(|holes| !holes.is_empty())
-        || selection.excluded_island != ExcludedIsland::Absent
+        .filter(|face| face.ring.has_curves(&members))
     {
-        return Ok(None);
+        if !face.ring.matches_members(&members)
+            || face.holes.as_ref().is_none_or(|holes| !holes.is_empty())
+            || face.excluded_island != ExcludedIsland::Absent
+            || !incidence::validate(
+                &selected,
+                program,
+                &face.ring.boundary,
+                tolerance,
+                work,
+                ctx,
+            )?
+        {
+            continue;
+        }
+        if selection.replace(face).is_some() {
+            return Ok(None);
+        }
     }
-    if !incidence::validate(
-        &selected,
-        program,
-        &selection.ring.boundary,
-        tolerance,
-        work,
-        ctx,
-    )? {
-        return Ok(None);
-    }
+    let selection = geometric!(selection);
     let faces = geometric!(curve_arrangement_faces(
         sketch, entities, tolerance, work, ctx, true
     )?);
@@ -286,6 +306,41 @@ pub(in crate::design) fn resolve(
     Ok((!regions.is_empty()).then_some(regions))
 }
 
+/// Whether box `outer` holds box `inner`.
+fn box_holds(outer: [Point2; 2], inner: [Point2; 2]) -> bool {
+    outer[0].u <= inner[0].u
+        && outer[0].v <= inner[0].v
+        && inner[1].u <= outer[1].u
+        && inner[1].v <= outer[1].v
+}
+
+/// Whether boxes `left` and `right` share a point.
+fn boxes_meet(left: [Point2; 2], right: [Point2; 2]) -> bool {
+    left[0].u <= right[1].u
+        && right[0].u <= left[1].u
+        && left[0].v <= right[1].v
+        && right[0].v <= left[1].v
+}
+
+/// Charge `passes` vertex-by-vertex passes over `left` and `right`. A refused
+/// charge marks the arrangement search skipped.
+fn charge_pair(
+    work: &ProfileGeometryWork,
+    left: &[Point2],
+    right: &[Point2],
+    passes: usize,
+) -> bool {
+    let charged = left
+        .len()
+        .checked_mul(right.len())
+        .and_then(|cost| cost.checked_mul(passes))
+        .is_some_and(|cost| work.arrangement.charge_by(cost));
+    if !charged {
+        work.arrangement_skipped.set(true);
+    }
+    charged
+}
+
 fn supports_entities(
     sketch: &crate::design::sketches::Sketch,
     entities: &[crate::design::sketches::SketchEntity],
@@ -295,7 +350,12 @@ fn supports_entities(
             || entity.construction
             || matches!(
                 &entity.geometry,
-                SketchGeometry::Curve(PlanarCurve::Line { .. } | PlanarCurve::Point(_))
+                SketchGeometry::Curve(
+                    PlanarCurve::Line { .. }
+                        | PlanarCurve::Point(_)
+                        | PlanarCurve::Arc { .. }
+                        | PlanarCurve::Circle { .. }
+                )
             )
     })
 }
