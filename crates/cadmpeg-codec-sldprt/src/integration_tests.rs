@@ -795,6 +795,8 @@ mod default_properties;
 
 mod weldment_refusal;
 
+mod class_map_reconciliation;
+
 mod partial_decode;
 
 mod partition_sketches;
