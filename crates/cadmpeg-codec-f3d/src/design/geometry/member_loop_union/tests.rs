@@ -841,3 +841,120 @@ fn a_hole_ring_that_crosses_a_chord_of_the_exterior_ring_is_its_hole() {
     assert_eq!(outer, ring_curves(0));
     assert_eq!(holes, [ring_curves(1)]);
 }
+
+#[test]
+fn an_unnamed_circle_inside_the_selected_exterior_preserves_the_native_selection() {
+    let (sketch, mut entities, members) = divided_rectangle();
+    entities.push(SketchEntity::new(
+        SketchEntityId::mint("synthetic:test:id#island").unwrap(),
+        sketch.id.clone(),
+        SketchGeometry::circle(
+            Point2::new(1.0, 1.0),
+            cadmpeg_ir::scalar::Length::new(0.25).unwrap(),
+        )
+        .unwrap(),
+    ));
+    assert!(selected(&sketch, &entities, &members).is_none());
+}
+
+/// The right half of the unit disk: an arc from `-PI / 2` to `PI / 2`, its
+/// closing diameter from the top to the bottom, and a radius from the
+/// origin to `(1, 0)` that divides it into two quarters.
+fn divided_half_disk() -> (Sketch, Vec<SketchEntity>) {
+    use cadmpeg_ir::scalar::{Angle, Length};
+    use std::f64::consts::FRAC_PI_2;
+    let (sketch, _, _) = divided_rectangle();
+    let entity = |name: &str, geometry| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("synthetic:test:id#{name}")).unwrap(),
+            sketch.id.clone(),
+            geometry,
+        )
+    };
+    let entities = vec![
+        entity(
+            "arc",
+            SketchGeometry::arc(
+                Point2::new(0.0, 0.0),
+                Length::new(1.0).unwrap(),
+                Angle::new(-FRAC_PI_2).unwrap(),
+                Angle::new(FRAC_PI_2).unwrap(),
+            )
+            .unwrap(),
+        ),
+        entity(
+            "diameter",
+            SketchGeometry::line(Point2::new(0.0, 1.0), Point2::new(0.0, -1.0)).unwrap(),
+        ),
+        entity(
+            "radius",
+            SketchGeometry::line(Point2::new(0.0, 0.0), Point2::new(1.0, 0.0)).unwrap(),
+        ),
+    ];
+    (sketch, entities)
+}
+
+/// The regions that the arc, diameter and radius members with these
+/// directions and piece words select.
+fn half_disk_quarter(members: [(bool, [u32; 2]); 3]) -> Option<Vec<SketchProfileRegion>> {
+    let (sketch, entities) = divided_half_disk();
+    let program = entities
+        .iter()
+        .zip(members)
+        .map(|(entity, (reversed, fields))| {
+            (
+                SketchEntityUse {
+                    entity: entity.id().clone(),
+                    reversed,
+                },
+                fields,
+            )
+        })
+        .collect::<Vec<_>>();
+    crate::test_support::with_decode_context(|ctx| {
+        resolve(
+            &sketch,
+            &entities,
+            &program,
+            LOOP_UNION_TOLERANCE,
+            &ProfileGeometryWork::new(),
+            ctx,
+        )
+    })
+    .unwrap()
+}
+
+/// The arc interval of the one region in `regions`.
+fn quarter_arc_interval(regions: &[SketchProfileRegion]) -> [f64; 2] {
+    let [SketchProfileRegion::Trimmed { outer_boundary, .. }] = regions else {
+        panic!("one trimmed region");
+    };
+    let arcs = outer_boundary
+        .iter()
+        .filter(|use_| use_.entity.as_str().ends_with("#arc"))
+        .map(|use_| use_.parameter_range.endpoints())
+        .collect::<Vec<_>>();
+    let [interval] = arcs.as_slice() else {
+        panic!("one arc use");
+    };
+    *interval
+}
+
+#[test]
+fn arc_piece_words_select_one_quarter_of_a_split_arc() {
+    use std::f64::consts::FRAC_PI_2;
+    let upper = half_disk_quarter([(false, [2, 2]), (false, [1, 2]), (false, [1, 1])]).unwrap();
+    let [start, end] = quarter_arc_interval(&upper);
+    assert!(start.abs() < LOOP_UNION_TOLERANCE);
+    assert!((end - FRAC_PI_2).abs() < LOOP_UNION_TOLERANCE);
+    let lower = half_disk_quarter([(false, [1, 2]), (false, [2, 2]), (true, [1, 1])]).unwrap();
+    let [start, end] = quarter_arc_interval(&lower);
+    assert!((start + FRAC_PI_2).abs() < LOOP_UNION_TOLERANCE);
+    assert!(end.abs() < LOOP_UNION_TOLERANCE);
+}
+
+#[test]
+fn an_arc_piece_word_that_names_the_other_quarter_stays_native() {
+    assert!(half_disk_quarter([(false, [1, 2]), (false, [1, 2]), (false, [1, 1])]).is_none());
+    assert!(half_disk_quarter([(false, [2, 2]), (false, [2, 2]), (true, [1, 1])]).is_none());
+}
