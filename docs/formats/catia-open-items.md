@@ -309,7 +309,7 @@ terminal meaning remain unresolved. Exact framing does not supply those roles.
 
 **Known.** `catia.md` §6.3 "A B-family scalar class-`25` parameter map" defines the complete affine and sampled maps, allocation addressing forms, sites, fit tolerance, and adjacent class-`06` use-pair framing. The same section defines the target and source representation order and the width-coded allocation addresses. B-family class `25` and A8 class `25` have separate headers and payloads. Two-operand scalar maps retain exact sample pairing and source positions. The separate A8 sampled parameter map is defined in §6.7. An A-family scalar sampled map can carry more than twelve site pairs. Its operands select the same representations as its class-`62` owner occurrences.
 
-**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84` separately. Obtain a complete witness before admitting an unlisted scalar selector.
+**Need.** Transfer the wider A-family sampled map and its selected representations. Establish the address semantics for the remaining operand forms through independent owner and carrier relations. Resolve the multi-operand payloads beginning `83` or `84`, as well as the `82 <ref1> <ref2> 0a 05 00` dual-carrier extrusion directrix selector (`0x0005`) and field roles, separately. Obtain a complete witness before admitting an unlisted scalar selector.
 
 **Conflict.** A record-distance reading and a weighted-address reading can select different wrappers for a backward-distance operand. Their parameter ranges do not distinguish the alternatives when the selected wrappers have no evaluable domain.
 
@@ -597,11 +597,11 @@ sides. Change the lower trim, save again, and compare the side operands,
 endpoint selectors, support limits and ring records to identify the
 stored endpoint relation.
 
-### SN-42. `b2 03 2c` extrusion tail flags and `b2 03 27` extended bitmasks
+### SN-42. `b2 03 2c` extrusion tail flags, `b2 03 27` extended bitmasks, and `a5 03 39` 48-byte tail
 
-**Question.** What roles do the 2-byte and 8-byte tails on `b2 03 2c` extrusions carry, and which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes?
+**Question.** What roles do 8-byte or non-direct 2-byte tails on `b2 03 2c` extrusions carry, which additional `layout`/`frame` bits can occur on `b2 03 27` bitmask planes, and what is the field layout of the 48-byte `a5 03 39` tail?
 
-**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`. Extrusion `b2 03 2c` carriers admit 2-byte (`byte % 4 == 1`) or 8-byte tails after `[v_lim0, v_lim1]`.
+**Known.** `catia.md` §6.5 defines `b2 03 27` bitmask planes for `(layout & 0x8f) == 0x84` and `08 <mask> <frame>` with `frame` in `0x18..=0x1f`, and direct `b2 03 2c` extrusions with controls `05 05` or `[01|05, 29]`. Consolidated `b2 03 2c` carriers with other controls or 8-byte tails and `a5 03 39` guide-curve surfaces return `None` in journal carrier binding until settled.
 
 **Need.** Author extrusions with varied draft/extension limits and bitmask planes across tilted axes and compare the tail bytes and layout masks.
 

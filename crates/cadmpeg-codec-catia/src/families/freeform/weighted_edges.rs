@@ -34,7 +34,7 @@ use crate::families::consolidated::parameter_representation::{
 use crate::families::consolidated::records::class25::{self, Class25SourceRelation};
 use crate::wire::bytes::{allocation_reference, AllocationReference, AllocationReferenceEncoding};
 use crate::wire::compact_unsigned::CompactUnsigned;
-use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord};
+use crate::wire::records::{ConsolidatedFamily, ConsolidatedRecord, SourceExtent};
 
 const PLANE_OFFSET_TOLERANCE: f64 = 2.0e-3;
 const PARAMETER_TOLERANCE: f64 = 1.0e-9;
@@ -64,6 +64,44 @@ struct Plan {
 pub(in crate::families) struct AttachResult {
     pub(in crate::families) edges: usize,
     pub(in crate::families) pcurves: usize,
+}
+
+type LiftedCandidate<'a> = (&'a ConsolidatedRecord, Option<[f64; 2]>, Option<u64>);
+
+fn collect_uncompressed_candidates<'a>(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    journal: &AllocationJournal<'a>,
+    owners: &OwnerClosureIndex,
+    node_index: usize,
+    map_record: Option<(&ConsolidatedRecord, usize)>,
+) -> Vec<LiftedCandidate<'a>> {
+    let mut map_ranges: HashMap<usize, [f64; 2]> = HashMap::new();
+    let mut map_direct: Vec<LiftedCandidate<'a>> = Vec::new();
+    if let Some((record, map_index)) = map_record {
+        for (rep, opt_range) in
+            uncompressed_map_candidates(data, sources, journal, record, map_index)
+        {
+            if let (Some(rep_idx), Some(r)) = (
+                journal.index(rep.source_index(), rep.source_range().start),
+                opt_range,
+            ) {
+                map_ranges.insert(rep_idx, r);
+            }
+            map_direct.push((rep, opt_range, None));
+        }
+    }
+    let mut candidates: Vec<LiftedCandidate<'a>> = owners
+        .all_edge_occurrences(node_index)
+        .iter()
+        .filter_map(|occ| {
+            let rep = journal.record(occ.representation_index)?;
+            let opt_range = map_ranges.get(&occ.representation_index).copied();
+            Some((rep, opt_range, Some(occ.face_tag)))
+        })
+        .collect();
+    candidates.extend(map_direct);
+    candidates
 }
 
 fn rounds_to_stored(exact: cadmpeg_ir::math::Point3, stored: cadmpeg_ir::math::Point3) -> bool {
@@ -98,20 +136,22 @@ fn endpoint_address(
     value: u32,
     encoding: AllocationReferenceEncoding,
 ) -> Option<u64> {
-    let base = journal.address(origin)?;
-    let address = match encoding {
+    let record = match encoding {
         AllocationReferenceEncoding::BackwardDistance | AllocationReferenceEncoding::WidthCoded => {
-            base.checked_sub(u64::from(value))?
+            let base = journal.address(origin)?;
+            let address = base.checked_sub(u64::from(value))?;
+            journal.resolve_address(origin, address)?
         }
-        AllocationReferenceEncoding::OwnedChild
-        | AllocationReferenceEncoding::TaggedU8
+        AllocationReferenceEncoding::OwnedChild => journal.resolve_owned_child(origin, value)?,
+        AllocationReferenceEncoding::TaggedU8
         | AllocationReferenceEncoding::TaggedU16
         | AllocationReferenceEncoding::TaggedU24 => {
-            base.checked_add(u64::from(value))?.checked_add(1)?
+            let base = journal.address(origin)?;
+            let address = base.checked_add(u64::from(value))?.checked_add(1)?;
+            journal.resolve_address(origin, address)?
         }
         AllocationReferenceEncoding::Selector2 => return None,
     };
-    let record = journal.resolve_address(origin, address)?;
     if record.family() != ConsolidatedFamily::B || record.class() != 0x5d {
         return None;
     }
@@ -128,7 +168,7 @@ fn curve_record<'a>(
     let is_class25 = |record: &ConsolidatedRecord| {
         matches!(
             (record.family(), record.class()),
-            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x25)
+            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
         )
     };
     let record = match encoding {
@@ -138,10 +178,16 @@ fn curve_record<'a>(
             .filter(|candidate| is_class25(candidate))
             .or_else(|| journal.resolve_weighted_distance(origin, value)),
         AllocationReferenceEncoding::OwnedChild => journal.resolve_owned_child(origin, value),
-        AllocationReferenceEncoding::Selector2
-        | AllocationReferenceEncoding::TaggedU8
+        AllocationReferenceEncoding::TaggedU8
         | AllocationReferenceEncoding::TaggedU16
-        | AllocationReferenceEncoding::TaggedU24 => None,
+        | AllocationReferenceEncoding::TaggedU24 => journal.resolve_address(
+            origin,
+            journal
+                .address(origin)?
+                .checked_add(u64::from(value))?
+                .checked_add(1)?,
+        ),
+        AllocationReferenceEncoding::Selector2 => None,
     }?;
     is_class25(record).then_some(record)
 }
@@ -149,6 +195,54 @@ fn curve_record<'a>(
 struct CompactEdgeEndpoints {
     start_vertex: AllocationReference,
     end_vertex: AllocationReference,
+}
+
+fn uncompressed_map_candidates<'a>(
+    data: &[u8],
+    sources: &[Vec<SourceExtent>],
+    journal: &AllocationJournal<'a>,
+    map_record: &ConsolidatedRecord,
+    map_index: usize,
+) -> Vec<(&'a ConsolidatedRecord, Option<[f64; 2]>)> {
+    let mut out = Vec::new();
+    let Some(payload) = map_record.payload_bytes(data, sources) else {
+        return out;
+    };
+    let Some(count) = payload.first().and_then(|byte| byte.checked_sub(0x80)) else {
+        return out;
+    };
+    let mut at = 1usize;
+    let mut refs = Vec::new();
+    for _ in 0..usize::from(count).min(2) {
+        let Some(rep_ref) = allocation_reference(&payload, &mut at) else {
+            break;
+        };
+        refs.push(rep_ref);
+    }
+    let mut ranges: [Option<[f64; 2]>; 2] = [None, None];
+    if matches!(
+        payload.get(at..at + 3),
+        Some([0x0a | 0x0b, 0x03 | 0x05, 0x00])
+    ) {
+        let mut view = cadmpeg_core::decode::View::over_retained(&payload[at + 3..]);
+        if let (Some(t0), Some(t1)) = (view.f64_le(), view.f64_le()) {
+            if t0.is_finite() && t1.is_finite() && t0 < t1 {
+                ranges[0] = Some([t0, t1]);
+            }
+        }
+        let _accuracy = view.f64_le();
+        if let (Some(s0), Some(s1)) = (view.f64_le(), view.f64_le()) {
+            if s0.is_finite() && s1.is_finite() && s0 < s1 {
+                ranges[1] = Some([s0, s1]);
+            }
+        }
+    }
+    for (slot, rep_ref) in refs.into_iter().enumerate() {
+        if let Some(rep) = super::standard_carriers::resolve_ref(journal, map_index, rep_ref) {
+            out.push((rep, ranges.get(slot).copied().flatten()));
+        }
+    }
+    out
 }
 
 fn parse_four_ref_edge_node(payload: &[u8]) -> Option<CompactEdgeEndpoints> {
@@ -176,6 +270,7 @@ fn parse_four_ref_edge_node(payload: &[u8]) -> Option<CompactEdgeEndpoints> {
 
 fn decode_representation_candidates(
     data: &[u8],
+    sources: &[Vec<SourceExtent>],
     record: &ConsolidatedRecord,
     opt_range: Option<[f64; 2]>,
     jets: &HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
@@ -190,14 +285,10 @@ fn decode_representation_candidates(
                     &ConsolidatedCarrierChart::Identity,
                     refusal,
                 ) {
-                    let support_ref =
-                        record
-                            .payload()
-                            .and_then(|range| data.get(range))
-                            .and_then(|payload| {
-                                let mut at = 0;
-                                allocation_reference(payload, &mut at)
-                            });
+                    let support_ref = record.payload_bytes(data, sources).and_then(|payload| {
+                        let mut at = 0;
+                        allocation_reference(&payload, &mut at)
+                    });
                     out.push((
                         pcurve,
                         opt_range.unwrap_or_else(|| jet.range.endpoints()),
@@ -205,14 +296,18 @@ fn decode_representation_candidates(
                     ));
                 }
             } else if let Some((support_ref, pcurve, range)) =
-                super::standard_carriers::decode_u32_jet_pcurve(data, record, refusal)
+                super::standard_carriers::decode_u32_jet_pcurve_in_sources(
+                    data, sources, record, refusal,
+                )
             {
                 out.push((pcurve, opt_range.unwrap_or(range), Some(support_ref)));
             }
         }
         (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x21) => {
             if let Some((support_ref, nurbs, range)) =
-                super::standard_carriers::decode_u32_bspline_pcurve(data, record)
+                super::standard_carriers::decode_u32_bspline_pcurve_in_sources(
+                    data, sources, record,
+                )
             {
                 out.push((
                     PcurveGeometry::Nurbs { nurbs },
@@ -222,18 +317,38 @@ fn decode_representation_candidates(
             }
         }
         (ConsolidatedFamily::B, 0x18) => {
-            let Some(payload) = record.payload().and_then(|range| data.get(range)) else {
+            let Some(payload) = record.payload_bytes(data, sources) else {
                 return out;
             };
             let mut at = 0;
-            let Some(support_ref) = allocation_reference(payload, &mut at) else {
+            let Some(support_ref) = allocation_reference(&payload, &mut at) else {
                 return out;
             };
+            if payload.get(at..at + 2) == Some(&[0x00, 0x00]) && payload.len() == at + 50 {
+                let mut view = cadmpeg_core::decode::View::over_retained(&payload[at + 2..]);
+                if let (Some(u0), Some(v0), Some(du), Some(dv), Some(t0), Some(t1)) = (
+                    view.f64_le(),
+                    view.f64_le(),
+                    view.f64_le(),
+                    view.f64_le(),
+                    view.f64_le(),
+                    view.f64_le(),
+                ) {
+                    let range = opt_range.unwrap_or([t0, t1]);
+                    if range[0].is_finite() && range[1].is_finite() && range[0] < range[1] {
+                        if let Ok(line) =
+                            LinePcurve::try_new(Point2::new(u0, v0), Point2::new(du, dv))
+                        {
+                            out.push((PcurveGeometry::Line(line), range, Some(support_ref)));
+                        }
+                    }
+                }
+            }
             if let Some(range) = opt_range {
                 let mut cu_at = 0;
-                if let Some(operand) = CompactUnsigned::read(payload, &mut cu_at) {
+                if let Some(operand) = CompactUnsigned::read(&payload, &mut cu_at) {
                     if let Some(side) =
-                        chart_side_payload(payload, record.byte_offset(), operand.value())
+                        chart_side_payload(&payload, record.byte_offset(), operand.value())
                     {
                         for sign in [1.0, -1.0] {
                             if sign < 0.0 && !side.line.sign_ambiguous {
@@ -276,8 +391,11 @@ struct LiftedPlanContext<'a> {
     ctx: &'a DecodeContext<'a>,
     ir: &'a CadIr,
     data: &'a [u8],
+    sources: &'a [Vec<SourceExtent>],
     journal: &'a AllocationJournal<'a>,
     a5_by_pos: &'a HashMap<usize, &'a cadmpeg_ir::geometry::nurbs::NurbsSurface>,
+    a5_multi_extent_cache:
+        &'a std::cell::RefCell<HashMap<usize, Option<cadmpeg_ir::geometry::nurbs::NurbsSurface>>>,
     jets: &'a HashMap<usize, crate::wire::records::ConsolidatedPcurve>,
     planes: &'a HashMap<usize, crate::families::b2::records::B2PlaneCarrier>,
     cylinders: &'a HashMap<usize, crate::families::b2::records::B2Cylinder>,
@@ -313,33 +431,64 @@ fn resolve_support_surface_and_chart<'a>(
         {
             match (support_rec.family(), support_rec.class()) {
                 (ConsolidatedFamily::A, 0x34) => {
-                    if let Some(nurbs) = env.a5_by_pos.get(&support_rec.byte_offset()) {
+                    let pos = support_rec.byte_offset();
+                    if let Some(nurbs) = env.a5_by_pos.get(&pos) {
                         return Some((
                             SolvedSurfaceGeometry::Nurbs((*nurbs).clone()),
                             ConsolidatedCarrierChart::Identity,
                             matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
                         ));
                     }
-                    if let Some(owned) =
-                        crate::families::a5a8::records::a5_owned_surfaces_from_records(
+                    if let Some(cached) = env.a5_multi_extent_cache.borrow().get(&pos) {
+                        return cached.clone().map(|nurbs| {
+                            (
+                                SolvedSurfaceGeometry::Nurbs(nurbs),
+                                ConsolidatedCarrierChart::Identity,
+                                matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
+                            )
+                        });
+                    }
+                    let decoded =
+                        match crate::families::a5a8::records::a5_surface_from_record_in_sources(
                             env.data,
-                            std::slice::from_ref(support_rec),
+                            env.sources,
+                            support_rec,
                             refusal,
                         )
                         .ok()
-                        .and_then(|v| v.into_iter().next())
-                    {
+                        .flatten()
+                        .map(|owned| owned.geometry)
+                        {
+                            Some(nurbs) => Some(nurbs),
+                            None => match super::standard_carriers::decode_u32_nurbs_surface(
+                                env.ctx,
+                                env.data,
+                                env.sources,
+                                support_rec,
+                                refusal,
+                            ) {
+                                Ok(nurbs) => nurbs,
+                                Err(_) => return None,
+                            },
+                        };
+                    env.a5_multi_extent_cache
+                        .borrow_mut()
+                        .insert(pos, decoded.clone());
+                    if let Some(nurbs) = decoded {
                         return Some((
-                            SolvedSurfaceGeometry::Nurbs(owned.geometry),
+                            SolvedSurfaceGeometry::Nurbs(nurbs),
                             ConsolidatedCarrierChart::Identity,
                             matches!(face_surface, Some(SolvedSurfaceGeometry::Nurbs(_))),
                         ));
                     }
                 }
                 (ConsolidatedFamily::B, 0x27) => {
-                    if let Some(b2_plane) =
-                        super::standard_carriers::decode_b2_plane(env.data, support_rec, env.planes)
-                    {
+                    if let Some(b2_plane) = super::standard_carriers::decode_b2_plane_in_sources(
+                        env.data,
+                        env.sources,
+                        support_rec,
+                        env.planes,
+                    ) {
                         return Some((
                             SolvedSurfaceGeometry::Plane(b2_plane),
                             ConsolidatedCarrierChart::Identity,
@@ -523,6 +672,8 @@ fn build_general_lifted_plan(
             .max(LIFTED_ENDPOINT_TOLERANCE_MM)
     });
 
+    let mut chosen: Option<Plan> = None;
+
     for &(rep, opt_range, opt_face_tag) in candidates {
         let Some(rep_index) = journal.index(rep.source_index(), rep.source_range().start) else {
             continue;
@@ -546,6 +697,18 @@ fn build_general_lifted_plan(
                 .collect();
             unique_matching_coedge(&matching)
         });
+        if chosen.is_some()
+            && coedge_index.is_none_or(|ci| {
+                !ir.geometry.coedges[ci].pcurves.is_empty()
+                    || chosen.as_ref().is_some_and(|plan| {
+                        plan.face_pcurves
+                            .iter()
+                            .any(|(existing, ..)| *existing == ci)
+                    })
+            })
+        {
+            continue;
+        }
         let face_surface = coedge_index
             .and_then(|ci| loop_faces.get(&ir.geometry.coedges[ci].owner_loop))
             .and_then(|f| faces.get(f))
@@ -560,7 +723,7 @@ fn build_general_lifted_plan(
             });
 
         for (pcurve_raw, range, support_ref) in
-            decode_representation_candidates(data, rep, opt_range, jets, refusal)
+            decode_representation_candidates(data, env.sources, rep, opt_range, jets, refusal)
         {
             if !range[0].is_finite() || !range[1].is_finite() || range[0] >= range[1] {
                 continue;
@@ -657,29 +820,39 @@ fn build_general_lifted_plan(
             if matched_ends != 2 {
                 continue;
             }
-            let face_pcurves = if let Some(ci) = coedge_index {
-                if attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty() {
-                    vec![(ci, pcurve_out, curve_range, rep.byte_offset(), None)]
-                } else {
-                    Vec::new()
+            let attachable_pcurve = coedge_index
+                .filter(|&ci| attach_nurbs_pcurve && ir.geometry.coedges[ci].pcurves.is_empty())
+                .map(|ci| {
+                    let iso = pcurve_isoparametric(&pcurve_out);
+                    (ci, pcurve_out, curve_range, rep.byte_offset(), iso)
+                });
+            match &mut chosen {
+                None => {
+                    chosen = Some(Plan {
+                        edge: edge_index,
+                        curve: curve_index,
+                        procedure: procedure_index,
+                        face_pcurves: attachable_pcurve.into_iter().collect(),
+                        curve_cache: lifted,
+                        curve_range,
+                        plane_pcurve: None,
+                        plane_fit_tolerance: None,
+                        plane_projection_gap: None,
+                    });
+                    break;
                 }
-            } else {
-                Vec::new()
-            };
-            return Ok(Some(Plan {
-                edge: edge_index,
-                curve: curve_index,
-                procedure: procedure_index,
-                face_pcurves,
-                curve_cache: lifted,
-                curve_range,
-                plane_pcurve: None,
-                plane_fit_tolerance: None,
-                plane_projection_gap: None,
-            }));
+                Some(plan) => {
+                    if let Some(entry) = attachable_pcurve {
+                        if !plan.face_pcurves.iter().any(|(ci, ..)| *ci == entry.0) {
+                            plan.face_pcurves.push(entry);
+                        }
+                    }
+                    break;
+                }
+            }
         }
     }
-    Ok(None)
+    Ok(chosen)
 }
 
 fn line_curve(
@@ -816,16 +989,29 @@ fn line_curve(
     Ok(Some((cache, line, range)))
 }
 
-pub(in crate::families) fn attach(
+pub(in crate::families) struct WeightedEdgesSource<'a> {
+    pub(in crate::families) data: &'a [u8],
+    pub(in crate::families) sources: &'a [Vec<SourceExtent>],
+    pub(in crate::families) records: &'a [ConsolidatedRecord],
+    pub(in crate::families) journal: &'a AllocationJournal<'a>,
+    pub(in crate::families) owners: &'a OwnerClosureIndex,
+}
+
+pub(in crate::families) fn attach_with_journal(
     ir: &mut CadIr,
     annotations: &mut AnnotationBuilder<impl AnnotationStorage>,
-    data: &[u8],
-    records: &[ConsolidatedRecord],
+    source: &WeightedEdgesSource<'_>,
     freeform_surfaces: &[crate::families::a5a8::records::FreeformSurface],
     refusal: &mut crate::nurbs::LaneRefusals,
     admission: &mut FamilyEntityAdmission<'_, '_>,
 ) -> Result<AttachResult, CodecError> {
-    let journal = AllocationJournal::new(records);
+    let WeightedEdgesSource {
+        data,
+        sources,
+        records,
+        journal,
+        owners,
+    } = *source;
     let mut nodes = HashMap::new();
     let mut four_ref_nodes = HashMap::new();
     for (index, record) in records.iter().enumerate() {
@@ -854,7 +1040,7 @@ pub(in crate::families) fn attach(
     if nodes.is_empty() && four_ref_nodes.is_empty() {
         return Ok(AttachResult::default());
     }
-    let owners = OwnerClosureIndex::new(data, records, &journal);
+    let a5_multi_extent_cache = std::cell::RefCell::new(HashMap::new());
     let mut jets = HashMap::new();
     for family in [ConsolidatedFamily::A, ConsolidatedFamily::B] {
         for jet in crate::wire::records::family_pcurves_from_records(data, records, family) {
@@ -986,13 +1172,13 @@ pub(in crate::families) fn attach(
             if let Some(Some((node_index, compact))) = four_ref_nodes.get(&tag) {
                 let (Some(a), Some(b)) = (
                     endpoint_address(
-                        &journal,
+                        journal,
                         *node_index,
                         compact.start_vertex.value,
                         compact.start_vertex.encoding,
                     ),
                     endpoint_address(
-                        &journal,
+                        journal,
                         *node_index,
                         compact.end_vertex.value,
                         compact.end_vertex.encoding,
@@ -1003,21 +1189,32 @@ pub(in crate::families) fn attach(
                 if !((a == start_tag && b == end_tag) || (a == end_tag && b == start_tag)) {
                     continue;
                 }
-                let candidates: Vec<_> = owners
-                    .all_edge_occurrences(*node_index)
-                    .iter()
-                    .filter_map(|occ| {
-                        let rep = journal.record(occ.representation_index)?;
-                        Some((rep, None, Some(occ.face_tag)))
+                let next_map = journal
+                    .record(node_index + 1)
+                    .filter(|r| {
+                        matches!(
+                            (r.family(), r.class()),
+                            (ConsolidatedFamily::A | ConsolidatedFamily::B, 0x23 | 0x25)
+                        )
                     })
-                    .collect();
+                    .map(|next_rec| (next_rec, node_index + 1));
+                let candidates = collect_uncompressed_candidates(
+                    data,
+                    sources,
+                    journal,
+                    owners,
+                    *node_index,
+                    next_map,
+                );
                 if let Some(plan) = build_general_lifted_plan(
                     &LiftedPlanContext {
                         ctx: admission.context(),
                         ir,
                         data,
-                        journal: &journal,
+                        sources,
+                        journal,
                         a5_by_pos: &a5_by_pos,
+                        a5_multi_extent_cache: &a5_multi_extent_cache,
                         jets: &jets,
                         planes: &planes,
                         cylinders: &cylinders,
@@ -1046,7 +1243,7 @@ pub(in crate::families) fn attach(
             continue;
         };
         let Some(a) = endpoint_address(
-            &journal,
+            journal,
             *node_index,
             node.start_vertex_ref,
             node.reference_encodings[1],
@@ -1054,7 +1251,7 @@ pub(in crate::families) fn attach(
             continue;
         };
         let Some(b) = endpoint_address(
-            &journal,
+            journal,
             *node_index,
             node.end_vertex_ref,
             node.reference_encodings[2],
@@ -1065,7 +1262,7 @@ pub(in crate::families) fn attach(
             continue;
         }
         let Some(map_record) = curve_record(
-            &journal,
+            journal,
             *node_index,
             node.curve_ref,
             node.reference_encodings[0],
@@ -1077,20 +1274,64 @@ pub(in crate::families) fn attach(
         else {
             continue;
         };
-        let Some(map) = map_record
-            .payload()
-            .and_then(|range| data.get(range))
-            .and_then(|payload| {
-                if map_record.family() == ConsolidatedFamily::A {
-                    class25::parse_a(payload)
-                } else {
-                    class25::parse(payload)
+        let map_payload = map_record.payload_bytes(data, sources);
+        let parsed_map = map_payload.as_deref().and_then(|payload| {
+            if map_record.class() != 0x25 {
+                return None;
+            }
+            if map_record.family() == ConsolidatedFamily::A {
+                class25::parse_a(payload)
+            } else {
+                class25::parse(payload)
+            }
+        });
+        let Some(map) = parsed_map else {
+            let candidates = collect_uncompressed_candidates(
+                data,
+                sources,
+                journal,
+                owners,
+                *node_index,
+                Some((map_record, map_index)),
+            );
+            if !candidates.is_empty() {
+                if let Some(plan) = build_general_lifted_plan(
+                    &LiftedPlanContext {
+                        ctx: admission.context(),
+                        ir,
+                        data,
+                        sources,
+                        journal,
+                        a5_by_pos: &a5_by_pos,
+                        a5_multi_extent_cache: &a5_multi_extent_cache,
+                        jets: &jets,
+                        planes: &planes,
+                        cylinders: &cylinders,
+                        cones: &cones,
+                        spheres: &spheres,
+                        tori: &tori,
+                        loop_faces: &loop_faces,
+                        faces: &faces,
+                        surfaces: &surfaces,
+                        edge_coedges: &edge_coedges,
+                        vertex_indices: &vertex_indices,
+                    },
+                    LiftedEdgeTarget {
+                        edge_index,
+                        curve_index,
+                        procedure_index,
+                        start_pos: start.position().get(),
+                        end_pos: end.position().get(),
+                    },
+                    &candidates,
+                    refusal,
+                )? {
+                    plans.push(plan);
                 }
-            })
-        else {
+            }
             continue;
         };
-        let reps = class25_representations(&journal, map_index, &map);
+        let reps = class25_representations(journal, map_index, &map);
         let ranges = [
             Some(map.target_range.endpoints()),
             match &map.source {
@@ -1160,16 +1401,13 @@ pub(in crate::families) fn attach(
                 else {
                     continue;
                 };
-                let Some(carrier) = b18_support(data, &journal, line_index) else {
+                let Some(carrier) = b18_support(data, journal, line_index) else {
                     continue;
                 };
                 if carrier.family() != ConsolidatedFamily::A || carrier.class() != 0x34 {
                     continue;
                 }
-                let Some(surface) = freeform_surfaces
-                    .iter()
-                    .find(|s| s.pos == carrier.byte_offset())
-                else {
+                let Some(surface) = a5_by_pos.get(&carrier.byte_offset()) else {
                     continue;
                 };
                 let face_coedges: Vec<_> = edge_coedges
@@ -1188,7 +1426,7 @@ pub(in crate::families) fn attach(
                                     == Some(occurrence.face_tag)
                                     && s.geometry
                                         == SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(
-                                            surface.geometry.clone(),
+                                            (*surface).clone(),
                                         ))
                             })
                     })
@@ -1218,7 +1456,7 @@ pub(in crate::families) fn attach(
                     refusal,
                     data,
                     line,
-                    &surface.geometry,
+                    surface,
                     range,
                     [
                         (start.position().get(), endpoint_tolerances[0]),
@@ -1235,12 +1473,13 @@ pub(in crate::families) fn attach(
                             .iter()
                             .any(|(index, _, _, _, _)| *index == face_coedges[0])
                     {
+                        let iso = pcurve_isoparametric(&line_geometry);
                         existing.face_pcurves.push((
                             face_coedges[0],
                             line_geometry,
                             interval,
                             line.byte_offset(),
-                            Some(true),
+                            iso,
                         ));
                     }
                     continue;
@@ -1523,12 +1762,13 @@ pub(in crate::families) fn attach(
                     curve: curve_index,
                     procedure: procedure_index,
                     face_pcurves: if add_face_pcurve {
+                        let iso = pcurve_isoparametric(&line_geometry);
                         vec![(
                             face_coedges[0],
                             line_geometry,
                             interval,
                             line.byte_offset(),
-                            Some(true),
+                            iso,
                         )]
                     } else {
                         Vec::new()
@@ -1556,8 +1796,10 @@ pub(in crate::families) fn attach(
                     ctx: admission.context(),
                     ir,
                     data,
-                    journal: &journal,
+                    sources,
+                    journal,
                     a5_by_pos: &a5_by_pos,
+                    a5_multi_extent_cache: &a5_multi_extent_cache,
                     jets: &jets,
                     planes: &planes,
                     cylinders: &cylinders,
@@ -1701,11 +1943,54 @@ pub(in crate::families) fn attach(
     })
 }
 
+fn pcurve_isoparametric(geometry: &PcurveGeometry) -> Option<bool> {
+    const ISOPARAMETRIC_UV_TOLERANCE: f64 = 1.0e-12;
+    match geometry {
+        PcurveGeometry::Line(line) => {
+            let dir = line.direction().as_raw();
+            let du = dir.u.abs();
+            let dv = dir.v.abs();
+            Some(
+                (du <= ISOPARAMETRIC_UV_TOLERANCE && dv > ISOPARAMETRIC_UV_TOLERANCE)
+                    || (dv <= ISOPARAMETRIC_UV_TOLERANCE && du > ISOPARAMETRIC_UV_TOLERANCE),
+            )
+        }
+        PcurveGeometry::Nurbs { nurbs } => {
+            let mut min_u = f64::INFINITY;
+            let mut max_u = f64::NEG_INFINITY;
+            let mut min_v = f64::INFINITY;
+            let mut max_v = f64::NEG_INFINITY;
+            for pt in nurbs.control_points() {
+                let p = pt.get();
+                min_u = min_u.min(p.u);
+                max_u = max_u.max(p.u);
+                min_v = min_v.min(p.v);
+                max_v = max_v.max(p.v);
+            }
+            if !min_u.is_finite() || !max_u.is_finite() || !min_v.is_finite() || !max_v.is_finite()
+            {
+                return None;
+            }
+            let du = max_u - min_u;
+            let dv = max_v - min_v;
+            Some(
+                (du <= ISOPARAMETRIC_UV_TOLERANCE && dv > ISOPARAMETRIC_UV_TOLERANCE)
+                    || (dv <= ISOPARAMETRIC_UV_TOLERANCE && du > ISOPARAMETRIC_UV_TOLERANCE),
+            )
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use cadmpeg_ir::math::Point3;
 
-    use super::{endpoint_matches, unique_matching_coedge};
+    use crate::families::consolidated::allocation::AllocationJournal;
+    use crate::wire::bytes::AllocationReferenceEncoding;
+    use crate::wire::records::consolidated_records;
+
+    use super::{curve_record, endpoint_matches, unique_matching_coedge};
 
     #[test]
     fn endpoint_match_uses_the_stored_binary32_cell_or_declared_tolerance() {
@@ -1722,5 +2007,81 @@ mod tests {
         assert_eq!(unique_matching_coedge(&[]), None);
         assert_eq!(unique_matching_coedge(&[7]), Some(7));
         assert_eq!(unique_matching_coedge(&[7, 9]), None);
+    }
+
+    #[test]
+    fn curve_record_admits_class23_and_class25_maps() {
+        let mut bytes = Vec::new();
+        // Record 0: A_23 parameter map (family A, class 0x23, 2-byte payload).
+        bytes.extend_from_slice(&[0xa5, 0x03, 0x23, 0x02, 0x00, 0x00, 0x00, 0x05, 0x82, 0x00]);
+        // Record 1: B_25 parameter map (family B, class 0x25, 2-byte payload).
+        bytes.extend_from_slice(&[0xb2, 0x03, 0x25, 0x02, 0x05, 0x82, 0x00]);
+        // Record 2: B_5e edge node (family B, class 0x5e, 1-byte payload).
+        bytes.extend_from_slice(&[0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00]);
+        let records = consolidated_records(&bytes);
+        assert_eq!(records.len(), 3);
+        let journal = AllocationJournal::new(&records);
+
+        let rec23 = curve_record(
+            &journal,
+            2,
+            2,
+            AllocationReferenceEncoding::BackwardDistance,
+        )
+        .expect("class 0x23 map record should resolve");
+        assert_eq!(rec23.class(), 0x23);
+
+        let rec25 = curve_record(
+            &journal,
+            2,
+            1,
+            AllocationReferenceEncoding::BackwardDistance,
+        )
+        .expect("class 0x25 map record should resolve");
+        assert_eq!(rec25.class(), 0x25);
+    }
+
+    #[test]
+    fn curve_record_owned_child_resolves_ordinal_when_header_token_is_not_0x05() {
+        // Record 0 (B_5e) has address 1. Record 1 (B_25) has header_token 0x09 (increment 2 -> address 3).
+        // Under address arithmetic (address(0) + 0 + 1 = 2), OwnedChild(0) would miss address 3.
+        let bytes = [
+            0xb2, 0x03, 0x5e, 0x01, 0x05, 0x00, // Record 0: addr 1
+            0xb2, 0x03, 0x25, 0x02, 0x09, 0x82, 0x00, // Record 1: addr 3 (ordinal 1)
+        ];
+        let records = consolidated_records(&bytes);
+        assert_eq!(records.len(), 2);
+        let journal = AllocationJournal::new(&records);
+        assert_eq!(journal.address(0), Some(1));
+        assert_eq!(journal.address(1), Some(3));
+
+        let resolved = curve_record(&journal, 0, 0, AllocationReferenceEncoding::OwnedChild)
+            .expect("OwnedChild(0) resolves to child ordinal 1 even when header_token != 0x05");
+        assert_eq!(resolved.class(), 0x25);
+        assert_eq!(resolved.byte_offset(), 6);
+    }
+
+    #[test]
+    fn pcurve_isoparametric_distinguishes_constant_uv_from_diagonal() {
+        use super::{pcurve_isoparametric, LinePcurve, PcurveGeometry, Point2};
+        let iso_u = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(1.5, 0.0), Point2::new(0.0, 2.0)).expect("iso u line"),
+        );
+        let diagonal = PcurveGeometry::Line(
+            LinePcurve::try_new(Point2::new(0.0, 0.0), Point2::new(1.0, 1.0)).expect("diag line"),
+        );
+        let diagonal_nurbs = PcurveGeometry::Nurbs {
+            nurbs: cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                1,
+                vec![0.0, 0.0, 1.0, 1.0],
+                vec![Point2::new(0.0, 0.0), Point2::new(1.0, 2.0)],
+                None,
+                false,
+            )
+            .expect("diag nurbs"),
+        };
+        assert_eq!(pcurve_isoparametric(&iso_u), Some(true));
+        assert_eq!(pcurve_isoparametric(&diagonal), Some(false));
+        assert_eq!(pcurve_isoparametric(&diagonal_nurbs), Some(false));
     }
 }

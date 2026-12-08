@@ -11,6 +11,7 @@ use crate::decode::sketch_transfer::profiles::{
     SectionEntityIncidenceFamily,
 };
 use crate::decode::sketch_transfer::skamp_constraints::sketch_constraint_loci_compatible;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -18,7 +19,6 @@ use cadmpeg_ir::geometry::{
 };
 use cadmpeg_ir::ids::{CurveId, ProceduralSurfaceId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::SourceObjectAssociation;
 use std::collections::BTreeMap;
 
@@ -188,10 +188,7 @@ fn design_constraint_coverage_separates_typed_and_native_constraints() {
                     .expect("nonempty native kind"),
                 entities: vec![entity.clone()],
                 parameter: None,
-                operands: Vec::new(),
-                native_state: None,
-                native_flags: None,
-                native_properties: std::collections::BTreeMap::new(),
+                indexed: false,
             },
         ),
         constraint("sketch:skamp:3", SectionRelationKind::Fixed { entity }),

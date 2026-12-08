@@ -459,7 +459,13 @@ fn a_view_shows_the_occurrence_of_an_object_in_a_group() {
         .model
         .occurrences
         .iter()
-        .find(|occurrence| occurrence.native_ref.as_deref() == Some("fcstd:native:object#Grouped"))
+        .find(|occurrence| {
+            occurrence
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some("fcstd:native:object#Grouped")
+        })
         .expect("an occurrence");
     assert_eq!(
         definition(&result, "View")["shows"],
@@ -522,7 +528,12 @@ fn a_view_shows_an_object_of_a_placed_container_by_its_path() {
     let occurrence = |result: &cadmpeg_ir::codec::DecodeResult, name: &str| {
         let native = format!("fcstd:native:object#{name}");
         let mut named = result.ir().model.occurrences.iter();
-        let named = named.find(|row| row.native_ref.as_deref() == Some(native.as_str()));
+        let named = named.find(|row| {
+            row.native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str)
+                == Some(native.as_str())
+        });
         named.expect("an occurrence").id.as_str().to_owned()
     };
     let shown = |result: &cadmpeg_ir::codec::DecodeResult, name: &str, path: &[&str]| {

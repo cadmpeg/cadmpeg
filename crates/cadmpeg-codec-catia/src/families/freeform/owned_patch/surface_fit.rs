@@ -131,7 +131,7 @@ pub(in crate::families::freeform) fn offset(
     )
 }
 
-pub(super) fn rolling(
+pub(in crate::families::freeform) fn rolling(
     definition: &cadmpeg_ir::geometry::procedural_surfaces::ProceduralSurfaceDefinition,
     [u, v]: [[f64; 2]; 2],
 ) -> Option<NurbsSurface> {
@@ -146,7 +146,7 @@ pub(super) fn rolling(
         |u, v| {
             eval::rolling_ball_jet_point(definition, u, v)
                 .ok()
-                .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+                .map(cadmpeg_ir::units::FinitePoint3::get)
         },
     )
 }

@@ -17,7 +17,6 @@ use crate::loss::F3dLossCode;
 use cadmpeg_ir::report::loss::LossNote;
 
 mod archive;
-mod combine_tools;
 mod member_keys;
 pub(crate) mod merge;
 pub(crate) mod observer;
@@ -86,6 +85,7 @@ fn compose(
         operation_poses,
         mut scene_sources,
         joints,
+        walk,
     ) = session.take_member(ctx, &model_root, members)?;
     let source = ir
         .source
@@ -136,7 +136,15 @@ fn compose(
     if ctx.container_only() {
         members.clear();
         report.losses.append(&mut outer_losses);
-        return finalize_result(ctx, ir, source, report, fidelity, merge::Stated::default());
+        return finalize_result(
+            ctx,
+            ir,
+            source,
+            report,
+            fidelity,
+            merge::Stated::default(),
+            None,
+        );
     }
 
     let (merged, stated) = merge::merge_archive(
@@ -158,7 +166,6 @@ fn compose(
     report.notes.push(format!(
         "merged {merged} external occurrence(s) from the f3z archive"
     ));
-    combine_tools::bind(ctx, &mut ir, &mut report.losses)?;
     crate::scene::bind(
         ctx,
         &mut ir,
@@ -167,7 +174,15 @@ fn compose(
         &mut report.losses,
     )?;
     report.losses.append(&mut outer_losses);
-    finalize_result(ctx, ir, source, report, fidelity, stated)
+    finalize_result(
+        ctx,
+        ir,
+        source,
+        report,
+        fidelity,
+        stated,
+        Some((session, &walk)),
+    )
 }
 
 /// Gives each given-up part in `stream` that keeps only a digest a copy of
@@ -224,6 +239,7 @@ fn finalize_result(
     mut body: DecodeBody,
     mut source_fidelity: cadmpeg_ir::SourceFidelity,
     stated: merge::Stated,
+    root: Option<(&F3zSession<'_>, &session::RootWalk)>,
 ) -> Result<Decoded, CodecError> {
     let merge::Stated {
         instance_scopes,
@@ -231,15 +247,19 @@ fn finalize_result(
         linear_tolerances,
     } = stated;
     let members = member_keys::MemberKeys::new(&ir.model, &instance_scopes);
+    let mut scopes = match ir.native.namespace("f3d") {
+        Some(namespace) => namespace.arena_as_for_decode(ctx, "design_parameter_scopes")?,
+        None => Vec::new(),
+    };
     body.losses.extend(crate::tree::own_once(
         ctx,
         &mut ir,
         &mut joints,
+        &mut scopes,
         &instance_scopes,
     )?);
     body.losses
         .extend(merge::charge_placement_bound_joints(&ir.model, &joints));
-    crate::design::owners::release_unbound(&mut ir.model);
     body.losses
         .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
     members.apply(
@@ -255,25 +275,54 @@ fn finalize_result(
         .collect();
     let depth = body.transfer.depth();
     let mut projected = crate::design_v11::Projected::default();
-    cadmpeg_ir::design::projection::project_layer(
-        ctx,
-        "f3d",
-        &mut ir,
-        &mut body.losses,
-        |ir, losses| {
-            projected = crate::design_v11::project(
-                ctx,
-                ir,
-                depth,
-                &joints,
-                &linear_tolerances,
-                None,
-                losses,
-            )?;
-            Ok(())
-        },
-    )?;
-    crate::design_v11::exactness::annotate(&mut source_fidelity.annotations, projected.marks)?;
+    let mut project = |ctx: &DecodeContext<'_>, walk: Option<&crate::design_v11::Walk<'_>>| {
+        cadmpeg_ir::design::projection::project_layer(
+            ctx,
+            "f3d",
+            &mut ir,
+            &mut body.losses,
+            |ir, losses| {
+                projected = crate::design_v11::project(
+                    ctx,
+                    ir,
+                    depth,
+                    &joints,
+                    &linear_tolerances,
+                    crate::design_v11::Reads {
+                        document: None,
+                        walk,
+                    },
+                    losses,
+                )?;
+                Ok(())
+            },
+        )
+    };
+    let walked = root.map(|(session, root)| {
+        session.archive.with_charged_member_scan(
+            ctx,
+            &session.scan,
+            &session.model_root,
+            |local, scan| {
+                Ok(project(
+                    local,
+                    Some(&crate::design_v11::Walk {
+                        scan,
+                        scope_histories: &root.scope_histories,
+                        history_owners: &root.history_owners,
+                        fidelity: &source_fidelity,
+                    }),
+                ))
+            },
+        )
+    });
+    match walked {
+        Some(Ok(projection)) => projection?,
+        Some(Err(error @ CodecError::ResourceLimit(_))) => return Err(error),
+        Some(Err(_)) | None => project(ctx, None)?,
+    }
+    source_fidelity.attach_native_unknown_records(&mut ir, "f3d", projected.carried, ctx)?;
+    crate::design_v11::exactness::annotate(&ir, &mut source_fidelity.annotations, projected.marks)?;
     ir.finalize();
     ir.source = Some(source);
     Ok(Decoded {

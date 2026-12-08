@@ -52,8 +52,7 @@ fn unstated(result: &DecodeResult) -> Vec<&str> {
 }
 
 fn assert_valid(result: &DecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

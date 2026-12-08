@@ -35,6 +35,9 @@ pub(crate) enum InventorLossCode {
     GeometryKernelCarrierNotTransferred,
     /// Faces use procedural surfaces without a decoded carrier.
     GeometryProceduralSurfaceNotTransferred,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    GeometryHelixAxisAssumed,
     /// A face states no loop on a plane, cylinder, or cone; the face is
     /// stated partial.
     TopologyFaceBoundaryUnstated,
@@ -42,6 +45,10 @@ pub(crate) enum InventorLossCode {
     RseSegmentPairUntyped,
     /// Typed feature records could not be parsed exactly.
     FeatureRecordMalformed,
+    /// A feature's output bodies or result-topology members are not stated.
+    FeatureOutputNotStated,
+    /// A non-part document has design records without a design projection.
+    DesignRecordsNotStated,
     /// A decoded operation has operands outside the v11 operation contract.
     FeatureDesignOperationNative,
     /// A sketch relation retains operands whose v11 relation is unresolved.
@@ -109,6 +116,8 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeOwnerIdenticalGeometry,
     /// An input edge rests on the assumption that extra selector generators do not change it.
     FeatureEdgeSelectorGeneratorsAssumed,
+    /// An input edge assumes that secondary names preserve the matching pair join.
+    FeatureEdgeSelectorSecondaryAssumed,
     /// A Move Face feature retains a face operand that does not join exactly one stored face revision.
     FeatureMoveFaceSelectionNative,
     /// A Thread face stores a cone axis ratio that is not a finite number.
@@ -135,6 +144,8 @@ pub(crate) enum InventorLossCode {
     FeatureExtrusionTargetFaceNative,
     /// Rectangular patterns retain construction operands outside the fixed-spacing feature form.
     FeatureRectangularPatternOperandsNative,
+    /// A rectangular pattern with the Adjust or Optimized option is read as translated copies of its seeds.
+    FeatureRectangularPatternComputationAssumed,
     /// Thread annotations retain class, handedness, termination, and unresolved sizing operands natively.
     FeatureThreadDefinitionPartial,
     /// Thicken selections, construction controls, or thickness side remain native.
@@ -363,9 +374,12 @@ impl InventorLossCode {
             Self::GeometryProceduralSurfaceNotTransferred => {
                 "geometry.procedural-surface-not-transferred"
             }
+            Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::RseSegmentPairUntyped => "rse.segment-pair-untyped",
             Self::FeatureDesignOperationNative => "feature.design-operation-native",
+            Self::FeatureOutputNotStated => "feature.output-not-stated",
+            Self::DesignRecordsNotStated => "design.records-not-stated",
             Self::SketchDesignConstraintNative => "sketch.design-constraint-native",
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
@@ -392,6 +406,9 @@ impl InventorLossCode {
             Self::FeatureRectangularPatternOperandsNative => {
                 "feature.rectangular-pattern-operands-native"
             }
+            Self::FeatureRectangularPatternComputationAssumed => {
+                "feature.rectangular-pattern-computation-assumed"
+            }
             Self::FeatureExtrusionOperandsNative => "feature.extrusion-operands-native",
             Self::FeatureExtrusionProfileNative => "feature.extrusion-profile-native",
             Self::FeatureSurfaceExtrusionPolarityAssumed => {
@@ -412,6 +429,7 @@ impl InventorLossCode {
             Self::FeatureEdgeSelectorGeneratorsAssumed => {
                 "feature.edge-selector-generators-assumed"
             }
+            Self::FeatureEdgeSelectorSecondaryAssumed => "feature.edge-selector-secondary-assumed",
             Self::FeatureMoveFaceSelectionNative => "feature.move-face-selection-native",
             Self::FeatureFaceJoinThreadRatioNonfinite => "feature.face-join-thread-ratio-nonfinite",
             Self::FeatureFaceJoinThreadToleranceAssumed => {
@@ -573,7 +591,8 @@ impl InventorLossCode {
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
-            | Self::UfrxTableMalformed => LossTaxonomy::DecodeDiagnostic,
+            | Self::UfrxTableMalformed
+            | Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved | Self::ContainerNoncanonical => {
                 LossTaxonomy::NoncanonicalSourceSyntax
@@ -585,6 +604,7 @@ impl InventorLossCode {
             | Self::FeatureFilletEmptyEdgeSetsOmitted
             | Self::FeatureFilletEmptyEdgeItemsOmitted
             | Self::FeatureEdgeOwnerIdenticalGeometry
+            | Self::FeatureEdgeSelectorSecondaryAssumed
             | Self::FeatureEdgeSelectorGeneratorsAssumed
             | Self::FeatureMoveFaceSelectionNative
             | Self::FeatureFaceJoinThreadRatioNonfinite
@@ -599,11 +619,13 @@ impl InventorLossCode {
             | Self::FeatureSurfaceExtrusionSolidBoundAssumed
             | Self::FeatureExtrusionTargetFaceNative
             | Self::FeatureRectangularPatternOperandsNative
+            | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
+            | Self::FeatureOutputNotStated
             | Self::SketchDesignConstraintNative
             | Self::FeatureShellDefinitionPartial
             | Self::FeatureSheetMetalAttachmentControlsNative
@@ -698,7 +720,8 @@ impl InventorLossCode {
             | Self::ParameterExpressionBounded
             | Self::ParameterExpressionNative
             | Self::ParameterUnitLayoutAssumed
-            | Self::ParameterScopeUnresolved => LossTaxonomy::ParametricRecordOmitted,
+            | Self::ParameterScopeUnresolved
+            | Self::DesignRecordsNotStated => LossTaxonomy::ParametricRecordOmitted,
             Self::MetadataPropertyUnmapped
             | Self::FeatureLabelUnusable
             | Self::FeatureLabelNameReplaced => LossTaxonomy::MetadataNotTransferred,
@@ -766,9 +789,12 @@ mod tests {
             [
                 "geometry.kernel-carrier-not-transferred",
                 "geometry.procedural-surface-not-transferred",
+                "geometry.helix-axis-assumed",
                 "topology.face-boundary-unstated",
                 "rse.segment-pair-untyped",
                 "feature.record-malformed",
+                "feature.output-not-stated",
+                "design.records-not-stated",
                 "feature.design-operation-native",
                 "sketch.design-constraint-native",
                 "feature.label-unusable",
@@ -799,6 +825,7 @@ mod tests {
                 "feature.fillet-empty-edge-items-omitted",
                 "feature.edge-owner-identical-geometry",
                 "feature.edge-selector-generators-assumed",
+                "feature.edge-selector-secondary-assumed",
                 "feature.move-face-selection-native",
                 "feature.face-join-thread-ratio-nonfinite",
                 "feature.face-join-thread-tolerance-assumed",
@@ -812,6 +839,7 @@ mod tests {
                 "feature.surface-extrusion-solid-bound-assumed",
                 "feature.extrusion-target-face-native",
                 "feature.rectangular-pattern-operands-native",
+                "feature.rectangular-pattern-computation-assumed",
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",
