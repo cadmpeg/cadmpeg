@@ -115,3 +115,89 @@ fn face_creation_and_entity_limits_retain_native_controls() {
         review::validate(result);
     }
 }
+
+#[test]
+fn formula_face_motion_amounts_keep_their_parameter_and_direction() {
+    use crate::test_support::projection::{variable, with_variables};
+    for (mode, key, unit, path) in [
+        ("OFFSET", "offsetDistance", "mm", "/value/sets/0/distance"),
+        (
+            "TRANSLATE",
+            "translationDistance",
+            "mm",
+            "/value/transformation/steps/0/value/distance",
+        ),
+        (
+            "ROTATE",
+            "angle",
+            "deg",
+            "/value/transformation/steps/0/value/angle",
+        ),
+    ] {
+        for reverse in [false, true] {
+            let (kind, base) = if unit == "deg" {
+                ("ANGLE", "angleValue")
+            } else {
+                ("LENGTH", "lengthValue")
+            };
+            let bytes = with_variables(
+                &fixture("plate-fillet"),
+                &[variable(
+                    "gap-variable",
+                    "gap",
+                    kind,
+                    base,
+                    &format!("3 {unit}"),
+                )],
+                |response| {
+                    let feature = &mut response["features"][2];
+                    feature["featureType"] = json!("moveFace");
+                    feature["parameters"] = json!([
+                        {"parameterId":"outputType","value":"MOVE"},
+                        {"parameterId":"moveFaceType","value":mode},
+                        {"parameterId":"limitType","value":"BLIND"},
+                        {"parameterId":"oppositeDirection","value":reverse},
+                        {"parameterId":"moveFaces","queries":[{"deterministicIds":["face"]}]},
+                        {"parameterId":"direction","queries":[{"deterministicIds":["upright"]}]},
+                        {"parameterId":"axis","queries":[{"deterministicIds":["upright"]}]},
+                        {"parameterId":"offsetDistance","expression":"3 mm"},
+                        {"parameterId":"translationDistance","expression":"7 mm"},
+                        {"parameterId":"angle","expression":"90 deg"}
+                    ]);
+                    for parameter in feature["parameters"].as_array_mut().unwrap() {
+                        if parameter["parameterId"] == key {
+                            parameter["expression"] = json!("#gap * 2");
+                        }
+                    }
+                },
+            );
+            let result = review::decode(&bytes);
+            let design = cadmpeg_core::serde_erase::json::to_value(&result.ir().design).unwrap();
+            let owned = design["parameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|parameter| {
+                    parameter["source_settings"]["onshape:source_expression"]["value"]["value"]
+                        == "#gap * 2"
+                })
+                .unwrap()
+                .clone();
+            let operation = design["features"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|feature| &feature["definition"]["operation"])
+                .find(|operation| {
+                    operation["kind"] == "offset" || operation["kind"] == "move_faces"
+                })
+                .unwrap();
+            assert_eq!(
+                operation.pointer(path).unwrap(),
+                &json!({"kind": if reverse { "negated" } else { "parameter" }, "value": owned["id"]}),
+                "{mode}"
+            );
+            review::validate(result);
+        }
+    }
+}

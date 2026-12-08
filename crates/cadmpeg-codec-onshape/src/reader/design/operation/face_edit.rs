@@ -2,7 +2,7 @@
 //! In-place face offsets and rigid face motion.
 
 use super::{
-    axis_construction, features, picks, Angle, Construction, Context, Dimension, FeatureOperation,
+    axis_construction, features, picks, signed, Angle, Construction, Context, FeatureOperation,
     Length, NativeOptions, Reading, Source,
 };
 use cadmpeg_ir::design::ops::body::{MoveFaces, TransformStep, Transformation};
@@ -25,7 +25,6 @@ pub(super) fn move_face(
     } else {
         false
     };
-    let sign = if reverse { -1.0 } else { 1.0 };
     let faces = picks::selected(source, "moveFaces")?;
     source.usage.account(&[
         "surfacesAndFaces",
@@ -36,14 +35,20 @@ pub(super) fn move_face(
         "oppositeOffsetDirection",
     ]);
     if mode == "OFFSET" {
-        let distance = source.quantity("offsetDistance", |v| Length::new(sign * v))?;
+        let distance = signed(
+            source,
+            "offsetDistance",
+            context.owned(source, "OffsetDistance"),
+            || source.quantity_value("offsetDistance", |v| Length::new(signed_value(v, reverse))),
+            reverse,
+        )?;
         source
             .usage
             .account(&["direction", "axis", "translationDistance", "angle"]);
         return Ok(FeatureOperation::Offset(Box::new(Offset {
             sets: vec![OffsetSet {
                 faces,
-                distance: Some(Dimension::Literal(distance)),
+                distance: Some(distance),
             }],
             result: OffsetResult::Move {},
             join: None,
@@ -68,9 +73,13 @@ pub(super) fn move_face(
         ]);
         TransformStep::Rotate {
             axis: axis_construction(&axis)?,
-            angle: Some(Dimension::Literal(
-                source.quantity("angle", |v| Angle::new(sign * v))?,
-            )),
+            angle: Some(signed(
+                source,
+                "angle",
+                context.owned(source, "Angle"),
+                || source.quantity_value("angle", |v| Angle::new(signed_value(v, reverse))),
+                reverse,
+            )?),
         }
     } else {
         source.usage.account(&["axis", "angle", "offsetDistance"]);
@@ -83,9 +92,17 @@ pub(super) fn move_face(
                 mode: None,
                 resolved_in: BTreeMap::new(),
             },
-            distance: Some(Dimension::Literal(
-                source.quantity("translationDistance", |v| Length::new(sign * v))?,
-            )),
+            distance: Some(signed(
+                source,
+                "translationDistance",
+                context.owned(source, "TranslationDistance"),
+                || {
+                    source.quantity_value("translationDistance", |v| {
+                        Length::new(signed_value(v, reverse))
+                    })
+                },
+                reverse,
+            )?),
         }
     };
     source.usage.account(&[key]);
@@ -98,4 +115,12 @@ pub(super) fn move_face(
         native_options: source.unread(),
         source_settings: NativeOptions::new(),
     })))
+}
+
+fn signed_value(value: f64, reverse: bool) -> f64 {
+    if reverse {
+        -value
+    } else {
+        value
+    }
 }
