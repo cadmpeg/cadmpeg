@@ -1737,3 +1737,34 @@ fn one_sketch_name_is_written_and_the_others_are_reported() {
         report.losses
     );
 }
+
+/// A feature name with a control character over a sketch name that the slot
+/// holds: the sketch name is written, and the feature name is reported with
+/// the reason that the writer stores the other name.
+#[test]
+fn an_unstorable_feature_name_gives_way_to_the_sketch_name() {
+    let (mut ir, _) = scoped_sketches();
+    name_sketch(&mut ir, 0, Some("B\t"), Some("A"));
+    let (report, decoded) = write(&ir);
+    assert!(
+        decoded
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.name.as_deref() == Some("A")),
+        "{:#?}",
+        report.losses
+    );
+    let reported = report
+        .losses
+        .iter()
+        .filter(|loss| loss.message.contains("its name B\t"))
+        .collect::<Vec<_>>();
+    assert_eq!(reported.len(), 1, "{:#?}", report.losses);
+    assert!(
+        reported[0]
+            .message
+            .contains("so the writer stores the other name"),
+        "{reported:#?}"
+    );
+}
