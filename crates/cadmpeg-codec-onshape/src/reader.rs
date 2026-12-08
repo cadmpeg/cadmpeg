@@ -894,7 +894,7 @@ fn studio_in(
         if mapped.is_ok() {
             plane = staged.commit(&mut history, &inputs);
         }
-        let read = match (&mapped, thin_design.take()) {
+        let mut read = match (&mapped, thin_design.take()) {
             (Err(_), _) => design::Read::Refused,
             (Ok(_), Some(thin)) => design::Read::Thin(thin),
             (Ok(_), None) => match (plane, feature.get("featureType").and_then(Value::as_str)) {
@@ -931,6 +931,11 @@ fn studio_in(
                         legacy = note.map(|note| design::Legacy { note, cause });
                     }
                 }
+            }
+        }
+        if features::is_custom(feature) && suppressed == Ok(false) {
+            if let Ok(snapshot) = inputs.frozen(ordinal + 1) {
+                read = design::Read::Frozen(snapshot);
             }
         }
         if matches!(read, design::Read::Refused) && suppressed != Ok(true) {
