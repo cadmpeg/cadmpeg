@@ -404,20 +404,26 @@ mod tests {
         let b = [83, 45, 0, 0, 5, 1, 1];
         let c = [83, 45, 0, 0, 5, 1, 2];
         let d = [74, 45, 0, 0, 0];
-        let names = |faces: Vec<(&'static str, &[u32])>| Names {
-            faces: faces.into_iter().collect(),
-            bodies: HashMap::new(),
-            producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
-            generators: HashMap::new(),
-        };
-        let current = names(vec![("a", &a), ("b", &b), ("c", &c)]);
+        fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
+            Names {
+                faces: faces.into_iter().collect(),
+                bodies: HashMap::new(),
+                producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+                generators: HashMap::new(),
+            }
+        }
+        let current = names(&feature, vec![
+            ("a", a.as_slice()),
+            ("b", b.as_slice()),
+            ("c", c.as_slice()),
+        ]);
         let first = current.face(&a, |_| true).unwrap();
         assert_eq!(first, current.face(&b, |_| true).unwrap());
         assert_eq!(first, current.face(&c, |_| true).unwrap());
         assert!(matches!(first, TopoName::Generated { index: Some(5), .. }));
         // A replayed state that stores other faces names a face the same way:
         // the name reads only the face's own stored list.
-        let replayed = names(vec![("b", &b), ("d", &d)]);
+        let replayed = names(&feature, vec![("b", b.as_slice()), ("d", d.as_slice())]);
         assert_eq!(replayed.face(&b, |_| true).unwrap(), first);
         assert_eq!(replayed.face(&c, |_| true).unwrap(), first);
     }
