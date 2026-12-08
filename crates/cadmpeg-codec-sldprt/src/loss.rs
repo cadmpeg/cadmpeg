@@ -516,8 +516,6 @@ pub(crate) enum SldprtLossCode {
     AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
-    /// An occurrence's exclusion from the bill of materials is not transferred.
-    AssemblyBomExclusionNotTransferred,
     /// A linked assembly keeps its document identity only in native records.
     AssemblyDocumentLinkNative,
     /// A linked assembly's document identity is not read.
@@ -912,7 +910,6 @@ impl SldprtLossCode {
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
-            Self::AssemblyBomExclusionNotTransferred => "assembly.bom-exclusion-not-transferred",
             Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
             Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
@@ -1207,7 +1204,6 @@ impl SldprtLossCode {
             Self::AssemblyComponentsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
-            | Self::AssemblyBomExclusionNotTransferred
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1287,8 +1283,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
-            | Self::AssemblyFlexiblePlacementsNotTransferred
-            | Self::AssemblyBomExclusionNotTransferred => {
+            | Self::AssemblyFlexiblePlacementsNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
             Self::DesignFeatureUnresolved
@@ -1841,7 +1836,6 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",
-                "assembly.bom-exclusion-not-transferred",
                 "assembly.document-link-native",
                 "assembly.document-link-unread",
                 "design.feature-unresolved",
