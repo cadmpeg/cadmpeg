@@ -519,6 +519,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
+    design.sketch_points = sketch_points;
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
@@ -546,7 +547,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             history.release_topologies();
         }
     }
-    design.sketch_points = sketch_points;
     design.sketch_texts = sketch_texts;
     design.sketch_curve_identities = sketch_curve_identities;
     design.sketch_surfaces = sketch_surfaces;
@@ -608,14 +608,6 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             &design.design_placement_constructions,
         ),
     );
-    crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
-        scan,
-        &mut design.design_parameter_scopes,
-        &design.design_record_headers,
-        &prereqs.construction_recipes,
-        &design.design_edge_operands,
-        &design.sketch_points,
-    )?;
     crate::design::decode::operands::work_constructions::bind_hole_location_sketch_points(
         scan,
         &mut design.design_parameter_scopes,
@@ -1370,6 +1362,44 @@ struct RelatedDesignOutcome {
     owner_sources: HashMap<String, Vec<String>>,
 }
 
+/// Bind each `WorkPoint` input to its carrier, then the persistent subentity
+/// candidates of every vertex recipe that a `WorkPlane` or `WorkPoint`
+/// construction carries, then the historical vertex those candidates select.
+pub(super) fn bind_work_construction_inputs(
+    scan: &ContainerScan,
+    scopes: &mut [crate::records::feature::scope::DesignParameterScope],
+    inputs: WorkConstructionInputs<'_>,
+) -> Result<(), CodecError> {
+    crate::design::decode::operands::work_constructions::bind_work_point_input_carriers(
+        scan,
+        scopes,
+        inputs.headers,
+        inputs.recipes,
+        inputs.edge_operands,
+        inputs.sketch_points,
+    )?;
+    crate::design::decode::operands::edge_operands::bind_vertex_recipe_candidates(
+        scopes,
+        inputs.tags,
+    );
+    crate::history::vertex_recipes::bind_vertex_recipe_history(
+        scopes,
+        inputs.timelines,
+        inputs.histories,
+    )
+}
+
+/// The decoded records that [`bind_work_construction_inputs`] reads.
+pub(super) struct WorkConstructionInputs<'a> {
+    pub(super) headers: &'a [crate::records::decal::DesignRecordHeader],
+    pub(super) recipes: &'a [crate::records::recipes::ConstructionRecipe],
+    pub(super) edge_operands: &'a [crate::records::topology::edge_identity::DesignEdgeOperand],
+    pub(super) sketch_points: &'a [crate::records::sketch_geometry::SketchPoint],
+    pub(super) tags: &'a [PersistentSubentityTag],
+    pub(super) timelines: &'a [DesignFeatureTimeline],
+    pub(super) histories: &'a [AsmHistory],
+}
+
 fn extend_related_design_records(
     ctx: &DecodeContext<'_>,
     scan: &ContainerScan,
@@ -1973,14 +2003,18 @@ fn extend_related_design_records(
         &prereqs.design_parameter_owners,
         &prereqs.design_parameters,
     )?;
-    crate::design::decode::operands::edge_operands::bind_vertex_recipe_candidates(
+    bind_work_construction_inputs(
+        scan,
         &mut design.design_parameter_scopes,
-        geometry.persistent_subentity_tags,
-    );
-    crate::history::vertex_recipes::bind_vertex_recipe_history(
-        &mut design.design_parameter_scopes,
-        timelines,
-        &design.asm_histories,
+        WorkConstructionInputs {
+            headers: &design.design_record_headers,
+            recipes: &prereqs.construction_recipes,
+            edge_operands: &design.design_edge_operands,
+            sketch_points: &design.sketch_points,
+            tags: geometry.persistent_subentity_tags,
+            timelines,
+            histories: &design.asm_histories,
+        },
     )?;
     crate::history::selection::bind_mirror_selection_planes(
         &mut design.design_parameter_scopes,
