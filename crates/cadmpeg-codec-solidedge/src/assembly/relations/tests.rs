@@ -4,7 +4,34 @@
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions, DecodeResult};
-use cadmpeg_ir::products::{JointOperands, OperandContainer};
+use cadmpeg_ir::design::construction::{FrameValue, InputReference};
+use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ops::shared::{Joint, JointConnector, JointKind, JointMotion};
+use cadmpeg_ir::design::selection::{PickContext, Picks, StepRef};
+
+fn joints(result: &DecodeResult) -> Vec<&Feature> {
+    result
+        .ir()
+        .design
+        .features
+        .iter()
+        .filter(|feature| matches!(feature.definition.operation, FeatureOperation::Joint(_)))
+        .collect()
+}
+
+fn typed_joint(feature: &Feature) -> &Joint {
+    let FeatureOperation::Joint(joint) = &feature.definition.operation else {
+        panic!("a joint")
+    };
+    joint
+}
+
+fn frame(connector: &JointConnector) -> &FrameValue {
+    let JointConnector::Frame(frame) = connector else {
+        panic!("a frame")
+    };
+    frame.resolved.as_ref().unwrap()
+}
 use serde_json::Value;
 
 use crate::test_support::{
@@ -112,34 +139,62 @@ fn planar(flags: u32, offset: f64) -> RelationSpec {
 #[test]
 fn a_ground_relation_states_a_grounded_joint_at_the_occurrence_placement() {
     let result = decode(&[ground_first()]);
-    let joints = &result.ir().model.assembly_joints;
+    let joints = &joints(&result);
     let [joint] = joints.as_slice() else {
         panic!("one joint")
     };
-    let JointOperands::Grounded {
-        connector,
-        offset_frame,
-    } = joint.operands()
-    else {
-        panic!("a grounded joint")
-    };
-    assert!(offset_frame.is_none());
-    assert!(!connector.detached);
+    let typed = typed_joint(joint);
+    assert!(matches!(
+        typed.kind,
+        JointKind::Motion {
+            motion: JointMotion::Rigid,
+            ..
+        }
+    ));
     let occurrence = &result.ir().model.occurrences[0];
-    assert_eq!(connector.frame, occurrence.transform.unwrap());
-    let OperandContainer::Occurrence {
-        occurrence: named, ..
-    } = &connector.operand.container
-    else {
-        panic!("an occurrence operand")
+    let expected = occurrence.transform.unwrap().affine_rows();
+    let fixed = frame(&typed.connectors[0]);
+    let origin = fixed.origin.get();
+    for (actual, expected) in [origin.x, origin.y, origin.z]
+        .into_iter()
+        .zip(expected.map(|row| row[3]))
+    {
+        assert!((actual - expected).abs() <= EPS_VALUE);
+    }
+    for (column, axis) in [fixed.x_axis, fixed.y_axis, fixed.z_axis]
+        .into_iter()
+        .enumerate()
+    {
+        let axis = cadmpeg_ir::math::Vector3::from(axis);
+        for (row, actual) in [axis.x, axis.y, axis.z].into_iter().enumerate() {
+            assert!((actual - expected[row][column]).abs() <= EPS_VALUE);
+        }
+    }
+    let JointConnector::Frame(connector) = &typed.connectors[1] else {
+        panic!("a frame")
     };
-    assert_eq!(named, &occurrence.id);
+    let InputReference::Picks(selection) = connector.inputs[0].reference.as_ref().unwrap() else {
+        panic!("a selection")
+    };
+    let Picks::Named(picks) = &selection.picks else {
+        panic!("named picks")
+    };
+    let Some(PickContext::Occurrence(path)) = &picks.as_slice()[0].context else {
+        panic!("an occurrence")
+    };
+    assert_eq!(
+        path.0[0].occurrence,
+        StepRef::Occurrence(occurrence.id.clone())
+    );
     let records = records(&result);
     assert_eq!(records.len(), 1);
     assert_eq!(records[0]["kind"], "ground");
     let arena = &result.ir().native.namespace("solidedge").unwrap().arenas()["assembly_relations"];
     assert_eq!(
-        joint.native_ref.as_deref(),
+        joint
+            .native_ref
+            .as_ref()
+            .map(cadmpeg_ir::ids::Identity::as_str),
         Some(arena[0].id()),
         "the joint names its native record"
     );
@@ -153,7 +208,7 @@ fn a_ground_relation_of_an_occurrence_that_is_not_grounded_states_no_joint() {
     let mut free = occurrences();
     free[0].state = 4;
     let result = decode_with(&free, &[ground_first()], &PICKS);
-    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(joints(&result).is_empty());
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert_eq!(records(&result).len(), 1);
 }
@@ -161,7 +216,7 @@ fn a_ground_relation_of_an_occurrence_that_is_not_grounded_states_no_joint() {
 #[test]
 fn a_grounded_occurrence_without_a_ground_relation_adds_a_loss() {
     let result = decode(&[]);
-    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(joints(&result).is_empty());
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert!(records(&result).is_empty());
 }
@@ -175,7 +230,7 @@ fn a_ground_relation_with_another_placement_is_not_transferred() {
         translation: [0.5, 0.0, 0.0],
     };
     let result = decode(&[relation]);
-    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(joints(&result).is_empty());
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
 }
@@ -198,7 +253,7 @@ fn a_planar_relation_states_its_operands_offset_and_sense() {
     let second = &result.ir().model.occurrences[1];
     assert_eq!(operands[0]["occurrence"], second.id.as_str());
     // The ground relation is the only typed joint.
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
     assert_eq!(count(&result, "assembly.relation-not-typed"), 1);
 }
 
@@ -312,7 +367,7 @@ fn a_relation_listed_twice_is_transferred_once() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
 }
 
 #[test]
@@ -336,7 +391,7 @@ fn a_document_without_a_relation_list_leaves_its_grounded_occurrence_unrelated()
     let result = SolidEdgeCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .unwrap();
-    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(joints(&result).is_empty());
     // §9.6: an occurrence has a ground relation if and only if its state word
     // is 2. The occurrence has state 2 and the document has no relation.
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
@@ -356,14 +411,12 @@ fn messages(result: &DecodeResult, code: &str) -> Vec<String> {
 
 /// The translation column of a joint frame, in millimetres.
 fn frame_translation(result: &DecodeResult) -> [f64; 3] {
-    let [joint] = result.ir().model.assembly_joints.as_slice() else {
+    let joints = joints(result);
+    let [joint] = joints.as_slice() else {
         panic!("one joint")
     };
-    let JointOperands::Grounded { connector, .. } = joint.operands() else {
-        panic!("a grounded joint")
-    };
-    let rows = connector.frame.affine_rows();
-    [rows[0][3], rows[1][3], rows[2][3]]
+    let origin = frame(&typed_joint(joint).connectors[0]).origin.get();
+    [origin.x, origin.y, origin.z]
 }
 
 fn decode_document(bytes: Vec<u8>) -> DecodeResult {
@@ -380,10 +433,10 @@ fn a_state_word_other_than_2_or_4_states_no_ground_check() {
     odd[1].state = 0;
     let result = decode_with(&odd, &[], &PICKS);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
-    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(joints(&result).is_empty());
     let result = decode_with(&odd, &[ground_first()], &PICKS);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
 }
 
 #[test]
@@ -417,7 +470,7 @@ fn an_absent_relation_list_leaves_a_grounded_occurrence_without_a_relation() {
     ));
     assert_eq!(count(&result, "assembly.ground-disagrees"), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
-    assert!(result.ir().model.assembly_joints.is_empty());
+    assert!(joints(&result).is_empty());
 }
 
 #[test]
@@ -462,7 +515,7 @@ fn a_ground_relation_longer_than_its_fields_is_read() {
         bytes: vec![0xAB; 9],
     };
     let result = decode(&[relation]);
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 0);
     assert_eq!(records(&result).len(), 1);
 }
@@ -512,7 +565,7 @@ fn a_count_above_the_entries_present_reads_the_entries_present() {
         &PICKS,
     ));
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
     assert_eq!(records(&result).len(), 1);
 }
 
@@ -543,7 +596,7 @@ fn a_bad_entry_mark_skips_that_entry_and_continues() {
     assert_eq!(records.len(), 2);
     assert!(records.iter().any(|r| r["kind"] == "ground"));
     assert!(records.iter().any(|r| r["kind"] == "axial"));
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
 }
 
 #[test]
@@ -555,7 +608,7 @@ fn two_ground_relations_of_one_occurrence_state_one_joint() {
         translation: [0.0; 3],
     };
     let result = decode(&[ground_first(), again]);
-    assert_eq!(result.ir().model.assembly_joints.len(), 1);
+    assert_eq!(joints(&result).len(), 1);
     assert_eq!(count(&result, "assembly.relation-unread"), 1);
     assert_eq!(count(&result, "assembly.ground-disagrees"), 0);
 }
