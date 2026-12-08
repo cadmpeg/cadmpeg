@@ -73,6 +73,8 @@ struct SheetBoundaryRecovery {
     untransferred_plane_bounds: Option<[[f64; 2]; 2]>,
     rolling_extension_mm: f64,
     affine_vertex_shift_mm: f64,
+    endpoint_vertex_shift: f64,
+    paired_station_vertex: Option<(usize, Point3)>,
 }
 
 struct Patch {

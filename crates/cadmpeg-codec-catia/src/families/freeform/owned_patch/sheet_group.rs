@@ -1087,6 +1087,30 @@ pub(super) fn patches(
             physical,
             tensors: &tensors,
         };
+        let end_source = Source {
+            bytes,
+            records: &alloc.records,
+            resolve: |index, reference| alloc.resolve(index, reference, true),
+            physical,
+            tensors: &tensors,
+        };
+        let decode_face = |face, member, refusal: &mut crate::nurbs::LaneRefusals| {
+            trim_source
+                .decode(ir, face, member, carriers, refusal)
+                .or_else(|| {
+                    if end_anchored || governing.is_none() {
+                        return None;
+                    }
+                    let mut at = 1;
+                    let reference =
+                        allocation_reference(payload(bytes, alloc.records.get(face)?)?, &mut at)?;
+                    let support = alloc.resolve(face, reference, false)?;
+                    if alloc.resolve(face, reference, true)? != support {
+                        return None;
+                    }
+                    end_source.decode(ir, face, member, carriers, refusal)
+                })
+        };
         let start = output.len();
         let mut pending = Vec::new();
         let mut native_faces = BTreeMap::new();
@@ -1133,7 +1157,7 @@ pub(super) fn patches(
                 continue;
             }
             trim_source.record_referenced_tensors(face, &mut referenced_tensors);
-            let Some(decoded) = trim_source.decode(ir, face, member, carriers, refusal) else {
+            let Some(decoded) = decode_face(face, member, refusal) else {
                 continue;
             };
             for site @ (vertex, _, point, explicit, _) in decoded.endpoint_sites() {
@@ -1204,7 +1228,31 @@ pub(super) fn patches(
         }
         let mut disputed = witnesses::disputed(&output[start..]);
         primary.corroborate(&mut disputed);
-        if !disputed.is_empty() {
+        let mut paired_stations = BTreeMap::<_, Option<Point3>>::new();
+        for patch in &output[start..] {
+            let Some((vertex, point)) = patch.recovery.paired_station_vertex else {
+                continue;
+            };
+            paired_stations
+                .entry((patch.body, vertex))
+                .and_modify(|prior| {
+                    if prior.is_some_and(|prior| prior.distance(point) > super::GAP_MM) {
+                        *prior = None;
+                    }
+                })
+                .or_insert(Some(point));
+        }
+        for ((body, vertex), point) in paired_stations {
+            if let Some(point) = point {
+                disputed
+                    .entry(body)
+                    .or_default()
+                    .entry(vertex)
+                    .or_insert(point);
+            }
+        }
+        let plane_sites = endpoints.plane_refit_sites(&output[start..]);
+        if !disputed.is_empty() || !plane_sites.is_empty() {
             let mut edges = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
             for patch in &output[start..] {
                 let by_edge = edges.entry(patch.body).or_default();
@@ -1217,15 +1265,26 @@ pub(super) fn patches(
             }
             let mut replacements = Vec::new();
             for (index, patch) in output[start..].iter().enumerate() {
-                let Some(sites) = disputed.get(&patch.body) else {
-                    continue;
+                let common_sites = disputed.get(&patch.body);
+                let plane_sites = plane_sites.get(&patch.face);
+                let combined;
+                let sites = match (common_sites, plane_sites) {
+                    (Some(common), Some(plane)) => {
+                        combined = common
+                            .iter()
+                            .chain(plane.iter())
+                            .map(|(&v, &p)| (v, p))
+                            .collect();
+                        &combined
+                    }
+                    (Some(sites), None) | (None, Some(sites)) => sites,
+                    (None, None) => continue,
                 };
                 if !witnesses::disagrees(patch, sites) {
                     continue;
                 }
                 let (face, member) = native_faces[&patch.face];
-                let recovered = trim_source
-                    .decode(ir, face, member, carriers, refusal)
+                let recovered = decode_face(face, member, refusal)
                     .and_then(|face| {
                         face.patch(ir, Some(sites))
                             .filter(|refitted| !witnesses::disagrees(refitted, sites))
@@ -1255,7 +1314,73 @@ pub(super) fn patches(
                 .iter()
                 .filter_map(|face| face.recover_rolling_boundary(ir, None)),
         );
+        if !pending.is_empty() {
+            let sites = witnesses::retry_sites(&output[start..]);
+            pending.retain(|face| {
+                let Some(vertices) = sites.get(&face.member.body) else {
+                    return true;
+                };
+                let Some(mut patch) = face.patch(ir, Some(vertices)) else {
+                    return true;
+                };
+                patch.priority = VERTEX_RETRY_PRIORITY;
+                output.push(patch);
+                false
+            });
+        }
         endpoints.resolve(&mut output[start..]);
+        let mut edge_uses = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
+        for patch in &output[start..] {
+            for side in &patch.sides {
+                edge_uses
+                    .entry(patch.body)
+                    .or_default()
+                    .entry(side.edge)
+                    .or_default()
+                    .push((patch.face, side));
+            }
+        }
+        let refits = output[start..]
+            .iter()
+            .filter_map(|patch| {
+                if !matches!(
+                    patch.surface_fit,
+                    Some(super::SheetSurfaceFit::RollingBall { .. })
+                ) {
+                    return None;
+                }
+                let by_edge = edge_uses.get(&patch.body)?;
+                let mut peers = BTreeMap::new();
+                let mut conflict = false;
+                for side in &patch.sides {
+                    let mut uses = by_edge
+                        .get(&side.edge)?
+                        .iter()
+                        .filter(|(face, _)| *face != patch.face);
+                    let (_, peer) = *uses.next()?;
+                    if uses.next().is_some() {
+                        return None;
+                    }
+                    conflict |= side.vertices.iter().any(|(id, point)| {
+                        peer.vertices.iter().any(|(other, anchor)| {
+                            id == other
+                                && point.distance(*anchor)
+                                    > super::transfer::MAX_CORROBORATED_VERTEX_GAP_MM
+                        })
+                    });
+                    peers.insert(side.edge, peer);
+                }
+                if !conflict {
+                    return None;
+                }
+                let (face, member) = *native_faces.get(&patch.face)?;
+                let mut refit =
+                    decode_face(face, member, refusal)?.recover_from_shell_edges(&peers)?;
+                refit.priority = ROLLING_BOUNDARY_RETRY_PRIORITY;
+                Some(refit)
+            })
+            .collect::<Vec<_>>();
+        output.extend(refits);
     }
     let scope_tensor_refusals = selected.as_ref().is_some_and(|s| !s.all_hidden);
     for (pos, notes) in tensor_refusals {
@@ -1537,6 +1662,26 @@ mod tests {
     }
 
     #[test]
+    fn governing_forward_roster_resolves_support_before_the_group() {
+        let mut bytes = vec![0xb2, 3, 0x27, 0, 5, 0xb2, 0x13, 0x5b, 0, 5];
+        let group_end = bytes.len();
+        bytes.extend([0xb2, 3, 0x61, 5, 5, 0x81, 3, 0, 0x13, 3]);
+        bytes.extend([0xb2, 3, 0x5f, 4, 5, 0x82, 0x0d, 3, 5]);
+        let local = Allocations::read(&bytes, group_end, Some(bytes.len()));
+        let full = Allocations::read(&bytes, 0, Some(bytes.len()));
+        let members = local.faces(&bytes, &[0], true).expect("governing roster");
+        assert_eq!(members, [(0, 1, true)]);
+        let face_start = local.records[members[0].1].source_range().start;
+        assert_eq!(full.records[3].source_range().start, face_start);
+        let reference = AllocationReference {
+            value: 3,
+            encoding: AllocationReferenceEncoding::BackwardDistance,
+        };
+        assert_eq!(full.resolve(3, reference, true), Some(0));
+        assert_eq!(local.resolve(1, reference, true), None);
+    }
+
+    #[test]
     fn sheet_group_uses_per_roster_bits_and_exact_allocation_starts() {
         let mut bytes = vec![0xb2, 0x13, 0x5b, 33, 5, 0x82, 3, 0x06, 5, 9, 1];
         bytes.extend([0; 24]);
@@ -1571,6 +1716,13 @@ mod tests {
             encoding: AllocationReferenceEncoding::WidthCoded,
         };
         assert_eq!(alloc.resolve(3, backward, false), Some(1));
+        bytes.extend(face);
+        let alloc = Allocations::read(&bytes, start, None);
+        assert!(alloc.faces(&bytes, &slots, false).is_none());
+        assert_eq!(
+            alloc.faces(&bytes, &slots, true),
+            Some(vec![(0, 1, false), (0, 3, true), (4, 5, true)])
+        );
         bytes[start + 11] = 0x0b;
         assert!(alloc.faces(&bytes, &slots, false).is_none());
     }

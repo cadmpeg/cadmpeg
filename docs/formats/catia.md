@@ -1297,6 +1297,10 @@ An adjacent class-`61` sheet roster can mix these forward references with
 backward references. Its count has the same compact and A-family forms.
 Its packed control is `3`, and its references select distinct class-`5f`
 frames in occurrence order through the allocation-end address rules above.
+A governing sheet group with a forward roster owns the listed class-`5f`
+frames. Member supports can occur before and within the group in the
+complete logical run. If all member supports precede the group, the
+members resolve geometry references by allocation ends.
 The contiguous allocation run admits `a8` A-family and `b5` B-family frames
 with a four-byte header token `0c <width:u24le>` and positive increment (`width > 0`).
 In an object-stream `a8` or `b5` frame, the four header-token bytes store
