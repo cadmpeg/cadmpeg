@@ -260,8 +260,10 @@ fn assert_component_loss(decoded: &DecodeResult, sketch: &str, action: &str, bod
 }
 
 #[test]
-fn unused_sketch_has_withheld_component_loss() {
+fn unused_sketch_has_no_component_and_no_component_loss() {
     let decoded = decode("SketchB", "Group", true, false, LinkMode::Local);
     assert_owner(&decoded, "Orphan", None);
-    assert_component_loss(&decoded, "Orphan", "withheld", &[]);
+    assert!(!component_losses(&decoded)
+        .iter()
+        .any(|message| message.contains("#Orphan\"")));
 }

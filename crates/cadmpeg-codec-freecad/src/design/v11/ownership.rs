@@ -78,7 +78,9 @@ pub(super) fn assign(
         if owners.contains_key(sketch) {
             continue;
         }
-        let bodies = candidates.remove(sketch).unwrap_or_default();
+        let Some(bodies) = candidates.remove(sketch) else {
+            continue;
+        };
         let action = if bodies.len() == 1 {
             "inferred"
         } else {
