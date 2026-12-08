@@ -319,9 +319,9 @@ image in field data can therefore be classified as a new stream.
 
 **Question.** What native field identifies the role of each optional classless feature-manager node that does not satisfy a defined layout-scoped identity?
 
-**Known.** `sldprt.md` §2 "An `moCurvePattern_c` feature-input object is immediately preceded by its seed feature object" through `sldprt.md` §2 "An `moLPattern_c` interval without a line-reference record carries each displayed translation" identify the annotations container, principal planes, model origin, lights-and-cameras container, ambient and directional lights, sheet-metal node, and exploded-views container. The identities depend on a complete native-class roster. Other source identifiers are allocation positions and are not role codes. `sldprt.md` §2 "A classless Keywords `Feature` whose `Type` token is `EquationDriven` is the equation" identifies the equation container by its operation-family token, which is a role code and needs neither a native class nor a reserved source identifier. `sldprt.md` §8 defines the explicit DisplayLists scene-object source binding. Anonymous scene-object counts do not identify Keywords records.
+**Known.** A classless Keywords `Feature` can carry a source identifier and type token without parameters, properties, text or children. A positive source identifier is an allocation position. A complete native-class roster identifies annotations, principal planes, the model origin, lights and cameras, ambient and directional lights, sheet metal and exploded views. The `EquationDriven` type token identifies the equations container independently of the roster. An explicit DisplayLists scene-object source binding identifies an individual light. Anonymous scene-object counts leave Keywords record identities unresolved. The type token and source identifier are independent stored fields.
 
-**Need.** We must distinguish the remaining binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets, and markups.
+**Need.** Save a part with added and removed feature-manager containers and scene lights. Compare each node's source identifier, type token and explicit scene bindings with the feature-manager layout roster. Include binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets and markups.
 
 ### DI-02. Relation-manager settings boundary
 
@@ -1191,7 +1191,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
 
-**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
+**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. The net-blend reader tries the preferred length first and then 60, 64 and 68, and takes the one after which the reference prefix follows. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
 
 **Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
 
@@ -2100,6 +2100,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** A local `moFaceRefPlnData_c` declaration can precede a 97-byte frame with an origin in metres, a unit normal, marker byte `1`, and two orthogonal unit in-plane axes. The frame supplies the profile support before an inherited principal-plane reference. The decoder reads this declared form. A class reference requires the archive class table to identify the frame body.
 
 **Need.** Save face-supported sketches with repeated face-plane data classes, change the support face, and compare the class references and frame bodies.
+
+### EV-170. Net-blend input roles
+
+**Question.** Which cells define counts and modes, and which operation and constraints do the `moNetBlend_c` reference prefix and control cells state?
+
+**Known.** The compact body after the versioned named feature-object block has a zero u16, two eight-byte reference cells and six control cells. Each reference cell has the four-byte marker `01 00 00 00`, u16 `1` and a positive u16 archive back-reference. The control cells have widths 2, 4, 4, 4, 4 and 2 bytes. Contact, direction, compound-profile and loft-synchronization objects follow. The prefix stores archive object references and native control words.
+
+**Need.** Save a boundary feature with two profiles in each direction. Add one profile in each direction separately, change each contact and direction control, and compare the reference cells, control cells and nested objects.
 
 ### EV-145. Addressed Draft wrapper roles
 

@@ -3558,6 +3558,8 @@ pub(crate) mod profile_block_after_instance_prefix {
 /// Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes; the last two u32 fields are optional.
 /// ```
 pub(crate) mod feature_object_block_tail {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 64;
     /// Offset of `marker` (`bytes[5]`). Spec §2.3.
     pub(crate) const MARKER: usize = 0;
     /// Offset of `slot` (`u8`). Spec §2.3.
@@ -4566,6 +4568,58 @@ pub(crate) mod split_first_surface_identity_short {
     pub(crate) const OWN_WORD_1: usize = 18;
     /// Offset of `own_word_2` (`u32`, little-endian). Spec §Split surface-reference prefix.
     pub(crate) const OWN_WORD_2: usize = 22;
+}
+
+/// Byte offsets for the `net_blend_controls` record.
+///
+/// Spec §Native net-blend inputs. Record length 20 B.
+pub(crate) mod net_blend_controls {
+    /// Record length in bytes. Spec §Native net-blend inputs.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `first` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIRST: usize = 0;
+    /// Offset of `second` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SECOND: usize = 2;
+    /// Offset of `third` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const THIRD: usize = 6;
+    /// Offset of `fourth` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FOURTH: usize = 10;
+    /// Offset of `fifth` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIFTH: usize = 14;
+    /// Offset of `sixth` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SIXTH: usize = 18;
+}
+
+/// Byte offsets for the `net_blend_reference_prefix` record.
+///
+/// Spec §Native net-blend inputs. Record length 18 B.
+pub(crate) mod net_blend_reference_prefix {
+    /// Record length in bytes. Spec §Native net-blend inputs.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const ZERO: usize = 0;
+    /// Stated value of `zero` (`u16`). Spec §Native net-blend inputs.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
+    /// Offset of `first_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_MARKER: usize = 2;
+    /// Stated value of `first_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_MARKER_VALUE: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+    /// Offset of `first_tag` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_TAG: usize = 6;
+    /// Stated value of `first_tag` (`u16`). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_TAG_VALUE: u16 = 0x0001;
+    /// Offset of `first_reference` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_REFERENCE: usize = 8;
+    /// Offset of `second_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_MARKER: usize = 10;
+    /// Stated value of `second_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_MARKER_VALUE: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+    /// Offset of `second_tag` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_TAG: usize = 14;
+    /// Stated value of `second_tag` (`u16`). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_TAG_VALUE: u16 = 0x0001;
+    /// Offset of `second_reference` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_REFERENCE: usize = 16;
 }
 
 /// Byte offsets for the `cam_box_geometry` record.
