@@ -326,7 +326,27 @@ mod tree_parent_wire {
     );
 }
 
+/// The Keywords element whose `id` indexes a drawing layer instead of naming a
+/// feature object.
+pub(crate) const LAYER_XML_TAG: &str = "Layer";
+
 impl Feature {
+    /// Whether the record stands for a feature object, whose source `id` is
+    /// then an identity in the space of feature objects. A layer `id` indexes
+    /// the layers of its document.
+    pub(crate) fn names_object(&self) -> bool {
+        self.xml_tag != LAYER_XML_TAG
+    }
+
+    /// The source identity under which the record names one feature object.
+    ///
+    /// The reserved `-1` marker names no object, so it takes no part in the
+    /// identity space of feature objects.
+    pub(crate) fn object_identity(&self) -> Option<FeatureSource> {
+        self.source_id
+            .filter(|source| *source != FeatureSource::Reserved && self.names_object())
+    }
+
     pub(crate) fn tree_parent_record_id(&self) -> Option<&str> {
         self.tree_parent.as_ref().and_then(TreeParent::record_id)
     }
