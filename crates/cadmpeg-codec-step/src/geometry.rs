@@ -12,7 +12,7 @@ use cadmpeg_ir::geometry::{
     analytic::ConeSurface,
     nurbs::{NurbsCurve, NurbsSurface},
     pcurve::PcurveGeometry,
-    CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
+    placement, CurveGeometry, SolvedCurveGeometry, SolvedSurfaceGeometry,
 };
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::transform::{Transform, Transform2};
@@ -371,7 +371,7 @@ pub(crate) fn pcurve(e: &mut Emitter, geometry: &PcurveGeometry) -> Option<Ref> 
         }
         PcurveGeometry::Transformed(placed) => {
             let transform = placed.transform();
-            if let Some(placed) = bake::placed_pcurve(*transform, placed.basis()) {
+            if let Some(placed) = placement::placed_pcurve(*transform, placed.basis()) {
                 return pcurve(e, &placed);
             }
             if !similarity_transform_2d(transform) {
@@ -417,7 +417,7 @@ pub(crate) fn pcurve(e: &mut Emitter, geometry: &PcurveGeometry) -> Option<Ref> 
 /// placed, or its placement is baked into its basis.
 pub(crate) fn pcurve_placement_bakes(geometry: &PcurveGeometry) -> bool {
     !matches!(geometry, PcurveGeometry::Transformed(_))
-        || bake::placed_pcurve(Transform2::identity(), geometry).is_some()
+        || placement::placed_pcurve(Transform2::identity(), geometry).is_some()
 }
 
 /// The map from a signed carrier's parameters to those of the STEP record
@@ -493,7 +493,7 @@ pub(crate) fn pcurve_in_chart(
     geometry: &PcurveGeometry,
 ) -> Option<Ref> {
     let map = chart.transform()?;
-    if let Some(placed) = bake::placed_pcurve(map, geometry) {
+    if let Some(placed) = placement::placed_pcurve(map, geometry) {
         return pcurve(e, &placed);
     }
     let basis = pcurve(e, geometry)?;
@@ -578,13 +578,13 @@ pub(crate) fn emitted_basis(g: &SolvedSurfaceGeometry) -> &SolvedSurfaceGeometry
 /// Emit an analytic or NURBS surface carrier.
 ///
 /// A placed carrier is written in its own placed record when
-/// [`bake::placed_surface`] can place it, and otherwise as `SURFACE_REPLICA`
+/// [`placement::placed_surface`] can place it, and otherwise as `SURFACE_REPLICA`
 /// records over its basis.
 pub(crate) fn surface(e: &mut Emitter, g: &SolvedSurfaceGeometry) -> Option<Ref> {
     let (placements, basis) = placed_surface(g);
     if !placements.is_empty() {
-        if let Some(placed) =
-            bake::chain(&placements).and_then(|transform| bake::placed_surface(transform, basis))
+        if let Some(placed) = placement::composed(&placements)
+            .and_then(|transform| placement::placed_surface(transform, basis))
         {
             return basis_surface(e, &placed);
         }
@@ -726,13 +726,13 @@ fn zero_angle_cone(e: &mut Emitter, cone: &ConeSurface) -> Ref {
 /// Emit an analytic or NURBS 3D curve carrier.
 ///
 /// A placed carrier is written in its own placed record when
-/// [`bake::placed_curve`] can place it, and otherwise as `CURVE_REPLICA`
+/// [`placement::placed_curve`] can place it, and otherwise as `CURVE_REPLICA`
 /// records over its basis.
 pub(crate) fn curve(e: &mut Emitter, g: &SolvedCurveGeometry) -> Option<Ref> {
     let (placements, basis) = placed_curve(g);
     if !placements.is_empty() {
-        if let Some(placed) =
-            bake::chain(&placements).and_then(|transform| bake::placed_curve(transform, basis))
+        if let Some(placed) = placement::composed(&placements)
+            .and_then(|transform| placement::placed_curve(transform, basis))
         {
             return basis_curve(e, &placed);
         }
@@ -973,7 +973,6 @@ fn nurbs_surface(e: &mut Emitter, n: &NurbsSurface) -> Option<Ref> {
     })
 }
 
-mod bake;
 mod curve_knots;
 #[cfg(test)]
 mod replica_tests;

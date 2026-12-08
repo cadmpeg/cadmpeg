@@ -48,6 +48,7 @@ pub mod variable_blends;
 pub mod analytic;
 pub mod nurbs;
 pub mod pcurve;
+pub mod placement;
 pub mod sampled;
 pub mod scaling;
 
