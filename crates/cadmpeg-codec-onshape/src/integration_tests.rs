@@ -25,6 +25,7 @@ mod rollback;
 mod second_review;
 mod shell;
 mod source_operands;
+mod split;
 mod surface;
 mod sweep;
 mod thin_scope;
