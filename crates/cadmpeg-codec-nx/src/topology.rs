@@ -633,6 +633,9 @@ pub(crate) struct Graph {
     primary_limit_term_use: bool,
     /// The stored `res_linear` (metres) of each framed BODY node, by XMT.
     body_linear_resolutions: BTreeMap<u32, f64>,
+    /// The fields of each framed BODY node, by XMT, that hold a value the
+    /// decode does not project.
+    body_unprojected_fields: BTreeMap<u32, Vec<&'static str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
