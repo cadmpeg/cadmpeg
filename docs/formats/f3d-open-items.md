@@ -4317,6 +4317,14 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 **Need.** A design with such an occurrence and a scene `OverrideTransformAttribute` row or a joint-solved pose for it.
 
+### DR-1084. Numbered stock-box origin selectors
+
+**Question.** Which stock-box point does each numbered `wcs_origin_boxPoint` selector identify?
+
+**Known.** A setup object has `strategy="setup"` and a `Parameters` collection. Its `wcs_origin_mode` parameter stores `stockPoint`; its `wcs_origin_boxPoint` parameter stores a numbered selector. `job_stockMode` selects the stock rule, and `job_stockOffsetSides`, `job_stockOffsetTop`, and `job_stockOffsetBottom` store relative box offsets. The stock rule and model bounds determine the box extents.
+
+**Need.** Save a box-shaped model with a relative stock box. Select each stock-box point as the WCS origin in successive saves. Compare `wcs_origin_boxPoint`, stock parameters, and resolved setup frames.
+
 ### DR-1189. Manifest reference to a changed member version
 
 **Question.** Which archive member does a manifest reference name when the member's design object states the reference's lineage URN and a different version URN?

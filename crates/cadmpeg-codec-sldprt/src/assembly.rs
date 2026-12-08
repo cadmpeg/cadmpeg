@@ -810,7 +810,6 @@ struct Tally {
     repeated: Vec<String>,
     mirrored: Vec<String>,
     flexible: Vec<String>,
-    excluded_from_bom: Vec<String>,
 }
 
 impl Tally {
@@ -879,16 +878,6 @@ impl Tally {
                      the sub-assembly model and can be misplaced: {}.",
                     self.flexible.len(),
                     named(&self.flexible)
-                )),
-            );
-        }
-        if !self.excluded_from_bom.is_empty() {
-            native.push_loss(
-                SldprtLossCode::AssemblyBomExclusionNotTransferred.note(format!(
-                    "{} occurrence(s) are excluded from the bill of materials; the exclusion is \
-                     not transferred: {}.",
-                    self.excluded_from_bom.len(),
-                    named(&self.excluded_from_bom)
                 )),
             );
         }
@@ -1304,9 +1293,7 @@ impl<'a> Walk<'_, 'a> {
             if reference.attribute("swFlexible") == Some("YES") {
                 self.tally.flexible.push(name.clone());
             }
-            if reference.attribute("swExcludeFromBOM") == Some("YES") {
-                self.tally.excluded_from_bom.push(name.clone());
-            }
+            let excluded_from_bom = flag(reference, "swExcludeFromBOM");
             let visible = flag(reference, "swHidden").map(|hidden| !hidden);
             let suppressed = flag(reference, "swSuppressed");
             self.occurrences.insert(instance.1.clone());
@@ -1326,6 +1313,7 @@ impl<'a> Walk<'_, 'a> {
             self.native.push_placement(
                 NativePlacement::tree_child(instance, prototype, owner.clone())
                     .placed(ordinal, transform, name, visible)
+                    .with_bom_exclusion(excluded_from_bom)
                     .with_suppression(suppressed),
             );
             if let (true, Some(child_definition)) = (expands, child_definition) {

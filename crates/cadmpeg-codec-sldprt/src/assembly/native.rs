@@ -202,6 +202,7 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.excluded_from_bom = placement.excluded_from_bom;
             occurrence.suppressed = placement.suppressed;
             occurrences.push(occurrence);
         }
@@ -338,6 +339,7 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    excluded_from_bom: Option<bool>,
     suppressed: Option<bool>,
 }
 
@@ -367,6 +369,7 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            excluded_from_bom: None,
             suppressed: None,
         }
     }
@@ -383,6 +386,13 @@ impl NativePlacement {
         self.transform = transform;
         self.name = Some(name);
         self.visible = visible;
+        self
+    }
+
+    /// Set whether the source leaves the occurrence out of the bill of
+    /// materials.
+    pub(super) fn with_bom_exclusion(mut self, excluded_from_bom: Option<bool>) -> Self {
+        self.excluded_from_bom = excluded_from_bom;
         self
     }
 
