@@ -506,6 +506,9 @@ pub(crate) enum F3dLossCode {
     /// The evaluations of a timeline's states hold a current body that lies
     /// in no model blob with a history as the current geometry does.
     HistoryStateBodyInherited,
+    /// The evaluations of the root timeline's states of a `.f3z` archive hold
+    /// a current body of another member as the current geometry does.
+    HistoryStateMemberBodyInherited,
     /// An evaluation keeps the current state's name of an entity whose
     /// record it changes.
     HistoryStateNameInherited,
@@ -571,6 +574,9 @@ pub(crate) enum F3dLossCode {
     SketchOwnerConflict,
     /// One sketch relation has an unresolved owning Design entity.
     SketchRelationOwnerUnresolved,
+    /// Sketch relations store `1` in their final byte; their members, mask
+    /// and return order are read as for `0`.
+    SketchRelationFinalByteAssumed,
     /// Decoded sketch curves have no neutral sketch entity.
     SketchCurveUnprojected,
     /// Decoded sketch surfaces have no neutral spatial sketch entity.
@@ -591,6 +597,9 @@ pub(crate) enum F3dLossCode {
     SketchCurveUnprofiled,
     /// A sketch curve outside every closed profile loop bounds a region an Extrude selects.
     SketchCurveUnprofiledSelected,
+    /// Conic sketch curves keep their construction state unread and are read as
+    /// profile geometry.
+    SketchConicConstructionAssumed,
     /// A sketch curve outside whole-entity loops bounds a closed planar region.
     SketchCurveRegionBoundary,
     /// Design dimension parameters have no parameter-backed sketch constraint.
@@ -720,6 +729,7 @@ pub(crate) enum F3dLossCode {
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
     FeatureWorkAxisRuleUnassigned,
+    FeatureWorkAxisNormalAtPointRolesAssumed,
     FeatureWorkAxisEndpointToleranceAssumed,
     FeatureWorkAxisNonzeroParametersSolvedAssumed,
     FeatureWorkAxisPartialCarrierSolvedAssumed,
@@ -1020,6 +1030,9 @@ pub(crate) enum F3dLossCode {
     PcurveUndecoded,
     /// Rolling-ball blend definitions resolved only one of two native supports.
     BlendSupportPartial,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    HelixAxisAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -1474,6 +1487,7 @@ impl F3dLossCode {
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
+            Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
             Self::HistoryStateInferred => "history.state-inferred",
@@ -1508,6 +1522,7 @@ impl F3dLossCode {
             Self::ConfigurationProjectionNative => "configuration.projection-native",
             Self::SketchOwnerConflict => "sketch.owner-conflict",
             Self::SketchRelationOwnerUnresolved => "sketch.relation-owner-unresolved",
+            Self::SketchRelationFinalByteAssumed => "sketch.relation-final-byte-assumed",
             Self::SketchCurveUnprojected => "sketch.curve-unprojected",
             Self::SketchSurfaceUnprojected => "sketch.surface-unprojected",
             Self::SketchTextUnprojected => "sketch.text-unprojected",
@@ -1518,6 +1533,7 @@ impl F3dLossCode {
             Self::SketchProfileSearchCapped => "sketch.profile-search-capped",
             Self::SketchCurveUnprofiled => "sketch.curve-unprofiled",
             Self::SketchCurveUnprofiledSelected => "sketch.curve-unprofiled-selected",
+            Self::SketchConicConstructionAssumed => "sketch.conic-construction-assumed",
             Self::SketchCurveRegionBoundary => "sketch.curve-region-boundary",
             Self::DimensionUnprojected => "dimension.unprojected",
             Self::FeatureSketchProfileFlagsAssumed => "feature.sketch-profile-flags-assumed",
@@ -1641,6 +1657,9 @@ impl F3dLossCode {
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
             Self::FeatureWorkAxisRuleUnassigned => "feature.work-axis-rule-unassigned",
+            Self::FeatureWorkAxisNormalAtPointRolesAssumed => {
+                "feature.work-axis-normal-at-point-roles-assumed"
+            }
             Self::FeatureWorkAxisNonzeroParametersSolvedAssumed => {
                 "feature.work-axis-nonzero-parameters-solved-assumed"
             }
@@ -1877,6 +1896,7 @@ impl F3dLossCode {
             Self::SpringSupportPcurveUnresolved => "geometry.spring-support-pcurve-unresolved",
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
+            Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -2230,6 +2250,7 @@ impl F3dLossCode {
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
+            | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
@@ -2340,6 +2361,7 @@ impl F3dLossCode {
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisRuleUnassigned
+            | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
             | Self::FeatureWorkAxisNonzeroParametersSolvedAssumed
             | Self::FeatureWorkAxisPartialCarrierSolvedAssumed
@@ -2472,6 +2494,7 @@ impl F3dLossCode {
             | Self::SpringSupportPcurveUnresolved
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
+            | Self::HelixAxisAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -2494,7 +2517,9 @@ impl F3dLossCode {
             | Self::DesignSketchRelationNative
             | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
+            | Self::SketchConicConstructionAssumed
             | Self::DesignSketchDimensionUnbound
+            | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
         }
     }
@@ -2625,8 +2650,10 @@ impl F3dLossCode {
             | Self::MeshWrapperBytesUninterpreted
             | Self::MeshOwnerBytesUninterpreted
             | Self::MeshScopePrefixUninterpreted
+            | Self::SketchConicConstructionAssumed
             | Self::XrefLineageDisagrees
             | Self::XrefIdentityBlank
+            | Self::SketchRelationFinalByteAssumed
             | Self::XrefArchiveIdentityDisagrees => LossTaxonomy::MetadataNotTransferred,
             Self::ActComponentLinkUnresolved
             | Self::AssemblyComponentsExternal
@@ -2755,6 +2782,7 @@ impl F3dLossCode {
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
+            | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
@@ -2860,6 +2888,7 @@ impl F3dLossCode {
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisRuleUnassigned
+            | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
             | Self::FeatureWorkAxisNonzeroParametersSolvedAssumed
             | Self::FeatureWorkAxisPartialCarrierSolvedAssumed
@@ -3056,6 +3085,7 @@ impl F3dLossCode {
             | Self::NurbsCurveCarrier
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
+            | Self::HelixAxisAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -3403,6 +3433,7 @@ mod tests {
                 "history.state-tail-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
+                "history.state-member-body-inherited",
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
                 "history.state-inferred",
@@ -3429,6 +3460,7 @@ mod tests {
                 "configuration.projection-native",
                 "sketch.owner-conflict",
                 "sketch.relation-owner-unresolved",
+                "sketch.relation-final-byte-assumed",
                 "sketch.curve-unprojected",
                 "sketch.surface-unprojected",
                 "sketch.text-unprojected",
@@ -3439,6 +3471,7 @@ mod tests {
                 "sketch.profile-search-capped",
                 "sketch.curve-unprofiled",
                 "sketch.curve-unprofiled-selected",
+                "sketch.conic-construction-assumed",
                 "sketch.curve-region-boundary",
                 "dimension.unprojected",
                 "feature.extrude-profile-group-native",
@@ -3514,6 +3547,7 @@ mod tests {
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
                 "feature.work-axis-rule-unassigned",
+                "feature.work-axis-normal-at-point-roles-assumed",
                 "feature.work-axis-endpoint-tolerance-assumed",
                 "feature.work-axis-nonzero-parameters-solved-assumed",
                 "feature.work-axis-partial-carrier-solved-assumed",
@@ -3671,6 +3705,7 @@ mod tests {
                 "geometry.procedural-support-chart-unresolved",
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
+                "geometry.helix-axis-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",
