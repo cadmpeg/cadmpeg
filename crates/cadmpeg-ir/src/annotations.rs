@@ -365,8 +365,14 @@ impl StreamHandle {
     }
 }
 
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for () {}
+    impl Sealed for super::TransactionStorage {}
+}
+
 /// Update policy for one annotation builder.
-pub trait AnnotationStorage {
+pub trait AnnotationStorage: sealed::Sealed {
     /// Whether a failed update discards temporary annotation values.
     const SCOPED: bool;
 }
@@ -440,11 +446,11 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
         &mut self,
         key: impl Into<AnnotationKey>,
         stream: impl Display,
-        offset: u64,
+        offset: impl Into<Option<u64>>,
         tag: &str,
         exactness: Exactness,
     ) -> Result<(), CodecError> {
-        self.update(|state| state.annotate(key.into(), stream, offset, tag, exactness))
+        self.update(|state| state.annotate(key.into(), stream, offset.into(), tag, exactness))
     }
 
     /// Record provenance.
@@ -452,11 +458,11 @@ impl<Storage: AnnotationStorage> AnnotationBuilder<Storage> {
         &mut self,
         key: impl Into<AnnotationKey>,
         stream: &StreamHandle,
-        offset: u64,
+        offset: impl Into<Option<u64>>,
         tag: Option<&str>,
     ) {
         self.state
-            .insert_provenance(key.into(), stream, offset, tag);
+            .insert_provenance(key.into(), stream, offset.into(), tag);
     }
 
     /// Set entity exactness.
@@ -543,7 +549,7 @@ impl AnnotationState {
         &mut self,
         key: AnnotationKey,
         stream: impl Display,
-        offset: u64,
+        offset: Option<u64>,
         tag: &str,
         exactness: Exactness,
     ) -> Result<(), CodecError> {
@@ -561,7 +567,7 @@ impl AnnotationState {
         &mut self,
         key: AnnotationKey,
         stream: &StreamHandle,
-        offset: u64,
+        offset: Option<u64>,
         tag: Option<&str>,
     ) {
         let provenance =
@@ -882,7 +888,7 @@ mod tests {
         assert_eq!(annotations.stream_count(), 1);
         let provenance = &annotations.provenance["f3d:body#0"];
         assert_eq!(provenance.stream(), "f3d:Breps.BlobParts/body.smbh");
-        assert_eq!(provenance.offset, 42);
+        assert_eq!(provenance.offset, Some(42));
         assert_eq!(provenance.tag.as_deref(), Some("body"));
     }
 
@@ -895,7 +901,7 @@ mod tests {
             builder.exactness("entity", exactness);
         }
         let annotations = builder.build();
-        assert_eq!(annotations.provenance["entity"].offset, 11);
+        assert_eq!(annotations.provenance["entity"].offset, Some(11));
         assert_eq!(annotations.provenance["entity"].tag.as_deref(), Some("tag"));
         assert!(annotations.exactness().is_empty());
     }
@@ -912,7 +918,7 @@ mod tests {
         let annotations = builder.build();
         let provenance = &annotations.provenance["entity"];
         assert_eq!(provenance.stream(), "second");
-        assert_eq!(provenance.offset, 11);
+        assert_eq!(provenance.offset, Some(11));
         assert_eq!(provenance.tag, None);
 
         let wire = json::to_value(&annotations).expect("serialize annotations");
@@ -1185,7 +1191,10 @@ mod tests {
             builder.derived(id, "position").expect("nonempty field");
             let report = crate::report::decode::DecodeReport::unclassified(
                 crate::codec_id!("test"),
-                crate::report::decode::DecodeTransfer::full(true),
+                crate::report::decode::DecodeTransfer::at(
+                    cadmpeg_core::decode::DecodeDepth::Design,
+                    true,
+                ),
                 BTreeMap::new(),
                 Vec::new(),
                 Vec::new(),
@@ -1201,7 +1210,9 @@ mod tests {
             );
             let text = json::to_string(&sidecar).expect("serialize sidecar");
             assert_eq!(
-                crate::source_fidelity::DecodeSidecar::from_json(&text).unwrap(),
+                crate::source_fidelity::DecodeSidecar::read(&text)
+                    .map(|(sidecar, _)| sidecar)
+                    .unwrap(),
                 sidecar
             );
             assert_eq!(text.matches(r#""position":"derived""#).count(), 1);
@@ -1209,7 +1220,8 @@ mod tests {
                 r#""position":"derived""#,
                 r#""position":"derived","position":"unknown""#,
             );
-            let error = crate::source_fidelity::DecodeSidecar::from_json(&duplicate)
+            let error = crate::source_fidelity::DecodeSidecar::read(&duplicate)
+                .map(|(sidecar, _)| sidecar)
                 .expect_err("a repeated field key cannot replace its first value");
             assert!(
                 error.to_string().contains("duplicate key position"),

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::test_support::wire;
 use cadmpeg_core::serde_erase::json;
@@ -29,7 +28,10 @@ use cadmpeg_core::CodecError;
 fn decoded(ir: CadIr) -> Decoded {
     Decoded {
         ir,
-        body: DecodeBody::new(crate::report::decode::DecodeTransfer::full(true)),
+        body: DecodeBody::new(crate::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        )),
         source_fidelity: SourceFidelity::new(crate::hash::digest::Sha256Digest::digest(
             b"test source",
         )),
@@ -40,27 +42,32 @@ fn decode_result(ir: CadIr) -> DecodeResult {
     DecodeResult::new(
         decoded(ir),
         FormatId::new("test"),
-        DecodeDepth::Full,
+        DecodeDepth::Design,
         &DecodePolicy::default(),
     )
     .unwrap()
 }
 
 fn with_parameter(mut ir: CadIr) -> CadIr {
-    ir.model
+    let scope = ir.model.product_definitions[0].id.clone();
+    ir.design
         .parameters
-        .push(crate::features::parameters::DesignParameter {
-            product_definition: None,
-            id: crate::features::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+        .push(crate::design::parameter::DesignParameter {
+            id: crate::design::ids::ParameterId::mint("synthetic:test:parameter#depth").unwrap(),
+            scope,
             owner: None,
-            ordinal: 0,
-            name: "D1".into(),
-            expression: "1mm".into(),
-            display: None,
+            position: None,
+            name: None,
+            kind: None,
+            unit: None,
+            definition: crate::design::parameter::ParameterDefinition::Driven,
             value: None,
-            dependencies: crate::features::selections::DistinctMembers::default(),
-            properties: BTreeMap::new(),
-            pmi: None,
+            display: None,
+            tolerance: None,
+            decimals: None,
+            comment: None,
+            native_options: BTreeMap::new(),
+            source_settings: BTreeMap::new(),
             native_ref: None,
         });
     ir
@@ -150,23 +157,30 @@ impl CodecBackend for GeometryOnlyCodec {
 #[test]
 fn the_sealed_decode_flags_a_shallower_delivery_that_a_strict_decode_admits() {
     let options = DecodeOptions {
-        depth: DecodeDepth::Full,
+        depth: DecodeDepth::Design,
         ..DecodeOptions::default()
     };
     let result = GeometryOnlyCodec
         .decode(&mut Cursor::new(vec![1u8, 2, 3, 4]), &options)
         .unwrap();
     assert_eq!(result.ir().scope(), ContentScope::geometry());
-    assert_eq!(depth_losses(&result).len(), 2);
+    let losses = depth_losses(&result);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0]
+        .message
+        .contains("did not deliver the design class"));
 
     let strict = GeometryOnlyCodec
         .decode(
             &mut Cursor::new(vec![1u8, 2, 3, 4]),
-            &strict_options(DecodeDepth::Full),
+            &strict_options(DecodeDepth::Design),
         )
         .unwrap();
     let losses = depth_losses(&strict);
-    assert_eq!(losses.len(), 2);
+    assert_eq!(losses.len(), 1, "{losses:?}");
+    assert!(losses[0]
+        .message
+        .contains("did not deliver the design class"));
     assert!(losses
         .iter()
         .all(|loss| loss.severity == crate::report::Severity::Error
@@ -258,32 +272,6 @@ impl CodecBackend for ForeignIdentityCodec {
 }
 
 #[test]
-fn the_decode_wrapper_normalizes_a_spelling_the_decoder_left() {
-    let mut ir = unit_cube().unwrap();
-    let dimension = crate::pmi::PmiDimension {
-        modifiers: [crate::pmi::DimensionModifier::Other(
-            cadmpeg_core::nonblank_literal!("Statistical"),
-        )]
-        .into(),
-        ..crate::pmi::PmiDimension::new(crate::pmi::PmiDimensionKind::Size)
-    };
-    ir.model.pmi.push(crate::pmi::PmiAnnotation::new(
-        crate::ids::PmiId::try_from("test:codec:pmi#size".to_owned()).unwrap(),
-        Vec::new(),
-        crate::pmi::PmiDefinition::Dimension(dimension),
-    ));
-    let result = decode_result(ir);
-    let crate::pmi::PmiDefinition::Dimension(dimension) = &result.ir().model.pmi[0].definition
-    else {
-        panic!("a dimension");
-    };
-    assert_eq!(
-        dimension.modifiers,
-        [crate::pmi::DimensionModifier::Statistical].into()
-    );
-}
-
-#[test]
 fn the_sealed_wrapper_reports_the_backend_format() {
     assert_eq!(Codec::id(&ForeignIdentityCodec), FormatId::new("selected"));
     let arena = cadmpeg_core::decode::DecodeArena::new();
@@ -340,8 +328,8 @@ fn sealed_decode_keeps_a_cyclic_model_and_validation_reports_the_cycle() {
         .expect("a cycle between records does not refuse the decode");
     assert_eq!(result.ir().geometry.curves.len(), 1);
     assert_eq!(result.ir().geometry.surfaces.len(), 2);
-    let report = crate::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the decoded model");
+    let report =
+        crate::validate::validate_neutral(result.ir()).expect("validate the decoded model");
     let expected =
         format!("malformed curve/surface reference cycle: {curve} -> {surface} -> {curve}");
     assert!(report
@@ -393,6 +381,7 @@ impl CodecBackend for DesignProjectionFailureCodec {
                     occurrences: BTreeMap::new(),
                     current: Vec::new(),
                     unproduced: std::collections::BTreeSet::new(),
+                    unstated: None,
                 });
                 Err(CodecError::malformed("design record has no frame"))
             },
@@ -412,7 +401,7 @@ fn sealed_decode_keeps_the_geometry_when_the_design_projection_fails() {
     let cube = with_parameter(unit_cube().unwrap());
     assert_eq!(result.ir().geometry.bodies, cube.geometry.bodies);
     assert_eq!(result.ir().geometry.faces.len(), cube.geometry.faces.len());
-    assert_eq!(result.ir().model.parameters, cube.model.parameters);
+    assert_eq!(result.ir().design.parameters, cube.design.parameters);
     assert!(result.ir().design.scopes.is_empty());
     let unreadable = result
         .report()
@@ -440,7 +429,7 @@ fn the_strict_gate_refuses_a_full_decode_on_a_reject_floor_loss() {
     let error = RejectFloorCodec
         .decode(
             &mut Cursor::new(vec![1u8, 2, 3, 4]),
-            &strict_options(DecodeDepth::Full),
+            &strict_options(DecodeDepth::Design),
         )
         .unwrap_err();
 
@@ -500,7 +489,7 @@ fn refused_code(failure: DecodeFailure) -> LossKind {
 
 #[test]
 fn the_default_strictness_admits_a_reject_floor_loss() {
-    for depth in [DecodeDepth::Container, DecodeDepth::Full] {
+    for depth in [DecodeDepth::Container, DecodeDepth::Design] {
         let result = decode_with(depth, Strictness::default()).unwrap();
         assert!(result
             .report()
@@ -513,7 +502,7 @@ fn the_default_strictness_admits_a_reject_floor_loss() {
 #[test]
 fn a_severity_floor_refuses_a_full_and_a_container_only_decode() {
     let severity = LossNote::new(reject_floor_kind(), "probe").severity;
-    for depth in [DecodeDepth::Container, DecodeDepth::Full] {
+    for depth in [DecodeDepth::Container, DecodeDepth::Design] {
         let strictness = Strictness {
             floor: Some(severity),
             ..Strictness::default()
@@ -533,12 +522,12 @@ fn a_severity_floor_above_every_loss_admits_the_decode() {
         floor: Some(Severity::Blocking),
         ..Strictness::default()
     };
-    decode_with(DecodeDepth::Full, strictness).unwrap();
+    decode_with(DecodeDepth::Design, strictness).unwrap();
 }
 
 #[test]
 fn a_refused_code_refuses_a_full_and_a_container_only_decode() {
-    for depth in [DecodeDepth::Container, DecodeDepth::Full] {
+    for depth in [DecodeDepth::Container, DecodeDepth::Design] {
         let strictness = Strictness::default().with_code(&code_name(&reject_floor_kind()));
         assert_eq!(
             refused_code(decode_with(depth, strictness).unwrap_err()),
@@ -550,7 +539,7 @@ fn a_refused_code_refuses_a_full_and_a_container_only_decode() {
 #[test]
 fn a_code_the_report_does_not_hold_admits_the_decode() {
     let strictness = Strictness::default().with_code("export:output.empty");
-    decode_with(DecodeDepth::Full, strictness).unwrap();
+    decode_with(DecodeDepth::Design, strictness).unwrap();
 }
 
 #[test]
@@ -661,8 +650,8 @@ fn the_document_records_the_depth_the_backend_reported() {
         DecodeTransfer::ContainerOnly {},
         DecodeTransfer::at(DecodeDepth::Geometry, false),
         DecodeTransfer::at(DecodeDepth::Geometry, true),
-        DecodeTransfer::full(false),
-        DecodeTransfer::full(true),
+        DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, false),
+        DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true),
     ] {
         let mut decoded = decoded(if transfer.container_only() {
             CadIr::empty()
@@ -689,17 +678,15 @@ fn the_document_records_the_depth_the_backend_reported() {
 
 #[test]
 fn the_wrapper_flags_each_requested_class_left_undelivered() {
-    use cadmpeg_core::decode::ArenaClass::{Design, Model, Process};
+    use cadmpeg_core::decode::ArenaClass::{Design, Model};
     for (delivered, requested, missing) in [
         (DecodeDepth::Container, DecodeDepth::Geometry, &[Model][..]),
         (
             DecodeDepth::Container,
-            DecodeDepth::Full,
-            &[Model, Design, Process],
+            DecodeDepth::Design,
+            &[Model, Design],
         ),
         (DecodeDepth::Geometry, DecodeDepth::Design, &[Design]),
-        (DecodeDepth::Geometry, DecodeDepth::Full, &[Design, Process]),
-        (DecodeDepth::Design, DecodeDepth::Full, &[Process]),
     ] {
         let mut decoded = decoded(if delivered == DecodeDepth::Container {
             CadIr::empty()
@@ -735,13 +722,11 @@ fn the_wrapper_flags_each_requested_class_left_undelivered() {
 /// delivers charges `design` once, and the wrapper adds no second charge.
 #[test]
 fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
-    use cadmpeg_core::decode::ArenaClass::{Design, Process};
+    use cadmpeg_core::decode::ArenaClass::Design;
     for (delivered, requested, missing) in [
         (DecodeDepth::Geometry, DecodeDepth::Geometry, &[Design][..]),
         (DecodeDepth::Geometry, DecodeDepth::Design, &[Design]),
-        (DecodeDepth::Geometry, DecodeDepth::Full, &[Design, Process]),
         (DecodeDepth::Design, DecodeDepth::Design, &[]),
-        (DecodeDepth::Full, DecodeDepth::Full, &[]),
     ] {
         let mut decoded = decoded(unit_cube().expect("valid unit cube fixture"));
         decoded.body.transfer = crate::report::decode::DecodeTransfer::at(delivered, true);
@@ -762,7 +747,10 @@ fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
             assert_eq!(
                 losses
                     .iter()
-                    .filter(|loss| loss.message.contains(&format!(" {class} ")))
+                    .filter(|loss| {
+                        loss.message.contains(&format!("the {class} class"))
+                            || loss.message.contains(&format!("holds {class} records"))
+                    })
                     .count(),
                 1,
                 "{class}: {losses:?}"
@@ -783,7 +771,10 @@ fn a_class_the_source_holds_beyond_the_delivered_depth_is_charged_once() {
 fn the_wrapper_records_only_the_classes_a_request_names_when_the_rest_are_empty() {
     for requested in [DecodeDepth::Geometry, DecodeDepth::Design] {
         let mut decoded = decoded(unit_cube().expect("valid unit cube fixture"));
-        decoded.body.transfer = crate::report::decode::DecodeTransfer::full(true);
+        decoded.body.transfer = crate::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        );
         let result = DecodeResult::new(
             decoded,
             FormatId::new("test"),
@@ -805,7 +796,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     let ir = with_parameter(unit_cube().expect("valid unit cube fixture"));
     for (depth, arena) in [
         (DecodeDepth::Container, "bodies"),
-        (DecodeDepth::Geometry, "parameters"),
+        (DecodeDepth::Geometry, "design.parameters"),
     ] {
         let mut decoded = decoded(ir.clone());
         decoded.body.transfer = crate::report::decode::DecodeTransfer::at(depth, true);
@@ -817,7 +808,7 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         )
         .expect("a breach of the scope does not refuse the decode");
         assert_eq!(result.ir().scope(), depth.scope());
-        assert_eq!(result.ir().model.parameters.len(), 1);
+        assert_eq!(result.ir().design.parameters.len(), 1);
         let violations = result.ir().scope_violations();
         assert!(
             violations.contains(&ScopeViolation::Populated {
@@ -828,7 +819,8 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
     }
 
     let mut decoded = decoded(ir.clone());
-    decoded.body.transfer = crate::report::decode::DecodeTransfer::full(true);
+    decoded.body.transfer =
+        crate::report::decode::DecodeTransfer::at(cadmpeg_core::decode::DecodeDepth::Design, true);
     let result = DecodeResult::new(
         decoded,
         FormatId::new("test"),
@@ -836,16 +828,45 @@ fn the_wrapper_keeps_records_of_a_class_the_scope_excludes() {
         &DecodePolicy::default(),
     )
     .unwrap();
+    // The geometry request excludes process, and this document leaves that
+    // class empty, so the recorded scope keeps the design records and leaves
+    // the process out.
     assert_eq!(result.ir().scope(), ContentScope::design());
-    assert_eq!(result.ir().model.parameters.len(), 1);
+    assert_eq!(result.ir().design.parameters.len(), 1);
 
     let result = decode_result(ir);
-    assert_eq!(result.ir().scope(), ContentScope::full());
-    assert_eq!(result.ir().model.parameters.len(), 1);
+    assert_eq!(result.ir().scope(), ContentScope::design());
+    assert_eq!(result.ir().design.parameters.len(), 1);
+}
+
+/// A design-depth decode leaves `process` false (§2.1). Reading the document
+/// it wrote reports that same transfer.
+#[test]
+fn a_reloaded_document_reports_the_transfer_that_wrote_it() {
+    let written = decode_result(unit_cube().expect("valid unit cube fixture"));
+    assert_eq!(written.ir().scope(), ContentScope::design());
+    assert!(depth_losses(&written).is_empty());
+    let text = written
+        .ir()
+        .to_canonical_json()
+        .expect("the document writes");
+    let (document, report, _) = CadIr::read(
+        text.as_bytes(),
+        &crate::document::read::ReadOptions::default(),
+    )
+    .expect("the written document reads")
+    .without_sidecar();
+    let reloaded =
+        crate::report::decode::DecodeReport::of_cadir_read(report, document.scope().depth());
+    assert_eq!(document.scope(), written.ir().scope());
+    assert_eq!(
+        json::to_value(&reloaded).expect("the reloaded report serializes")["transfer"],
+        json::to_value(written.report()).expect("the decode report serializes")["transfer"]
+    );
 }
 
 /// A decoder that emits the cube's first point three times; with `differ`
-/// the later copies hold another `native_ref`.
+/// the later copies hold another position.
 struct RepeatedIdentityCodec {
     differ: bool,
 }
@@ -875,10 +896,13 @@ impl CodecBackend for RepeatedIdentityCodec {
         _root: View<'_>,
     ) -> Result<Decoded, CodecError> {
         let mut ir = unit_cube().expect("valid unit cube fixture");
-        for copy in ["second", "third"] {
+        for at in [1.0, 2.0] {
             let mut point = ir.geometry.points[0].clone();
             if self.differ {
-                point.native_ref = Some(copy.into());
+                point.set_position(
+                    crate::units::FinitePoint3::new(crate::math::Point3::new(at, 0.0, 0.0))
+                        .expect("finite"),
+                );
             }
             ir.geometry.points.push(point);
         }
@@ -941,7 +965,7 @@ fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_
     let error = RepeatedIdentityCodec { differ: true }
         .decode(
             &mut Cursor::new(Vec::new()),
-            &strict_options(DecodeDepth::Full),
+            &strict_options(DecodeDepth::Design),
         )
         .unwrap_err();
     assert_eq!(refused_code(error), id_repeated);
@@ -950,7 +974,7 @@ fn a_pinned_decode_refuses_a_given_up_repeated_id_and_an_unpinned_decode_admits_
         .decode(
             &mut Cursor::new(Vec::new()),
             &DecodeOptions {
-                depth: DecodeDepth::Full,
+                depth: DecodeDepth::Design,
                 ..DecodeOptions::default()
             },
         )
@@ -989,96 +1013,13 @@ fn the_sealed_wrapper_records_the_digest_of_the_document_it_returns() {
     assert!(!result.source_fidelity().edited(&ctx, result.ir()).unwrap());
 
     let (mut ir, _, fidelity) = result.into_parts();
-    let mut scope = ContentScope::full();
-    scope.process = false;
+    let mut scope = ir.scope();
+    scope.process = true;
     ir.set_scope(scope);
     assert!(
         fidelity.edited(&ctx, &ir).unwrap(),
         "a change of scope alone is an edit"
     );
-}
-
-/// A decoder that states the unit cube with repro metadata whose context
-/// nests past the levels the digest walk admits, outside every record.
-struct DeepContextCodec;
-
-impl CodecBackend for DeepContextCodec {
-    const FORMAT: FormatId = FormatId::new("test");
-
-    fn detect_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _prefix: View<'_>,
-    ) -> Result<Confidence, CodecError> {
-        Ok(Confidence::No)
-    }
-
-    fn inspect_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _root: View<'_>,
-    ) -> Result<ContainerSummary, CodecError> {
-        panic!("the digest test does not inspect")
-    }
-
-    fn decode_impl(
-        &self,
-        _ctx: &DecodeContext<'_>,
-        _root: View<'_>,
-    ) -> Result<Decoded, CodecError> {
-        let mut ir = unit_cube().expect("valid unit cube fixture");
-        let finding = crate::report::check::Finding {
-            rule: crate::rule_name!("test.unresolved-link"),
-            check: crate::report::check::Check::NativeLinks,
-            severity: crate::report::Severity::Error,
-            entity: None,
-            related: Vec::new(),
-            message: "unresolved link".into(),
-        };
-        let levels = usize::try_from(crate::bounds::DIGEST_WALK_DEPTH).unwrap();
-        ir.repro = Some(Box::new(crate::repro::BundleMetadata {
-            signature: crate::repro::Signature::new(
-                &finding,
-                crate::codec_id!("cadir"),
-                crate::repro::Stage::Check,
-            ),
-            roots: Vec::new(),
-            context: (0..levels).fold(crate::attributes::AttributeJson::Null, |inner, _| {
-                crate::attributes::AttributeJson::Array(vec![inner])
-            }),
-            manifest: Vec::new(),
-            incomplete_reason: None,
-        }));
-        Ok(decoded(ir))
-    }
-}
-
-/// A value outside every record that passes a bound is stated as the value
-/// it takes when unstated, with one `record.undecoded` Warning that names its
-/// field, so the decode returns a document within the bounds (§2.5, §3.3)
-/// and digests it.
-#[test]
-fn a_value_past_the_bound_outside_every_record_is_unstated_with_its_loss() {
-    let result = DeepContextCodec
-        .decode(&mut Cursor::new(Vec::new()), &DecodeOptions::default())
-        .expect("a value past the bound does not refuse the decode");
-    assert!(result.ir().repro.is_none());
-    let ctx = cadmpeg_core::decode::test_support::service_decode_context();
-    assert_eq!(
-        result.source_fidelity().content_digest,
-        Some(crate::hash::content_digest(&ctx, result.ir()).unwrap())
-    );
-    let unreadable = result
-        .report()
-        .losses
-        .iter()
-        .filter(|loss| loss.code == crate::unknown::part::record_undecoded_kind())
-        .collect::<Vec<_>>();
-    let [loss] = unreadable.as_slice() else {
-        panic!("one loss for the value outside every record: {unreadable:?}");
-    };
-    assert_eq!(loss.severity, crate::report::Severity::Warning);
-    assert!(loss.message.contains("(repro)"), "{}", loss.message);
 }
 
 /// A decoder that states, beside the unit cube, two native records: one at
@@ -1219,7 +1160,7 @@ fn a_pinned_decode_keeps_a_record_given_up_past_the_document_bound() {
     PastTheBoundCodec
         .decode(
             &mut Cursor::new(Vec::new()),
-            &strict_options(DecodeDepth::Full),
+            &strict_options(DecodeDepth::Design),
         )
         .expect("a pinned decode keeps an undecoded record");
     let error = PastTheBoundCodec
@@ -1396,7 +1337,7 @@ fn add_procedural_curve(
         construction.clone(),
         ProceduralCurveDefinition::Intersection {
             context,
-            discontinuity_flag: false,
+            asm: None,
             cache: None,
         },
     ));
@@ -1408,7 +1349,6 @@ fn add_procedural_curve(
             cache,
         },
         source_object: None,
-        native_ref: None,
     });
 }
 
@@ -1420,7 +1360,6 @@ fn add_procedural_surface(
     key: &str,
     pcurve: Option<crate::geometry::pcurve::PcurveGeometry>,
 ) {
-    use crate::geometry::legacy_cache::CacheContract;
     use crate::geometry::procedural_surfaces::{ProceduralSurfaceDefinition, TaperSurfaceKind};
     use crate::geometry::surface_payloads::TaperSurfaceConstruction;
     use crate::geometry::{ProceduralSurface, Surface, SurfaceGeometry};
@@ -1432,7 +1371,7 @@ fn add_procedural_surface(
         pcurve,
         0.0,
         TaperSurfaceKind::Standard {},
-        CacheContract::legacy(),
+        None,
     )
     .unwrap();
     ir.geometry.procedural_surfaces.push(ProceduralSurface::new(
@@ -1447,7 +1386,6 @@ fn add_procedural_surface(
             cache: None,
         },
         source_object: None,
-        native_ref: None,
     });
 }
 
@@ -1504,7 +1442,7 @@ fn assert_resolves(result: &DecodeResult) {
         .collect::<Vec<_>>();
     owned.sort_unstable();
     assert_eq!(owned, constructions.into_iter().collect::<Vec<_>>());
-    let unresolved = crate::validate::validate_neutral(ir, Vec::new())
+    let unresolved = crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()
@@ -1542,6 +1480,25 @@ fn given_up_record(message: &str) -> (String, std::collections::BTreeSet<String>
     (record, dropped)
 }
 
+/// The curve `id` of `result`.
+fn curve<'a>(result: &'a DecodeResult, id: &str) -> &'a crate::geometry::Curve {
+    result
+        .ir()
+        .geometry
+        .curves
+        .iter()
+        .find(|curve| curve.id.as_str() == id)
+        .expect("the curve keeps its id")
+}
+
+/// The carrier of the construction `id` whose solved curve is not stated.
+fn unknown_on(id: &str) -> crate::geometry::CurveGeometry {
+    crate::geometry::CurveGeometry::Procedural {
+        construction: crate::ids::ProceduralCurveId::mint(id.to_owned()).unwrap(),
+        cache: Some(crate::geometry::SolvedCurveGeometry::Unknown { record: None }),
+    }
+}
+
 /// The ids of the curves of `result`.
 fn curve_ids(result: &DecodeResult) -> Vec<&str> {
     result
@@ -1553,9 +1510,10 @@ fn curve_ids(result: &DecodeResult) -> Vec<&str> {
         .collect()
 }
 
-/// A carrier past the bound is given up with the construction it owns.
+/// A carrier past the bound is stated in its stand-in, which keeps the
+/// construction it owns.
 #[test]
-fn a_carrier_past_the_document_bound_is_given_up_with_its_construction() {
+fn a_carrier_past_the_document_bound_keeps_its_construction() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
     add_procedural_curve(&mut ir, "kept", None, None);
@@ -1572,12 +1530,13 @@ fn a_carrier_past_the_document_bound_is_given_up_with_its_construction() {
         given_up_record(&loss.message),
         (
             "test:model:curve#deep".to_owned(),
-            ["test:model:construction#deep", "test:model:curve#deep"]
-                .map(str::to_owned)
-                .into()
+            std::collections::BTreeSet::new()
         )
     );
-    assert!(!curve_ids(&result).contains(&"test:model:curve#deep"));
+    assert_eq!(
+        curve(&result, "test:model:curve#deep").geometry,
+        unknown_on("test:model:construction#deep")
+    );
     assert!(curve_ids(&result).contains(&"test:model:curve#kept"));
     assert_resolves(&result);
 }
@@ -1650,29 +1609,31 @@ fn a_surface_construction_past_the_document_bound_is_given_up_with_its_surface()
     assert_resolves(&result);
 }
 
-/// An edge whose carrier is given up names it no longer: the give-up names
-/// the edge among the records it drops and marks, and every reference of the
-/// document resolves.
+/// A carrier past the bound is stated in its stand-in, so the edge on it
+/// stays as stated.
 #[test]
-fn an_edge_on_a_carrier_past_the_document_bound_names_no_given_up_curve() {
+fn an_edge_on_a_carrier_past_the_document_bound_keeps_it_as_unknown() {
     let mut ir = unit_cube().unwrap();
     add_procedural_curve(&mut ir, "deep", None, Some(deep_line()));
     let deep = crate::ids::CurveId::mint("test:model:curve#deep").unwrap();
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(Some(deep.clone()), None).unwrap();
-    let edge = ir.geometry.edges[0].id.clone();
+    let edges = ir.geometry.edges.clone();
     let (result, unreadable) = given_up(ir);
     let [loss] = unreadable.as_slice() else {
         panic!("one loss for the one record: {unreadable:?}");
     };
-    assert!(loss.message.contains(edge.as_str()), "{}", loss.message);
-    assert!(!curve_ids(&result).contains(&deep.as_str()));
-    assert!(result
-        .ir()
-        .geometry
-        .edges
-        .iter()
-        .all(|edge| edge.carrier.curve() != Some(&deep)));
+    assert!(
+        loss.message
+            .ends_with("dropped=[]; marked=[test:model:curve#deep]"),
+        "{}",
+        loss.message
+    );
+    assert_eq!(
+        curve(&result, deep.as_str()).geometry,
+        unknown_on("test:model:construction#deep")
+    );
+    assert_eq!(result.ir().geometry.edges, edges);
     assert_resolves(&result);
 }
 
@@ -1692,17 +1653,18 @@ fn records_past_the_bound_in_one_walk_are_each_given_up_at_their_place() {
         .map(|loss| given_up_record(&loss.message))
         .collect::<Vec<_>>();
     named.sort();
-    let ids = |ids: [&str; 2]| ids.map(str::to_owned).into();
     assert_eq!(
         named,
         [
             (
                 "test:model:construction#a".to_owned(),
-                ids(["test:model:construction#a", "test:model:curve#a"])
+                ["test:model:construction#a", "test:model:curve#a"]
+                    .map(str::to_owned)
+                    .into()
             ),
             (
                 "test:model:curve#b".to_owned(),
-                ids(["test:model:construction#b", "test:model:curve#b"])
+                std::collections::BTreeSet::new()
             ),
         ]
     );
@@ -1982,4 +1944,6 @@ fn a_binding_on_a_charged_record_is_dropped() {
     )));
 }
 
+mod one_zero;
+mod spool;
 mod unread_xml;

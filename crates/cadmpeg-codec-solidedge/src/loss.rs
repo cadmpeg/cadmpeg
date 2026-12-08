@@ -6,11 +6,13 @@ use cadmpeg_ir::report::Severity;
 
 const NAMESPACE: LossNamespace<'static> = cadmpeg_ir::loss_namespace!("solidedge");
 
+cadmpeg_ir::loss_codes! {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     BodiesPending,
     UnitsUnread,
+    SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
     FeatureStorageUnread,
@@ -65,6 +67,7 @@ pub(crate) enum SolidEdgeLossCode {
     BodyPlacementUnread,
     BodyConstruction,
 }
+}
 
 impl SolidEdgeLossCode {
     pub(crate) fn note(self, message: impl Into<String>) -> LossNote {
@@ -77,6 +80,10 @@ impl SolidEdgeLossCode {
                 ("family.replacement-assumed", LossTaxonomy::DecodeDiagnostic)
             }
             Self::FamilyMemberUnread => ("family.member-unread", LossTaxonomy::DecodeDiagnostic),
+            Self::SettingsNotTransferred => (
+                "settings.not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
+            ),
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
             Self::UnitNotNeutral => ("units.not-neutral", LossTaxonomy::MetadataNotTransferred),

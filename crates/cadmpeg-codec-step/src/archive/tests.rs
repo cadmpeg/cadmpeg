@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 #![allow(clippy::default_trait_access)]
 use cadmpeg_test_support::EditableDecodeResult;
 
@@ -343,7 +342,6 @@ fn codec_decodes_step_zip_root_and_reports_archive_members() {
     assert_eq!(source.format(), "step");
     assert_eq!(source.attributes["container_kind"], "iso-10303-21-zip");
     assert_eq!(source.attributes["archive_root"], "ISO-10303.p21");
-    assert_eq!(source.attributes["archive_entries"], "3");
     assert!(result
         .report()
         .notes
@@ -494,7 +492,7 @@ fn caller_composition_resolves_forwarded_zip_target_without_root_import() {
     };
     let target = subsidiary_exchange
         .records()
-        .get(&target_id)
+        .get(target_id)
         .expect("subsidiary target entity");
     assert!(target
         .partials
@@ -693,7 +691,7 @@ fn valid_resource_pair_keeps_target_anchor_and_root_graph_separate() {
         subsidiary_exchange.records()[&1].partials[0]
             .parameters
             .as_slice(),
-        vec![crate::parse::Value::String(b"remote".to_vec())]
+        vec![crate::parse::Value::String(b"remote".to_vec().into())]
     );
 
     let bytes = step_zip(&[
@@ -774,7 +772,7 @@ fn distinct_external_resources_keep_reused_numeric_targets_separate() {
         );
         assert_eq!(
             exchange.records()[&1].partials[0].parameters.as_slice(),
-            vec![crate::parse::Value::String(value.to_vec())]
+            vec![crate::parse::Value::String(value.to_vec().into())]
         );
     }
 
@@ -868,7 +866,7 @@ fn valid_forwarded_root_anchor_keeps_archive_target_resource_qualified() {
         subsidiary_exchange.records()[&1].partials[0]
             .parameters
             .as_slice(),
-        vec![crate::parse::Value::String(b"remote".to_vec())]
+        vec![crate::parse::Value::String(b"remote".to_vec().into())]
     );
 
     let bytes = step_zip(&[
@@ -1187,8 +1185,7 @@ fn optional_archive_profile_defects_preserve_geometry_and_declarations() {
             .any(|id| id.as_str().contains(":zip-declaration#")));
         assert!(cadmpeg_ir::validate_neutral_with_source_fidelity(
             result.ir(),
-            result.source_fidelity(),
-            Vec::new()
+            result.source_fidelity()
         )
         .unwrap()
         .is_ok());

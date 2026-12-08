@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy-entity dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_test_support::wire;
@@ -387,7 +387,7 @@ fn legacy_parameters_retain_and_require_the_part_container_binding() {
         ),
         1
     );
-    assert_eq!(decoded.ir().model.parameters.len(), 1);
+    assert_eq!(decoded.ir().design.parameters.len(), 1);
 }
 
 #[test]

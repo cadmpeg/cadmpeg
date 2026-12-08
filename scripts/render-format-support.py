@@ -173,6 +173,29 @@ class Profile:
     anchor: str
 
 
+LADDER_STAGES: dict[int, str] = {
+    0: "Parsed",
+    1: "Opened",
+    2: "Geometry",
+    3: "Model",
+    4: "Design records",
+    5: "Shape complete",
+    6: "Design complete",
+    7: "Product",
+    8: "Full document",
+    9: "Writes back",
+}
+
+
+def _write_capability(entry: Format) -> str:
+    writes = {row.write for row in entry.rows}
+    if writes & {"verified", "emitted"}:
+        return "Yes"
+    if "preserved" in writes:
+        return "Preserved"
+    return "No"
+
+
 def ladder_table(formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
     rows = [(profile.name, formats[fmt].headline) for fmt, profile in profiles.items()]
     return f"\n{_table(('Format', 'Level'), rows)}\n"
@@ -186,12 +209,27 @@ def format_section(fmt: str, formats: dict[str, Format]) -> str:
 
 
 def readme_lines(formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
-    lines = [
-        f"- **{profile.name}** — {formats[fmt].headline} "
-        f"([profile](docs/format-support.md#{profile.anchor}))"
-        for fmt, profile in profiles.items()
-    ]
-    return "\n" + "\n".join(lines) + "\n"
+    ordered = sorted(
+        profiles.items(),
+        key=lambda item: (
+            -(formats[item[0]].level if formats[item[0]].level is not None else -1),
+            item[1].name.casefold(),
+        ),
+    )
+    rows = []
+    for fmt, profile in ordered:
+        entry = formats[fmt]
+        headline = entry.headline
+        assert entry.level is not None
+        rows.append(
+            (
+                f"[{profile.name}](docs/format-support.md#{profile.anchor})",
+                headline,
+                LADDER_STAGES[entry.level],
+                _write_capability(entry),
+            )
+        )
+    return f"\n{_table(('Format', 'Level', 'Stage', 'Write'), rows)}\n"
 
 
 def crate_line(fmt: str, formats: dict[str, Format], profiles: dict[str, Profile]) -> str:
@@ -202,7 +240,7 @@ def crate_line(fmt: str, formats: dict[str, Format], profiles: dict[str, Profile
 # Anchors
 # --------------------------------------------------------------------------
 
-ANCHOR_DROP = re.compile(r"[^a-z0-9 -]")
+ANCHOR_DROP = re.compile(r"[^a-z0-9_ -]")
 
 
 def _anchor(heading: str) -> str:

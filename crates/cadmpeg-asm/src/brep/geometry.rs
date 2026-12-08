@@ -10,7 +10,6 @@ use crate::nurbs::proc_surface::{
 use crate::nurbs::reader::LEN_TO_MM;
 use crate::nurbs::support_chart::{cone_axis_reversed, cone_is_circular_cylinder};
 use crate::sab::{Record, Token};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::analytic::{
     CircleCurve, ConeSurface, CylinderSurface, DegenerateCurve, EllipseCurve, LineCurve,
     PlaneSurface, SphereSurface, TorusSurface,
@@ -22,6 +21,7 @@ use cadmpeg_ir::ids::{CurveId, EdgeId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, NonNegativeLength, NonZeroLength, PositiveLength, PositiveReal};
 use cadmpeg_ir::topology::{BodyKind, EdgeCarrier, Sense};
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::units::{FiniteVector, OrthonormalFrame3, UnitVector3};
 use std::collections::{HashMap, HashSet};
 
@@ -1173,7 +1173,7 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         })
         .filter_map(|record| {
             let index = i64::try_from(record.index).ok()?;
-            Some((EdgeId::from(id(format, index)), index))
+            Some((EdgeId::from(id(format, index)), (index, record.index)))
         })
         .collect::<HashMap<_, _>>();
     if point_edges.is_empty() {
@@ -1191,7 +1191,7 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         .collect::<HashMap<_, _>>();
     let mut curves = Vec::new();
     for edge in &mut out.edges {
-        let Some(index) = point_edges.get(&edge.id) else {
+        let Some(&(index, record)) = point_edges.get(&edge.id) else {
             continue;
         };
         let Some(ends) = edge.ends.as_ref().filter(|ends| ends.start == ends.end) else {
@@ -1203,19 +1203,24 @@ pub(super) fn attach_point_edge_carriers(out: &mut AsmBrep, records: &[Record], 
         let Some(position) = vertex_positions.get(&ends.start) else {
             continue;
         };
-        let curve = brep_id!(format, CurveId, "point-edge-curve", *index);
+        let curve = brep_id!(format, CurveId, "point-edge-curve", index);
         edge.carrier = EdgeCarrier::Curve(curve.clone());
-        curves.push(Curve {
-            id: curve,
-            geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(DegenerateCurve::new(
-                *position,
-            ))),
-            parameter_range: None,
-            source_object: None,
-            native_ref: None,
-        });
+        curves.push((
+            record,
+            Curve {
+                id: curve,
+                geometry: CurveGeometry::Solved(SolvedCurveGeometry::Degenerate(
+                    DegenerateCurve::new(*position),
+                )),
+                parameter_range: None,
+                source_object: None,
+            },
+        ));
     }
-    out.curves.extend(curves);
+    for (record, curve) in curves {
+        out.mark(super::units::Pass::PointEdges, record);
+        out.curves.push(curve);
+    }
 }
 
 pub(super) fn classify_body_kinds(out: &mut AsmBrep, collapsed: &HashSet<EdgeId>) {
@@ -1529,7 +1534,6 @@ mod tests {
                 VertexId::mint("sat:audit:vertex#b").unwrap(),
             )),
             tolerance: None,
-            native_ref: None,
         };
         let mut out = super::AsmBrep {
             curves: vec![Curve {
@@ -1537,7 +1541,6 @@ mod tests {
                 id,
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(curve)),
                 source_object: None,
-                native_ref: None,
             }],
             edges: vec![edge],
             ..Default::default()

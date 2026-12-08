@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![cfg_attr(test, allow(clippy::unwrap_used))]
 //! The `cadmpeg` command-line interface.
 //!
 //! Convert native CAD files between formats, inspect their contents, and
@@ -65,8 +64,8 @@ struct InputArgs {
 
 #[derive(Debug, Clone, Args)]
 struct DecodeArgs {
-    /// Read the container only; do not decode geometry. `convert` then writes
-    /// CADIR only and refuses every other output format.
+    /// Read the container only; do not decode geometry. `convert` writes the
+    /// target from what the document holds.
     #[arg(long)]
     container_only: bool,
     #[command(flatten)]
@@ -122,7 +121,7 @@ enum LimitProfile {
 impl DecodeArgs {
     /// Options for a full decode, or a container-only one on request.
     fn options(&self) -> cadmpeg_ir::DecodeOptions {
-        self.options_at(cadmpeg_core::decode::DecodeDepth::Full)
+        self.options_at(cadmpeg_core::decode::DecodeDepth::Design)
     }
 
     /// Options for a decode at `depth`, or a container-only one on request.
@@ -214,6 +213,12 @@ enum Command {
         /// output format needs only its geometry.
         #[arg(long, conflicts_with = "container_only")]
         full_decode: bool,
+        /// Also report the geometry findings of `cadmpeg check` (ring and
+        /// pcurve order, orientation, closure). They are warnings or
+        /// information and change neither the output nor the exit status, so
+        /// convert skips them unless asked.
+        #[arg(long)]
+        geometry_findings: bool,
         /// Do not write if a loss at or above `--reject-lossy-floor` was
         /// reported. `--reject-lossy=decode` judges this decode's report or
         /// the CADIR read's, `=export` the write's, and the bare flag both. Every scope decodes
@@ -576,6 +581,7 @@ fn main() -> ExitCode {
             reject_errors,
             reject_empty,
             full_decode,
+            geometry_findings,
             reject_lossy,
             reject_lossy_floor,
             missing_states,
@@ -592,6 +598,7 @@ fn main() -> ExitCode {
                 },
                 missing_states: missing_states.into(),
                 full_decode,
+                geometry_findings,
                 destination: destinations.destination,
                 report: destinations.report,
                 forced_input: input_args.input_format,

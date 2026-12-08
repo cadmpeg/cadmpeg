@@ -22,6 +22,8 @@ pub(crate) struct CurveOnSurface {
     pub(crate) parameter_curve: DecodedCurve,
     pub(crate) model_curve: Option<DecodedCurve>,
     pub(crate) surface: DecodedSurface,
+    /// The class of the support surface.
+    pub(crate) support_class: Uuid,
     pub(crate) warnings: Diagnostics,
 }
 
@@ -125,6 +127,7 @@ pub(crate) fn decode(
         parameter_curve,
         model_curve,
         surface,
+        support_class: support.class_uuid,
         warnings,
     })
 }
@@ -173,6 +176,47 @@ mod tests {
             .flat_map(f64::to_le_bytes),
         );
         payload
+    }
+
+    #[test]
+    fn a_curve_on_surface_object_pairs_its_carriers_by_role() {
+        use crate::test_support::{native_feature, native_option, option_picks};
+        let mut c2 = polyline_payload(&[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]], &[0.0, 1.0]);
+        let end = c2.len();
+        c2[end - 4..].copy_from_slice(&2_i32.to_le_bytes());
+        for has_model_curve in [false, true] {
+            let mut payload = class_wrapper(POLYLINE_CLASS, &c2);
+            payload.extend(i32::from(has_model_curve).to_le_bytes());
+            if has_model_curve {
+                payload.extend(class_wrapper(
+                    LINE_CLASS,
+                    &line_payload([0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 1.0]),
+                ));
+            }
+            payload.extend(class_wrapper(PLANE_SURFACE, &plane_surface()));
+            let scan = crate::test_support::test_dump::scan_with_objects(&[
+                crate::test_support::test_dump::object_record_with_payload(
+                    ArchiveVersion::V5,
+                    4,
+                    super::CLASS.to_wire(),
+                    &payload,
+                ),
+            ]);
+            let result = crate::decode::decode_for_test(&scan);
+            let feature = native_feature(result.ir(), "curve_on_surface");
+            let curve = option_picks(native_option(feature, "parameter_curve"));
+            assert!(result.ir().geometry.curves.iter().any(|carrier| {
+                carrier.id.as_str() == format!("rhino:object:curve#{}", curve[0])
+            }));
+            let surface = option_picks(native_option(feature, "support_surface"));
+            assert!(result.ir().geometry.surfaces.iter().any(|carrier| {
+                carrier.id.as_str() == format!("rhino:object:surface#{}", surface[0])
+            }));
+            assert_eq!(
+                native_option(feature, "model_curve").is_some(),
+                has_model_curve
+            );
+        }
     }
 
     #[test]

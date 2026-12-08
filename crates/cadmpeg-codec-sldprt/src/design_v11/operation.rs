@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 
+use crate::classification::PrincipalPlane;
 use cadmpeg_ir::design::construction::{
     Construction, ConstructionInput, ConstructionKind, InputReference, InputRole, Relation, Subject,
 };
@@ -14,7 +15,6 @@ use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
-use cadmpeg_ir::features::PrincipalPlane;
 
 use crate::classification::{classify, principal_plane_with_siblings, FeatureClass};
 use crate::history::classify::principal_plane_in_history;
@@ -120,12 +120,17 @@ fn principal<K: ConstructionKind>(entity: PrincipalEntity) -> Construction<K> {
 }
 
 fn unresolved(family: OperationFamily) -> FeatureOperation {
-    FeatureOperation::Unresolved { family }
+    FeatureOperation::unresolved(family)
 }
 
 /// The native operation of `feature`, written `sldprt:<type>`.
 fn native(feature: &Feature) -> FeatureOperation {
-    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &feature.kind)
+    let native_kind = if feature.input_class.as_deref() == Some("moSplitBody_c") {
+        "moSplitBody_c"
+    } else {
+        &feature.kind
+    };
+    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), native_kind)
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     FeatureOperation::Native {
         kind,

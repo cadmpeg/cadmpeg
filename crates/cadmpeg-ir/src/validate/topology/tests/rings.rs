@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::examples::unit_cube;
 use crate::ids::{CoedgeId, CurveId, EdgeId};
@@ -12,7 +11,7 @@ fn dangling_reference_is_flagged() {
     // Point a coedge's edge at something that does not exist.
     ir.geometry.coedges[0].edge =
         EdgeId::mint("test:model:entity#does-not-exist").expect("valid identity");
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report
         .findings
         .iter()
@@ -27,7 +26,7 @@ fn coedge_use_curve_requires_a_resolved_carrier() {
         curve: CurveId::mint("missing:model:use-curve#0").expect("valid identity"),
         parameter_range: crate::topology::ParameterInterval::new([0.0, 1.0]).unwrap(),
     });
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity && finding.message.contains("coedge use curve")
     }));
@@ -58,7 +57,7 @@ fn mismatched_partner_edge_is_flagged() {
             c.edge = other_edge.clone();
         }
     }
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(
         report
             .findings
@@ -80,7 +79,7 @@ fn new_topology_references_are_validated() {
     ir.geometry.coedges[0].radial_next =
         CoedgeId::mint("test:model:entity#missing-radial").expect("valid identity");
 
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     let messages = report
         .findings
         .iter()
@@ -106,7 +105,7 @@ fn two_member_radial_ring_with_equal_senses_warns() {
         .find(|coedge| coedge.id == other_id)
         .unwrap()
         .sense = sense;
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -120,7 +119,7 @@ fn two_member_radial_ring_with_equal_senses_warns() {
 fn coedge_backed_edge_cannot_be_a_wire_edge() {
     let mut ir = unit_cube().expect("valid unit cube fixture");
     ir.geometry.shells[0].add_wire_edge(ir.geometry.coedges[0].edge.clone());
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -159,7 +158,7 @@ fn wire_and_free_topology_negative_cases_are_reported() {
     ir.geometry.bodies[0].kind = crate::topology::BodyKind::Wire;
     ir.finalize();
 
-    let findings = validate_neutral(&ir, Vec::new())
+    let findings = validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings;
     for message in [
@@ -201,7 +200,7 @@ fn singular_loop_vertex_cannot_have_multiple_free_shell_owners() {
     ir.geometry.regions[0].push_shell(second_shell.id.clone());
     ir.geometry.shells.push(second_shell);
 
-    assert!(validate_neutral(&ir, Vec::new())
+    assert!(validate_neutral(&ir)
         .expect("validate the neutral model")
         .findings
         .iter()
@@ -218,7 +217,7 @@ fn carrierless_edge_range_requires_finite_values_but_not_ordering() {
     ir.geometry.edges[0].carrier =
         crate::topology::EdgeCarrier::new(ir.geometry.edges[0].curve().cloned(), Some([1.0, 0.0]))
             .unwrap();
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(!report.findings.iter().any(|finding| {
         finding.check == Check::ParameterDomain
             && finding.entity.as_deref() == Some(ir.geometry.edges[0].id.as_str())
@@ -244,7 +243,6 @@ fn vertex_loop_is_valid_and_exclusive_with_coedges() {
             vertex: vertex_id,
             pcurves: Vec::new(),
         },
-        native_ref: None,
     });
     let face_loops = ir.geometry.faces[0]
         .loops
@@ -255,7 +253,7 @@ fn vertex_loop_is_valid_and_exclusive_with_coedges() {
     ir.geometry.faces[0].loops = crate::topology::FaceLoops::unspecified(face_loops);
     ir.finalize();
     crate::examples::add_document_root(&mut ir);
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.is_ok(), "{:#?}", report.findings);
 }
 
@@ -290,7 +288,7 @@ fn spring_support_reference_findings_name_the_construction() {
             .unwrap(),
         ),
     ));
-    let report = validate_neutral(&ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(&ir).expect("validate the neutral model");
     assert!(report.findings.iter().any(|finding| {
         finding.check == Check::ReferentialIntegrity
             && finding.entity.as_deref() == Some(owner.as_str())
@@ -305,7 +303,7 @@ fn spring_support_reference_findings_name_the_construction() {
 fn a_solid_uses_each_curved_edge_at_least_twice() {
     const FRAGMENT: &str = "is used once by the faces of solid body";
     let warnings = |ir: &crate::CadIr| {
-        validate_neutral(ir, Vec::new())
+        validate_neutral(ir)
             .expect("validate the neutral model")
             .findings
             .into_iter()

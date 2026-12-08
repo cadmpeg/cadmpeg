@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Chamfer dimensions, support selections, and refusal causes.
 
+use super::operation::operands::{ChamferSize, UnreadChamfer};
 use super::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureProperty, PmDcFeaturePropertyKind,
     PmDcFeatureReferenceFamily,
 };
 use crate::pmdc::PmDcReference;
-use cadmpeg_ir::features::edge_treatments::{ChamferForm, ChamferSpec};
 use cadmpeg_ir::scalar::{Angle, InteriorAngle, Length, PositiveLength};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,21 +49,16 @@ impl NativeReason {
     }
 }
 
-pub(crate) fn orientation_loss(spec: ChamferSpec) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    match spec {
-        ChamferSpec::Unresolved {
-            form: Some(ChamferForm::DistanceAngle),
-        } => Some(NativeReason::AngleReference.note()),
-        ChamferSpec::Unresolved {
-            form: Some(ChamferForm::TwoDistances),
-        } => Some(NativeReason::SideOwnership.note()),
-        _ => None,
+pub(crate) fn orientation_loss(values: UnreadChamfer) -> cadmpeg_ir::report::loss::LossNote {
+    match values {
+        UnreadChamfer::DistanceAngle { .. } => NativeReason::AngleReference.note(),
+        UnreadChamfer::TwoDistances { .. } => NativeReason::SideOwnership.note(),
     }
 }
 
 pub(crate) struct Operands<'a> {
     pub(crate) edges: &'a PmDcFeatureProperty,
-    pub(crate) spec: ChamferSpec,
+    pub(crate) size: ChamferSize,
     pub(crate) flip_direction: bool,
     pub(crate) direct: bool,
     /// The slot-2 and slot-3 distances of a two-distance chamfer, in slot order.
@@ -101,13 +96,14 @@ pub(crate) fn operands<'a>(
         .ok_or(NativeReason::Distance)?;
     let mut distances = None;
     let mut support = None;
-    let spec = if form == 0 {
-        ChamferSpec::Distance { distance }
+    let size = if form == 0 {
+        ChamferSize::Distance(distance)
     } else {
-        let Some(PmDcFeaturePropertyKind::References {
+        let collection = property(slots[1]).ok_or(NativeReason::Support)?;
+        let PmDcFeaturePropertyKind::References {
             family: PmDcFeatureReferenceFamily::FaceCollection,
             items,
-        }) = property(slots[1]).map(|p| &p.kind)
+        } = &collection.kind
         else {
             return Err(NativeReason::Support);
         };
@@ -133,11 +129,12 @@ pub(crate) fn operands<'a>(
             _ => None,
         };
         if form == 1 {
-            angle(10)
+            let angle = angle(10)
                 .and_then(|value| InteriorAngle::try_from(value).ok())
                 .ok_or(NativeReason::Angle)?;
-            ChamferSpec::Unresolved {
-                form: Some(ChamferForm::DistanceAngle),
+            ChamferSize::Unread {
+                values: UnreadChamfer::DistanceAngle { distance, angle },
+                support: collection.id(),
             }
         } else {
             let second = length(3)
@@ -145,13 +142,14 @@ pub(crate) fn operands<'a>(
                 .ok_or(NativeReason::SecondDistance)?;
             distances = Some([distance, second]);
             if distance == second {
-                ChamferSpec::TwoDistances {
-                    first: distance,
-                    second,
-                }
+                ChamferSize::Equal(distance)
             } else {
-                ChamferSpec::Unresolved {
-                    form: Some(ChamferForm::TwoDistances),
+                ChamferSize::Unread {
+                    values: UnreadChamfer::TwoDistances {
+                        first: distance,
+                        second,
+                    },
+                    support: collection.id(),
                 }
             }
         }
@@ -168,47 +166,12 @@ pub(crate) fn operands<'a>(
     }
     Ok(Operands {
         edges,
-        spec,
+        size,
         flip_direction: *flip_direction,
         direct: form == 0,
         distances,
         support,
     })
-}
-
-pub(crate) fn matches(
-    expected: &Operands<'_>,
-    source: &PmDcFeature,
-    groups: &[cadmpeg_ir::features::edge_treatments::ChamferGroup],
-    flip_direction: bool,
-) -> bool {
-    let [actual] = groups else {
-        return false;
-    };
-    if flip_direction != expected.flip_direction {
-        return false;
-    }
-    if let (Some([first, second]), ChamferSpec::TwoDistances { .. }) =
-        (expected.distances, actual.spec)
-    {
-        if first != second {
-            return actual.spec == ChamferSpec::TwoDistances { first, second }
-                && super::edge_selection::historical::joins(
-                    &actual.edges,
-                    expected.edges.id().as_str(),
-                );
-        }
-    }
-    actual.spec == expected.spec
-        && super::edge_selection::matches_selection(
-            &actual.edges,
-            &if expected.direct {
-                expected.edges.id()
-            } else {
-                source.id()
-            },
-            expected.direct,
-        )
 }
 
 pub(crate) fn explicit_selection_controls<'a>(

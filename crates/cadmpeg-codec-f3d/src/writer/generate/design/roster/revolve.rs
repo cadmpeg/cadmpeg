@@ -79,7 +79,7 @@ pub(in crate::writer::generate::design) struct RevolveRecords {
     axis: AxisRecords,
     carrier: CarrierRecords,
     /// The `AlongAngle` owner, its parameter and its companion.
-    angle: [u32; 3],
+    pub(in crate::writer::generate::design) angle: [u32; 3],
     start: StartRecords,
     /// The side face of each loop entry off the axis, and the body.
     results: ResultRecords,
@@ -567,6 +567,9 @@ pub(super) fn losses(
             "generic_tag_attrib_def body group of the Revolve's body (Design reference 1)".to_owned(),
             "records 193, 215, 219 to 222 (the second Body owner and the parameter-side records of the import roster, kept where f3d-open-items.md DR-916 states the presentation owner as the result body's only presentation record)".to_owned(),
         ]);
+    }
+    if plan.open_curve {
+        entries.push(super::swept::open_curve_entry(records.selection.regions));
     }
     let arcs = plan.profile.iter().any(|profile_loop| {
         profile_loop.entries.iter().any(|entry| {
