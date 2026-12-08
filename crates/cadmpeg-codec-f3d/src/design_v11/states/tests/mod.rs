@@ -510,13 +510,15 @@ fn read(
 }
 
 /// The walks of `reads` along the targets of `wants`, whose states keep
-/// the unnamed bodies of the head of each history with one of `owners`.
+/// the unnamed bodies of the head of each history with one of `owners` and
+/// the bodies of the keys of `consumed` that no item consumes.
 fn walks(
     reads: &[Result<HistoryRead, String>],
     histories: &[History<'_>],
     wants: &[Vec<Option<Want>>],
     heads: &[Option<i64>],
     owners: &[Option<ProductDefinitionId>],
+    consumed: &[Consumed],
     current: &cadmpeg_ir::design::edit::state_view::ResolvedState,
 ) -> Vec<Result<Walk, String>> {
     let names = current
@@ -530,10 +532,10 @@ fn walks(
         .map(|(at, read)| {
             let fixture = read.as_ref().map_err(Clone::clone)?;
             let head = heads[at].map(|state| want(state, &[]));
-            let unnamed = owners[at].is_some();
+            let projected = owners[at].is_some() || !consumed[at].unconsumed().is_empty();
             let mut stepper = Stepper::new(
-                targets(head, wants, at, unnamed),
-                unnamed,
+                targets(head, wants, at, projected),
+                projected,
                 current.records(),
                 &names,
                 &histories[at].space,
@@ -655,7 +657,9 @@ fn run_under(
         .expect("the current state");
     let held = vec![design.scope.bodies.clone(); histories.len()];
     let owners = history_owners(&held, &current);
-    let walks = walks(reads, &histories, &wants, &heads, &owners, &current);
+    let walks = walks(
+        reads, &histories, &wants, &heads, &owners, consumed, &current,
+    );
     let chain = Chain {
         entries: &entries,
         planned: &planned,
@@ -841,7 +845,7 @@ fn the_state_before_a_combine_holds_its_tool_body() {
 }
 
 #[test]
-fn the_states_before_the_first_consumer_of_a_body_and_every_state_want_a_body_that_no_item_consumes(
+fn the_states_before_the_first_consumer_of_a_body_want_it_and_the_read_keeps_a_body_that_no_item_consumes(
 ) {
     let design = design(&["a", "b", "c", "d"], "d", Vec::new());
     let stored = [Stored {
@@ -864,12 +868,13 @@ fn the_states_before_the_first_consumer_of_a_body_and_every_state_want_a_body_th
         placed: BTreeMap::from([(5, Some(1)), (6, Some(2)), (7, None)]),
         ..Consumed::default()
     };
+    assert_eq!(consumed.unconsumed(), BTreeSet::from([7]));
     assert_eq!(
         wants(&entries, &planned, &[consumed]),
         [
-            vec![Some(want(3, &[7]))],
-            vec![Some(want(2, &[6, 7]))],
-            vec![Some(want(1, &[5, 6, 7]))],
+            vec![Some(want(3, &[]))],
+            vec![Some(want(2, &[6]))],
+            vec![Some(want(1, &[5, 6]))],
         ]
     );
 }

@@ -102,8 +102,8 @@ fn a_consumed_body_that_no_item_consumes_is_in_each_state_that_holds_it() {
         3,
         head.clone(),
         vec![
-            (want(2, &[7]), Ok(records(with_hidden.clone()))),
-            (want(1, &[7]), Ok(records(head))),
+            (want(2, &[]), Ok(records(with_hidden.clone()))),
+            (want(1, &[]), Ok(records(head))),
         ],
     );
     stored.read.head_consumed = BTreeMap::from([(7, body("hidden", None).id)]);
@@ -446,4 +446,44 @@ fn a_hidden_body_of_a_history_whose_items_all_want_its_head_is_in_each_state() {
         "{}",
         loss.message
     );
+}
+
+#[test]
+fn a_history_with_an_unconsumed_body_whose_read_fails_leaves_the_other_states() {
+    let design = design(&["a", "b", "c"], "c", vec![body("1", None)]);
+    let in_y = |at| points(vec![point("y", at)]);
+    let consumed = Consumed {
+        placed: BTreeMap::from([(7, None)]),
+        owners: BTreeMap::from([(7, (design.scope.definition.clone(), Rule::Assumed))]),
+        ..Consumed::default()
+    };
+    let outcome = run(
+        &design,
+        vec![bound(0, 1, None), bound(1, 1, None), bound(1, 2, Some(1))],
+        &[
+            Stored {
+                name: "BREP.x",
+                states: &[1],
+            },
+            Stored {
+                name: "BREP.y",
+                states: &[1, 2],
+            },
+        ],
+        &[
+            Err("its head is not read (a test)".to_owned()),
+            Ok(read(
+                2,
+                in_y(2.0),
+                vec![(want(1, &[]), Ok(records(in_y(1.0))))],
+            )),
+        ],
+        &[consumed, Consumed::default()],
+        &no_fidelity(),
+    );
+    let [b, a] = outcome.evaluations.as_slice() else {
+        panic!("two evaluations: {:#?}", outcome.evaluations);
+    };
+    assert_eq!([&b.of, &a.of], [&after("b"), &after("a")]);
+    assert_eq!(content(b).1.records.points, [point("y", 1.0)]);
 }

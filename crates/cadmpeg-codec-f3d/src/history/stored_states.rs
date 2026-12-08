@@ -161,6 +161,16 @@ pub(crate) struct HeadBodies<'a> {
     /// The states keep the bodies of the head that are not current, that no
     /// key selects, and that are no sketch region.
     pub(crate) unnamed: bool,
+    /// The keys of `keys` whose consumed bodies no timeline item consumes,
+    /// which the states keep.
+    pub(crate) unconsumed: &'a BTreeSet<u64>,
+}
+
+impl HeadBodies<'_> {
+    /// The states keep bodies of the head that its records omit.
+    pub(crate) fn projected(&self) -> bool {
+        self.unnamed || !self.unconsumed.is_empty()
+    }
 }
 
 impl StateReader {
@@ -176,9 +186,9 @@ impl StateReader {
     /// The states `wanted` of the history of `blob`, whose head holds the
     /// bodies `held`. The head and then each wanted state, newest first, go
     /// to `sink`. A want that is not read leaves the wants of earlier states
-    /// unread. Where `held` keeps the unnamed bodies of the head, a want of
-    /// the head state that keeps no consumed body is the projection of the
-    /// head: it does not go to `sink` where the head has no unnamed body, a
+    /// unread. Where `held` keeps bodies of the head that its records omit, a
+    /// want of the head state that keeps no consumed body is the projection
+    /// of the head: it does not go to `sink` where the head has no such body, a
     /// failure to read it leaves the earlier wants readable, and its table
     /// charges the work budget once with the head. The outer error is a
     /// decode ceiling. The inner error says why the history gives no states.
@@ -277,8 +287,13 @@ impl StateReader {
                 let Some(Ok((head_id, found))) = &head else {
                     return;
                 };
-                let at_head = held.unnamed && state_id == *head_id;
-                let plain = at_head && found.unnamed.is_empty();
+                let at_head = held.projected() && state_id == *head_id;
+                let plain = at_head
+                    && !(held.unnamed && !found.unnamed.is_empty())
+                    && !held
+                        .unconsumed
+                        .iter()
+                        .any(|key| found.consumed.contains_key(key));
                 for want in wanted
                     .iter()
                     .filter(|want| want.state == state_id)
@@ -450,7 +465,8 @@ impl StateDecoder<'_> {
     }
 
     /// The records of one state: those its current bodies reach, those of
-    /// the consumed bodies of `head` that `consumed` keys, those of the
+    /// the consumed bodies of `head` that `consumed` or the unconsumed keys
+    /// of `held` key, those of the
     /// unnamed bodies of `head` where `held` keeps them, and those of each
     /// body the head does not hold that is no sketch region. Where `charge`
     /// is false, the table is that of the head and does not charge again.
@@ -470,6 +486,7 @@ impl StateDecoder<'_> {
         let regions = crate::brep::graph_ops::sketch_region_bodies(&asm);
         let kept_consumed = consumed
             .iter()
+            .chain(held.unconsumed)
             .filter_map(|key| head.consumed.get(key))
             .collect::<BTreeSet<_>>();
         let mut kept = Vec::new();

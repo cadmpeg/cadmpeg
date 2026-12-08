@@ -869,11 +869,21 @@ impl Consumed {
     fn keys(&self) -> BTreeSet<u64> {
         self.placed.keys().chain(&self.unowned).copied().collect()
     }
+
+    /// The keys of the consumed bodies that no timeline item consumes.
+    fn unconsumed(&self) -> BTreeSet<u64> {
+        self.placed
+            .iter()
+            .filter(|(_, consumer)| consumer.is_none())
+            .map(|(key, _)| *key)
+            .collect()
+    }
 }
 
 /// The state of each history after each item of `planned`, with the
-/// consumed bodies whose consumer is later in the timeline or that no item
-/// consumes.
+/// consumed bodies whose consumer is later in the timeline. The states keep
+/// the consumed bodies that no item consumes through the read of their
+/// history.
 fn wants(
     entries: &[Entry<'_>],
     planned: &[Planned],
@@ -894,7 +904,7 @@ fn wants(
                             .placed
                             .iter()
                             .filter(|(_, consumer)| {
-                                consumer.is_none_or(|consumer| consumer > position)
+                                consumer.is_some_and(|consumer| consumer > position)
                             })
                             .map(|(key, _)| *key)
                             .collect(),
@@ -1675,35 +1685,32 @@ impl<'r> Reader<'r, '_> {
                 state,
                 consumed: BTreeSet::new(),
             });
-            let unnamed = owners[index].is_some();
-            if !unnamed && wants.iter().all(|wants| wants[index] == head) {
+            let keys = consumed[index].keys();
+            let unconsumed = consumed[index].unconsumed();
+            let bodies = stored_states::HeadBodies {
+                current: &held[index],
+                keys: &keys,
+                unnamed: owners[index].is_some(),
+                unconsumed: &unconsumed,
+            };
+            let projected = bodies.projected();
+            if !projected && wants.iter().all(|wants| wants[index] == head) {
                 out.push(Err("its states are not read".to_owned()));
                 continue;
             }
             let wanted = wants
                 .iter()
                 .filter_map(|wants| wants[index].clone())
-                .filter(|want| unnamed || Some(want) != head.as_ref())
+                .filter(|want| projected || Some(want) != head.as_ref())
                 .collect();
-            let keys = consumed[index].keys();
             let mut stepper = Stepper::new(
-                targets(head, wants, index, unnamed),
-                unnamed,
+                targets(head, wants, index, projected),
+                projected,
                 current.records(),
                 &names,
                 &history.space,
             );
-            let read = match reader.read(
-                self.ctx,
-                &history.blob,
-                &stored_states::HeadBodies {
-                    current: &held[index],
-                    keys: &keys,
-                    unnamed,
-                },
-                &wanted,
-                &mut stepper,
-            )? {
+            let read = match reader.read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)? {
                 Ok(read) => read,
                 Err(reason) => {
                     out.push(Err(reason));
