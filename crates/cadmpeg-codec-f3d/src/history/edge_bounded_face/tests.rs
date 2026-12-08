@@ -188,6 +188,25 @@ fn a_recipe_with_parsed_nodes_is_left_to_the_node_binding() {
 
 #[test]
 fn an_extrude_start_face_binds_the_edge_bounded_cap() {
+    let operand = bound_start(NEAR_CAP, WALL);
+    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
+    assert_eq!(
+        operand.preceding_candidate_faces,
+        [crate::ids::brep_face_id(NEAR_CAP)]
+    );
+}
+
+#[test]
+fn the_edge_bounded_face_wins_over_a_first_reference_face_on_the_named_edge() {
+    let operand = bound_start(WALL, NEAR_CAP);
+    assert_eq!(operand.resolved_face_slots, [NEAR_CAP]);
+    assert_eq!(
+        operand.preceding_candidate_faces,
+        [crate::ids::brep_face_id(NEAR_CAP)]
+    );
+}
+
+fn bound_start(first: i64, support: i64) -> DesignFaceOperand {
     use crate::history::binding_histories::BindingHistories;
     use crate::history::face_operand_history::bind_face_operand_history_candidates;
     use crate::history_records::{
@@ -238,11 +257,11 @@ fn an_extrude_start_face_binds_the_edge_bounded_cap() {
             .collect::<Vec<_>>()
     };
     let mut preceding = cylinder();
-    let recipe = operand(NEAR_CAP, NEAR_EDGE, WALL, FAR_CAP);
+    let recipe = operand(first, NEAR_EDGE, support, FAR_CAP);
     for (reference, (kind, slot)) in recipe.recipe_references.iter().zip([
-        (AsmHistoricalEntityKind::Face, NEAR_CAP),
+        (AsmHistoricalEntityKind::Face, first),
         (AsmHistoricalEntityKind::Edge, NEAR_EDGE),
-        (AsmHistoricalEntityKind::Face, WALL),
+        (AsmHistoricalEntityKind::Face, support),
     ]) {
         preceding
             .persistent_subentity_tags
@@ -307,9 +326,5 @@ fn an_extrude_start_face_binds_the_edge_bounded_cap() {
         )
     })
     .unwrap();
-    assert_eq!(operands[0].resolved_face_slots, [NEAR_CAP]);
-    assert_eq!(
-        operands[0].preceding_candidate_faces,
-        [crate::ids::brep_face_id(NEAR_CAP)]
-    );
+    operands.remove(0)
 }

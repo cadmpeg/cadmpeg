@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::bind_face_selection;
+use crate::design::face_resolve::FaceSelection;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
 use crate::records::topology::construction::DesignConstructionOperandGroup;
 use crate::records::topology::face::DesignFaceOperand;
-use cadmpeg_ir::features::selections::FaceSelection;
 
 fn group(face_role: &str) -> DesignConstructionOperandGroup {
     cadmpeg_core::serde_erase::json::from_value(cadmpeg_core::json!({
