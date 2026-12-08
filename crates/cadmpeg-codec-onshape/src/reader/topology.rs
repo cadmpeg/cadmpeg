@@ -78,7 +78,6 @@ pub(in crate::reader) struct EdgeSample {
 pub(in crate::reader) struct InputState {
     pub(in crate::reader) bodies: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
-    pub(in crate::reader) edges: BTreeSet<String>,
 }
 
 pub(crate) struct State {
@@ -88,6 +87,7 @@ pub(crate) struct State {
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
     complete_vertices: bool,
+    vertices: BTreeSet<String>,
 }
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
@@ -736,12 +736,12 @@ fn load(
         input: InputState {
             bodies: bodies.into_iter().collect(),
             samples,
-            edges: edges.keys().cloned().collect(),
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
+        vertices,
     })
 }
 
@@ -960,6 +960,22 @@ impl State {
         }
         Ok(())
     }
+    pub(in crate::reader) fn plane_operand(&self, id: &str) -> Option<&'static str> {
+        if self.faces.contains_key(id) {
+            return self.face_frame(id).ok().map(|_| "plane");
+        }
+        if let Some(edge) = self.edges.get(id) {
+            return Some(
+                if edge.pointer("/curve/type").and_then(Value::as_str) == Some("LINE") {
+                    "line"
+                } else {
+                    "curve"
+                },
+            );
+        }
+        self.vertices.contains(id).then_some("point")
+    }
+
     pub(crate) fn face_frame(&self, face_id: &str) -> Mapping<Value> {
         let face = self
             .faces
@@ -1005,14 +1021,11 @@ impl State {
             input: InputState {
                 bodies: Vec::new(),
                 samples: Vec::new(),
-                edges: edges
-                    .iter()
-                    .filter_map(|edge| edge.get("id")?.as_str().map(str::to_owned))
-                    .collect(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
             complete_vertices: true,
+            vertices: BTreeSet::new(),
             edges: edges
                 .into_iter()
                 .filter_map(|edge| Some((edge.get("id")?.as_str()?.to_owned(), edge)))

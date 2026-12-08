@@ -45,7 +45,7 @@ fn pcurve_weights_are_positive(nurbs: &PcurveNurbs) -> bool {
 /// a refusal and the report can drop it, and N refusals in one document stay N
 /// notes. Every reader that records a refusal names its record, so each note
 /// carries a source location instead of a bare lane count.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct LaneRefusals {
     notes: Vec<cadmpeg_ir::report::loss::LossNote>,
     /// Refused source records not yet given up.
@@ -71,7 +71,7 @@ pub(crate) struct SourceFrame<'a> {
     pub(crate) bytes: &'a [u8],
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RefusedFrame {
     kind: &'static str,
     offset: usize,
@@ -355,6 +355,24 @@ impl LaneRefusals {
         self.notes.push(
             crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
                 "Interpreted class-25 fit tolerance {tolerance} as a model-space bound in mm for the stored plane pcurve at offset {source}; retained its class-20 geometry and the class-18 model curve."
+            )),
+        );
+    }
+
+    pub(crate) fn push_extrusion_parameter_map(
+        &mut self,
+        source: usize,
+        from: [f64; 2],
+        result: [f64; 2],
+        ring_bounds: Option<[[f64; 2]; 2]>,
+        extended_base: bool,
+    ) {
+        self.notes.push(
+            crate::loss::CatiaLossCode::GeometryParameterMapAccuracyInferred.note(format!(
+                "Inferred the class-14 offset-extrusion affine source/result correspondence \
+                 {from:?} to {result:?} at offset {source}; included face-ring rectangle \
+                 {ring_bounds:?} in the retained chart; evaluated beyond the declared \
+                 base chart: {extended_base}"
             )),
         );
     }
