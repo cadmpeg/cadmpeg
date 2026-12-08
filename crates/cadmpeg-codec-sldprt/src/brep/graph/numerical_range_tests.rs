@@ -77,7 +77,9 @@ fn numerical_0922_small_domain_keeps_fit_samples() {
             .unwrap()
             .get(),
         );
-        println!("SW d{d:e} samples{samples:?} uv{uv:?} reported_error={error} actual_midpoint_error={observed}");
+        println!(
+            "SW d{d:e} samples{samples:?} uv{uv:?} reported_error={error} actual_midpoint_error={observed}"
+        );
         assert_eq!(error, observed);
         assert_eq!(samples.len(), 9);
         assert_eq!(samples.first(), Some(&0.0));
@@ -323,5 +325,38 @@ fn numerical_0922b_wide_curve_inverse() {
         )
         .unwrap();
         assert!((hit.x - 0.3).abs() < INVERSE_FIT_TOLERANCE);
+    }
+}
+
+#[test]
+fn many_span_inverse_reuse_preserves_the_uncached_result() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let (ctx, _) =
+        cadmpeg_core::decode::DecodeContext::from_root_bytes(&[], &arena, &policy).unwrap();
+    let mut knots = vec![0.0, 0.0];
+    knots.extend((1..32).map(f64::from));
+    knots.extend([32.0, 32.0]);
+    let curve = NurbsCurve::from_lanes(
+        1,
+        knots,
+        (0..=32)
+            .map(|i| Point3::new(f64::from(i), 0.0, 0.0))
+            .collect(),
+        None,
+        false,
+    )
+    .unwrap();
+    let _scope = crate::brep::inverse_cache::Scope::new();
+    for target in [Point3::new(12.375, 0.0, 0.0), Point3::new(12.375, 1.0, 0.0)] {
+        let expected = nurbs_parameter_at_point_with(&ctx, &curve, target, true).unwrap();
+        assert_eq!(
+            nurbs_parameter_at_point(&ctx, &curve, target).unwrap(),
+            expected
+        );
+        assert_eq!(
+            nurbs_parameter_at_point(&ctx, &curve, target).unwrap(),
+            expected
+        );
     }
 }

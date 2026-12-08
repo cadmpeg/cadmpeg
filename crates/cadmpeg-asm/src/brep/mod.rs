@@ -25,6 +25,7 @@ pub mod geometry;
 pub mod given_up;
 pub mod key_maps;
 pub mod records;
+mod sheet_components;
 pub mod stats;
 mod subsets;
 use stats::Stats;
@@ -310,6 +311,11 @@ impl<'de> Deserialize<'de> for AsmBrep {
 }
 
 impl AsmBrep {
+    /// Projects each disconnected sheet face component onto a separate shell.
+    pub fn split_disconnected_sheet_shells(&mut self, format: IdFormat) {
+        sheet_components::split_sheet_shells(self, format);
+    }
+
     /// Append a disjoint, already-qualified ASM graph. The record indices of
     /// two streams collide, so the result keeps no chain order.
     pub fn append(&mut self, mut other: Self) {

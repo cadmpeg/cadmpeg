@@ -3,6 +3,7 @@
 
 use cadmpeg_core::serde_erase::json;
 
+pub(crate) mod brep_text;
 pub(crate) mod test_archive;
 
 /// Whether `feature` is the design feature of the object named `name`.
