@@ -21,6 +21,7 @@ fn placement_ordered_owner_count_and_references_match_the_frame() {
             draft.paired_byte_offset = draft.byte_offset + 422;
             draft.reference_members =
                 ReferenceRun::unlocated(vec![80, 50, 51, 52, 53, 81, 82, 83, 84, 54, 55]);
+            draft.reference_count_offset = draft.byte_offset + 185;
             draft.layout_fixture_references();
             draft.layout_fixture_tail();
         })

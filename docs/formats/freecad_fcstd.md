@@ -751,7 +751,9 @@ container member, or an object a joint names directly. A link prototype whose ge
 own frame (definition bodies, instance bodies, or a mesh of its own) and that stores a placement,
 and that is not itself a link, also gets an occurrence at its own placement, unless
 it is in the `ElementList` of the object that a link's `LinkCopyOnChangeGroup` names; such a
-prototype is a definition placed only by its links. An object that a `PartDesign::Body` holds has
+prototype is a definition placed only by its links. Each `PartDesign::Body` has an embedded
+product definition and an occurrence at its own placement. These model records are present
+at geometry depth and design depth. Local links to the Body use that definition. An object that a `PartDesign::Body` holds has
 no occurrence of its own: a container, joint, or link that lists or names it does not place it, and
 an `App::LinkGroup` that lists it shows it at the link group's placement. An
 `App::LinkGroup` applies its placement to each object of its `ElementList`. The bodies of a
@@ -804,7 +806,8 @@ element of a repeated name and emits `metadata.persistence-property-repeated`.
 
 Named product carriers use the producer runtime type and value grammar. `Group` and `ElementList`
 are `App::PropertyLinkList` properties with one `LinkList` root; its `count` equals the number of
-ordered `Link` children. `LinkedObject` and `LinkCopyOnChangeSource` are `App::PropertyXLink`
+ordered `Link` children. `LinkedObject` also accepts `App::PropertyLink` with one `Link`
+target. `LinkedObject` and `LinkCopyOnChangeSource` are `App::PropertyXLink`
 properties with one `XLink` target. `LinkCopyOnChangeGroup` is an `App::PropertyLink` with one
 `Link` target. `ShowElement`, `LinkTransform`, `LinkClaimChild`, and `LinkCopyOnChangeTouched` are
 `App::PropertyBool` properties with one `Bool` value. `ElementCount` is an
@@ -1110,7 +1113,9 @@ member: rollback is before the first member, or at the end of an empty Body, and
 state is at the start of the Body container. A `Tip` that names an object with no feature, or an
 object outside the Body, leaves rollback unspecified and states the current state after the Body
 container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
-member as the active result. Suppressed, active,
+member as the active result. Body membership gives each feature its product component.
+A sketch linked by a member also belongs to that component. A sketch used by
+members of two Bodies has no single product component. Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
@@ -1136,8 +1141,25 @@ holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolutio
 evaluation of its own; a document that names the tool shape by the feature's effect stores it as
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in its shape
-payload record. A persistent element name binds a record of the current geometry only. A
-legacy edge or face selection of a Body member resolves to the records held by that member's state evaluation when its shape is outside the current geometry and the program version is before 1.1 or absent. A selection in version 1.1 or later keeps its source property for state topology. An unresolved selection keeps its source property. A free feature
+payload record. A persistent element name binds a record of the current geometry only. At
+`DecodeDepth::Design`, mapped element-map names (including child-map chains)
+project as native `fcstd` entries in `Design.names` for current-geometry faces,
+edges, and vertices, and in each stored Body evaluation's `delta.names`. An
+edge or face selection of a Body dress-up, pipe/sweep spine or auxiliary curve,
+sub-element profile, geometry-limited or reference-linked extrude, revolve,
+helical sweep, pattern, offset, binder, or sketch/datum/primitive attachment
+resolves to the records held by the Body state entering that feature when the
+selection names the immediately preceding member and that member's state is
+stored (as a state evaluation or as the Body's current state), and resolves
+against current geometry for `Anchor::Current` selections whose referenced
+sub-elements all exist in the scope's current or unproduced bodies. Reference
+links to `App::Origin` entities, `PartDesign::CoordinateSystem` axes or planes,
+and sketch frame axes (`H_Axis`, `V_Axis`, `N_Axis`) project as `Principal`,
+`Datum` part, and `SketchFrame` picks when dependency order permits. When no
+stored state holds a native edge or face pick, the selection keeps its anchor
+and carries fallback `Witness` geometry from the referenced shape payload when
+available. An unresolved selection keeps its
+source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
 An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.
