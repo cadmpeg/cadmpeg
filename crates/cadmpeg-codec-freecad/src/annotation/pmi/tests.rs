@@ -21,6 +21,8 @@ use crate::test_support::test_archive::{archive_entries, assert_valid_document};
 use crate::test_support::{dimension, presentation};
 use crate::FcstdCodec;
 
+const EPS_SAME_POINT: f64 = 1.0e-12;
+
 /// An object's type, name, and properties.
 type Object<'a> = (&'a str, &'a str, Vec<String>);
 
@@ -354,7 +356,7 @@ fn a_leader_path_follows_its_stored_flags() {
             panic!("leader placement")
         };
         let close = |left: [f64; 2], right: [f64; 2]| {
-            (left[0] - right[0]).hypot(left[1] - right[1]) < 1e-12
+            (left[0] - right[0]).hypot(left[1] - right[1]) < EPS_SAME_POINT
         };
         assert!(close(point.get(), at), "{flags:?} {point:?}");
         assert_eq!(stated.len(), path.len());
