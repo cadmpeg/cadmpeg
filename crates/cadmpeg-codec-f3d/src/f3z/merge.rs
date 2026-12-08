@@ -420,7 +420,7 @@ impl MergeSession<'_, '_> {
                     reference.relative_path.as_str(),
                     self.decoded,
                 ) {
-                    Ok((component, component_poses, component_sources, component_joints)) => {
+                    Ok((component, component_poses, component_sources, component_joints, _)) => {
                         for (key, pair) in component_sources {
                             let key = rescope(&key, &occurrence).ok_or_else(|| {
                                 CodecError::malformed("invalid F3Z scene source identity")
@@ -2497,7 +2497,7 @@ fn rescope_native_reference_fields(
         "design_mesh_features" => {
             scope_named_fields(ctx, fields, &["tessellation_id"], scope)?;
         }
-        "xref_references" => {
+        "xref_references" | "design_hidden_occurrences" => {
             scope_named_fields(ctx, fields, &["stream"], scope)?;
         }
         "design_parameter_scopes" => {

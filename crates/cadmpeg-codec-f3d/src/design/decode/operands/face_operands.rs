@@ -226,6 +226,10 @@ pub(crate) fn decode_face_operands(
                 group.role(),
                 DesignOperandRole::ROLE_0X21 | DesignOperandRole::ROLE_0X5
             );
+        // A Revolve profile can be a bounded face of the preceding state.
+        let is_revolve_profile = design_feature_family(&scope.kind())
+            == Some(DesignFeatureFamily::Revolve)
+            && group.role() == DesignOperandRole::PROFILE;
         let is_edge_treatment_support = matches!(
             design_feature_family(&scope.kind()),
             Some(DesignFeatureFamily::Fillet | DesignFeatureFamily::Chamfer)
@@ -300,6 +304,7 @@ pub(crate) fn decode_face_operands(
             && !is_sweep_guide_surface
             && !is_sweep_profile
             && !is_revolve_axis
+            && !is_revolve_profile
             && !is_edge_treatment_support
             && !is_circular_pattern_seed
             && !is_mirror_seed
