@@ -1165,3 +1165,9 @@ The fixed prefix is in [the layout table](../layouts/solidedge.md#sheet_collecti
 ### 14.4 Drawing views
 
 The drawing view class is `CLSID_JDrawingView3d`.
+
+The 623-byte view body stores little-endian `f64` sheet x and y positions
+in metres at body offsets 122 and 130. The scale factor at body offset 146
+is drawing size divided by model size. The second position pair is at body
+offsets 267 and 275; the second scale factor is at body offset 283.
+These offsets exclude the eight-byte PSM frame.

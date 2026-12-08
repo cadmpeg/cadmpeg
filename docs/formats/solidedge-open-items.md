@@ -159,19 +159,22 @@ the opaque prefix and name-extension fields.
 **Question.** Which fields store view scale, sheet position, direction,
 x direction, projection angle, derivation, sheet ownership and model reference?
 
-**Known.** `CLSID_JDrawingView3d` is the drawing view class. Its 623-byte
-body has changed spans at body offsets 152 and 289 when only scale changes
-to one half. A scale of one fifth changes spans at 146 through 152 and 283
-through 289. A sheet-position change changes spans at 122 through 128 and
-267 through 273. These offsets exclude the eight-byte PSM frame. Numeric
-reads at four-byte strides do not establish the values of these fields.
-`CLSID_ViewDefinitionRelation` and `CLSID_ViewTable` are companion classes.
-Their counts need not equal the drawing view count.
+**Known.** `CLSID_JDrawingView3d` bodies have lengths 623, 619, 595 and
+593 bytes. The 623-byte form stores two sheet-position pairs and two scale
+factors. The scale values are 1, 0.5 and 0.2. The sheet x displacement is
+0.05 metres in both pairs. Nine consecutive doubles starting at body offset
+50 form an identity matrix, including in projected and isometric views.
+The 595-byte form has identity diagonal values at offsets 66, 98 and 130;
+the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
+160 in the 593-byte form. `CLSID_ViewDefinitionRelation` and
+`CLSID_ViewTable` are companion classes. Their counts need not equal the
+view count. Local object-reference candidates do not establish the document
+link. GUID matches to reference streams have count zero.
 
-**Need.** Save a single view at scales one, one half and one fifth, then
-move only its sheet x position by 0.05 metres. Read little-endian doubles at
-every byte alignment in each view and its companion records. Save projected,
-isometric, section and detail views, then change only the projection angle.
-Compare object bytes before stream bytes. Resolve references from each view
-through its companion records to the sheet and model document. Match reference
-GUIDs to link streams without exporting reference text.
+**Need.** Save a front view, add top, right and isometric views, then switch
+only the projection angle. Read numeric fields in all object classes,
+partitioned by object. Compare the occurrence and view-table frames with the
+view frames. Read section and detail prefix selectors to locate the variable
+frame. Resolve view references across clusters with explicit ambiguity
+counts. Compare all object classes for the projection-angle change. Save an
+oblique view with known model axes if all candidate matrices remain identity.
