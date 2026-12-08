@@ -872,7 +872,15 @@ fn nested_override_rows_merge_the_fields_they_state() {
         .push(nested_override(None, None, Some(false)));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
-    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 1);
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+    let (_, decoded) = written_and_read(&ir);
+    assert!(decoded.model.occurrences.iter().any(|row| {
+        row.visible == Some(false)
+            && resolved_transform(&decoded, &row.id).is_some_and(|transform| {
+                let rows = transform.rows();
+                [rows[0][3], rows[1][3], rows[2][3]] == [5.0, 20.0, 0.0]
+            })
+    }));
 }
 
 #[test]
@@ -992,6 +1000,28 @@ fn a_suppressed_only_product_does_not_become_a_root() {
         losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
         0
     );
+}
+
+/// STEP holds no bill-of-materials exclusion, so only a stated exclusion is
+/// omitted metadata.
+#[test]
+fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
+    let mut ir = placed_subassembly();
+    for (state, reported) in [(Some(true), 1), (Some(false), 0), (None, 0)] {
+        ir.model.occurrences[0].excluded_from_bom = state;
+        let report = write_step(
+            &ir,
+            &mut Vec::new(),
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("write a bill-of-materials exclusion");
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+            reported,
+            "{state:?}"
+        );
+    }
 }
 
 /// The path names the component below the other product, which owns no
@@ -1254,4 +1284,159 @@ fn writer_writes_a_definition_no_occurrence_places_as_a_top_level_product() {
         "{:?}",
         report.losses
     );
+}
+
+fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
+    Transform::affine([
+        [-1.0, 0.0, 0.0, tx],
+        [0.0, 1.0, 0.0, ty],
+        [0.0, 0.0, 1.0, tz],
+    ])
+    .expect("finite mirror")
+}
+
+#[test]
+fn writer_charges_metadata_omitted_for_hidden_occurrence_without_cdsr() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut external = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product-definition#external")
+            .expect("identity grammar"),
+        Storage::External(ExternalDocument::default()),
+    );
+    external.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &["test:model:occurrence#ext-hidden"],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        external,
+    ];
+    let mut ext_hidden = named_occurrence(
+        "test:model:occurrence#ext-hidden",
+        "test:model:product-definition#external",
+        "ExtHidden",
+    );
+    ext_hidden.visible = Some(false);
+    ir.model.occurrences = vec![ext_hidden];
+
+    let mut output = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write hidden external occurrence");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+        1,
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn writer_supports_caller_file_description_and_is_byte_deterministic() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::ids::AppearanceId;
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let face_a = ir.geometry.faces[0].id.clone();
+    let face_b = ir.geometry.faces[1].id.clone();
+    let red = AppearanceId::mint("test:model:appearance#red").expect("identity grammar");
+    let blue = AppearanceId::mint("test:model:appearance#blue").expect("identity grammar");
+    ir.model.appearances.push(Appearance {
+        id: red.clone(),
+        name: Some("Red".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearances.push(Appearance {
+        id: blue.clone(),
+        name: Some("Blue".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-a"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_a).into(),
+        appearance: red,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-b"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_b).into(),
+        appearance: blue,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &[
+                "test:model:occurrence#first",
+                "test:model:occurrence#second",
+            ],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+    ];
+    let first = named_occurrence(
+        "test:model:occurrence#first",
+        "test:model:product-definition#part-0",
+        "First",
+    );
+    let mut second = named_occurrence(
+        "test:model:occurrence#second",
+        "test:model:product-definition#part-0",
+        "Second",
+    );
+    second.transform = Some(mirror_x_with_translation(15.0, 0.0, 0.0));
+    second.visible = Some(false);
+    ir.model.occurrences = vec![first, second];
+
+    let options = StepWriteOptions {
+        product_name: "Assembly".into(),
+        file_description: vec!["Exact B-Rep".into(), "PARTIAL_EXPORT".into()],
+        ..StepWriteOptions::default()
+    };
+    let mut run_a = Vec::new();
+    write_step(&ir, &mut run_a, StepSchema::Ap242Edition3, &options).expect("first write");
+    let mut run_b = Vec::new();
+    write_step(&ir, &mut run_b, StepSchema::Ap242Edition3, &options).expect("second write");
+    assert_eq!(run_a, run_b, "STEP export must be byte-deterministic");
+    let text = String::from_utf8(run_a).expect("UTF-8 STEP");
+    assert!(
+        text.contains("FILE_DESCRIPTION(('Exact B-Rep','PARTIAL_EXPORT'),'2;1');"),
+        "{text}"
+    );
+    assert!(text.starts_with("ISO-10303-21;\n"));
+    assert!(!text.contains("\r\n"));
 }
