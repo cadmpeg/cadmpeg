@@ -2490,7 +2490,7 @@ DR-481 tracks a Chamfer group with two bounded-face members and a nonempty trans
 
 **Question.** How does the closing reference of a 531-byte legacy placement select an owner other than target `4`, and how do the instance key and metadata UUIDs bind the six-name envelope?
 
-**Known.** `f3d.md` §1.4 "The empty-attribute generation can insert" defines independent source and local placements in the attributed envelope. "A leading-flag local component occurrence" defines the corresponding local owner carrier. In a pair of saves of a construction that places two inserted parts 10 mm along each owner's local X axis, Owner B is nested inside Owner A. Owner B's CommonData path and display row agree on its world frame. Capturing Owner A's translation changes its closing local matrix and moves both inserted parts by `(20, 30, 50)` mm. The inserted-part source and local matrices stay equal across this pair. A role-matched 531-byte matrix carrier can have a non-null closing target other than `4`. A root can contain plain version-2 placement carriers with an extra byte before the metadata count, and version-2 six-name matrix carriers. The six names are `Appearance`, `Geometry`, `PhysicalMaterial`, `Properties`, `StructureChange`, and `Transform`.
+**Known.** `f3d.md` §1.4 "The source-placement generation inserts a source-placement flag" defines independent source and local placements in the attributed envelope. "A leading-flag local component occurrence" defines the corresponding local owner carrier. In a pair of saves of a construction that places two inserted parts 10 mm along each owner's local X axis, Owner B is nested inside Owner A. Owner B's CommonData path and display row agree on its world frame. Capturing Owner A's translation changes its closing local matrix and moves both inserted parts by `(20, 30, 50)` mm. The inserted-part source and local matrices stay equal across this pair. A role-matched 531-byte matrix carrier can have a non-null closing target other than `4`. A root can contain plain version-2 placement carriers with an extra byte before the metadata count, and version-2 six-name matrix carriers. The six names are `Appearance`, `Geometry`, `PhysicalMaterial`, `Properties`, `StructureChange`, and `Transform`.
 
 **Need.** Close each complete plain or six-name indexed span through its registered type, occurrence role, and local owner. Vary the inserted child's local placement and selected captured state separately, with an independent scene or joint frame. Bind the six-name instance key and both metadata UUIDs through controlled repeated insertions, tracked-channel changes, and joint operand paths. A 531-byte legacy carrier with a closing target other than `4` requires an independent owner-relative pose.
 
@@ -4380,3 +4380,16 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 **Need.** Draw a rectangle with one circle inside it, extrude the region between them, then add a larger concentric circle around the first circle in the same Sketch without editing the Extrude. Save, and record the Extrude's faces and its stored region group. Repeat with the Extrude edited and its profile reselected after the circle is added, and compare the two region groups.
 
 **Conflict.** None.
+
+### DR-1252. Body-map pair of a pasted copy
+
+**Question.** Which pasted copies of a `CopyPasteBodies` operation have a pair in the Design body map, and does a copy that a later feature consumes keep one?
+
+**Known.** `f3d.md` §3.1 "`CopyPasteBodies` uses the same scope framing" gives the relation record and its ordered source/copy body-entity-suffix pairs. A copied suffix names a `BodiesRoot` member or a body binding of the stream that has a solved body or a history-only pair. A copied suffix can be a `BodiesRoot` member with no pair in any body map of the design.
+
+**Need.** Copy and paste one body, save, then consume the pasted copy with a `Combine` and save again. Compare the `BodiesRoot` members and the body-map pairs of the copied suffix in the two saves.
+
+**Conflict.** None.
+
+**Note.** The decoder joins a copied suffix that the active Design body map pairs to its neutral body, and a copied suffix with no pair to no neutral body.
+
