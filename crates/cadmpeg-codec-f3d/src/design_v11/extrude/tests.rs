@@ -2,6 +2,7 @@
 
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::shared::Limit;
 use cadmpeg_ir::design::ops::sketch::{
     EntityDefinition, EntityForm, Sketch, SketchEntity, SketchPlane, SketchSolve,
@@ -12,7 +13,6 @@ use cadmpeg_ir::geometry::analytic::PlaneSurface;
 use cadmpeg_ir::geometry::InlineSurface;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::Exactness;
 
 use super::*;
@@ -376,6 +376,50 @@ fn two_distances_give_the_two_ends_of_the_span() {
         assert_eq!(reversed(&stated), Some(back), "{a} {b}");
         let expected = (&Limit::Amount(start), &Limit::Amount(end));
         assert_eq!(limits(&stated), expected, "{a} {b}");
+    }
+}
+
+#[test]
+fn signed_distance_lanes_on_opposite_sides_project_two_sides() {
+    for (along, against, first_length, second_length, back) in [
+        (4.4, 3.7, 44.0, 37.0, false),
+        (-4.4, -3.7, 44.0, 37.0, true),
+    ] {
+        let mut record = stored(to(DesignExtrudeExtent::TwoSidedDistance));
+        record.fixed_extrude_parameters = Some(
+            json::from_value(cadmpeg_core::json!({
+                "along_distance": {
+                    "carrier": "fixed_scalar",
+                    "scalar": { "value": along, "record_index": 11, "value_offset": 0 }
+                },
+                "against_distance": { "value": against, "record_index": 17, "value_offset": 0 }
+            }))
+            .unwrap(),
+        );
+        let stated = with(extrusion(record)).stated();
+        assert!(stated.complete());
+        assert_eq!(reversed(&stated), Some(back));
+        assert_eq!(
+            limits(&stated),
+            (&literal(second_length), &literal(first_length))
+        );
+    }
+}
+
+#[test]
+fn zero_first_side_takes_its_direction_from_the_second_side_sign() {
+    for (against, back) in [(-3.7, false), (3.7, true)] {
+        let document = document(to(DesignExtrudeExtent::TwoSidedDistance));
+        let document = length(document, "AlongDistance", 0.0);
+        let stated = length(document, "AgainstDistance", against).stated();
+        assert!(stated.complete());
+        assert_eq!(reversed(&stated), Some(back));
+        let end = if back { parameter(1) } else { negated(1) };
+        let start = if back { parameter(0) } else { negated(0) };
+        assert_eq!(
+            limits(&stated),
+            (&Limit::Amount(start), &Limit::Amount(end))
+        );
     }
 }
 
@@ -903,7 +947,7 @@ fn several_profile_groups_give_the_members_that_are_no_groups() {
 #[test]
 fn a_profile_of_a_sketch_that_the_scope_does_not_hold_is_its_operands() {
     let mut extrusion = extrusion(stored(to(DesignExtrudeExtent::OneSidedThroughAll)));
-    let sketch = cadmpeg_ir::sketches::SketchId::mint("f3d:model:sketch#absent").unwrap();
+    let sketch = cadmpeg_ir::design::ids::SketchId::mint("f3d:model:sketch#absent").unwrap();
     extrusion.swept_selection = Some(DesignSweptSelection {
         profile: Some(DesignSelectedProfile::Sketch(sketch)),
         axis: None,

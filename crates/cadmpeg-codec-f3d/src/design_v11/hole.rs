@@ -7,6 +7,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{
     Bore, Cone, DepthTo, Hole, HoleBottom, HoleHead, HolePositions, HoleShape, StandardSize,
 };
@@ -15,11 +16,10 @@ use cadmpeg_ir::design::options::{NativeOption, NativeOptions, Targets};
 use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::{Anchor, Picked, SetSelection};
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 use super::body::{construction, input, Source, MM_PER_CM};
 use super::pattern::has_role;
@@ -124,6 +124,9 @@ pub(super) fn hole(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<
         source_settings: NativeOptions::new(),
     };
     super::thread::of_hole(&mut hole, source);
+    if tap == HOLE_TAP_TAPPED {
+        tapped_bore(&hole, source);
+    }
     Some(FeatureOperation::Hole(Box::new(hole)))
 }
 
@@ -136,11 +139,7 @@ const HOLE_TAP_TAPER_TAPPED: u32 = 3;
 /// Note what the bore that a tap type makes is read from.
 fn tap_type(tap: u32, source: &mut Source<'_>) {
     match tap {
-        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE => {}
-        HOLE_TAP_TAPPED => source.assume(
-            F3dLossCode::HoleTappedDiameterStored,
-            "the tapped hole keeps its stored HoleDiameter; Fusion models the bore diameter that its thread size gives",
-        ),
+        HOLE_TAP_SIMPLE | HOLE_TAP_CLEARANCE | HOLE_TAP_TAPPED => {}
         HOLE_TAP_TAPER_TAPPED => source.assume(
             F3dLossCode::HoleTaperTappedBoreCylindrical,
             "the taper-tapped hole keeps a cylindrical bore of its stored HoleDiameter; Fusion models the tapered bore that its thread size gives",
@@ -149,6 +148,21 @@ fn tap_type(tap: u32, source: &mut Source<'_>) {
             F3dLossCode::HoleExtentLeadingWordAssumed,
             format_args!("its sizes are read independently of its tap type {other} (DR-106)"),
         ),
+    }
+}
+
+/// Note a tapped hole whose thread states no minor diameter, the diameter to
+/// which its thread sets the bore.
+fn tapped_bore(hole: &Hole, source: &mut Source<'_>) {
+    if hole
+        .thread
+        .as_ref()
+        .is_none_or(|thread| thread.minor_diameter.is_none())
+    {
+        source.assume(
+            F3dLossCode::HoleTappedDiameterStored,
+            "the tapped hole keeps its stored HoleDiameter; the minor diameter of its thread, which Fusion gives the bore, is unread",
+        );
     }
 }
 
@@ -199,15 +213,6 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
             centers: None,
         };
     };
-    let dimensioned = ["RefDim1", "RefDim2"]
-        .iter()
-        .any(|role| !source.held(role).is_empty());
-    if dimensioned {
-        source.assume(
-            F3dLossCode::HoleReferenceDimensionsNative,
-            "its carrier point is read as the point that its reference distances give (DR-254)",
-        );
-    }
     let references = references(source);
     match placed.as_mut_slice() {
         [point] => point.inputs = references,
@@ -217,8 +222,8 @@ fn positions(point: Option<&DesignHoleConstruction>, source: &mut Source<'_>) ->
     HolePositions::Placed(placed)
 }
 
-/// The edges that a hole lies at a stored distance from. Which of two
-/// distances belongs to which of two edges is not read.
+/// The edges that a hole lies at a stored distance from. `RefDimN` is the
+/// distance from the edge of the `N`-th edge group.
 fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
     let edges = source
         .read
@@ -227,16 +232,27 @@ fn references(source: &mut Source<'_>) -> Vec<ConstructionInput> {
         .copied()
         .filter(|group| group.role() == DesignOperandRole::ROLE_0X21)
         .collect::<Vec<_>>();
-    let distance = parameter("RefDim1", Quantity::LENGTH, source)
-        .filter(|_| edges.len() == 1 && parameter("RefDim2", Quantity::LENGTH, source).is_none());
-    if distance.is_none() && !edges.is_empty() {
+    let distances = match (
+        edges.len(),
+        parameter("RefDim1", Quantity::LENGTH, source),
+        parameter("RefDim2", Quantity::LENGTH, source),
+    ) {
+        (1, Some(first), None) => vec![first],
+        (2, Some(first), Some(second)) => vec![first, second],
+        _ => Vec::new(),
+    };
+    let held = ["RefDim1", "RefDim2"]
+        .iter()
+        .any(|role| !source.held(role).is_empty());
+    if distances.is_empty() && (held || !edges.is_empty()) {
         source.unstated("the distances of a position");
     }
     edges
         .into_iter()
-        .map(|edge| {
+        .enumerate()
+        .map(|(index, edge)| {
             let selection = source.members(Some(edge), "an edge of a position");
-            match &distance {
+            match distances.get(index) {
                 Some(distance) => ConstructionInput {
                     value: Some(ScalarDimension::Length(Dimension::Parameter(
                         distance.clone(),

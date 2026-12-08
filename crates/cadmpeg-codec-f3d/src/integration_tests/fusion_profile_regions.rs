@@ -15,8 +15,7 @@ fn decoded(bytes: &[u8]) -> serde_json::Value {
     let result = F3dCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode the corpus file");
-    let validation =
-        cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone()).unwrap();
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
     assert!(validation.is_ok(), "{validation:#?}");
     wire(result.ir())
 }

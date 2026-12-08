@@ -5,6 +5,7 @@ use crate::feature::definitions::bind_replay_definition_owners;
 use crate::feature::definitions::bind_section_owners;
 use crate::feature::definitions::bind_trimmed_definition_owners;
 use crate::feature::definitions::definitions;
+use crate::feature::definitions::name_definitions_by_owner;
 use crate::feature::definitions::positional_replay_definitions;
 use crate::feature::definitions::positional_segment_table;
 use crate::feature::definitions::segment_table;
@@ -1137,4 +1138,57 @@ fn segment_rows_expand_compact_slots_and_accept_the_c1_type_wrapper() {
         payload[10..],
         "the retained body includes the optional type wrapper and row close"
     );
+}
+
+#[test]
+fn an_owner_names_a_definition_without_an_identifier_only_when_no_other_definition_has_it() {
+    let with = |schema_id: Option<u32>, owner_feature_id: Option<u32>| FeatureDefinition {
+        identity: DefinitionIdentity::Parsed {
+            schema_id: schema_id.and_then(std::num::NonZeroU32::new),
+            owner_feature_id,
+        },
+        ..pending_replay(&[])
+    };
+    let ids = |definitions: Vec<FeatureDefinition>| {
+        name_definitions_by_owner(definitions)
+            .iter()
+            .map(|definition| definition.identity.id())
+            .collect::<Vec<_>>()
+    };
+    let named = name_definitions_by_owner(vec![with(None, Some(247))]);
+    assert_eq!(
+        named[0].identity,
+        DefinitionIdentity::BoundOwner {
+            schema_id: None,
+            owner_feature_id: 247,
+        }
+    );
+    assert_eq!(named[0].identity.owner_feature_id(), Some(247));
+    // A stored identifier stays, and a definition with neither keeps zero.
+    assert_eq!(
+        ids(vec![with(Some(917), Some(247)), with(None, None)]),
+        [917, 0]
+    );
+    // The owner number is another definition's identifier or owner, or two
+    // definitions share it.
+    assert_eq!(
+        ids(vec![with(None, Some(247)), with(Some(247), None)]),
+        [0, 247]
+    );
+    assert_eq!(
+        ids(vec![with(None, Some(247)), with(Some(917), Some(247))]),
+        [0, 917]
+    );
+    assert_eq!(
+        ids(vec![with(None, Some(247)), with(None, Some(247))]),
+        [0, 0]
+    );
+    let bound = FeatureDefinition {
+        identity: DefinitionIdentity::BoundOwner {
+            schema_id: None,
+            owner_feature_id: 247,
+        },
+        ..pending_replay(&[])
+    };
+    assert_eq!(ids(vec![with(None, Some(247)), bound]), [0, 247]);
 }

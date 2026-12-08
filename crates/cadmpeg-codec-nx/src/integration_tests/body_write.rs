@@ -80,10 +80,9 @@ fn multiple_body_writes_form_one_checked_feature_result() {
     assert_eq!(writes[0]["body_identity"], 17);
     assert_eq!(writes[1]["body_identity"], 18);
     assert_eq!(writes[0]["operation_record"], writes[1]["operation_record"]);
-    let (ir, report, fidelity) = result.into_parts();
-    let validation =
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
-            .expect("complete model/fidelity check");
+    let (ir, _report, fidelity) = result.into_parts();
+    let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
+        .expect("complete model/fidelity check");
     assert!(validation.is_ok(), "{validation:#?}");
     crate::test_support::with_decode_context(|ctx| {
         assert!(

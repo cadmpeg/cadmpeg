@@ -109,7 +109,7 @@ fn unowned_support_surface_and_point_are_withheld_with_loss() {
     ir.geometry.surfaces.push(support);
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         "test:model:point#support".try_into().unwrap(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
         Some(support_association()),
     ));
     let generated = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
@@ -163,7 +163,7 @@ fn support_only_point_export_writes_the_empty_file() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
         "test:model:point#support".try_into().unwrap(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 4.0)).unwrap(),
         Some(support_association()),
     ));
     let synthesis = crate::writer::tests::synthesize(&ir, IgesVersion::V5_3).unwrap();
@@ -203,9 +203,7 @@ fn face_owned_support_surface_remains_available_to_its_owner() {
             .geometry_role,
         Some(SourceGeometryRole::Support)
     );
-    assert!(cadmpeg_ir::validate_neutral(result.ir(), Vec::new())
-        .unwrap()
-        .is_ok());
+    assert!(cadmpeg_ir::validate_neutral(result.ir()).unwrap().is_ok());
 }
 
 /// A physically dependent entity is valid only under a written parent, so a

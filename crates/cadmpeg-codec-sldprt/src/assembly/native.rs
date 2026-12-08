@@ -38,9 +38,19 @@ pub(crate) struct TreeSection<'a> {
 #[derive(Debug, Default)]
 pub(super) struct NativeAssembly {
     definitions: Vec<NativeDefinition>,
+    links: Vec<AssemblyLink>,
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+}
+
+/// The document and configuration of a sub-assembly definition, which
+/// neutral `Embedded` storage cannot name.
+#[derive(Debug, serde::Serialize)]
+pub(super) struct AssemblyLink {
+    pub(super) id: String,
+    pub(super) definition: ProductDefinitionId,
+    pub(super) document: ExternalDocument,
 }
 
 impl NativeAssembly {
@@ -81,6 +91,10 @@ impl NativeAssembly {
             )?);
         }
         Ok(assembly)
+    }
+
+    pub(super) fn push_link(&mut self, link: AssemblyLink) {
+        self.links.push(link);
     }
 
     pub(super) fn push_definition(&mut self, definition: NativeDefinition) {
@@ -183,9 +197,12 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.excluded_from_bom = placement.excluded_from_bom;
+            occurrence.suppressed = placement.suppressed;
             occurrences.push(occurrence);
         }
         AssemblyProjection {
+            links: self.links,
             definitions,
             occurrences,
             losses: self.losses,
@@ -315,6 +332,8 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    excluded_from_bom: Option<bool>,
+    suppressed: Option<bool>,
 }
 
 impl NativePlacement {
@@ -343,6 +362,8 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            excluded_from_bom: None,
+            suppressed: None,
         }
     }
 
@@ -359,6 +380,24 @@ impl NativePlacement {
         self.name = Some(name);
         self.visible = visible;
         self
+    }
+
+    /// Set whether the source leaves the occurrence out of the bill of
+    /// materials.
+    pub(super) fn with_bom_exclusion(mut self, excluded_from_bom: Option<bool>) -> Self {
+        self.excluded_from_bom = excluded_from_bom;
+        self
+    }
+
+    /// State whether the source holds the instance out of the product.
+    pub(super) fn with_suppression(mut self, suppressed: Option<bool>) -> Self {
+        self.suppressed = suppressed;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn suppressed(&self) -> Option<bool> {
+        self.suppressed
     }
 
     #[cfg(test)]

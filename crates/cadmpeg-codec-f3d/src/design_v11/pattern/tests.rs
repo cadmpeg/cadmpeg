@@ -12,8 +12,8 @@ use crate::records::feature::patterns::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::PatternInstances;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 
 fn scope(
@@ -21,6 +21,17 @@ fn scope(
     distances: [f64; 2],
     distance_type: u32,
     symmetric: bool,
+) -> DesignParameterScope {
+    scope_with(counts, distances, distance_type, symmetric, |_, _| {})
+}
+
+/// `scope`, with `edit` applied to the direction record of each active axis.
+fn scope_with(
+    counts: [u32; 2],
+    distances: [f64; 2],
+    distance_type: u32,
+    symmetric: bool,
+    edit: impl Fn(usize, &mut DesignRectangularPatternDirection),
 ) -> DesignParameterScope {
     let directions = counts
         .into_iter()
@@ -40,6 +51,12 @@ fn scope(
                 [0.0, 1.0, 0.0]
             }),
             displacement_offset: 49,
+            selection_identity: None,
+        })
+        .enumerate()
+        .map(|(axis, mut direction)| {
+            edit(axis, &mut direction);
+            direction
         })
         .collect();
     let construction =
@@ -186,7 +203,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
     duplicate.id =
-        cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
     document.parameters.push(duplicate);
     let stated = document.stated();
     let (first, _) = linear(&stated.operation);
@@ -319,6 +336,100 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     );
     assert_eq!(names(reference(&first.direction.inputs[0])), [23]);
     assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
+}
+
+/// The direction pick targets of a pattern whose two direction records have
+/// selection kind `kind` and name `identities`, in a stream whose origin axes
+/// are the identities 40, 41, and 42, with the operands `entities`; whether
+/// the layout is native, and whether a direction record disagrees.
+fn direction_targets(
+    identities: [Option<u64>; 2],
+    kind: u32,
+    entities: Vec<crate::records::topology::entity_selection::DesignEntitySelectionOperand>,
+) -> ([PickTarget; 2], bool, bool) {
+    use crate::design_v11::body::tests::picks;
+    use crate::records::identity::Located;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let scope = scope_with([3, 2], [1.5, -1.0], 8, false, |axis, direction| {
+        direction.selection_kind = kind;
+        direction.selection_identity = identities[axis].map(|value| Located { value, offset: 0 });
+    });
+    let mut document = document(scope).entities(entities);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let (first, second) = linear(&stated.operation);
+    let target = |run: &LinearRun| picks(reference(&run.direction.inputs[0]))[0].target.clone();
+    (
+        [target(first), target(second)],
+        stated.native("layout"),
+        stated.noted(F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees),
+    )
+}
+
+#[test]
+fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
+    let axis = |entity| PickTarget::Principal {
+        entity,
+        container: None,
+    };
+    let native = || PickTarget::Native { within: None };
+    let targets = |identities, kind| direction_targets(identities, kind, Vec::new());
+    assert_eq!(
+        targets([Some(40), Some(41)], 8),
+        (
+            [axis(PrincipalEntity::XAxis), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
+    );
+    assert_eq!(
+        targets([None, None], 8),
+        ([native(), native()], true, false)
+    );
+    // The Z axis does not lie along the X direction.
+    assert_eq!(
+        targets([Some(42), Some(41)], 8),
+        ([native(), axis(PrincipalEntity::YAxis)], true, true)
+    );
+    // The XY plane is no axis, and identity 39 is no origin entity.
+    assert_eq!(
+        targets([Some(43), Some(39)], 8),
+        ([native(), native()], true, false)
+    );
+    // What selection kind 16 selects is open (DR-95).
+    assert_eq!(
+        targets([Some(40), Some(41)], 16),
+        ([native(), native()], true, false)
+    );
+    // A pick that its operand names keeps its target, and no axis of the
+    // selection identity is weighed against it.
+    let named = |identities| {
+        direction_targets(
+            identities,
+            8,
+            vec![crate::design_v11::body::tests::entity(23, 43, None)],
+        )
+    };
+    assert_eq!(
+        named([Some(40), Some(41)]),
+        (
+            [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
+    );
+    assert_eq!(
+        named([Some(42), Some(41)]),
+        (
+            [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
+    );
 }
 
 #[test]

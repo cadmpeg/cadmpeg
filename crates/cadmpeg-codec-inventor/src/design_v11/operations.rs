@@ -5,7 +5,7 @@ use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::shared::{Limit, PatternLayout, Spacing, Span};
 use cadmpeg_ir::design::ops::swept::ExtrudeOrigin;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::units::Tolerances;
@@ -21,21 +21,35 @@ mod swept;
 
 pub(super) use selections::edge_witness;
 
+/// The feature records that operations project from.
+#[derive(Clone, Copy)]
+pub(super) struct Records<'a> {
+    pub(super) features: &'a [crate::feature::PmDcFeature],
+    pub(super) patterns: &'a [crate::feature::PmDcPatternFeature],
+    pub(super) properties: &'a [crate::feature::PmDcFeatureProperty],
+}
+
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    records: &[crate::feature::PmDcFeature],
-    properties: &[crate::feature::PmDcFeatureProperty],
+    records: Records<'_>,
     parameters: &[crate::design::PmDcParameter],
     reads: super::Reads<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(), CodecError> {
+    let Records {
+        features: records,
+        patterns,
+        properties,
+    } = records;
     if ir.model.product_definitions.is_empty() {
         return Ok(());
     }
     // One arrangement per sketch serves every feature that cuts it.
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let records = cadmpeg_core::decode::unique_index(records.iter().map(|r| (r.id(), r)));
+    let patterns = cadmpeg_core::decode::unique_index(patterns.iter().map(|r| (r.id(), r)));
+    let property_records = properties;
     let properties = cadmpeg_core::decode::unique_index(properties.iter().map(|property| {
         (
             (
@@ -102,6 +116,34 @@ pub(super) fn project(
                     .cloned()
             };
             if let FeatureOperation::Extrude(extrude) = &mut definition.operation {
+                if matches!(
+                    extrude.profile.picks,
+                    cadmpeg_ir::design::selection::Picks::Unread
+                ) && extrude.profile.native.is_none()
+                {
+                    let patch = record
+                        .properties
+                        .references()
+                        .get(1)
+                        .and_then(|reference| reference.record_ordinal())
+                        .and_then(|ordinal| {
+                            properties.get(&(record.identity.segment_token.as_str(), ordinal))
+                        })
+                        .and_then(Option::as_ref)
+                        .filter(|property| {
+                            matches!(
+                                property.kind,
+                                crate::feature::PmDcFeaturePropertyKind::References {
+                                    family:
+                                        crate::feature::PmDcFeatureReferenceFamily::BoundaryPatch,
+                                    ..
+                                }
+                            )
+                        });
+                    if let Some(patch) = patch {
+                        extrude.profile.native = vec![patch.id()].try_into().ok();
+                    }
+                }
                 if let Some(span) = &mut extrude.span {
                     let bind = |limit: &mut Limit<_>, slot| {
                         if let (Limit::Amount(amount), Some(id)) = (limit, binding(slot)) {
@@ -143,6 +185,29 @@ pub(super) fn project(
                         node.id
                     )));
                 }
+            }
+        }
+        if let Some(pattern) = patterns.get(&node.record).and_then(Option::as_ref) {
+            let binding = |slot: usize| {
+                let ordinal = pattern.property_slots.get(slot)?.record_ordinal()?;
+                let parameter = parameters
+                    .get(&(pattern.identity.segment_token.as_str(), ordinal))?
+                    .as_ref()?;
+                values
+                    .get(parameter.id().as_str())?
+                    .as_ref()
+                    .copied()
+                    .cloned()
+            };
+            if bind_pattern_pitches(
+                &mut definition.operation,
+                crate::feature::pattern::spacing_slots(pattern),
+                &binding,
+            ) {
+                losses.extend(crate::feature::pattern::computation_assumed_loss(
+                    pattern,
+                    property_records,
+                ));
             }
         }
         target.definition = definition;
@@ -197,13 +262,16 @@ fn withhold_planes(operation: &mut FeatureOperation, tolerances: &Tolerances) ->
 fn bind_operands(
     operation: &mut FeatureOperation,
     recorded: &Operation,
-    binding: &impl Fn(usize) -> Option<cadmpeg_ir::features::ParameterId>,
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
 ) {
     use cadmpeg_ir::design::ops::dressup::{HoleBottom, HoleHead, HoleShape};
     use cadmpeg_ir::design::ops::sheet_metal::SheetMetalKind;
     use cadmpeg_ir::design::options::Thickness;
 
-    fn set<T>(dimension: &mut Option<Dimension<T>>, id: Option<cadmpeg_ir::features::ParameterId>) {
+    fn set<T>(
+        dimension: &mut Option<Dimension<T>>,
+        id: Option<cadmpeg_ir::design::ids::ParameterId>,
+    ) {
         if let (Some(dimension), Some(id)) = (dimension, id) {
             *dimension = Dimension::Parameter(id);
         }
@@ -262,6 +330,35 @@ fn bind_operands(
         }
         _ => {}
     }
+}
+
+/// Binds the pitch of each linear pattern run to the spacing parameter of its
+/// direction slot. Returns whether `operation` states a linear pattern.
+fn bind_pattern_pitches(
+    operation: &mut FeatureOperation,
+    slots: [usize; 2],
+    binding: &impl Fn(usize) -> Option<cadmpeg_ir::design::ids::ParameterId>,
+) -> bool {
+    let FeatureOperation::Pattern(pattern) = operation else {
+        return false;
+    };
+    let PatternLayout::Linear(layout) = &mut pattern.layout else {
+        return false;
+    };
+    for (run, slot) in [Some(&mut layout.first), layout.second.as_mut()]
+        .into_iter()
+        .zip(slots)
+    {
+        if let (Some(run), Some(id)) = (run, binding(slot)) {
+            if let Spacing::Pitch {
+                pitch: Some(pitch), ..
+            } = &mut run.run.spacing
+            {
+                *pitch = Dimension::Parameter(id);
+            }
+        }
+    }
+    true
 }
 
 type Projected<T> = Result<T, &'static str>;

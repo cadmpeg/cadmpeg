@@ -113,12 +113,12 @@ fn chart_direction(nodes: &Nodes<'_>, node: Node<'_>) -> Result<[Point3; 2], &'s
     let points: Option<Vec<_>> = chart_points
         .iter()
         .map(|p| {
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(
                 p[0] * MM_PER_METRE,
                 p[1] * MM_PER_METRE,
                 p[2] * MM_PER_METRE,
             ))
-            .map(cadmpeg_ir::features::geometry::FinitePoint3::get)
+            .map(cadmpeg_ir::units::FinitePoint3::get)
         })
         .collect();
     let points = points.ok_or("chart points are nonfinite")?;
@@ -199,7 +199,7 @@ fn plane_support(surface: &SolvedSurfaceGeometry) -> Option<PlaneSurface> {
     }
 }
 
-fn planar_poles(points: &[cadmpeg_ir::features::geometry::FinitePoint3]) -> Option<PlaneSurface> {
+fn planar_poles(points: &[cadmpeg_ir::units::FinitePoint3]) -> Option<PlaneSurface> {
     let origin = points.first()?.get();
     let direction = points
         .iter()
@@ -455,12 +455,10 @@ mod tests {
             Point3::new(0.0, 3.0, 0.0),
             Point3::new(2.0, 3.0, 0.0),
         ]
-        .map(|point| {
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).expect("finite pole")
-        });
+        .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite pole"));
         assert!(planar_poles(&poles).is_some());
-        poles[3] = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(2.0, 3.0, 1.0))
-            .expect("finite pole");
+        poles[3] =
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(2.0, 3.0, 1.0)).expect("finite pole");
         assert!(planar_poles(&poles).is_none());
     }
     #[test]
@@ -472,9 +470,7 @@ mod tests {
             Point3::new(4.0, 1.0, 0.0),
             Point3::new(5.0, 3.0, 3.0),
         ]
-        .map(|point| {
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).expect("finite pole")
-        });
+        .map(|point| cadmpeg_ir::units::FinitePoint3::new(point).expect("finite pole"));
         assert!(planar_poles(&poles).is_some());
     }
     #[test]

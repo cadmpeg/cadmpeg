@@ -68,6 +68,7 @@ mod annotation_paths;
 mod assembly_occurrences;
 mod attachment_containment;
 mod current_bodies;
+mod declared_bodies;
 mod deltas_source;
 mod dialect;
 mod enlarge;
@@ -85,8 +86,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
 }
 
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("nx").is_some());
 }
@@ -755,7 +755,6 @@ fn document_pipeline_retains_configurations_attributes_external_links_and_opaque
     let validation = cadmpeg_ir::validate_neutral_with_source_fidelity(
         document.ir(),
         document.source_fidelity(),
-        document.report().losses.clone(),
     )
     .unwrap();
     assert!(validation.is_ok(), "{validation:#?}");

@@ -64,7 +64,7 @@ fn decode_set(occurrence: &str) -> CadIr {
 }
 
 fn messages(ir: &CadIr, fragment: &str) -> Vec<(Severity, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()

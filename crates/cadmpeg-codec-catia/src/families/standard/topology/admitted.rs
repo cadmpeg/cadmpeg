@@ -1,7 +1,7 @@
 //! Immutable standard topology with closed cycles and owned-table references.
 
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::selections::NonEmptyMembers;
+use cadmpeg_ir::members::NonEmptyMembers;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::{CoedgeUse, EdgeRow, StandardTopologyDraft};
 
@@ -108,7 +108,7 @@ mod tests {
         BoundaryDraft, CoedgeUse, EdgeBoundaryLayout, EdgeRow, FaceTopologyDraft,
         StandardTopologyDraft,
     };
-    use cadmpeg_ir::features::selections::NonEmptyMembers;
+    use cadmpeg_ir::members::NonEmptyMembers;
 
     fn coedge(edge_row: usize, start_vertex: usize, end_vertex: usize) -> CoedgeUse {
         CoedgeUse {

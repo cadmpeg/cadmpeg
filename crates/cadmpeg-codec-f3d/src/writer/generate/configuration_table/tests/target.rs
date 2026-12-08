@@ -6,9 +6,7 @@
 use std::collections::BTreeMap;
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::parameters::ParameterValue as LegacyValue;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::Length;
 
 use super::super::columns::Columns;
 use super::super::{generated, patched, stated_rows, Destinations};
@@ -195,57 +193,6 @@ fn the_generator_charges_a_definition_a_cell_cannot_state() {
         losses.iter().any(|loss| {
             loss.code.to_string() == "export/edit.dropped" && loss.message.contains(&path)
         }),
-        "{losses:#?}"
-    );
-}
-
-/// An edit of the active cell in the old rows alone is not an edit: the
-/// patch reads the design configuration, so it does not rewrite the table
-/// and does not charge the unseen row.
-#[test]
-fn the_patch_ignores_an_old_row_edit_of_the_active_cell() {
-    let (decoded, fixture) = wire::fixture(true);
-    let mut ir = decoded.ir().clone();
-    let a = wire::named(&ir, "A").id.clone();
-    ir.model
-        .configurations
-        .push(cadmpeg_ir::features::parameters::DesignConfiguration {
-            id: a.clone(),
-            ordinal: 0,
-            active: true,
-            source_index: None,
-            name: Some("A".into()),
-            material: None,
-            properties: std::collections::BTreeMap::default(),
-            parameter_overrides: std::collections::BTreeMap::default(),
-            bodies: None,
-            parameter_values: std::collections::BTreeMap::default(),
-            feature_states: std::collections::BTreeMap::default(),
-            native_ref: None,
-        });
-    let row = ir
-        .model
-        .configurations
-        .iter_mut()
-        .find(|row| row.id == a)
-        .expect("row a");
-    row.parameter_overrides
-        .insert(fixture.width.clone(), "3 mm".into());
-    row.parameter_values.insert(
-        fixture.width.clone(),
-        LegacyValue::Length(Length::new(3.0).unwrap()),
-    );
-    let (_expression, _millimetres) = wire::own(&ir, &fixture.width);
-    let (_out, written, losses) = patched_on(&ir);
-    assert!(!written, "{losses:#?}");
-    assert!(
-        wire::pinned(&losses, &a, &fixture.width).is_empty(),
-        "{losses:#?}"
-    );
-    assert!(
-        losses
-            .iter()
-            .all(|loss| loss.code.to_string() != "export/edit.dropped"),
         "{losses:#?}"
     );
 }
