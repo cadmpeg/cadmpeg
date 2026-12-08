@@ -215,7 +215,7 @@ impl<'ir> WitnessInput<'_, 'ir> {
         let (Some(face), Some(result)) = (self.owners.face(face_id), faces.get(face_id)) else {
             return Vec::new();
         };
-        let (Some(chart), Some(boundary)) = (result.chart, face.loops.boundary()) else {
+        let (Some(chart), Some(boundary)) = (&result.chart, face.loops.boundary()) else {
             return Vec::new();
         };
         let mut asked = Vec::new();
@@ -234,18 +234,18 @@ impl<'ir> WitnessInput<'_, 'ir> {
                     continue;
                 };
                 let (Some(neighbour_chart), Some(edge)) =
-                    (neighbour.chart, self.edges.get(coedge.edge.as_str()))
+                    (&neighbour.chart, self.edges.get(coedge.edge.as_str()))
                 else {
                     continue;
                 };
                 let sides = [
                     (
-                        chart,
+                        chart.clone(),
                         result.alpha,
                         sign(result.row.orientation.declared_normal),
                     ),
                     (
-                        neighbour_chart,
+                        neighbour_chart.clone(),
                         neighbour.alpha,
                         sign(neighbour.row.orientation.declared_normal),
                     ),
@@ -412,9 +412,11 @@ impl<'ir> WitnessInput<'_, 'ir> {
         first: &FaceResult<'ir>,
         second: &FaceResult<'ir>,
     ) -> Result<Option<Vote>, ResourceLimit> {
-        let (Some(chart), Some(other), Some(edge)) =
-            (first.chart, second.chart, self.edges.get(key.0))
-        else {
+        let (Some(chart), Some(other), Some(edge)) = (
+            first.chart.clone(),
+            second.chart.clone(),
+            self.edges.get(key.0),
+        ) else {
             return Ok(None);
         };
         let slice = self.pass.face_slice();
@@ -540,7 +542,7 @@ fn group_of<'ir>(groups: &BTreeMap<&'ir str, &'ir str>, face: &'ir str) -> &'ir 
 
 /// Whether two faces rest on one sphere within their boundary allowances.
 fn same_sphere(first: &FaceResult<'_>, second: &FaceResult<'_>) -> bool {
-    let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (first.chart, second.chart) else {
+    let (Some(Chart::Sphere(a)), Some(Chart::Sphere(b))) = (&first.chart, &second.chart) else {
         return false;
     };
     let allowance = first.alpha.max(second.alpha);
@@ -562,9 +564,9 @@ fn shared_sphere_verdict(
         total += area.value().value.get();
         error += area.numeric_error().get() + area.model_uncertainty().get();
         alpha = alpha.max(result.alpha);
-        sphere = result.chart;
+        sphere = result.chart.as_ref();
     }
-    let Chart::Sphere(chart) = sphere? else {
+    let Some(Chart::Sphere(chart)) = sphere else {
         return None;
     };
     let whole = sphere?.closed_area()?;
@@ -618,10 +620,10 @@ fn edge_vote(
     let mut signs = Vec::new();
     for (position, t) in [t0.midpoint(*t1), *t0, *t1].into_iter().enumerate() {
         let point = curve.point(eval, t)?;
-        let [(chart, alpha, orientation), (other, other_alpha, other_orientation)] = *sides;
+        let [(chart, alpha, orientation), (other, other_alpha, other_orientation)] = sides;
         let (Some(n), Some(m)) = (
-            normal(eval, &chart, point, alpha, orientation)?,
-            normal(eval, &other, point, other_alpha, other_orientation)?,
+            normal(eval, chart, point, *alpha, *orientation)?,
+            normal(eval, other, point, *other_alpha, *other_orientation)?,
         ) else {
             if position == 0 {
                 return Ok(None);

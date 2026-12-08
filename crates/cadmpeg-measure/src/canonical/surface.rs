@@ -5,10 +5,10 @@
 //! carrier with the frame mapped by the composed placement's rotation
 //! `Q = L/s`. Frames are explicit triples; handedness is not assumed, so a
 //! reflecting placement keeps the chart and reverses the carrier normal
-//! `S_u × S_v`. NURBS and extrusion charts evaluate their carriers in local
+//! `S_u × S_v`. NURBS and procedural charts evaluate their carriers in local
 //! coordinates and map points and partials by the composed placement.
 
-use cadmpeg_ir::geometry::nurbs::{NurbsCurve, NurbsSurface};
+use cadmpeg_ir::geometry::nurbs::NurbsSurface;
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::units::FiniteVector3;
@@ -19,11 +19,15 @@ use crate::failure::{Measure, MeasureFailure};
 use crate::geom::{combine, offset, Aabb};
 use crate::reason::UnavailableReason;
 use crate::tolerance::{INVERSION_PARAMETER_RESOLUTION, NURBS_SEAM_RATIO};
+use canal::CanalChart;
+use procedural::ProceduralChart;
+
+pub(crate) mod canal;
+pub(crate) mod procedural;
 
 /// Gauss–Newton steps refining one point inverted onto a NURBS carrier.
 // resource-cap: MAX_INVERSION_REFINEMENT_STEPS = 4
 const MAX_INVERSION_REFINEMENT_STEPS: usize = 16;
-const EXTRUSION_INVERSION_SEEDS: u32 = 16;
 
 /// The point and first partials of a chart.
 #[derive(Debug, Clone, Copy)]
@@ -172,75 +176,8 @@ pub(crate) struct NurbsChart<'ir> {
     pub(crate) periods: [Option<f64>; 2],
 }
 
-/// A B-spline directrix swept along a vector, evaluated by the IR carrier.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct ExtrusionChart<'ir> {
-    pub(crate) surface: &'ir SurfaceId,
-    pub(crate) directrix: &'ir NurbsCurve,
-    pub(crate) placement: Placement,
-}
-
-impl ExtrusionChart<'_> {
-    pub(crate) fn period(&self) -> Option<f64> {
-        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(self.directrix)?;
-        self.directrix
-            .periodic()
-            .then_some(domain.upper() - domain.lower())
-    }
-
-    fn invert(
-        &self,
-        eval: &Eval<'_, '_>,
-        point: Point3,
-        seed: Option<[f64; 2]>,
-        tolerance: f64,
-    ) -> Measure<Option<[f64; 2]>> {
-        let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(self.directrix) else {
-            return Ok(None);
-        };
-        let low = domain.lower();
-        let high = domain.upper();
-        let chart = Chart::Extrusion(*self);
-        let starts = seed
-            .into_iter()
-            .chain((0..=EXTRUSION_INVERSION_SEEDS).map(|index| {
-                let fraction = f64::from(index) / f64::from(EXTRUSION_INVERSION_SEEDS);
-                [low + (high - low) * fraction, 0.0]
-            }));
-        for mut uv in starts {
-            uv[0] = uv[0].clamp(low, high);
-            for _ in 0..MAX_INVERSION_REFINEMENT_STEPS {
-                let partials = chart.partials(eval, uv[0], uv[1])?;
-                let residual = point.vector_from(partials.point);
-                if residual.norm() <= tolerance {
-                    return Ok(Some(uv));
-                }
-                let (Some(du), Some(dv)) = (
-                    FiniteVector3::new(partials.du),
-                    FiniteVector3::new(partials.dv),
-                ) else {
-                    break;
-                };
-                let Some((step_u, step_v)) =
-                    cadmpeg_ir::math::solve::least_squares_step(du, dv, residual)
-                else {
-                    break;
-                };
-                let next_u = uv[0] + step_u.get();
-                uv[0] = if let Some(period) = self.period() {
-                    low + (next_u - low).rem_euclid(period)
-                } else {
-                    next_u.clamp(low, high)
-                };
-                uv[1] += step_v.get();
-            }
-        }
-        Ok(None)
-    }
-}
-
 /// A chart in model space.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) enum Chart<'ir> {
     Plane(PlaneChart),
     Cylinder(CylinderChart),
@@ -248,7 +185,8 @@ pub(crate) enum Chart<'ir> {
     Sphere(SphereChart),
     Torus(TorusChart),
     Nurbs(NurbsChart<'ir>),
-    Extrusion(ExtrusionChart<'ir>),
+    Procedural(ProceduralChart<'ir>),
+    Canal(std::sync::Arc<CanalChart<'ir>>),
 }
 
 fn no_value(message: &str) -> MeasureFailure {
@@ -708,7 +646,33 @@ impl Chart<'_> {
                 },
             ],
             Self::Nurbs(nurbs) => nurbs.periods,
-            Self::Extrusion(extrusion) => [extrusion.period(), None],
+            Self::Procedural(procedural) => procedural.periods,
+            Self::Canal(canal) => [canal.period(), None],
+        }
+    }
+
+    /// The chart with its normal orientation resolved by evaluation.
+    pub(crate) fn settled(self, eval: &Eval<'_, '_>) -> Measure<Self> {
+        match self {
+            Self::Canal(canal) => canal
+                .as_ref()
+                .clone()
+                .settled(eval)
+                .map(|canal| Self::Canal(std::sync::Arc::new(canal))),
+            chart => Ok(chart),
+        }
+    }
+
+    /// The chart with the normal orientation of a canal taken at spine
+    /// parameter `t`; another chart is returned unchanged.
+    pub(crate) fn settled_at(self, eval: &Eval<'_, '_>, t: f64) -> Measure<Self> {
+        match self {
+            Self::Canal(canal) => canal
+                .as_ref()
+                .clone()
+                .settled_at(eval, t)
+                .map(|canal| Self::Canal(std::sync::Arc::new(canal))),
+            chart => Ok(chart),
         }
     }
 
@@ -724,22 +688,8 @@ impl Chart<'_> {
     pub(crate) fn partials(&self, eval: &Eval<'_, '_>, u: f64, v: f64) -> Measure<Partials> {
         match self {
             Self::Nurbs(nurbs) => nurbs.partials(eval, u, v),
-            Self::Extrusion(extrusion) => {
-                let local = eval.work.evaluate(eval.ctx, |admission| {
-                    cadmpeg_ir::eval::model_surface_partials_by_id(
-                        admission,
-                        eval.index,
-                        extrusion.surface,
-                        u,
-                        v,
-                    )
-                })?;
-                Ok(Partials {
-                    point: extrusion.placement.point(local.point.get()),
-                    du: extrusion.placement.vector(local.du.get()),
-                    dv: extrusion.placement.vector(local.dv.get()),
-                })
-            }
+            Self::Procedural(procedural) => procedural.partials(eval, u, v),
+            Self::Canal(canal) => canal.partials(eval, u, v),
             analytic => analytic
                 .closed_partials(u, v)
                 .ok_or_else(|| no_value("the chart has no closed form")),
@@ -758,7 +708,8 @@ impl Chart<'_> {
     ) -> Measure<Option<[f64; 2]>> {
         match self {
             Self::Nurbs(nurbs) => nurbs.invert(eval, point, seed, tolerance),
-            Self::Extrusion(extrusion) => extrusion.invert(eval, point, seed, tolerance),
+            Self::Procedural(procedural) => procedural.invert(eval, point, seed, tolerance),
+            Self::Canal(canal) => canal.invert(eval, self, point, seed, tolerance),
             analytic => Ok(analytic.closed_invert(point)),
         }
     }
@@ -776,8 +727,11 @@ impl Chart<'_> {
             Self::Nurbs(nurbs) => Ok(nurbs
                 .invert_with_partials(eval, point, seed, tolerance)?
                 .map(|(uv, partials)| (uv, Some(partials)))),
-            Self::Extrusion(extrusion) => Ok(extrusion
+            Self::Procedural(procedural) => Ok(procedural
                 .invert(eval, point, seed, tolerance)?
+                .map(|uv| (uv, None))),
+            Self::Canal(canal) => Ok(canal
+                .invert(eval, self, point, seed, tolerance)?
                 .map(|uv| (uv, None))),
             analytic => Ok(analytic.closed_invert(point).map(|uv| (uv, None))),
         }
@@ -878,7 +832,7 @@ impl Chart<'_> {
                     ]),
                 }
             }
-            Self::Nurbs(_) | Self::Extrusion(_) => return None,
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
 
@@ -940,7 +894,7 @@ impl Chart<'_> {
                     },
                 ])
             }
-            Self::Nurbs(_) | Self::Extrusion(_) => return None,
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
 
@@ -977,7 +931,7 @@ impl Chart<'_> {
                     standard(v)
                 }
             }
-            Self::Nurbs(_) | Self::Extrusion(_) => return None,
+            Self::Nurbs(_) | Self::Procedural(_) | Self::Canal(_) => return None,
         })
     }
 }
@@ -1179,7 +1133,8 @@ impl Chart<'_> {
             | Self::Sphere(_)
             | Self::Torus(_)
             | Self::Nurbs(_)
-            | Self::Extrusion(_) => None,
+            | Self::Procedural(_)
+            | Self::Canal(_) => None,
         }
     }
 
