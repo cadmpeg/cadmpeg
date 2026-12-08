@@ -1076,6 +1076,7 @@ pub(crate) fn project_assembly_joints_with_paths(
     let mut undecoded_motions = std::collections::BTreeSet::new();
     let mut undecoded_motion_count = 0_usize;
     let mut unread_motion_count = 0_usize;
+    let mut slide_axis_assumed = Vec::new();
     let mut paired_joints = 0_usize;
     let mut root_contexts = 0_usize;
     let mut unprojected_members = 0_usize;
@@ -1169,6 +1170,18 @@ pub(crate) fn project_assembly_joints_with_paths(
                 {
                     unread_motion_count += 1;
                 }
+                if undecoded.is_none()
+                    && matches!(joint.form, JointForm::Slider { .. })
+                    && motion.is_some_and(|motion| {
+                        matches!(motion.freedoms.as_slice(), [freedom] if freedom.value == 6)
+                    })
+                    && !joints.contains_key(joint.id.as_str())
+                {
+                    slide_axis_assumed.push(F3dLossCode::AssemblyJointSlideAxisAssumed.note(format!(
+                        "joint {}: freedom code 6 is read as a translation along the joint's local x axis, chosen over y (DR-82)",
+                        joint.id
+                    )));
+                }
                 if let Some(reason) = undecoded {
                     undecoded_motion_count += 1;
                     undecoded_motions.insert(reason);
@@ -1259,6 +1272,7 @@ pub(crate) fn project_assembly_joints_with_paths(
             "{unread_motion_count} Design assembly joint(s) were projected as fixed: the joint record's motion is not decoded."
         )));
     }
+    losses.append(&mut slide_axis_assumed);
     if native_angular_limits != 0 {
         losses.push(F3dLossCode::AssemblyJointAngularLimitsNative.note(format!(
             "{native_angular_limits} projected Design assembly joint(s) retain stored angular limits natively because the zero-lane freedom value is unsettled."
@@ -3239,10 +3253,12 @@ mod tests {
             let projected = project(&[zero_lane]);
             if matches!(code, 6 | 8) {
                 assert_eq!(kind(&projected), "slider");
-                assert_eq!(
-                    crate::test_support::loss_codes(&projected.losses),
-                    [crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind()]
-                );
+                let mut expected = Vec::new();
+                if code == 6 {
+                    expected.push(crate::loss::F3dLossCode::AssemblyJointSlideAxisAssumed.kind());
+                }
+                expected.push(crate::loss::F3dLossCode::AssemblyJointActivationAssumed.kind());
+                assert_eq!(crate::test_support::loss_codes(&projected.losses), expected);
             } else {
                 assert_eq!(kind(&projected), "revolute");
                 assert_eq!(
@@ -3271,6 +3287,21 @@ mod tests {
         assert_eq!(kind(&slid), "slider");
         let frame = slid.joints[0].connectors[0].frame.rows();
         assert_eq!([frame[0][2], frame[1][0], frame[2][1]], [1.0, 1.0, 1.0]);
+
+        let slide_axis = crate::loss::F3dLossCode::AssemblyJointSlideAxisAssumed.kind();
+        assert_eq!(
+            slid.losses
+                .iter()
+                .filter(|loss| loss.code == slide_axis)
+                .count(),
+            1
+        );
+        for code in [1, 2, 8] {
+            assert!(project(&[motion(&[code], [0, 0])])
+                .losses
+                .iter()
+                .all(|loss| loss.code != slide_axis));
+        }
 
         assert_eq!(kind(&project(&[motion(&[8], [0, 0])])), "slider");
         let limited = project(&[motion(&[8], [1, 1])]);
