@@ -477,6 +477,8 @@ Payload kind is determined from **decompressed bytes**, not from `type_id`.
 
 An XML payload stores its text as UTF-8, as UTF-16LE after the BOM `ff fe`, or as UTF-8 after one lead byte `85` or `86`. The `swXmlContents/KeyWords` section and a compound-file `KeyWords__ZLB` stream hold the Keywords feature history, a `Keywords` root element. Its first child element can be an `Application` element whose `Keyword` children each hold a `Name` attribute and a text value (CM-18).
 
+The object-name records in the active configuration’s Contents/Config-N-ResolvedFeatures give construction order for the features they identify. Duplicate rosters must agree. In a non-empty roster, an established lights-and-cameras folder, ambient light, directional light, or exploded-view metadata role fixes the Keywords sibling slot of metadata with no object-name candidate. Source object identity selects a unique name record; a unique display name supplies the match when no source match exists. Sibling features follow increasing name-record offsets. Ordinals place each parent and its nested features in one contiguous run. Features with neither a unique, exclusively claimed name record nor a fixed metadata slot keep their Keywords sibling slots and charge history.construction-order-assumed when the history has at least two features. An absent or conflicting active roster retains Keywords order with the same loss. The feature tree retains its parent links; sibling nodes follow construction ordinals and absorbed nodes precede their owner.
+
 For a version 11 native operation, a source dimension uses `sldprt:<dimension name>` for its parameter binding, and a feature attribute uses `sldprt:<attribute name>` for its stored text, in Rule N(a) native options.
 
 A stored Keywords member begins with the XML declaration `<?xml version="1.0" encoding="UTF-8"?>` and CRLF before the `Keywords` root, after lead byte `86`, after lead byte `85`, or with no lead byte (CM-17).
@@ -885,7 +887,7 @@ An `moRevolution_c` object's Boolean form is the little-endian u32 followed by f
 
 An `moRevolution_c` or `moRevCut_c` object consumes the immediately preceding profile feature-input object as its profile. When profile objects and revolution objects form separate ordered groups, the line-reference source identifies the consumed profile object. A profile history record without an XML source ID uses its unique feature-input object ID. A non-unique display name does not establish object identity.
 
-The compact `moCompRefPlane_c` record binds profiles to a principal plane. Its nonzero little-endian u32 feature source identifier precedes an opaque u32 identity, `00 00 03 00` (u16 `0` and the principal-plane selector `3` of Front), 27 zero bytes, the little-endian f64 value `1`, three zero bytes, a roster count from `2` through `4`, three zero bytes, one byte `f9`, `fb`, or `ff`, three `ff` bytes, four zero bytes, and an object-kind byte. A feature-input lane that writes the class name `moCompRefPlane_c` writes it once, ahead of its first record of the class; a record that follows the name belongs to the object whose bytes hold it, whether or not that object holds the name. Some other feature-input lanes hold records of the class and no class name: where a lane that writes the name holds the class declaration, they hold a class-reference word, a u16 with its high bit set, so the class was declared before the lane's bytes begin. A record inside the profile object applies to that profile. Otherwise a record spanning the immediately preceding object through the profile applies. A sole declared record in the complete feature-input lane is the lane default. A profile-local or immediately preceding component reference overrides that default; component references belonging to other profile objects do not make the declared default ambiguous. A principal-plane component record inside the profile object names the profile's plane ahead of a declared Front record of the same object, a record of the preceding object and the lane default. Which record binds a profile object that holds a principal-plane component record together with another declared or component record, or whose preceding object or own object holds a component frame record, is open item SF-01. A source identifier is the plane's feature number: the feature-input object identifier of the plane's feature object in the lane. The Front, Top, and Right principal planes have feature numbers `2`, `3`, and `4`, or `3`, `4`, and `5` in parts that number their feature-input objects from `3`. The Front model-space `(origin, normal, u-axis)` frame is `((0,0,0),(0,0,1),(1,0,0))`. The Top frame is `((0,0,0),(0,1,0),(1,0,0))`, the frame its principal-plane component record stores. The Right frame is `((0,0,0),(1,0,0),(0,0,-1))`. The v-axis is `normal × u-axis`. The Front compact profile stores its sketch coordinates `(u,v) = (x,y)`. A sketch point maps to `origin + u*u-axis + v*v-axis`.
+The compact `moCompRefPlane_c` record binds profiles to a principal plane. Its nonzero little-endian u32 feature source identifier precedes an opaque u32 identity, `00 00 03 00` (u16 `0` and the principal-plane selector `3` of Front), 27 zero bytes, the little-endian f64 value `1`, three zero bytes, a roster count from `2` through `4`, three zero bytes, one byte `f9`, `fb`, or `ff`, three `ff` bytes, four zero bytes, and an object-kind byte. A feature-input lane that writes the class name `moCompRefPlane_c` writes it once, ahead of its first record of the class; a record that follows the name belongs to the object whose bytes hold it, whether or not that object holds the name. Some other feature-input lanes hold records of the class and no class name: where a lane that writes the name holds the class declaration, they hold a class-reference word, a u16 with its high bit set, so the class was declared before the lane's bytes begin. A record inside the profile object applies to that profile. Otherwise a record spanning the immediately preceding object through the profile applies. A sole declared record in the complete feature-input lane is the lane default. A profile-local or immediately preceding component reference overrides that default; component references belonging to other profile objects do not make the declared default ambiguous. A principal-plane component record inside the profile object names the profile's plane ahead of a declared Front record of the same object, a record of the preceding object and the lane default. Which record binds a profile object that holds a principal-plane component record together with another declared or component record, or whose preceding object or own object holds a component frame record, is open item SF-01. A source identifier is the plane's feature number: the feature-input object identifier of the plane's feature object in the lane. The Front, Top, and Right principal planes have feature numbers `2`, `3`, and `4`, or `3`, `4`, and `5` in parts that number their feature-input objects from `3`. The Front model-space `(origin, normal, u-axis)` frame is `((0,0,0),(0,0,1),(1,0,0))`. The Top frame is `((0,0,0),(0,1,0),(1,0,0))`, the frame its principal-plane component record stores. The Right frame is `((0,0,0),(1,0,0),(0,0,-1))`. The v-axis is `normal × u-axis`. The Front compact profile stores its sketch coordinates `(u,v) = (x,y)`. A sketch point maps to `origin + u*u-axis + v*v-axis`. A profile-local `moFaceRefPlnData_c` class declaration followed by a valid 97-byte constructed reference-plane frame supplies the face support frame before a reference inherited from the preceding object or lane. Equal repeated face frames give one placement. Conflicting or invalid face frames leave the inherited binding unresolved.
 
 A principal-plane component record has the 138-byte extent in `compact_principal_plane_component` in `docs/layouts/sldprt.toml`. Its selector is the principal-plane selector: selector `2` is Top and selector `1` is Right. The record has two forms. In the first, the u32 at +0 is the plane's feature number, `3` for Top and `4` for Right, or `4` and `5` in parts that number the principal planes from `3`, and the u32 at +4 is a time stamp. In the padded form, `compact_principal_plane_component_padded`, the plane's feature number is the u32 directly before the record, the u32 at +0 is a time stamp, and the u32 at +4 is zero: the feature number and the time stamp lie one word earlier, and a zero word follows them. From the reserved field on, the two forms are the same. In both, the u32 at +0 is nonzero. Reserved fields are zero. The matrix-present byte is `1`. The trailer-kind word is `2`, `3`, or `4`, and the trailer-sentinel word is `0xffffffff`. Its f64 matrix is row-major, with the principal frame's u-axis, v-axis, and normal as columns. Its translation is zero and its homogeneous scale is `1`. The Top matrix is `[1,0,0,0,0,1,0,-1,0]`, with U=+X, V=-Z and N=+Y. This record stores the referenced principal-plane frame. Section 3.3 gives the placement and the sketch coordinates of a profile on the plane the record names.
 
@@ -2344,6 +2346,9 @@ The block of a `moFlatPattern_c` of a part with sheet-metal bends holds one `moU
 
 A `moFlatPattern_c` derives a flat state. Its CADIR operation is `SheetMetal::FlatPattern` in a second root Timeline of the product definition. The folded Timeline holds the current body state. The template class `moTemplateFlatPattern_c` remains a separate native operation. An unresolved fixed-face selection has an absent `fixed` field and a `design.flat-pattern-fixed-unread` loss. A display folder that spans both timelines has a `design.flat-pattern-folder-split` loss; its grouping is absent.
 
+The Keywords feature-type tokens `Attribute`, `Sketch Picture`, `Annotations`, `Weldment`, `Coincident`, and `Surface-Imported` accompany feature attributes and child content. Class-specific records carry the corresponding parameters (open items EV-95 through EV-100).
+
+The `moConfigTableFolder_c` class identifies the Tables tree container. Its children carry the configuration tables.
 
 A corner relief (`moCornerRelief_c`) holds `moOneCornerRelief_c` objects. A `moOneCornerRelief_c` object writes twelve zero bytes, a little-endian u16 `2` and a `moOneBendEnd_c` object. A `moCircularCornerReliefParameters_c` object writes 64 bytes: eight zero bytes, an f64 at +8, little-endian u32 values at +16 and +20, eight zero bytes at +24, little-endian u32 values at +32, +36, +40 and +44, and f64 values at +48 and +56. A rectangular or tear relief has a `moRectangularCornerReliefParameters_c` or `moTearCornerReliefParameters_c` parameter record instead, one per relief type. A hem (`moHem_c`) writes the feature, then its profile sketch feature and its `HemBend` child feature. The `HemBend` child is written as an object of a class declared earlier in the stream, and the bytes after its name have the layout of a `moOneBend_c` object. A `moHemEdgeChainData_c` object writes a `moHemEdgeChain_c` object in place, which writes a little-endian u16 count and that many `moHemEdgeChainElement_c` objects. The meaning of the corner relief and hem control fields is open (open item EV-247).
 
@@ -2361,7 +2366,7 @@ A reference surface (`moRefSurface_c`, a surface derived from faces; `swVersion`
 
 A hole's start face can be the support face of its placement sketch. The decoder uses a single surface selection owned by that sketch when the hole has no explicit `Face` property. This reading carries `design.hole-start-assumed`. The selection retains its persistent face name or its native component path; an unresolved native path carries `design.operand-native`. Multiple placement-sketch selections leave the start face unread. The profile sketch supplies the bore shape. The selection role for multiple supports is open item EV-240.
 
-A hole-wizard feature (`moHoleWzd_c` in files of `swVersion` 16000) writes the feature, whose block holds two profile features (the placement and profile sketches), and an extrusion-style body head whose block after *x* `0` is u16 `1`, fourteen zero bytes and u32 `1`. Then come a little-endian u16 count and that many bodies it cuts (`moCompSolidBody_c`), a little-endian u32 count and that many identifiers, four u32, its `moPMarkRecord_c`, and the hole's data: the data header, two parameter names (`Hole Dia.`, `Hole Depth`), u32 `200`, u32 `1`, u32 `0`, the standard, the fastener type and the size as Unicode `CString` values (`ANSI Metric`, `Hex Bolt - ANSI B18.2.3.5M`, `M5`), five f64 (`0`, `1`, `0`, `0`, `0`), a `CString`, two u32, the description (`CBORE for M5 Hex Head Bolt`), a `CString`, two u32, a `CString`, u32 `0`, a little-endian u32 count *n* and *n* entries of a u32 index and an f64, 52 zero bytes, a `CString`, twelve zero bytes, the catalogue tail prefix, two `CString` values, u32 `0`, an f64 (`0.01`), twelve zero bytes, a u32 (`0` or `1`) and ten zero bytes; a file of `swVersion` 14000 writes the u32 `1` before the twelve zero bytes. A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own.
+A hole-wizard feature (`moHoleWzd_c` in files of `swVersion` 16000) writes the feature, whose block holds two profile features (the placement and profile sketches), and an extrusion-style body head whose block after *x* `0` is u16 `1`, fourteen zero bytes and u32 `1`. Then come a little-endian u16 count and that many bodies it cuts (`moCompSolidBody_c`), a little-endian u32 count and that many identifiers, four u32, its `moPMarkRecord_c`, and the hole's data: the data header, two parameter names (`Hole Dia.`, `Hole Depth`), u32 `200`, u32 `1`, u32 `0`, the standard, the fastener type and the size as Unicode `CString` values (`ANSI Metric`, `Hex Bolt - ANSI B18.2.3.5M`, `M5`), five f64 (`0`, `1`, `0`, `0`, `0`), a `CString`, two u32, the description (`CBORE for M5 Hex Head Bolt`), a `CString`, two u32, a `CString`, u32 `0`, a little-endian u32 count *n* and *n* entries of a u32 index and an f64, 52 zero bytes, a `CString`, twelve zero bytes, the catalogue tail prefix, two `CString` values, u32 `0`, an f64 (`0.01`), twelve zero bytes, a u32 (`0` or `1`) and ten zero bytes; a file of `swVersion` 14000 writes the u32 `1` before the twelve zero bytes. A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own. A generated profile depth is a length operand; it does not identify the operation's end condition. The position-sketch frame locates positions and directions; a start-face selection requires a face reference. The catalogue designation consists of the standard, fastener type and size strings after the two parameter names and the three control words. These strings map to the hole operation's standard, kind and literal size. The parameter names and control words identify the catalogue group. Conflicting catalogue groups leave the designation unread.
 
 The 18-byte Hole Wizard data header writes six native bytes, a little-endian f64 diameter slot, and little-endian u32 `1`. The diameter slot can hold zero. The native-cell field widths and types and the diameter source for a zero slot remain open (DI-111). The 20-byte Hole Wizard catalogue tail prefix writes little-endian u32 `1`, u32 `1`, u32 `0xffffffff`, and eight native bytes. A Hole Wizard record ends with a zero-byte suffix before the next declared or class-tagged object or the end of the stream.
 
@@ -2798,6 +2803,9 @@ four bytes for a larger value. Values `0` and `1` are null-like sentinels where
 a field permits them.
 
 - **Bridge `00 0e`:** `attr` is a pointer cell at body +0, `sequence` is u32 BE after it, and the ATTRIBUTE-chain head (`attributes_groups`) is the pointer cell after `sequence`. `sequence` is the active-partition face identity used by SWIFT `CadIdentifier` suffixes; it is distinct from `attr`, and sequence values are unique within one partition stream. `refs[2]` = owning loop-head, `refs[4]` = primary surface carrier (compact analytic or `00 7c`), `marker` = face orientation versus the surface natural normal (`0x2b` forward / `0x2d` reversed), which the carrier's own marker orients (§7.1). `refs[0]` and `refs[1]` are the next and previous FACE pointers; `refs[3]` is the SHELL pointer. The five references are either adjacent big-endian u16 cells followed by the marker at body +26 or `[hi][lo][01]` cells followed by the marker at body +31.
+
+The FACE sense is local to each FACE. The bridge sense takes precedence over a different typed ownership FACE sense; `topology.face-sense-conflict` records the disagreement. An invalid sense byte retains the FACE with forward sense and records `topology.face-sense-invalid` with the FACE identity. The support surface orientation and the FACE sense compose as §7.1 states: a reversed support orientation reverses the FACE sense in the neutral surface frame when every loop of the face is forward linked (§4.2), and on a FACE that stores no loop.
+
 - **Loop head `00 0f`:** `refs[1]` = first coedge, `refs[2]` = owning bridge, `refs[3]` = next sibling loop head.
 - **Edge-use `00 10`:** `sequence` is u32 BE at body +2. Bare `refs[0]` = canonical forward coedge (`0x2b`) when the reference is not a sentinel, `refs[3]` = support curve (compact analytic or `00 86`), or the null `1` on a tolerant edge, whose geometry its fins carry (§7.6). The complete tripled form has the same seven post-magic pointer fields, including its canonical-fin and owner pointers.
 - **Coedge `00 11`:** `refs[1]` owning loop, `refs[2]`/`refs[3]` reciprocal FIN links (forward/backward) in a forward-linked loop (§4.2), `refs[4]` the vertex-use at the coedge's end in a forward-linked loop and at its start in another loop, `refs[5]` next fin around the edge, `refs[6]` edge-use, `refs[7]` the fin's own curve, which a tolerant edge's geometry is read from (§7.6), `marker` sense vs canonical (`0x2b` forward, `0x2d` reversed). A FIN with `marker` `0x3f` is the sole fin of a vertex loop: `refs[2]` and `refs[3]` name its own attribute, `refs[5]` and `refs[6]` are null, and `refs[4]` names the loop's vertex-use. It bounds no edge.
@@ -3903,9 +3911,9 @@ An instance with a valid, unrepeated identity is given up by its occurrence id. 
 
 `Contents/Config-N-MatesList` holds the mates of configuration `N` as `SWObjects` records (§2). A section without an `moMate` class name holds no mate. The section is a part of an MFC `CArchive` object graph. All integers are little-endian. A framed string is `ff fe ff`, a count of UTF-16 code units (§2.3) and the UTF-16LE code units.
 
-The list starts with a 6-byte header: the u32 class-map count that precedes the section, then the u16 number of mates. A list with no mate is the header alone.
+The list starts with a 6-byte header: the u32 class-map count that precedes the section, then the u16 number of mates. The compact list header holds only the u16 number of mates. Its first class declaration follows that word. A list with no mate is the header alone.
 
-Each mate record starts with its class tag. A new-class tag is `ff ff`, a u16 schema, a u16 length and the ASCII class name. A class reference is a u16 with the high bit set; its low bits are the class-map index. The first mate record declares its class, and that class takes the index that the header states. The mate classes include `moMateCoincident`, `moMateConcentric`, `moMateDistanceDim_c`, `moMatePlanarAngleDim_c`, `moMateParallel`, `moMatePerpendicular`, `moMateTangent`, `moMateSymmetric`, `moMateWidth` and `moMateCoordinate`. A coincident mate between two origins is a `moMateCoincident` when it leaves the axes free and a `moMateCoordinate` when it aligns the axes. Other classes whose names start with `moMate` are objects inside a record.
+Each mate record starts with its class tag. A new-class tag is `ff ff`, a u16 schema, a u16 length and the ASCII class name. A class reference is a u16 with the high bit set; its low bits are the class-map index. The first mate record declares its class, and that class takes the index that the 6-byte header states. The compact header leaves that index unstated. The mate classes include `moMateCoincident`, `moMateConcentric`, `moMateDistanceDim_c`, `moMatePlanarAngleDim_c`, `moMateParallel`, `moMatePerpendicular`, `moMateTangent`, `moMateSymmetric`, `moMateWidth` and `moMateCoordinate`. A coincident mate between two origins is a `moMateCoincident` when it leaves the axes free and a `moMateCoordinate` when it aligns the axes. Other classes whose names start with `moMate` are objects inside a record.
 
 After the class tag are a class reference for the name object, the mate name as a framed string, and the 163-byte name tail. In the name tail, the u32 `0x40000000` is at +4, the u32 mate identifier is at +8, a u32 zero is at +12 and the suppression byte is at +32: `0` for an active mate, `1` for a suppressed mate. The mate identifier is not `0xffffffff`.
 
@@ -3917,7 +3925,7 @@ Each component operand holds the framed string `<instance name>@<assembly name>`
 
 The value of a distance mate and of an angle mate is a `D1` parameter inside the mate record. The parameter name is the framed string `D1` and a name tail with the identifier `0xffffffff`; its f64 value is at +22 from the end of the name. A distance is in metres and an angle is in radians.
 
-Each component operand is a side. A side is a wrapper class tag, an inner class tag and the 20-byte side mark: a 2-byte marker, the bytes `02 00` and 16 zero bytes. The wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w` or `moPointRef_w`. The marker is the same in every side of a list: it is the two bytes after the two class tags of the first side, and the first side starts at the end of the operand-list head of the first mate. A tag is a new-class tag or a class reference. The listed sides come first in a record, as many as the operand count. A side after them has no component name: it is a reference to geometry of the assembly itself. A class reference to the wrapper class that the list declares first has the class-map index of the list header plus 3. Where the list has declared exactly one other wrapper class before the reference, any other class reference names that class. After two or more other wrapper classes, a reference names no class that the reader can state.
+Each component operand is a side. A side is a wrapper class tag, an inner class tag and the 20-byte side mark: a 2-byte marker, the bytes `02 00` and 16 zero bytes. The wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w` or `moPointRef_w`. The marker is the same in every side of a list: it is the two bytes after the two class tags of the first side, and the first side starts at the end of the operand-list head of the first mate. A tag is a new-class tag or a class reference. The listed sides come first in a record, as many as the operand count. A side after them has no component name: it is a reference to geometry of the assembly itself. A class reference to the wrapper class that the list declares first has the class-map index of the list header plus 3. Where the list has declared exactly one other wrapper class before the reference, any other class reference names that class. After two or more other wrapper classes, a reference names no class that the reader can state. A compact list states no class-map index, so its sides are found and read by their marks and a reference to its first wrapper class names no class; the reader charges each side whose wrapper class it cannot name.
 
 The strings between one side and the next belong to the first. A side holds one component string. A face side is a plane or cylinder wrapper with one `SurfIdRep` string and no feature string. A plane wrapper with a feature string such as `Top Plane`, and a point wrapper with the feature string `Origin`, name a reference feature of the component. A line wrapper with one `SurfIdRep` string is an edge and a point wrapper with one `SurfIdRep` string is a vertex; the string is that of a face of the body and does not name the edge or vertex.
 
@@ -3991,3 +3999,78 @@ The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) hold
 | `sldprt_swobjects_local_sha256` | The metadata attributes and the materials of the `swObjects` stream. |
 | `sldprt_swobjects_material_local_sha256` | The materials of the `swObjects` stream. |
 | `sldprt_swobjects_metadata_identity_local_sha256` | The ids and names of the metadata attributes of the `swObjects` stream. |
+
+## 13. SOLIDWORKS CAM
+
+The CAM member names are `ThirdPty/GSSLMachineWorks` and
+`ThirdPty/GSSLCAMWorksPDM`. These names select distinct payload readers.
+
+`MWBoundingBoxGeometry` schema 1 has six little-endian f64 bounds after its
+class name: x minimum, x maximum, y minimum, y maximum, z minimum, and z
+maximum. Each maximum exceeds its minimum. The bounds use metres.
+
+`CToolCribStruct` schema 4 starts with a u32 identity and an MFC Unicode
+`CString` name. The name uses the archive string length encoding.
+
+`MWWorkpieceOffset` schema 1 starts with an archive reference word followed
+by six little-endian f64 face offsets in metres. The first four values are
+side-face offsets; the last two values are the top and bottom offsets.
+
+The decoder applies the side-face offsets in +x, -x, +y, -y order with loss
+`cam.stock-side-order-assumed`. The top and bottom offsets map to +z and -z.
+The offsets map to `StockRule::Relative`. The decoder keeps the evaluated
+box bounds in a native note. The setup remains unstated for its unread frame,
+workpieces, and steps.
+
+`MWBaseMachine` schema 8 carries the machine name as a counted Unicode string.
+The label `CString` begins with `ff fe ff` within the
+first 32 bytes of the declared body. The decoder reads this name for `Machine`
+and uses the first `MWConfiguration` label when the machine name is unread. The partial setup
+selects the first declared machine with loss `cam.machine-selection-assumed`.
+When no label is found in that window, the machine is still emitted with no
+name and the same loss names the declaration whose label was unread.
+
+A setup that declares `MWSetup` schema 5 stays in the decode when its
+`MWWorkpieceOffset` schema 1 record is absent, cut short, or holds a
+non-finite offset. It then has no stock and carries loss
+`cam.stock-record-unread`.
+The crib identity and name remain native with loss `cam.crib-native`.
+Tool, operation, and toolpath class declarations remain native notes with
+losses `cam.tools-native`, `cam.operations-native`, and `cam.toolpaths-native`.
+Class declarations state class schemas; object references state repeated
+instances. The partial reader uses declaration anchors with loss
+`cam.class-anchor-assumed`.
+
+The 6-byte declaration prefix has a u16 declaration tag (`0xffff`), a u16
+schema, and a u16 name length. ASCII name bytes follow. The crib identity
+prefix is one u32; its counted name follows that prefix.
+
+`MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 declare setup
+placement records. Class declarations identify classes and schemas; setup
+references select evaluated instances. These records remain native with
+loss `cam.setup-frame-native`; `Setup.wcs` remains unset. The rotation
+about the axis remains unread.
+
+`MWPost` schema 5 declares post data. Its selector and its machine or program
+references remain native with loss `cam.post-native`; `Program.post` remains
+unset. Crib membership, pocket numbers, operation order, tool links, and motion
+record extents remain unread. The reader keeps class declarations in native
+notes. Instance counts and motion coordinates remain unread.
+
+`MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool`
+schema 13 select `cam.tools-native` even when a cutter class declaration is
+absent. Their declarations identify tool membership records. The list count,
+station assignment, and cutter parameters remain unread.
+
+`CMillcStruct` schema 15 starts with a u32 selector and a counted
+`CString` label, then three little-endian f64 values. The partial reader
+keeps finite positive values in `cam.tools-native`. It reads the first
+class-declared prefix. Field roles, repeated instances, and station links
+remain unresolved; the prefix does not create a typed tool.
+
+The mill prefix continues with a u32 selector, a counted `CString`,
+two u32 selectors, one f64 scalar, a counted `CString`, and three f64
+scalars. The reader keeps the three selectors and four finite scalars in
+`cam.tools-native`, in stream order. Zero and signed scalar values are
+retained. The prefix and continuation are read independently; a truncated
+continuation does not discard the prefix.

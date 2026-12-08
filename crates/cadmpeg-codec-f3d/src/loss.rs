@@ -383,6 +383,8 @@ pub(crate) enum F3dLossCode {
     FeatureRectangularPatternDirectionOneRecordAssumed,
     /// The auxiliary selection links of a 215- or 216-byte direction remain native.
     FeatureRectangularPatternDirectionLinksNative,
+    /// Auxiliary circular-pattern axis links remain native.
+    FeatureCircularPatternAxisLinksNative,
     /// A malformed rectangular-pattern construction remains native.
     FeatureRectangularPatternConstructionNative,
     /// An operand of a body, pattern or datum operation cannot be stated in the
@@ -705,6 +707,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCrossingLoopAssumed,
     FeatureProfileCoincidentDirectionAssumed,
     FeatureProfileCoincidentBoundaryAssumed,
+    FeatureProfileUnnamedSplitIgnored,
     FeatureProfileCrossingRunsAssumed,
     FeatureProfilePartialEntryAssumed,
     FeatureProfileArcBridgeAssumed,
@@ -1478,6 +1481,9 @@ impl F3dLossCode {
             Self::FeatureRectangularPatternDirectionOneRecordAssumed => {
                 "feature.rectangular-pattern-direction-one-record-assumed"
             }
+            Self::FeatureCircularPatternAxisLinksNative => {
+                "feature.circular-pattern-axis-links-native"
+            }
             Self::FeatureRectangularPatternDirectionLinksNative => {
                 "feature.rectangular-pattern-direction-links-native"
             }
@@ -1702,6 +1708,7 @@ impl F3dLossCode {
             Self::FeatureProfileCoincidentBoundaryAssumed => {
                 "feature.profile-coincident-boundary-assumed"
             }
+            Self::FeatureProfileUnnamedSplitIgnored => "feature.profile-unnamed-split-ignored",
             Self::FeatureProfileCrossingRunsAssumed => "feature.profile-crossing-runs-assumed",
             Self::FeatureProfileArcBridgeAssumed => "feature.profile-arc-bridge-assumed",
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
@@ -2313,6 +2320,7 @@ impl F3dLossCode {
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
+            | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
@@ -2464,6 +2472,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
+            | Self::FeatureProfileUnnamedSplitIgnored
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileArcBridgeAssumed
@@ -2867,6 +2876,7 @@ impl F3dLossCode {
             | Self::FeaturePatternPayloadSeedUnconfirmed
             | Self::FeatureRectangularPatternDistanceFormAssumed
             | Self::FeatureRectangularPatternDirectionOneRecordAssumed
+            | Self::FeatureCircularPatternAxisLinksNative
             | Self::FeatureRectangularPatternDirectionLinksNative
             | Self::FeatureRectangularPatternConstructionNative
             | Self::FeatureDesignOperandOmitted
@@ -3021,6 +3031,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCrossingLoopAssumed
             | Self::FeatureProfileCoincidentDirectionAssumed
             | Self::FeatureProfileCoincidentBoundaryAssumed
+            | Self::FeatureProfileUnnamedSplitIgnored
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
             | Self::FeatureProfileArcBridgeAssumed
@@ -3561,6 +3572,7 @@ mod tests {
                 "feature.rectangular-pattern-distance-form-assumed",
                 "feature.rectangular-pattern-direction-one-record-assumed",
                 "feature.rectangular-pattern-direction-links-native",
+                "feature.circular-pattern-axis-links-native",
                 "feature.rectangular-pattern-construction-native",
                 "feature.design-operand-omitted",
                 "feature.design-operand-native",
@@ -3716,6 +3728,7 @@ mod tests {
                 "feature.profile-crossing-loop-assumed",
                 "feature.profile-coincident-direction-assumed",
                 "feature.profile-coincident-boundary-assumed",
+                "feature.profile-unnamed-split-ignored",
                 "feature.profile-crossing-runs-assumed",
                 "feature.profile-partial-entry-assumed",
                 "feature.profile-arc-bridge-assumed",

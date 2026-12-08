@@ -1104,18 +1104,32 @@ a linkless profile remains the native profile property. Object dependency links 
 construction dependencies. A feature's `Shape` property holds its result shape. PartDesign body
 containers are structural history nodes: the current `Group` or legacy `Model` is one `App::PropertyLinkList` membership
 carrier, and both aliases are malformed. Its scalar `App::PropertyLink` `Tip` has at most one
-local target; a link-list runtime type, multiple targets, or an unresolved non-null target retains
-the body natively instead of selecting a source-order value. A valid tip identifies one owned
+local target. A link-list runtime type or multiple targets retains the body natively.
+An empty `Tip`, a `Link` with an empty `value`, is the form of a Body with no active
+member: rollback is before the first member, or at the end of an empty Body, and the current
+state is at the start of the Body container. A `Tip` that names an object with no feature, or an
+object outside the Body, leaves rollback unspecified and states the current state after the Body
+container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
+Every object in the Body membership list has a feature in list order. An unread class, including
+`PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
+The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
+The Python Proxy `class` and `module` attributes, when present, are native options
+`fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+A native member can be the Tip. Intermediate shapes follow the same state and native-payload
+rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
 own GUI view provider. Shapes of members in `Group` or legacy `Model`, including the `Tip`, and
 all shape properties other than `Shape` (such as `AddSubShape`) are intermediate topology, held
 outside the current geometry. The `Shape` of a member that stores `BaseFeature` holds the
 body's state after that member: each such state other than the `Tip`'s is an evaluation of the
-state after the member, based on the nearest earlier stored state of the body. The `Tip`'s
+state after the member, based on the nearest earlier stored state of the body. Each
+state includes the carrier records its topology references, including carriers shared with
+another stored shape. The same closure applies to the current state of each
+document Group member. Carrier references are closed before full-snapshot matching (§5.4). The `Tip`'s
 `Shape` repeats the body's own `Shape`; where the body's own `Shape` holds no shape, the `Tip`'s
 holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolution`, `Groove`,
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
@@ -1123,7 +1137,7 @@ evaluation of its own; a document that names the tool shape by the feature's eff
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in its shape
 payload record. A persistent element name binds a record of the current geometry only. A
-selection of an intermediate shape's sub-element keeps its source property. A free feature
+legacy edge or face selection of a Body member resolves to the records held by that member's state evaluation when its shape is outside the current geometry and the program version is before 1.1 or absent. A selection in version 1.1 or later keeps its source property for state topology. An unresolved selection keeps its source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
 An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.
@@ -1981,11 +1995,36 @@ counts, all eight topology families, and polygon and triangulation counts.
 Sketch point, line, circle, circular-arc, ellipse, and elliptical-arc carriers transfer only when
 all family-required numeric fields are present and finite. Ellipse orientation may be carried as a
 major-axis angle or a two-component major-axis direction. Bounded ellipses additionally require
-both parameter bounds. A circular arc's `AngleXU` rotates its reference X axis
-counterclockwise in the sketch plane. Its global start and end angles are `StartAngle + AngleXU`
-and `EndAngle + AngleXU`; an absent `AngleXU` is zero. Missing radii, coordinates, orientation, or
-bounds leave the carrier as a named native geometry record; the decoder does not synthesize zero
-coordinates or full-curve bounds.
+both parameter bounds.
+
+Each sketch conic (circle, circular arc, ellipse, hyperbola, and parabola, full or bounded) stores
+a normal `(NormalX, NormalY, NormalZ)` and `AngleXU`. `AngleXU` turns the conic's X axis about the
+normal from the reference X axis that `gp_Ax2` selects for that normal. The conic's Y axis is the
+normal crossed with its X axis. The reference X axis is `+X` for normal `+Z` and `-X` for normal
+`-Z`. Thus the X axis has sketch angle `AngleXU` for normal `+Z` and `pi - AngleXU` for normal
+`-Z`. For normal `-Z` the Y axis is clockwise from the X axis, so parameter `theta` maps to the
+counterclockwise sketch parameter `-theta` from the conic's X axis, and the stored interval
+`[StartAngle, EndAngle]` maps to the counterclockwise interval `[-EndAngle, -StartAngle]`. For a
+circular arc, the sketch angles are `StartAngle + AngleXU` and `EndAngle + AngleXU` for normal
+`+Z`, and `[pi - AngleXU - EndAngle, pi - AngleXU - StartAngle]` for normal `-Z`. For a full
+circle, normal `+Z` and normal `-Z` give the same circle. The axis angle of an ellipse is
+`MajorAngle` when present, else from `AngleXU`, else from the direction `(MajorAxisX, MajorAxisY)`.
+The axis angle of a hyperbola is from `AngleXU` when present, else `MajorAngle`; of a parabola,
+from `AngleXU` when present, else `AxisAngle`. The `gp_Ax2` reflection for normal `-Z` applies
+only to `AngleXU`, the key that `GeomConic::getAngleXU` writes. No file under `corpus/` stores
+`MajorAngle`, `AxisAngle`, or a two-component major-axis direction with a normal `-Z`. The decoder
+reads these keys as sketch angles or directions, applies the normal only to the parameter
+interval, and charges `sketch.conic-normal-assumed` naming the key when the normal is `-Z`. Sketch endpoint positions 1 and 2 select the start and end of the
+counterclockwise interval. An absent `AngleXU` on a circular arc is zero; an ellipse, hyperbola,
+or parabola with no axis angle or direction stays a named native geometry record. An absent
+normal component takes its value in the default normal `(0, 0, 1)`. A normal component that is
+present and is not a finite number, or a normal that differs from `(0, 0, 1)` or `(0, 0, -1)` by
+more than `1e-9` in a component, uses the sense from the sign of a finite `NormalZ`, else
+`+Z`. Loss `sketch.conic-normal-assumed` names the attribute, the unreadable or off-axis case,
+and the assumed sense. `FirstParameter` and `LastParameter` supply bounds when `StartAngle` and
+`EndAngle` are absent. Missing radii, coordinates, orientation, or bounds leave the carrier as a
+named native geometry record; the decoder does not synthesize zero coordinates or full-curve
+bounds.
 
 `BSplineCurve` stores `Degree`, `IsPeriodic`, `PolesCount`, and `KnotsCount`.
 Each ordered `Pole` stores `X`, `Y`, `Z`, and `Weight`. Each ordered `Knot` stores a
