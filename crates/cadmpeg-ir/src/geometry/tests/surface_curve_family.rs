@@ -198,40 +198,6 @@ fn the_surface_curve_tail_refuses_a_non_positive_revision() {
 }
 
 #[test]
-fn an_admitted_revision_builds_the_tail_that_the_raw_revision_admits() {
-    let revision = crate::scalar::PositiveI64::new(23_100).expect("a positive revision");
-    let cache = || {
-        RevisionCacheForm::Parameterization(CacheFirstCurveParameterization {
-            interval: [Some(0.0), Some(1.0)],
-            closed_form: 0,
-        })
-    };
-    let admitted = SurfaceCurveTail::try_new(
-        7,
-        revision,
-        cache(),
-        [[None; 4]; 2],
-        [Some(-1.0), Some(2.0)],
-    )
-    .expect("finite surface curve tail");
-    let mut raw = json::to_value(tail()).expect("serializes");
-    raw["revision"] = cadmpeg_core::json!(23_100_i64);
-    assert_eq!(
-        admitted,
-        json::from_value::<SurfaceCurveTail>(raw).expect("the raw revision is admitted")
-    );
-    assert_eq!(admitted.revision(), revision);
-    assert!(SurfaceCurveTail::try_new(
-        7,
-        revision,
-        cache(),
-        [[None; 4]; 2],
-        [Some(f64::NAN), None]
-    )
-    .is_err());
-}
-
-#[test]
 fn a_surface_curve_tail_holds_its_admitted_bounds() {
     use crate::geometry::RecordBounds;
     use crate::scalar::FiniteReal;

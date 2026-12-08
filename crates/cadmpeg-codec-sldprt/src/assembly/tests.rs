@@ -183,6 +183,7 @@ fn a_sub_assembly_placed_twice_states_its_children_once() {
             "sldprt:assembly:occurrence#4",
             "sldprt:assembly:occurrence#14",
             "sldprt:assembly:occurrence#7",
+            "sldprt:assembly:occurrence#10",
             "sldprt:assembly:occurrence#11",
         ]
     );
@@ -204,6 +205,7 @@ fn a_sub_assembly_placed_twice_states_its_children_once() {
         [
             "sldprt:assembly:occurrence#4",
             "sldprt:assembly:occurrence#7",
+            "sldprt:assembly:occurrence#10",
             "sldprt:assembly:occurrence#11",
         ]
     );
@@ -258,12 +260,59 @@ fn a_leaf_part_is_an_external_document_in_its_configuration() {
 }
 
 #[test]
-fn suppressed_virtual_hidden_and_inactive_states_are_reported() {
+fn a_suppressed_instance_is_kept_with_its_placement_and_state() {
     let projection = project(&ctx(), &tree()).expect("project");
-    assert!(projection
-        .occurrences()
-        .iter()
-        .all(|occurrence| occurrence.id.as_str() != "sldprt:assembly:occurrence#10"));
+    let suppressed = occurrence(&projection, "sldprt:assembly:occurrence#10");
+    assert_eq!(suppressed.suppressed, Some(true));
+    assert_eq!(suppressed.name.as_deref(), Some("Pin-2"));
+    assert_eq!(suppressed.transform, placement(IDENTITY));
+    assert_eq!(
+        prototype(&projection, "sldprt:assembly:occurrence#10").storage,
+        Storage::External(ExternalDocument::path(r"C:\work\Pin.SLDPRT").with_object("Long"))
+    );
+    assert_eq!(
+        occurrence(&projection, "sldprt:assembly:occurrence#4").suppressed,
+        Some(false)
+    );
+}
+
+#[test]
+fn a_sub_assembly_suppressed_everywhere_keeps_its_instances() {
+    let text = tree()
+        .replace(
+            r#"swName="Sub" swReferenceNumber="1" swModelRef="5" swSuppressed="NO""#,
+            r#"swName="Sub" swReferenceNumber="1" swModelRef="5" swSuppressed="YES""#,
+        )
+        .replace(
+            r#"swName="Sub" swReferenceNumber="2" swModelRef="5" swSuppressed="NO""#,
+            r#"swName="Sub" swReferenceNumber="2" swModelRef="5" swSuppressed="YES""#,
+        );
+    let projection = project(&ctx(), &text).expect("project");
+    for id in [
+        "sldprt:assembly:occurrence#4",
+        "sldprt:assembly:occurrence#7",
+    ] {
+        assert_eq!(occurrence(&projection, id).suppressed, Some(true));
+        assert_eq!(
+            occurrence(&projection, id).prototype.as_str(),
+            "sldprt:assembly:model#5"
+        );
+    }
+    assert_eq!(
+        owned(&projection, "sldprt:assembly:model#5"),
+        ["sldprt:assembly:occurrence#14"]
+    );
+    // The instance inside keeps the state the tree gives it; its parent
+    // holds it out of the product.
+    assert_eq!(
+        occurrence(&projection, "sldprt:assembly:occurrence#14").suppressed,
+        Some(false)
+    );
+}
+
+#[test]
+fn virtual_hidden_and_inactive_states_are_reported() {
+    let projection = project(&ctx(), &tree()).expect("project");
     assert!(projection
         .occurrences()
         .iter()
@@ -283,7 +332,6 @@ fn suppressed_virtual_hidden_and_inactive_states_are_reported() {
         SldprtLossCode::AssemblyDocumentLinkNative,
         SldprtLossCode::AssemblyComponentsExternal,
         SldprtLossCode::AssemblyVirtualComponentsNotTransferred,
-        SldprtLossCode::AssemblySuppressedComponentsOmitted,
     ]
     .into_iter()
     .map(|code| code.kind().local_code().to_string())
@@ -360,7 +408,7 @@ fn an_assembly_without_its_own_parasolid_model_retires_the_part_model_losses() {
         .apply(&ctx(), &mut decoded)
         .expect("apply");
     assert_eq!(remaining_part_losses(&decoded), 0);
-    assert_eq!(decoded.ir.model.occurrences.len(), 4);
+    assert_eq!(decoded.ir.model.occurrences.len(), 5);
 }
 
 #[test]
@@ -675,6 +723,7 @@ fn the_component_tree_records_native_structure_and_projects_it() {
             "sldprt:assembly:occurrence#4",
             "sldprt:assembly:occurrence#14",
             "sldprt:assembly:occurrence#7",
+            "sldprt:assembly:occurrence#10",
             "sldprt:assembly:occurrence#11",
         ]
     );
@@ -720,15 +769,18 @@ fn the_component_tree_records_native_structure_and_projects_it() {
         ])
     );
     assert_eq!(placements[2].name(), Some("Sub-2"));
+    assert_eq!(placements[3].name(), Some("Pin-2"));
+    assert_eq!(placements[3].suppressed(), Some(true));
     assert!(matches!(
-        placements[3].prototype(),
+        placements[4].prototype(),
         super::native::NativePrototype::Unresolved
     ));
-    assert_eq!(placements[3].owner(), &root_definition);
-    assert_eq!(placements[3].ordinal(), 3);
-    assert_eq!(placements[3].transform(), Transform::identity());
-    assert_eq!(placements[3].name(), Some("Box-1"));
-    assert_eq!(placements[3].visible(), Some(false));
+    assert_eq!(placements[4].owner(), &root_definition);
+    assert_eq!(placements[4].ordinal(), 3);
+    assert_eq!(placements[4].transform(), Transform::identity());
+    assert_eq!(placements[4].name(), Some("Box-1"));
+    assert_eq!(placements[4].visible(), Some(false));
+    assert_eq!(placements[4].suppressed(), Some(false));
 
     let expected_losses = [
         "The component trees of 1 other configuration(s) are not transferred: \
@@ -736,10 +788,9 @@ fn the_component_tree_records_native_structure_and_projects_it() {
         "1 sub-assembly definition(s) keep their document path and configuration only in \
          native.sldprt/assembly_links; neutral storage holds each as an embedded definition: \
          `sldprt:assembly:model#5`.",
-        "1 component occurrence(s) reference 1 external document(s). The referenced documents \
+        "2 component occurrence(s) reference 1 external document(s). The referenced documents \
          are not opened.",
         "1 occurrence(s) of virtual components have an unresolved prototype: `Box-1`.",
-        "1 suppressed component instance(s) are omitted with the instances below them: `Pin-2`.",
     ];
     assert_eq!(
         native
@@ -760,7 +811,6 @@ fn the_component_tree_records_native_structure_and_projects_it() {
             SldprtLossCode::AssemblyDocumentLinkNative.kind(),
             SldprtLossCode::AssemblyComponentsExternal.kind(),
             SldprtLossCode::AssemblyVirtualComponentsNotTransferred.kind(),
-            SldprtLossCode::AssemblySuppressedComponentsOmitted.kind(),
         ]
     );
 
@@ -786,6 +836,7 @@ fn the_component_tree_records_native_structure_and_projects_it() {
             "sldprt:assembly:occurrence#4",
             "sldprt:assembly:occurrence#14",
             "sldprt:assembly:occurrence#7",
+            "sldprt:assembly:occurrence#10",
             "sldprt:assembly:occurrence#11",
         ]
     );
@@ -794,6 +845,7 @@ fn the_component_tree_records_native_structure_and_projects_it() {
         [
             "sldprt:assembly:occurrence#4",
             "sldprt:assembly:occurrence#7",
+            "sldprt:assembly:occurrence#10",
             "sldprt:assembly:occurrence#11",
         ]
     );
@@ -834,13 +886,17 @@ fn the_component_tree_records_native_structure_and_projects_it() {
         ]))
     );
     assert_eq!(occurrences[2].name.as_deref(), Some("Sub-2"));
+    assert_eq!(occurrences[3].name.as_deref(), Some("Pin-2"));
+    assert_eq!(occurrences[3].suppressed, Some(true));
+    assert_eq!(occurrences[3].prototype, occurrences[1].prototype);
     assert_eq!(
-        prototype(&projected, occurrences[3].id.as_str()).storage,
+        prototype(&projected, occurrences[4].id.as_str()).storage,
         unresolved()
     );
-    assert_eq!(occurrences[3].name.as_deref(), Some("Box-1"));
-    assert_eq!(occurrences[3].visible, Some(false));
-    assert_eq!(occurrences[3].transform, Some(Transform::identity()));
+    assert_eq!(occurrences[4].name.as_deref(), Some("Box-1"));
+    assert_eq!(occurrences[4].visible, Some(false));
+    assert_eq!(occurrences[4].suppressed, Some(false));
+    assert_eq!(occurrences[4].transform, Some(Transform::identity()));
     assert_eq!(
         projected
             .losses()
@@ -967,6 +1023,143 @@ fn mate_records_are_native_records_that_name_root_occurrences() {
     assert!(!codes.contains(&code(SldprtLossCode::AssemblyMateUnread)));
 }
 
+/// A one-mate list: a coincident mate between one face of the instance `Sub-1`
+/// and one face of `Sub-2`, in the `sides` order. `count` is the stored operand
+/// count.
+fn face_mate_list(count: u8, sides: &[(&str, &[&str])]) -> Vec<u8> {
+    let framed = |text: &str| {
+        let mut bytes = vec![0xff, 0xfe, 0xff, u8::try_from(text.len()).expect("short")];
+        bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        bytes
+    };
+    let mut bytes = vec![0xc8, 0, 0, 0, 1, 0, 0xff, 0xff, 1, 0, 16, 0];
+    bytes.extend(b"moMateCoincident");
+    bytes.extend([0x06, 0x80]);
+    bytes.extend(framed("Coincident1"));
+    let mut tail = [0; 163];
+    tail[7] = 0x40;
+    tail[8] = 30;
+    bytes.extend(tail);
+    bytes.extend([1, 0, 1, 0, 0, count, 0, 0, 0, 0, 0, 0, 0]);
+    for (index, (wrapper, texts)) in sides.iter().enumerate() {
+        if index == 0 {
+            bytes.extend([0xff, 0xff, 1, 0]);
+            bytes.extend(u16::try_from(wrapper.len()).expect("short").to_le_bytes());
+            bytes.extend(wrapper.as_bytes());
+        } else {
+            bytes.extend([0xcb, 0x80]);
+        }
+        bytes.extend([0x20, 0x81, 0x9a, 0x01, 2, 0]);
+        bytes.extend([0; 16]);
+        for text in *texts {
+            bytes.extend([0x42, 0x80]);
+            bytes.extend(framed(text));
+        }
+    }
+    bytes
+}
+
+fn applied_mates(list: Vec<u8>) -> cadmpeg_ir::codec::Decoded {
+    let scan = synthetic_scan(
+        vec![
+            named_block(super::TREE_SECTION, tree().into_bytes()),
+            named_block("Contents/Config-0-MatesList", list),
+        ],
+        Vec::new(),
+    );
+    let mut decoded = decoded_without_a_model();
+    super::read(&ctx(), &scan)
+        .expect("read")
+        .expect("an assembly document")
+        .apply(&ctx(), &mut decoded)
+        .expect("apply");
+    decoded
+}
+
+#[test]
+fn a_mate_between_two_faces_of_two_components_is_a_joint_in_the_root_design() {
+    let decoded = applied_mates(face_mate_list(
+        2,
+        &[
+            (
+                "moPlaneRef_w",
+                &["Sub-1@Earlier", "moEndFaceSurfIdRep_c,36,1,0,"],
+            ),
+            ("", &["Sub-2@Earlier", "moEndFaceSurfIdRep_c,40,1,0,"]),
+        ],
+    ));
+    let design = &decoded.ir.design;
+    let [feature] = design.features.as_slice() else {
+        panic!("one joint feature");
+    };
+    assert_eq!(feature.name.as_deref(), Some("Coincident1"));
+    assert!(matches!(
+        &feature.definition.operation,
+        cadmpeg_ir::design::feature::FeatureOperation::Joint(_)
+    ));
+    let [scope] = design.scopes.as_slice() else {
+        panic!("one design scope");
+    };
+    let root = decoded
+        .ir
+        .model
+        .product_definitions
+        .iter()
+        .find(|definition| {
+            definition
+                .occurrences
+                .iter()
+                .any(|occurrence| occurrence.as_str() == "sldprt:assembly:occurrence#4")
+        })
+        .expect("the root definition");
+    assert_eq!(scope.definition, root.id);
+    let codes = decoded
+        .body
+        .losses
+        .iter()
+        .map(|loss| loss.code.local_code().to_string())
+        .collect::<Vec<_>>();
+    assert!(codes.contains(
+        &SldprtLossCode::AssemblyJointFacesUnresolved
+            .kind()
+            .local_code()
+            .to_string()
+    ));
+    let validation = cadmpeg_ir::validate_neutral(&decoded.ir).expect("validate the neutral model");
+    assert!(validation.is_ok(), "{validation:#?}");
+}
+
+#[test]
+fn a_mate_with_a_side_that_is_not_a_listed_face_is_only_a_native_record() {
+    for list in [
+        face_mate_list(
+            2,
+            &[
+                (
+                    "moLineRef_w",
+                    &["Sub-1@Earlier", "moEndFaceSurfIdRep_c,36,1,0,"],
+                ),
+                ("", &["Sub-2@Earlier", "moEndFaceSurfIdRep_c,40,1,0,"]),
+            ],
+        ),
+        face_mate_list(
+            1,
+            &[
+                (
+                    "moPlaneRef_w",
+                    &["Sub-1@Earlier", "moEndFaceSurfIdRep_c,36,1,0,"],
+                ),
+                ("", &[]),
+            ],
+        ),
+    ] {
+        let decoded = applied_mates(list);
+        assert!(decoded.ir.design.features.is_empty());
+        assert!(decoded.ir.design.scopes.is_empty());
+        assert!(decoded.ir.native.namespace("sldprt").is_some());
+    }
+}
+
 #[test]
 fn a_read_dimension_flip_names_its_assumption() {
     let mut list = mate_list();
@@ -1033,7 +1226,7 @@ fn embedded_documents_and_mate_lists_are_reported_as_not_transferred() {
     let projection = super::read(&ctx(), &scan)
         .expect("read")
         .expect("an assembly document");
-    assert_eq!(projection.occurrences().len(), 4);
+    assert_eq!(projection.occurrences().len(), 5);
     let codes = codes(&projection);
     for code in [
         SldprtLossCode::AssemblyEmbeddedDocumentsNotTransferred,
@@ -1150,21 +1343,69 @@ fn an_assembly_document_type_without_instances_is_a_local_definition() {
 }
 
 #[test]
-fn a_bill_of_materials_exclusion_and_visibility_are_reported() {
-    let references = format!(
-        r#"<swReference id="4" swName="Pin" swReferenceNumber="1" swModelRef="8" swHidden="NO" swExcludeFromBOM="YES" swTransform="{IDENTITY}"/>"#
-    );
+fn an_instance_keeps_its_bill_of_materials_exclusion_and_visibility() {
+    let stated = |id: &str, exclusion: &str| {
+        format!(
+            r#"<swReference id="{id}" swName="Pin" swReferenceNumber="{id}" swModelRef="8" swHidden="NO"{exclusion} swTransform="{IDENTITY}"/>"#
+        )
+    };
+    let references = [
+        stated("4", r#" swExcludeFromBOM="YES""#),
+        stated("5", r#" swExcludeFromBOM="NO""#),
+        stated("7", ""),
+    ]
+    .concat();
     let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
-    assert_eq!(
-        occurrence(&projection, "sldprt:assembly:occurrence#4").visible,
-        Some(true)
+    for (id, excluded) in [("4", Some(true)), ("5", Some(false)), ("7", None)] {
+        let placed = occurrence(&projection, &format!("sldprt:assembly:occurrence#{id}"));
+        assert_eq!(placed.excluded_from_bom, excluded, "instance {id}");
+        assert_eq!(placed.visible, Some(true), "instance {id}");
+    }
+}
+
+#[test]
+fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() {
+    let sub_assembly = format!(
+        r#"<swModel id="5" swFileRef="6"><swReference id="14" swName="Pin" swReferenceNumber="1" swModelRef="8" swTransform="{SHIFTED_X}"/></swModel>"#
     );
-    assert!(codes(&projection).contains(
-        &SldprtLossCode::AssemblyBomExclusionNotTransferred
-            .kind()
-            .local_code()
-            .to_string()
-    ));
+    let placed = |id: &str, flexible: &str| {
+        format!(
+            r#"<swReference id="{id}" swName="Sub" swReferenceNumber="{id}" swModelRef="5"{flexible} swTransform="{IDENTITY}"/>"#
+        )
+    };
+    let flexible = SldprtLossCode::AssemblyFlexiblePlacementsNotTransferred
+        .kind()
+        .local_code()
+        .to_string();
+
+    let references = [
+        placed("4", r#" swFlexible="YES""#),
+        placed("7", r#" swFlexible="NO""#),
+        placed("10", ""),
+        placed("11", r#" swFlexible="YES""#),
+    ]
+    .concat();
+    let projection = project(&ctx(), &tree_with(&references, &sub_assembly)).expect("project");
+    let messages = projection
+        .losses()
+        .iter()
+        .filter(|loss| loss.code.local_code() == flexible)
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].starts_with("2 occurrence(s) are flexible."));
+    assert!(messages[0].contains("Sub-4"));
+    assert!(messages[0].contains("Sub-11"));
+    assert!(!messages[0].contains("Sub-7"));
+    assert!(!messages[0].contains("Sub-10"));
+    assert_eq!(
+        occurrence(&projection, "sldprt:assembly:occurrence#14").transform,
+        placement(SHIFTED_X)
+    );
+
+    let rigid = [placed("7", r#" swFlexible="NO""#), placed("10", "")].concat();
+    let projection = project(&ctx(), &tree_with(&rigid, &sub_assembly)).expect("project");
+    assert!(!codes(&projection).contains(&flexible));
 }
 
 #[test]
@@ -1230,7 +1471,7 @@ fn wrapped_section_names_are_the_tree_a_mate_list_and_an_embedded_document() {
     let projection = super::read(&ctx(), &scan)
         .expect("read")
         .expect("an assembly document");
-    assert_eq!(projection.occurrences().len(), 4);
+    assert_eq!(projection.occurrences().len(), 5);
     let codes = codes(&projection);
     for code in [
         SldprtLossCode::AssemblyEmbeddedDocumentsNotTransferred,

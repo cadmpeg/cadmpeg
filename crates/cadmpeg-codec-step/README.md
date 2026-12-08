@@ -45,7 +45,7 @@ Plan and write through [`Encoder::plan`] to validate the target schema and recei
 Supported output:
 
 - **Geometry:** planes, cylinders, cones, spheres, tori, rational and non-rational NURBS surfaces; lines, circles, ellipses, parabolas, hyperbolas, and NURBS curves. Shared carriers reuse STEP instances.
-- **Topology:** solid, sheet, and wire bodies, standalone geometry, coedge pcurves, and rigid body placement. Open edges whose endpoint gap is within context uncertainty split at their parameter midpoint so both endpoints stay distinct.
+- **Topology:** solid, sheet, and wire bodies, standalone geometry, coedge pcurves, and rigid and similarity body placement. Open edges whose endpoint gap is within context uncertainty split at their parameter midpoint so both endpoints stay distinct.
 - **Product and presentation:** product definitions and occurrences, AP242 tessellation, visibility, layers, named colors, and semantic or presentation PMI where the target protocol supports them. Unclaimed bodies attach to the root product (or a synthesized model product) with `step/product.body-without-representation`.
 - **Procedural fallback:** evaluable procedural surfaces and curves with finite domains (other than helices, which take the fitted-helix path) sample into cubic B-spline carriers while keeping source parameter domains for trim pcurves, reporting `geometry.procedural-sampled-to-bspline` (bounded by per-export refinement and sample budgets).
 - **NURBS knot joins:** internal knots of multiplicity `degree + 1` with matching endpoint poles and positive weights fold to multiplicity `degree` while keeping exact parameterization.

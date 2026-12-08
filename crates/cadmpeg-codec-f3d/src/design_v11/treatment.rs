@@ -163,6 +163,7 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
             sets
         }
     };
+    lost_groups(source);
     let corner_style = stored
         .sets
         .as_ref()
@@ -180,6 +181,33 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// Reports each group whose every member is a lost edge reference and whose
+/// selection states no edge, so the group selects nothing.
+fn lost_groups(source: &mut Source<'_>) {
+    let lost = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| {
+            !group.members().is_empty()
+                && group.lost_edge_references.len() == group.members().len()
+                && group.selected.as_ref().is_none_or(|selected| {
+                    selected.slots.is_empty() && selected.member_slots.iter().all(Option::is_none)
+                })
+        })
+        .map(|(ordinal, _)| ordinal)
+        .collect::<Vec<_>>();
+    for ordinal in lost {
+        source.assume(
+            F3dLossCode::FeatureEdgeGroupMembersLost,
+            format!(
+                "Fillet group {ordinal} selects no edge: every member is a lost edge reference"
+            ),
+        );
+    }
 }
 
 /// The weights of the scope that no set names go to its short sets by order.

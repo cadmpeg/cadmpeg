@@ -585,3 +585,96 @@ fn four_face_entries_with_references_report_references() {
         ["component path carries edge references"]
     );
 }
+
+#[test]
+fn object_links_join_a_polygon_in_creation_order() {
+    let lines = square();
+    let records = [
+        record(0, 4, Some(lines[0])),
+        record(0, 3, Some(lines[2])),
+        record(0, 2, Some(lines[1])),
+        record(0, 0, Some(lines[3])),
+    ];
+    let links = [(1, 2), (2, 3), (3, 4), (4, 0)];
+    // Side identifier 1 is never a stored side word (a +84 value of 1 is the
+    // direct-form selector); the first record takes it as the one left over.
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &links),
+        Some(vec![Some(1), Some(4), Some(3), Some(2)])
+    );
+    let mut broken = links;
+    broken[1].1 = 4;
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4]), &broken),
+        None
+    );
+    let mut open = records.clone();
+    open[3].read = Some(([4.0, 4.0], [5.0, 4.0], entity("open")));
+    assert_eq!(
+        super::linked_polygon_faces(&open, &ids(&[1, 2, 3, 4]), &links),
+        None
+    );
+    assert_eq!(
+        super::linked_polygon_faces(&records, &ids(&[1, 2, 3, 4, 5]), &links),
+        None
+    );
+}
+
+#[test]
+fn inline_identity_reuse_leaves_one_end_face_cell() {
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.generated_surface_identities = vec![
+        identity(231, None, 6),
+        identity(300, Some(0x814e), 6),
+        identity(320, Some(0x814e), 2),
+        identity(400, Some(0x814b), 1),
+    ];
+    // The two declared classes pair with the two cells in turn, so the end
+    // cell is stated, not assumed.
+    let classes = SurfaceClasses::of(&lane).expect("declared classes pair with cells");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    assert!(!classes.assumed);
+    lane.generated_surface_identities
+        .push(identity(420, Some(0x8150), 3));
+    assert!(SurfaceClasses::of(&lane).is_none());
+}
+
+#[test]
+fn an_end_class_without_its_inline_identity_takes_the_one_unbound_cell_as_assumed() {
+    // Four declared classes and two cells do not pair, so the end class,
+    // whose first identity the lane does not hold inline, takes the one cell
+    // no other class binds.
+    let mut lane = surface_lane(0x814e, 0x814b);
+    lane.classes.push(class(500, "moSimpleSurfIdRep_c"));
+    lane.classes.push(class(600, "moFilletSurfIdRep_c"));
+    lane.generated_surface_identities = vec![
+        identity(231, None, 6),
+        identity(300, Some(0x814e), 6),
+        identity(320, Some(0x814e), 2),
+        identity(400, Some(0x814b), 1),
+        identity(527, None, 9),
+        identity(627, None, 10),
+    ];
+    let classes = SurfaceClasses::of(&lane).expect("one unbound end cell");
+    assert_eq!((classes.side, classes.end), (0x814e, 0x814b));
+    assert!(classes.assumed);
+    lane.generated_surface_identities
+        .push(identity(700, Some(0x8150), 3));
+    assert!(SurfaceClasses::of(&lane).is_none());
+}
+
+#[test]
+fn a_direct_form_record_gives_an_object_linked_list_no_side_word() {
+    let direct = LineSides {
+        state: 0,
+        next_side: None,
+    };
+    assert_eq!(super::linked_next_side(Some(direct), Some(1)), None);
+    let stated = LineSides {
+        state: 0,
+        next_side: Some(2),
+    };
+    assert_eq!(super::linked_next_side(Some(stated), Some(2)), Some(2));
+    assert_eq!(super::linked_next_side(None, Some(3)), Some(3));
+    assert_eq!(super::linked_next_side(None, None), None);
+}

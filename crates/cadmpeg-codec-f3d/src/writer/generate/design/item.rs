@@ -706,3 +706,6 @@ pub(super) fn new_solid(output: &SolidOutput) -> Result<(), &'static str> {
         Err("it does not make one new solid")
     }
 }
+
+#[cfg(test)]
+mod tests;
