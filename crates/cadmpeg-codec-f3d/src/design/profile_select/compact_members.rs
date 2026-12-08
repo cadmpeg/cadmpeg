@@ -87,8 +87,8 @@ pub(super) fn resolve(
         return Ok(None);
     };
     if initial.crossing_runs_assumed()
-        || initial.coincident
-        || initial.island_absence
+        || initial.assumptions.coincident
+        || initial.assumptions.island_absence
         || initial.regions.len() != 1
         || work.assumed_flags().into_iter().any(|assumed| assumed)
     {

@@ -27,6 +27,7 @@ pub(crate) mod extrude;
 pub(crate) mod fillet_set;
 mod fixed_parameters;
 mod fold;
+mod geometric_relationship;
 pub(super) mod hole;
 pub(crate) mod legacy_class_397;
 pub(crate) mod legacy_class_415;
@@ -57,6 +58,7 @@ mod split_face;
 mod surfaces;
 mod thicken_shell;
 mod thread;
+mod unstitch;
 mod work_axes;
 mod work_geometry;
 

@@ -253,6 +253,14 @@ impl<'a> F3zSession<'a> {
         })
     }
 
+    /// The identity the archive's design description states for the member `path`.
+    pub(super) fn document_identity(
+        &self,
+        path: &str,
+    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+        self.identities.get(path)
+    }
+
     /// Members in deterministic list order, with the model root first.
     pub fn members(&self) -> &[F3zMember] {
         &self.members
@@ -416,6 +424,7 @@ impl<'a> F3zSession<'a> {
             ctx.with_arena(&arena, |local| {
                 let mut decoded =
                     crate::decode::decode_archive_member(local, scan, &self.archive.layers)?;
+                crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {
                     use cadmpeg_ir::products::Storage;

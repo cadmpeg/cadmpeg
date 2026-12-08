@@ -58,9 +58,6 @@ pub(crate) enum InventorLossCode {
     /// Sketch curves carry entity flags whose construction meaning is
     /// unresolved.
     SketchConstructionUnresolved,
-    /// A distance dimension measured to an axis line stores twice the distance
-    /// between its operands; the dimension stays native.
-    SketchAxisDistanceNative,
     /// A construction line stores a carrier that its endpoints do not lie on;
     /// the line stays native.
     SketchConstructionCarrierConflict,
@@ -366,6 +363,10 @@ pub(crate) enum InventorLossCode {
     PmiFrameNative,
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
+    /// A `PmDc` record of a segment major version with class-offset words has
+    /// no class-offset layout, or does not parse without its words; its
+    /// stored bytes are retained unread.
+    RsePmDcRecordUnread,
 }
 }
 
@@ -388,7 +389,6 @@ impl InventorLossCode {
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
             Self::SketchConstructionUnresolved => "sketch.construction-unresolved",
-            Self::SketchAxisDistanceNative => "sketch.axis-distance-native",
             Self::SketchConstructionCarrierConflict => "sketch.construction-carrier-conflict",
             Self::SketchDegenerateLineNative => "sketch.degenerate-line-native",
             Self::SketchLineEndpointsRoundingAssumed => "sketch.line-endpoints-rounding-assumed",
@@ -570,6 +570,7 @@ impl InventorLossCode {
             Self::PmiRecordMalformed => "pmi.record-malformed",
             Self::PmiFrameNative => "pmi.frame-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
+            Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
         }
     }
 
@@ -593,7 +594,9 @@ impl InventorLossCode {
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
-            Self::DrawingNativeOnly | Self::RseSegmentPairUntyped => LossTaxonomy::RecordNotTyped,
+            Self::DrawingNativeOnly | Self::RseSegmentPairUntyped | Self::RsePmDcRecordUnread => {
+                LossTaxonomy::RecordNotTyped
+            }
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
@@ -688,7 +691,6 @@ impl InventorLossCode {
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::SketchConstructionUnresolved
-            | Self::SketchAxisDistanceNative
             | Self::SketchConstructionCarrierConflict
             | Self::SketchDegenerateLineNative
             | Self::SketchLineEndpointsRoundingAssumed
@@ -807,7 +809,6 @@ mod tests {
                 "sketch.design-constraint-native",
                 "feature.label-unusable",
                 "sketch.construction-unresolved",
-                "sketch.axis-distance-native",
                 "sketch.construction-carrier-conflict",
                 "sketch.degenerate-line-native",
                 "sketch.line-endpoints-rounding-assumed",
@@ -953,6 +954,7 @@ mod tests {
                 "pmi.record-malformed",
                 "pmi.frame-native",
                 "pmi.datum-system-unresolved",
+                "rse.pmdc-record-unread",
             ]
         );
     }
