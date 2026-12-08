@@ -413,8 +413,8 @@ pub(super) fn from_cache<T: Bound>(value: &ParameterValue, negated: bool) -> Opt
 
 /// A bound dimension's parameter has the kind its value type takes, a cached
 /// value it admits with the sign of the binding (Warning), and `Negated` binds
-/// only a quantity, a Boolean, or an integer. A parameter of a `Native` kind states no kind to
-/// compare.
+/// only a quantity, a Boolean, or an integer. A parameter of a `Native` kind
+/// states no kind to compare.
 pub(super) fn check_bound_dimensions(
     index: &DesignRecords<'_>,
     held: &[Held<'_>],
