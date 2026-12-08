@@ -57,6 +57,7 @@ mod primitive;
 mod read;
 pub(crate) mod records;
 mod revolve;
+mod rib;
 mod selections;
 mod sheet_metal;
 mod sketch;

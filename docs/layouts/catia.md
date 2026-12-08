@@ -127,9 +127,9 @@ The tags are unique and strictly increasing across the run.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | 7-byte records `54 <tag_u24le> 00 00 00` |
-| 1 | 3 | `tag` | `u24` | little | spec | `54 <tag_u24le> 00 00 00` |
-| 4 | 3 | `zero_run` | `bytes[3]` | little | spec | `54 <tag_u24le> 00 00 00`, with unique, strictly increasing tags |
+| 0 | 1 | `marker` | `u8` | little | spec | 7-byte records `54 <tag_u32le> 00 00` |
+| 1 | 4 | `tag` | `u32` | little | spec | `54 <tag_u32le> 00 00` |
+| 5 | 2 | `zero_run` | `bytes[2]` | little | spec | `54 <tag_u32le> 00 00`, with unique, strictly increasing tags |
 
 ## `freeform_surface_core`
 
@@ -139,23 +139,23 @@ Spec §3.5 · layout: byte offsets · size: 47 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `tag` | `u24` | little | spec | `<tag_u24le> 00 00 00 <10×f32le> <sign_i8>` (47 bytes) |
-| 3 | 3 | `zero_run` | `bytes[3]` | little | spec | `<tag_u24le> 00 00 00 <10×f32le> <sign_i8>` (47 bytes) |
-| 6 | 40 | `bounds` | `f32[10]` | little | spec | `<tag_u24le> 00 00 00 <10×f32le> <sign_i8>` (47 bytes) |
+| 0 | 4 | `tag` | `u32` | little | spec | `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes) |
+| 4 | 2 | `zero_run` | `bytes[2]` | little | spec | `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes) |
+| 6 | 40 | `bounds` | `f32[10]` | little | spec | `<tag_u32le> 00 00 <10×f32le> <sign_i8>` (47 bytes) |
 | 46 | 1 | `sign` | `i8` | little | spec | `sign ∈ {+1=0x01, −1=0xff}` |
 
 ## `analytic_surface_plane`
 
 Spec §5.8 · layout: byte offsets · size: 49 B
 
-Record start is `marker_pos − 5`. Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>`. The payload holds BE f32 parameters; the spec states its slot order but no per-slot offsets.
+Record start is `marker_pos − 5`. Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>`. The payload holds BE f32 parameters; the spec states its slot order but no per-slot offsets.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `target_tag` | `u24` | little | spec | Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>`, record start = `marker_pos − 5`. |
-| 3 | 2 | `parameter_length` | `u16` | big | spec | \| plane \| `0x32` \| `0x0002` \| 49 \| start+48 \| |
-| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 7 | 1 | `kind` | `u8` | little | spec | \| plane \| `0x32` \| `0x0002` \| 49 \| start+48 \| |
+| 0 | 4 | `target_tag` | `u32` | little | spec | Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>`, record start = `marker_pos − 5`. |
+| 4 | 1 | `parameter_length` | `u8` | little | spec | \| plane \| `0x32` \| `0x02` \| 49 \| start+48 \| |
+| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 7 | 1 | `kind` | `u8` | little | spec | \| plane \| `0x32` \| `0x02` \| 49 \| start+48 \| |
 | 8 | 40 | `bounds` | `f32[10]` | little | spec | \| plane \| 0 \| `+8` \| |
 | 48 | 1 | `sign` | `i8` | little | spec | The last byte stores a per-face orientation sign: `+1=0x01`, `−1=0xff`. |
 
@@ -168,14 +168,14 @@ Cross-checked against code:
 
 Spec §5.8 · layout: byte offsets · size: 73 B
 
-Cylinder and cone share the parameter-length word and record length; the kind byte distinguishes them. Payload slots are `[px py pz ax ay radius]` as BE f32.
+Cylinder and cone share the parameter-length byte and record length; the kind byte distinguishes them. Payload slots are `[px py pz ax ay radius]` as BE f32.
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `target_tag` | `u24` | little | spec | Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 3 | 2 | `parameter_length` | `u16` | big | spec | \| cylinder \| `0x33` \| `0x001a` \| 73 \| start+72 \| |
-| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 7 | 1 | `kind` | `u8` | little | spec | \| cylinder \| `0x33` \| `0x001a` \| 73 \| start+72 \| |
+| 0 | 4 | `target_tag` | `u32` | little | spec | Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 4 | 1 | `parameter_length` | `u8` | little | spec | \| cylinder \| `0x33` \| `0x1a` \| 73 \| start+72 \| |
+| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 7 | 1 | `kind` | `u8` | little | spec | \| cylinder \| `0x33` \| `0x1a` \| 73 \| start+72 \| |
 | 8 | 24 | `carrier_parameters` | `f32[6]` | big | spec | Carrier parameters start at record-relative `+8`. Each scalar uses big-endian f32. |
 | 32 | 40 | `bounds` | `f32[10]` | little | spec | \| cylinder \| 6 \| `+32` \| |
 | 72 | 1 | `sign` | `i8` | little | spec | The last byte stores a per-face orientation sign: `+1=0x01`, `−1=0xff`. |
@@ -191,10 +191,10 @@ Spec §5.8 · layout: byte offsets · size: 73 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `target_tag` | `u24` | little | spec | Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 3 | 2 | `parameter_length` | `u16` | big | spec | \| cone \| `0x34` \| `0x001a` \| 73 \| start+72 \| |
-| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 7 | 1 | `kind` | `u8` | little | spec | \| cone \| `0x34` \| `0x001a` \| 73 \| start+72 \| |
+| 0 | 4 | `target_tag` | `u32` | little | spec | Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 4 | 1 | `parameter_length` | `u8` | little | spec | \| cone \| `0x34` \| `0x1a` \| 73 \| start+72 \| |
+| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 7 | 1 | `kind` | `u8` | little | spec | \| cone \| `0x34` \| `0x1a` \| 73 \| start+72 \| |
 | 8 | 24 | `carrier_parameters` | `f32[6]` | big | spec | Carrier parameters start at record-relative `+8`. Each scalar uses big-endian f32. |
 | 32 | 40 | `bounds` | `f32[10]` | little | spec | \| cone \| 6 \| `+32` \| |
 | 72 | 1 | `sign` | `i8` | little | spec | The last byte stores a per-face orientation sign: `+1=0x01`, `−1=0xff`. |
@@ -205,10 +205,10 @@ Spec §5.8 · layout: byte offsets · size: 65 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `target_tag` | `u24` | little | spec | Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 3 | 2 | `parameter_length` | `u16` | big | spec | \| sphere \| `0x35` \| `0x0012` \| 65 \| start+64 \| |
-| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 7 | 1 | `kind` | `u8` | little | spec | \| sphere \| `0x35` \| `0x0012` \| 65 \| start+64 \| |
+| 0 | 4 | `target_tag` | `u32` | little | spec | Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 4 | 1 | `parameter_length` | `u8` | little | spec | \| sphere \| `0x35` \| `0x12` \| 65 \| start+64 \| |
+| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 7 | 1 | `kind` | `u8` | little | spec | \| sphere \| `0x35` \| `0x12` \| 65 \| start+64 \| |
 | 8 | 16 | `carrier_parameters` | `f32[4]` | big | spec | Carrier parameters start at record-relative `+8`. Each scalar uses big-endian f32. |
 | 24 | 40 | `bounds` | `f32[10]` | little | spec | \| sphere \| 4 \| `+24` \| |
 | 64 | 1 | `sign` | `i8` | little | spec | The last byte stores a per-face orientation sign: `+1=0x01`, `−1=0xff`. |
@@ -219,10 +219,10 @@ Spec §5.8 · layout: byte offsets · size: 77 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 3 | `target_tag` | `u24` | little | spec | Grammar: `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 3 | 2 | `parameter_length` | `u16` | big | spec | \| torus \| `0x38` \| `0x001e` \| 77 \| start+76 \| |
-| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u24le <parameter_length:u16be> 00 33 <kind> <payload> <sign:i8>` |
-| 7 | 1 | `kind` | `u8` | little | spec | \| torus \| `0x38` \| `0x001e` \| 77 \| start+76 \| |
+| 0 | 4 | `target_tag` | `u32` | little | spec | Grammar: `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 4 | 1 | `parameter_length` | `u8` | little | spec | \| torus \| `0x38` \| `0x1e` \| 77 \| start+76 \| |
+| 5 | 2 | `marker` | `bytes[2]` | little | spec | `tag:u32le <parameter_length:u8> 00 33 <kind> <payload> <sign:i8>` |
+| 7 | 1 | `kind` | `u8` | little | spec | \| torus \| `0x38` \| `0x1e` \| 77 \| start+76 \| |
 | 8 | 28 | `carrier_parameters` | `f32[7]` | big | spec | Carrier parameters start at record-relative `+8`. Each scalar uses big-endian f32. |
 | 36 | 40 | `bounds` | `f32[10]` | little | spec | \| torus \| 7 \| `+36` \| |
 | 76 | 1 | `sign` | `i8` | little | spec | The last byte stores a per-face orientation sign: `+1=0x01`, `−1=0xff`. |
@@ -236,8 +236,8 @@ Both face references use the one-byte production. Widened face references change
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 1 | `marker` | `u8` | little | spec | marker `60` at `+0` |
-| 1 | 3 | `allocation_tag` | `u24` | little | spec | allocation tag at `+1` through `+3` |
-| 4 | 3 | `discriminator` | `bytes[3]` | little | spec | discriminator `00 00 00` at `+4` through `+6` |
+| 1 | 4 | `allocation_tag` | `u32` | little | spec | allocation tag at `+1` through `+4` |
+| 5 | 2 | `discriminator` | `bytes[2]` | little | spec | discriminator `00 00` at `+5` through `+6` |
 | 7 | 1 | `face_ref_0` | `u8` | little | spec | the references occupy `+7` and `+8` |
 | 8 | 1 | `face_ref_1` | `u8` | little | spec | the references occupy `+7` and `+8` |
 
@@ -994,9 +994,9 @@ Spec §5.5 · layout: byte offsets · size: 6 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `marker` | `u8` | little | spec | edge_support_row := 60 <tag:u24le> <curve_body> <face_ref> <face_ref> |
-| 1 | 3 | `allocation_tag` | `u24` | little | spec | edge_support_row := 60 <tag:u24le> <curve_body> <face_ref> <face_ref> |
-| 4 | 2 | `parameter_length` | `u16` | big | spec | At row-relative `+4`, a `u16be` parameter-length word |
+| 0 | 1 | `marker` | `u8` | little | spec | edge_support_row := 60 <tag:u32le> <curve_body> <face_ref> <face_ref> |
+| 1 | 4 | `allocation_tag` | `u32` | little | spec | edge_support_row := 60 <tag:u32le> <curve_body> <face_ref> <face_ref> |
+| 5 | 1 | `parameter_length` | `u8` | little | spec | At row-relative `+5`, a `u8` parameter-length byte |
 
 ## `fixed_nine_owner_numeric_tail`
 
