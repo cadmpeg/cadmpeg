@@ -38,7 +38,11 @@ fn a_derived_feature_without_a_pinned_reference_stays_native_with_a_loss() {
         "{}",
         loss.detail
     );
-    assert!(loss.detail.ends_with("; subject: Derived"), "{}", loss.detail);
+    assert!(
+        loss.detail.ends_with("; subject: Derived"),
+        "{}",
+        loss.detail
+    );
 }
 
 #[test]
@@ -62,7 +66,11 @@ fn a_derived_feature_without_a_part_studio_parameter_stays_native_with_a_loss() 
         "{}",
         loss.detail
     );
-    assert!(loss.detail.ends_with("; subject: Derived"), "{}", loss.detail);
+    assert!(
+        loss.detail.ends_with("; subject: Derived"),
+        "{}",
+        loss.detail
+    );
 }
 
 #[test]

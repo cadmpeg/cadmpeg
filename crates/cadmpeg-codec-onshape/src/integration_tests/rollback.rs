@@ -125,5 +125,9 @@ fn an_absent_rollback_index_of_an_empty_timeline_charges_no_loss() {
         }
     });
     let result = decode(&bytes);
-    assert!(unread_subjects(&result).is_empty(), "{:?}", result.report().losses);
+    assert!(
+        unread_subjects(&result).is_empty(),
+        "{:?}",
+        result.report().losses
+    );
 }
