@@ -24,6 +24,7 @@ use crate::test_support::test_a5a8::{
 };
 
 mod spline_headers;
+mod surface_suffix;
 mod weight_program;
 
 #[test]

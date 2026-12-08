@@ -667,6 +667,8 @@ In an A5 sheet-owned surface, a degree-one axis with two distinct knots also adm
 integers. The four terminal patch identifiers also use compact unsigned integers. The eight parameter values follow the fourth identifier. The continuation and suffix lengths are independent of the identifier widths. Its two-byte array marker also admits `08 19`. The 141-byte tail also admits suffixes `05 00 05 00 07 07`,
 `05 00 09 00 07 07`, and `09 00 01 00 07 07`. In the 142-byte tail
 the second control pair can begin with `01` and the V limits can descend.
+In the 142-byte owned tail, an upper U patch identifier above one admits
+a descending U local interval.
 
 Sheet-owned tails are length-closed by their descriptor suffix. Their total length follows the compact identifier widths, continuation count, and descriptor widths. The continuation has seven zero f64 values in the 133-byte form and eight finite f64 values in the other forms. The flags are `01 01 01` or `05 05 01`; the seven-value continuation uses `01 01 01`. The lengths 133, 141, and 142 count one byte per identifier; wider identifiers shift every following field by their additional byte count.
 
@@ -1127,18 +1129,34 @@ defines an unrestricted plane. `08 e8 1d` followed by the origin uses
 the positive X and Y directions. Selector `08 68 1d` stores origin XYZ
 followed by V's signed Y component; U is positive X. The stored component
 has magnitude one. Selector `d4 a0` stores origin XYZ, U's X and Z
-components, and the four increasing bounds. U's Y component is zero and
-V is positive Y. Selector `d4 20` adds V's signed Y component between U
-and the bounds. Mask bit `80` supplies V's positive unit component; a
-clear bit stores that component. Selector `a4 00` stores origin XYZ,
-U XYZ, and V XZ. Selector `b4 50` stores origin XYZ, U's signed Y
+components, and the four increasing bounds. U's Y component is zero.
+In the 74-byte `d4 a0` form, mask bit `80` supplies V's positive unit Y
+component. The 82-byte `d4 a0` form stores V's signed Y component between
+U and the bounds. Selector `d4 20` adds V's signed Y component between U
+and the bounds. Selector `a4 00` stores origin XYZ, U XYZ, and V XZ;
+V's Y component is zero. Selector `b4 50` stores origin XYZ, U's signed Y
 component, and V's signed Z component. Selector `d4 68` stores origin
 XYZ and V's signed Y component, with U along positive X. Selector
 `b4 de` stores origin X with implicit zero Y and Z, with U along
-positive Y and V along positive Z. Four bounds follow the stored
-direction components in these bounded layouts. For each layout,
-`P(U,V)=origin+U·u_axis+V·v_axis`. The [CATIA record layouts](../layouts/catia.md)
-give the fixed payload layouts.
+positive Y and V along positive Z. Selector `d4 e8` stores origin XYZ,
+with U along positive X and V along positive Y. Selector `e4 58`
+stores origin XYZ and V's signed X component, with U along positive Y.
+The remaining direction components are zero. Four binary64 bounds follow
+the stored direction components in these bounded layouts.
+
+Selector `08 00 1a` stores origin XYZ, U XYZ, and V XZ; V's Y component
+is zero. Selector `08 40 1b` stores origin XYZ, U XY, and V's signed Z
+component; U's Z component and V's X and Y components are zero.
+Selector `08 50 1b` stores origin XYZ, U's signed Y component, and V's
+signed Z component; the remaining direction components are zero.
+Selector `08 58 1b` stores origin XYZ and V's signed Z component, with
+U along positive Y. Selector `08 d0 1b` stores origin XYZ and U's signed
+Y component, with V along positive Z. Selector `08 d8 1b` stores origin
+XYZ, with U along positive Y and V along positive Z. The remaining
+direction components are zero. These six unbounded layouts end after
+their direction fields and store no bounds. Each completed U/V frame
+is orthonormal. For each layout, `P(U,V)=origin+U·u_axis+V·v_axis`.
+The [CATIA record layouts](../layouts/catia.md) give the fixed payload layouts.
 
 A sheet class-`38` ruled surface has two allocation references, one to a
 class-`39` guide jet and one to a profile pcurve. The reference lane starts
