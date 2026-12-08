@@ -430,6 +430,30 @@ Spec §5 · layout: byte offsets · size: 14 B
 | 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
 | 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
 
+## `kernel_carrier_header_schema_29`
+
+Spec §5 · layout: byte offsets · size: 22 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_state` | `u32` | little | spec | u32 header state |
+| 4 | 2 | `header_kind` | `u16` | little | spec | u16 header kind |
+| 6 | 4 | `header_value` | `u32` | little | spec | u32 header value |
+| 10 | 4 | `schema` | `u32` | little | spec | u32 schema |
+| 14 | 4 | `value_a` | `u32` | little | spec | Two u32 header values follow the schema |
+| 18 | 4 | `value_b` | `u32` | little | spec | Two u32 header values follow the schema |
+
+## `kernel_carrier_footer_schema_29`
+
+Spec §5 · layout: byte offsets · size: 16 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `kernel_end` | `u32` | little | spec | u32 kernel end |
+| 4 | 4 | `selected_key` | `u32` | little | spec | u32 selected key |
+| 8 | 4 | `delta_state` | `i32` | little | spec | i32 delta state |
+| 12 | 4 | `history_reference` | `u32` | little | spec | u32 history reference |
+
 ## `protein_header`
 
 Spec §7 · layout: byte offsets · size: 4 B
@@ -463,6 +487,21 @@ Spec §10 · layout: byte offsets · size: 55 B
 | 42 | 1 | `state` | `u8` | little | spec | state u8 |
 | 43 | 4 | `terminal_reference` | `u32` | little | spec | terminal_reference u32 |
 | 47 | 8 | `padding` | `bytes[8]` | little | spec | padding bytes[8] = 0 |
+
+## `pm_app_default_style_compact`
+
+Spec §10 · layout: byte offsets · size: 51 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_value` | `u32` | little | spec | header_value u32 |
+| 4 | 2 | `header_id` | `u16` | little | spec | header_id u16 |
+| 6 | 4 | `legacy_value` | `u32` | little | spec | legacy_value u32 |
+| 10 | 4 | `material_reference` | `u32` | little | spec | material_reference u32 |
+| 14 | 4 | `rendering_style_reference` | `u32` | little | spec | rendering_style_reference u32 |
+| 18 | 28 | `related_references` | `u32[7]` | little | spec | related_references u32[7] |
+| 46 | 1 | `state` | `u8` | little | spec | state u8 |
+| 47 | 4 | `terminal_reference` | `u32` | little | spec | terminal_reference u32 |
 
 ## `pm_app_rendering_style_current_prefix`
 
@@ -605,7 +644,7 @@ Parsed by:
 
 Spec §9 · layout: byte offsets · size: 22 B
 
-The occurrence keys follow at offset 22, then one zero trailer byte; later bytes are retained.
+The ordered occurrence keys follow at offset 22. The complete key array and one zero trailer byte fit within the payload; later bytes are retained.
 
 Parsed by:
 - `crates/cadmpeg-codec-inventor/src/assembly.rs`
@@ -671,6 +710,9 @@ Parsed by:
 
 Spec §13 · layout: byte offsets · size: 22 B
 
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/edge_selection/historical.rs`
+
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 4 | `state` | `i32` | little | spec | The fixed selector prefix after the content header contains |
@@ -680,6 +722,19 @@ Spec §13 · layout: byte offsets · size: 22 B
 | 10 | 4 | `topology` | `u32` | little | spec | The fixed selector prefix after the content header contains |
 | 14 | 4 | `qualifier` | `u32` | little | spec | The fixed selector prefix after the content header contains |
 | 18 | 4 | `naming_form` | `u32` | little | spec | The fixed selector prefix after the content header contains |
+
+## `pm_dc_edge_selector_prefix_unqualified`
+
+Spec §13 · layout: byte offsets · size: 18 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `state` | `i32` | little | spec | The fixed selector prefix after the content header contains |
+| 4 | 1 | `enabled` | `u8` | little | spec | The fixed selector prefix after the content header contains |
+| 5 | 1 | `form` | `u8` | little | spec | The fixed selector prefix after the content header contains |
+| 6 | 4 | `body_reference` | `u32` | little | spec | The fixed selector prefix after the content header contains |
+| 10 | 4 | `topology` | `u32` | little | spec | The fixed selector prefix after the content header contains |
+| 14 | 4 | `naming_form` | `u32` | little | spec | In PmDc segment major versions 16, 19, 20, and 21 the selector has no `qualifier` word. |
 
 ## `meta_segment_pair`
 
@@ -2140,3 +2195,145 @@ Parsed by:
 Unstated regions:
 
 - `6..9` (3 B): The specification states three bytes between `second` and `third`.
+
+## `am_rx_component_reference`
+
+Spec §9 · layout: byte offsets · size: 19 B
+
+Segment major version 10.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_value` | `u32` | little | spec | header_value u32 = 0 header_id u16 version_word u32 = 6 reference_index u32 · value `0` |
+| 4 | 2 | `header_id` | `u16` | little | spec | header_id u16 version_word u32 = 6 reference_index u32 |
+| 6 | 4 | `version_word` | `u32` | little | spec | version_word u32 = 6 reference_index u32 · value `6` |
+| 10 | 4 | `reference_index` | `u32` | little | spec | reference_index u32 state u8 |
+| 14 | 1 | `state` | `u8` | little | spec | reference_index u32 state u8 |
+| 15 | 4 | `value` | `u32` | little | spec | state u8 value u32 |
+
+## `assembly_component_state_prefix`
+
+Spec §9 · layout: byte offsets · size: 30 B
+
+Segment major 10. The remaining suffix bytes follow the placement key.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_value` | `u32` | little | spec | header_value u32 |
+| 4 | 2 | `header_id` | `u16` | little | spec | header_id u16 |
+| 6 | 4 | `header_version` | `u32` | little | spec | u32 version word 6 |
+| 10 | 4 | `next_reference` | `u32` | little | spec | next_reference u32 |
+| 14 | 4 | `flags` | `u32` | little | spec | flags u32 |
+| 18 | 4 | `flags_version` | `u32` | little | spec | u32 version word 18 |
+| 22 | 4 | `state_value` | `u32` | little | spec | state_value u32 |
+| 26 | 4 | `placement_key` | `u32` | little | spec | placement_key u32 |
+
+## `long_meta_reference_prefix`
+
+Spec §3 · layout: byte offsets · size: 48 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records/long_references.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 48 | `identifiers` | `bytes[48]` | little | spec | three 16-byte identifiers in stored order |
+
+## `profile_carrier_header_class_offsets`
+
+Spec §5 · layout: byte offsets · size: 22 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `header_state` | `u32` | little | spec | `header_state:u32` |
+| 4 | 2 | `header_kind` | `u16` | little | spec | `header_kind:u16` |
+| 6 | 4 | `first_class_offset` | `u32` | little | spec | `first_class_offset:u32` |
+| 10 | 4 | `header_value` | `u32` | little | spec | `header_value:u32` |
+| 14 | 4 | `second_class_offset` | `u32` | little | spec | `second_class_offset:u32` |
+| 18 | 4 | `schema` | `u32` | little | spec | `schema:u32` |
+
+## `pm_dc_spatial_sketch_prefix`
+
+Spec §12 · layout: byte offsets · size: 8 B
+
+Offsets start after the state content header in segment major version 31. The type-8 entity-reference array follows this prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/spatial.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `state` | `i32` | little | spec | state:i32 |
+| 4 | 4 | `count_value` | `u32` | little | spec | count_value:u32 |
+
+## `pm_dc_spatial_sketch_tail`
+
+Spec §12 · layout: byte offsets · size: 56 B
+
+Offsets start after the type-8 entity-reference array in segment major version 31.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/spatial.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
+| 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
+| 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |
+
+## `pm_dc_member_curve_weight_lane`
+
+Spec §12 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+The weight lane follows the variable-length knot lane. Its count is independent of the pole count.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/sketch/member_curve.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `weight_count` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 1 | `weight_value` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` |
+| 2 | `scalar_width` | `u32` | little | spec | `weight_count`, weight value, scalar width `8` · value `8` |
+| 3 | `weights` | `array` | little | spec | `weight_count` f64 values |
+
+## `ole_typed_property_header`
+
+Spec §6 · layout: byte offsets · size: 4 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type u16 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+
+## `ole_code_page_property`
+
+Spec §6 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/property_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `type` | `u16` | little | spec | type VT_I2 |
+| 2 | 2 | `padding` | `u16` | little | spec | zero padding u16 |
+| 4 | 2 | `code_page` | `u16` | little | spec | code-page u16 |
+| 6 | 2 | `value_padding` | `u16` | little | spec | zero value-padding u16 |
+
+## `meta_reverse_header`
+
+Spec §3 · layout: byte offsets · size: 8 B
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `previous_span` | `u32` | little | spec | `previous_span:u32` |
+| 4 | 4 | `discriminator` | `u32` | little | spec | `discriminator:u32` |

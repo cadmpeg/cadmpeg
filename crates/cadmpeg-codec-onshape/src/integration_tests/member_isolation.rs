@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Member isolation and admitted-feature annotation regression tests.
 use crate::loss::OnshapeLossCode;
-use crate::test_support::review::{decode, edit, members, validate, wire};
+use crate::test_support::review::{decode, edit, members, validate};
 use crate::test_support::{fixture, Charge};
 use cadmpeg_core::decode::{index_from_u32, View};
 use cadmpeg_core::json;
@@ -66,7 +66,7 @@ fn assert_pinned_refusal(bytes: Vec<u8>, name: &str) {
 fn retained(bytes: &[u8], charge: Charge) {
     let result = decode(bytes);
     assert_eq!(has(&result, OnshapeLossCode::MemberUnreadable, charge), 1);
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }
@@ -273,7 +273,7 @@ fn repeated_name_keeps_first_member() {
         panic!("embedded member")
     };
     assert_eq!(data.as_bytes(), b"first");
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }
@@ -320,7 +320,7 @@ fn two_directory_records_of_one_stored_span_are_one_part() {
         .and_then(|namespace| namespace.arenas().get("unknowns"))
         .map_or(0, Vec::len);
     assert_eq!(stubs, 1);
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     validate(result);
 }
 
@@ -379,7 +379,7 @@ fn oversized_step_is_omitted_before_or_after_history() {
             0
         );
         assert_eq!(naming(&result, step), 1);
-        assert_eq!(result.ir().model.features.len(), 3);
+        assert_eq!(result.ir().design.features.len(), 3);
         assert!(result.ir().geometry.bodies.is_empty());
         validate(result);
     }
@@ -402,10 +402,12 @@ fn stale_or_malformed_microversion_omits_one_table() {
             ),
             1
         );
-        assert_eq!(
-            wire(&result)["model"]["features"][2]["definition"]["value"]["kind"],
-            "native"
-        );
+        assert!(result
+            .ir()
+            .design
+            .features
+            .iter()
+            .any(|feature| feature.id.as_str() == crate::reader::id("feature", "Corner round")));
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         validate(result);
     }
@@ -435,23 +437,10 @@ fn malformed_features_retain_step() {
         assert_eq!(has(&result, code, Charge::GivenUp(Cause::Unreadable)), 1);
         assert_eq!(naming(&result, history), 1);
         assert_eq!(given_up_entries(&result, history), 1);
-        assert!(result.ir().model.features.is_empty());
+        assert!(result.ir().design.features.is_empty());
         assert_eq!(result.ir().geometry.bodies.len(), 1);
         validate(result);
     }
-}
-
-#[test]
-fn inconsistent_bundle_retains_readable_records() {
-    let bytes = edit(&fixture("plate-fillet"), |path, response| {
-        if path == "manifest.json" {
-            response["consistent"] = json!(false);
-        }
-    });
-    let result = decode(&bytes);
-    assert_eq!(result.ir().model.features.len(), 3);
-    assert_eq!(result.ir().geometry.bodies.len(), 1);
-    validate(result);
 }
 
 #[test]
@@ -471,7 +460,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         }
     });
     let result = decode(&bytes);
-    let (ir, report, fidelity) = result.into_parts();
+    let (ir, _report, fidelity) = result.into_parts();
     let sketch = crate::reader::id("sketch", "drawn-profile");
     assert_eq!(
         fidelity
@@ -480,7 +469,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
             .get(&sketch)
             .unwrap()
             .fields()
-            .get("placement"),
+            .get("plane"),
         Some(&cadmpeg_ir::Exactness::Derived)
     );
     let feature = crate::reader::id("feature", "drawn-profile");
@@ -492,7 +481,7 @@ fn repeated_feature_keeps_first_placement_and_suppression_annotations() {
         .fields()
         .contains_key("suppressed"));
     assert!(
-        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity, report.losses)
+        cadmpeg_ir::validate_neutral_with_source_fidelity(&ir, &fidelity)
             .unwrap()
             .is_ok()
     );
@@ -599,7 +588,7 @@ fn unreadable_step_member_has_one_typed_loss() {
         ),
         1
     );
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert!(result.ir().geometry.bodies.is_empty());
     validate(result);
 }
@@ -649,7 +638,7 @@ fn invalid_optional_timestamp_omits_one_member_and_keeps_history_and_step() {
             .as_ref()
             .is_none_or(|name| name.as_str() != "notes/time.txt")
     }));
-    assert_eq!(result.ir().model.features.len(), 3);
+    assert_eq!(result.ir().design.features.len(), 3);
     assert_eq!(result.ir().geometry.bodies.len(), 1);
     validate(result);
 }
@@ -667,4 +656,46 @@ fn broken_central_directory_refuses_the_bundle() {
         panic!("broken directory must refuse the bundle")
     };
     assert!(error.to_string().contains("the ZIP directory is invalid"));
+}
+
+#[test]
+fn step_member_records_charge_the_bundle_entity_budget() {
+    use cadmpeg_core::decode::{LimitScope, ResourceDimension};
+    use cadmpeg_core::CodecError;
+    use cadmpeg_ir::codec::{Codec, DecodeFailure, DecodeOptions};
+    use std::fmt::Write as _;
+    const BUDGET: u64 = 2_000;
+    let step = "partstudios/studio/export.step";
+    let mut options = DecodeOptions::default();
+    options.policy.limits.max_entities = BUDGET;
+    let history_only = members(&fixture("plate-fillet"), |rows| {
+        rows.remove(step);
+    });
+    crate::test_support::codec()
+        .decode(&mut Cursor::new(history_only), &options)
+        .expect("the bundle records without the STEP member fit the budget");
+    let base = std::str::from_utf8(crate::test_support::step()).unwrap();
+    let end = base.rfind("ENDSEC;").unwrap();
+    let mut text = base[..end].to_owned();
+    for id in 1..=2 * BUDGET {
+        writeln!(text, "#{}=CARTESIAN_POINT('',(0.,0.,0.));", 1_000_000 + id).unwrap();
+    }
+    text.push_str(&base[end..]);
+    let oversized = members(&fixture("plate-fillet"), |rows| {
+        rows.insert(step.into(), text.into_bytes());
+    });
+    let error = crate::test_support::codec()
+        .decode(&mut Cursor::new(oversized), &options)
+        .expect_err("the STEP records exceed the bundle entity budget");
+    assert!(
+        matches!(
+            error,
+            DecodeFailure::Codec(CodecError::ResourceLimit(limit))
+                if limit.scope == LimitScope::Session
+                    && limit.dimension == ResourceDimension::Entities
+                    && limit.limit == BUDGET
+                    && limit.operation == "step_parse_record"
+        ),
+        "{error:?}"
+    );
 }

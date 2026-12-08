@@ -3,11 +3,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{
-    SketchConstraintDefinitionInput, SketchEntity, SketchGeometry, SketchGeometryDefinition,
-    SketchLocus,
-};
 
 use super::{curve_ends, CurveEnds, PmDcSketchEntity, PmDcSketchEntityKind, SketchInventory};
 use crate::loss::InventorLossCode;
@@ -126,9 +123,7 @@ pub(crate) fn native_losses(entities: &[PmDcSketchEntity]) -> Vec<LossNote> {
         if let Some(reason) = native_reason(entity, &sources) {
             let code = match entity.kind {
                 PmDcSketchEntityKind::Spline { .. } => InventorLossCode::SketchSplineCurveNative,
-                PmDcSketchEntityKind::MemberCurve { .. } => {
-                    InventorLossCode::SketchMemberCurveNative
-                }
+                PmDcSketchEntityKind::MemberCurve { ref data } => data.native_loss_code(),
                 PmDcSketchEntityKind::Ellipse { .. } => InventorLossCode::SketchEllipseCurveNative,
                 PmDcSketchEntityKind::Point { .. }
                 | PmDcSketchEntityKind::Line { .. }
@@ -264,7 +259,7 @@ pub(super) fn member_loss_counts<'a>(
 
 pub(crate) fn midpoint_supported(
     constraint: &super::PmDcSketchConstraint,
-    geometry: &SketchGeometry,
+    planar: Option<&PlanarCurve>,
 ) -> bool {
     let super::PmDcSketchConstraintKind::Midpoint { value, .. } = constraint.kind else {
         return false;
@@ -284,40 +279,9 @@ pub(crate) fn midpoint_supported(
             == crate::record_identity::RecordTypeId::from_bytes(super::MIDPOINT_TYPE)
         && super::constraint_maps_supported(constraint)
         && matches!(
-            geometry.definition(),
-            SketchGeometryDefinition::Line { .. } | SketchGeometryDefinition::Arc { .. }
+            planar,
+            Some(PlanarCurve::Line { .. } | PlanarCurve::Arc { .. })
         )
-}
-
-pub(super) fn midpoint_definition(
-    constraint: &super::PmDcSketchConstraint,
-    entity: crate::pmdc::PmDcReference,
-    point: crate::pmdc::PmDcReference,
-    point_entity: &SketchEntity,
-    curve_entity: &SketchEntity,
-) -> SketchConstraintDefinitionInput {
-    if midpoint_supported(constraint, &curve_entity.geometry) {
-        return SketchConstraintDefinitionInput::Midpoint {
-            point: SketchLocus::Entity(point_entity.id().clone()),
-            entity: curve_entity.id().clone(),
-        };
-    }
-    SketchConstraintDefinitionInput::Native {
-        native_kind: cadmpeg_core::nonblank_literal!("midpoint"),
-        native_state: Some(u64::from(constraint.header.state.cast_unsigned())),
-        native_flags: Some(u64::from(constraint.header.content.flags)),
-        native_properties: BTreeMap::new(),
-        entities: vec![curve_entity.id().clone(), point_entity.id().clone()],
-        parameter: None,
-        operands: vec![
-            super::native_operand(
-                constraint,
-                cadmpeg_core::nonblank_literal!("entity"),
-                entity,
-            ),
-            super::native_operand(constraint, cadmpeg_core::nonblank_literal!("point"), point),
-        ],
-    }
 }
 
 pub(crate) fn relation_loss(inventory: &SketchInventory) -> Option<LossNote> {
@@ -345,16 +309,16 @@ pub(crate) fn relation_loss(inventory: &SketchInventory) -> Option<LossNote> {
             let super::PmDcSketchConstraintKind::Midpoint { entity, .. } = constraint.kind else {
                 return false;
             };
-            let geometry = entity
+            let curve = entity
                 .record_ordinal()
                 .and_then(|ordinal| {
                     sources.get(&(constraint.identity.segment_token.as_str(), ordinal))
                 })
                 .and_then(Option::as_ref)
-                .and_then(|source| super::project_geometry(source, &sources));
-            geometry
+                .and_then(|source| super::read_geometry(source, &sources));
+            curve
                 .as_ref()
-                .is_none_or(|geometry| !midpoint_supported(constraint, geometry))
+                .is_none_or(|curve| !midpoint_supported(constraint, curve.planar.as_ref()))
         })
         .count();
     (count != 0).then(|| {

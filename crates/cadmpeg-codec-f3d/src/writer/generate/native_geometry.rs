@@ -244,7 +244,11 @@ fn native_procedural_surface_definition(
                 .iter()
                 .find(|surface| surface.id == construction.support)
                 .ok_or_else(|| CodecError::Malformed("deformable support is missing".into()))?;
-            if let Some(form) = &construction.cache.form() {
+            if let Some(form) = construction
+                .cache
+                .as_ref()
+                .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+            {
                 if form.revision.get() != 22_506 {
                     return Err(CodecError::Malformed(
                         "unsupported revision-gated deformable surface revision".into(),
@@ -558,17 +562,19 @@ fn native_procedural_surface_definition(
             bytes.push(0x10);
         }
         ProceduralSurfaceDefinition::Exact(definition_payload) => {
-            let spline = definition_payload.spline().to_raw();
+            let asm = definition_payload
+                .asm()
+                .map(cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::to_raw);
 
             native_surface_base(bytes, "spline")?;
             bytes.push(0x0f);
             native_ident(bytes, "exact_spl_sur")?;
-            match &spline {
-                cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
+            match &asm {
+                Some(cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Revision {
                     intervals,
                     extension,
                     form,
-                } => {
+                }) => {
                     native_i64(bytes, form.revision.get());
                     native_revision_surface_tail(
                         bytes,
@@ -583,11 +589,8 @@ fn native_procedural_surface_definition(
                     }
                     native_enum(bytes, *extension);
                 }
-                cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                    ranges,
-                    extension,
-                    ..
-                } => {
+                Some(cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy { .. })
+                | None => {
                     native_nurbs_surface(bytes, solved_cache)?;
                     native_solved_cache_fit_tolerance(
                         bytes,
@@ -596,12 +599,28 @@ fn native_procedural_surface_definition(
                             .cache_fit_tolerance()
                             .map(cadmpeg_ir::geometry::legacy_cache::FitTolerance::get),
                     )?;
-                    for range in ranges {
-                        for value in range {
-                            native_f64(bytes, *value);
-                        }
+                    for bound in definition_payload
+                        .parameter_ranges()
+                        .iter()
+                        .flatten()
+                        .flatten()
+                    {
+                        native_f64(bytes, bound.get());
                     }
-                    native_i64(bytes, *extension);
+                    // The Fusion record requires this integer. Zero is the
+                    // record of a source that states no ASM record.
+                    native_i64(
+                        bytes,
+                        match &asm {
+                            Some(
+                                cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
+                                    extension,
+                                    ..
+                                },
+                            ) => *extension,
+                            _ => 0,
+                        },
+                    );
                 }
             }
             bytes.push(0x10);
@@ -794,30 +813,13 @@ fn native_procedural_surface_definition(
                 .sections()
                 .each_ref()
                 .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw);
-            let revision_form = definition_payload
-                .revision_form()
-                .map(cadmpeg_ir::geometry::lofts::LoftRevisionForm::to_raw);
-            let parameters = definition_payload.parameters().to_raw();
-            let closures = definition_payload.closures();
-            let singularities = definition_payload.singularities();
-            let mode = definition_payload.mode();
-            let bridge = definition_payload
-                .bridge()
-                .iter()
-                .map(cadmpeg_ir::geometry::lofts::LoftBridgeToken::to_raw)
-                .collect::<Vec<_>>();
             encode_native_loft(
                 bytes,
                 target,
                 procedural,
                 crate::writer::generate::native_geometry::LoftSurfaceRecord {
                     sections: &sections,
-                    revision_form: revision_form.as_ref(),
-                    parameters: &parameters,
-                    closures,
-                    singularities,
-                    mode: *mode,
-                    bridge: &bridge,
+                    layout: &definition_payload.layout().to_raw(),
                     solved_cache: Some(solved_cache),
                 },
             )?;
@@ -1205,9 +1207,9 @@ fn native_procedural_surface_definition(
         ProceduralSurfaceDefinition::Offset(definition_payload) => {
             let support = definition_payload.support();
             let distance = definition_payload.distance();
-            let u_sense = definition_payload.u_sense();
-            let v_sense = definition_payload.v_sense();
-            let extension = &definition_payload.extension().to_raw();
+            let asm = definition_payload
+                .asm()
+                .map(cadmpeg_ir::geometry::OffsetAsm::to_raw);
             {
                 let support = target
                     .geometry
@@ -1220,8 +1222,8 @@ fn native_procedural_surface_definition(
                             procedural.id
                         ))
                     })?;
-                let extension_flags = match extension {
-                    cadmpeg_ir::geometry::OffsetExtension::Revision { form } => {
+                let (u_sense, v_sense, extension_flags) = match &asm {
+                    Some(cadmpeg_ir::geometry::OffsetAsm::Revision { form }) => {
                         native_surface_base(bytes, "spline")?;
                         bytes.push(0x0f);
                         native_ident(bytes, "off_spl_sur")?;
@@ -1245,20 +1247,35 @@ fn native_procedural_surface_definition(
                         bytes.push(0x10);
                         return Ok(true);
                     }
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy { flags, .. } => {
-                        legacy_extension_flag_run(*flags)
+                    Some(cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense,
+                        v_sense,
+                        flags,
+                        ..
+                    }) => (*u_sense, *v_sense, legacy_extension_flag_run(*flags)),
+                    // The record displaces along the cross product of the
+                    // embedded support's partial derivatives, and the support
+                    // ends at its knot rectangle. Zero senses and no extension
+                    // are that record.
+                    None => {
+                        if matches!(
+                            support.geometry.solved(),
+                            Some(SolvedSurfaceGeometry::Nurbs(nurbs)) if nurbs.normal_reversed()
+                        ) {
+                            return Err(CodecError::NotImplemented(
+                                "F3D offset surface writing does not encode a support whose normal is reversed"
+                                    .into(),
+                            ));
+                        }
+                        if definition_payload.linear_support_extension() == Some(true) {
+                            return Err(CodecError::NotImplemented(
+                                "F3D offset surface writing does not encode a support that continues in its tangent planes"
+                                    .into(),
+                            ));
+                        }
+                        (0, 0, Vec::new())
                     }
                 };
-                let u_sense = (*u_sense).ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "source-less F3D offset surface requires a U sense".into(),
-                    )
-                })?;
-                let v_sense = (*v_sense).ok_or_else(|| {
-                    CodecError::NotImplemented(
-                        "source-less F3D offset surface requires a V sense".into(),
-                    )
-                })?;
                 native_surface_base(bytes, "spline")?;
                 bytes.push(0x0f);
                 native_ident(
@@ -2282,7 +2299,8 @@ fn native_cacheless_procedural_surface_definition(
         ) {
             if construction
                 .cache
-                .form()
+                .as_ref()
+                .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
                 .is_some_and(|form| form.cache.parameterization().is_some())
             {
                 encode_native_sweep_surface(
@@ -2320,33 +2338,18 @@ fn native_cacheless_procedural_surface_definition(
         }
     }
     if let ProceduralSurfaceDefinition::Loft(definition_payload) = procedural.definition() {
-        if let (sections, Some(form), parameters, closures, singularities, mode, bridge) = (
-            definition_payload.sections(),
-            definition_payload.revision_form(),
-            definition_payload.parameters(),
-            definition_payload.closures(),
-            definition_payload.singularities(),
-            definition_payload.mode(),
-            definition_payload.bridge(),
-        ) {
+        if let Some(form) = definition_payload.revision_form() {
             if form.cache.parameterization().is_some() {
                 encode_native_loft(
                     bytes,
                     target,
                     procedural,
                     crate::writer::generate::native_geometry::LoftSurfaceRecord {
-                        sections: &sections
+                        sections: &definition_payload
+                            .sections()
                             .each_ref()
                             .map(cadmpeg_ir::geometry::lofts::LoftSection::to_raw),
-                        revision_form: Some(&form.to_raw()),
-                        parameters: &parameters.to_raw(),
-                        closures,
-                        singularities,
-                        mode: *mode,
-                        bridge: &bridge
-                            .iter()
-                            .map(cadmpeg_ir::geometry::lofts::LoftBridgeToken::to_raw)
-                            .collect::<Vec<_>>(),
+                        layout: &definition_payload.layout().to_raw(),
                         solved_cache: None,
                     },
                 )?;
@@ -2848,7 +2851,11 @@ fn encode_native_sweep_surface(
         solved_cache,
     } = input;
     let cache_fit_tolerance = procedural.cache_fit_tolerance();
-    if let Some(form) = &construction.cache.form() {
+    if let Some(form) = construction
+        .cache
+        .as_ref()
+        .and_then(cadmpeg_ir::geometry::legacy_cache::CacheContract::form)
+    {
         if let cadmpeg_ir::geometry::sweep_surfaces::SweepSurfaceLayout::LawDriven {
             mode,
             profile_range,
@@ -3342,12 +3349,7 @@ fn encode_native_sweep_surface(
 #[derive(Clone, Copy)]
 struct LoftSurfaceRecord<'a> {
     sections: &'a [cadmpeg_ir::geometry::lofts::LoftSection; 2],
-    revision_form: Option<&'a cadmpeg_ir::geometry::lofts::LoftRevisionForm>,
-    parameters: &'a cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters,
-    closures: &'a [i64; 2],
-    singularities: &'a [i64; 2],
-    mode: i64,
-    bridge: &'a [cadmpeg_ir::geometry::lofts::LoftBridgeToken],
+    layout: &'a cadmpeg_ir::geometry::surface_payloads::LoftLayout,
     solved_cache: Option<&'a NurbsSurface>,
 }
 
@@ -3357,58 +3359,63 @@ fn encode_native_loft(
     procedural: &cadmpeg_ir::geometry::ProceduralSurface,
     input: LoftSurfaceRecord<'_>,
 ) -> Result<(), CodecError> {
+    use cadmpeg_ir::geometry::surface_payloads::LoftClosure;
+
     let LoftSurfaceRecord {
         sections,
-        revision_form,
-        parameters,
-        closures,
-        singularities,
-        mode,
-        bridge,
+        layout,
         solved_cache,
     } = input;
-    if let Some(form) = revision_form {
-        let cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::RevisionRanges {
-            intervals,
-        } = parameters
-        else {
-            return Err(CodecError::Malformed(
-                "revision-gated loft requires revision-native parameter ranges".into(),
-            ));
-        };
-        native_surface_base(bytes, "spline")?;
-        bytes.push(0x0f);
-        native_ident(bytes, "loft_spl_sur")?;
-        native_i64(bytes, form.revision.get());
-        for section in sections {
-            native_loft_section(bytes, target, section, None)?;
-        }
-        for interval in intervals {
-            for bound in interval {
-                native_optional_f64(bytes, *bound);
+    let (ranges, closures, singularities, mode, bridge) = match layout {
+        cadmpeg_ir::geometry::surface_payloads::LoftLayout::Revision { closures, form } => {
+            native_surface_base(bytes, "spline")?;
+            bytes.push(0x0f);
+            native_ident(bytes, "loft_spl_sur")?;
+            native_i64(bytes, form.revision.get());
+            for section in sections {
+                native_loft_section(bytes, target, section, None)?;
             }
+            // The record stores V, then U. A reversed pair is the empty
+            // interval of an open direction.
+            let [u_closure, v_closure] = closures;
+            for closure in [v_closure, u_closure] {
+                let interval = match closure {
+                    LoftClosure::Open {} => [Some(1.0), Some(0.0)],
+                    LoftClosure::Closed {
+                        interval: Some(interval),
+                    } => *interval,
+                    LoftClosure::Closed { interval: None } | LoftClosure::Periodic {} => {
+                        return Err(CodecError::malformed(
+                            "a closed direction of a revision loft states no interval",
+                        ))
+                    }
+                };
+                for bound in interval {
+                    native_optional_f64(bytes, bound);
+                }
+            }
+            for flag in form.flags {
+                bytes.push(native_bool(flag));
+            }
+            for value in form.ints {
+                native_i64(bytes, value);
+            }
+            native_revision_tail_head(bytes, "loft surface", &form.cache, solved_cache)?;
+            native_revision_tail_discontinuities(bytes, &form.discontinuities)?;
+            bytes.push(native_bool(form.tail_flag));
+            bytes.push(0x10);
+            return Ok(());
         }
-        for flag in form.flags {
-            bytes.push(native_bool(flag));
-        }
-        for value in form.ints {
-            native_i64(bytes, value);
-        }
-        native_revision_tail_head(bytes, "loft surface", &form.cache, solved_cache)?;
-        native_revision_tail_discontinuities(bytes, &form.discontinuities)?;
-        bytes.push(native_bool(form.tail_flag));
-        bytes.push(0x10);
-        return Ok(());
-    }
-    native_surface_base(bytes, "spline")?;
-    let cadmpeg_ir::geometry::procedural_surfaces::SplineSurfaceParameters::OrderedRanges {
-        ranges,
-    } = parameters
-    else {
-        return Err(CodecError::Malformed(
-            "legacy loft requires ordered parameter ranges".into(),
-        ));
+        cadmpeg_ir::geometry::surface_payloads::LoftLayout::Legacy {
+            ranges,
+            closures,
+            singularities,
+            mode,
+            bridge,
+            cache: _,
+        } => (ranges, closures, singularities, mode, bridge),
     };
+    native_surface_base(bytes, "spline")?;
     bytes.push(0x0f);
     native_ident(bytes, "loft_spl_sur")?;
     for (section, range) in sections.iter().zip(ranges) {
@@ -3419,12 +3426,19 @@ fn encode_native_loft(
         native_f64(bytes, range[1]);
     }
     for closure in closures {
-        native_enum(bytes, *closure);
+        native_enum(
+            bytes,
+            match closure {
+                LoftClosure::Open {} => 0,
+                LoftClosure::Closed { .. } => 1,
+                LoftClosure::Periodic {} => 2,
+            },
+        );
     }
     for singularity in singularities {
         native_enum(bytes, *singularity);
     }
-    native_i64(bytes, mode);
+    native_i64(bytes, *mode);
     for token in bridge {
         match token {
             cadmpeg_ir::geometry::lofts::LoftBridgeToken::Boolean(value) => {
@@ -5405,7 +5419,7 @@ pub(crate) fn native_procedural_curve(
     }
     if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::Intersection {
         context,
-        discontinuity_flag,
+        asm,
         ..
     } = procedural.definition()
     {
@@ -5413,7 +5427,8 @@ pub(crate) fn native_procedural_curve(
         bytes.push(0x0f);
         native_ident(bytes, "int_int_cur")?;
         native_intcurve_support_context(bytes, target, context)?;
-        bytes.push(native_bool(*discontinuity_flag));
+        // The Fusion record always carries the boolean. An unstated ASM form is that record with false.
+        bytes.push(native_bool(asm.is_some_and(|form| form.discontinuity_flag)));
         native_nurbs_curve(bytes, solved_cache)?;
         write_cache_fit_tolerance(bytes);
         bytes.push(0x10);
@@ -5421,6 +5436,7 @@ pub(crate) fn native_procedural_curve(
     }
     if let cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition::SurfaceCurve {
         family,
+        ..
     } = procedural.definition()
     {
         let (name, context, tail) = match family {
@@ -5455,12 +5471,9 @@ pub(crate) fn native_procedural_curve(
         native_intcurve_base(bytes, reversed)?;
         bytes.push(0x0f);
         native_ident(bytes, name)?;
-        if let Some((tail, flag, second_flag)) = tail {
-            native_cache_first_curve_context(
-                bytes,
-                target,
-                context,
-                &cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+        let cache_first = match tail {
+            Some((tail, flag, second_flag)) => Some((
+                cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
                     revision: tail.revision(),
                     cache: tail.cache().to_raw(),
                     support_bounds: tail
@@ -5471,8 +5484,51 @@ pub(crate) fn native_procedural_curve(
                         .map(|value| value.map(cadmpeg_ir::scalar::FiniteReal::get)),
                     extension: tail.extension(),
                 },
-                Some(solved_cache),
-            )?;
+                flag,
+                second_flag,
+            )),
+            // The context-first record can hold a null slot, but this codec's
+            // reader refuses one there. A curve on one support takes the
+            // cache-first layout, whose other members are the writer's:
+            // revision 1, no bounds, extension 0 and a false flag. A parametric
+            // curve has two flags: the first is true where slot 1 holds the
+            // pcurve, and the second, false, does not promote the cache.
+            None if context
+                .sides()
+                .iter()
+                .any(|side| side.surface.is_none() || side.pcurve.is_none()) =>
+            {
+                refuse_support_pcurve_intervals(context)?;
+                let parametric = matches!(
+                    family,
+                    cadmpeg_ir::geometry::surface_curves::SurfaceCurveFamily::Parametric { .. }
+                );
+                let fit_tolerance = procedural.cache_fit_tolerance().ok_or_else(|| {
+                    CodecError::NotImplemented(
+                        "F3D surface-curve writing requires a fit tolerance where a support slot is empty"
+                            .into(),
+                    )
+                })?;
+                Some((
+                    cadmpeg_ir::geometry::surface_curves::CacheFirstCurveForm {
+                        revision: cadmpeg_ir::scalar::PositiveI64::try_from(1)
+                            .map_err(CodecError::malformed)?,
+                        cache:
+                            cadmpeg_ir::geometry::revision_forms::RevisionCacheForm::SolvedCache {
+                                fit_tolerance,
+                            },
+                        support_bounds: [[None; 4]; 2],
+                        solved_range: context.parameter_range().endpoints().map(Some),
+                        extension: 0,
+                    },
+                    parametric && context.sides()[0].pcurve.is_some(),
+                    parametric.then_some(false),
+                ))
+            }
+            None => None,
+        };
+        if let Some((form, flag, second_flag)) = cache_first {
+            native_cache_first_curve_context(bytes, target, context, &form, Some(solved_cache))?;
             bytes.push(native_bool(flag));
             if let Some(second_flag) = second_flag {
                 bytes.push(native_bool(second_flag));
@@ -6323,9 +6379,7 @@ mod pcurve_chart_tests {
     }
 }
 
-fn native_intcurve_support_context(
-    bytes: &mut Vec<u8>,
-    target: &CadIr,
+fn refuse_support_pcurve_intervals(
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
 ) -> Result<(), CodecError> {
     if context
@@ -6338,6 +6392,15 @@ fn native_intcurve_support_context(
                 .into(),
         ));
     }
+    Ok(())
+}
+
+fn native_intcurve_support_context(
+    bytes: &mut Vec<u8>,
+    target: &CadIr,
+    context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
+) -> Result<(), CodecError> {
+    refuse_support_pcurve_intervals(context)?;
     for side in context.sides() {
         if let Some(surface_id) = &side.surface {
             let surface = target
@@ -6380,17 +6443,7 @@ fn native_intcurve_support_context(
     for value in context.parameter_range().endpoints() {
         native_f64(bytes, value);
     }
-    for discontinuities in context.discontinuities() {
-        native_i64(
-            bytes,
-            i64::try_from(discontinuities.len()).map_err(|_| {
-                CodecError::NotImplemented("discontinuity count exceeds i64".into())
-            })?,
-        );
-        for value in discontinuities {
-            native_f64(bytes, value.get());
-        }
-    }
+    write_intcurve_discontinuities(bytes, context.discontinuities())?;
     Ok(())
 }
 
@@ -6403,16 +6456,7 @@ fn native_law_version_context(
     context: &cadmpeg_ir::geometry::intersection_curves::IntcurveSupportContext,
     parameter_range: [Option<cadmpeg_ir::scalar::FiniteReal>; 2],
 ) -> Result<(), CodecError> {
-    if context
-        .sides()
-        .iter()
-        .any(|side| side.pcurve_parameter_range().is_some())
-    {
-        return Err(CodecError::NotImplemented(
-            "F3D intcurve writing does not encode independent support-pcurve parameter intervals"
-                .into(),
-        ));
-    }
+    refuse_support_pcurve_intervals(context)?;
     for side in context.sides() {
         if let Some(surface_id) = &side.surface {
             let surface = target
@@ -6455,7 +6499,18 @@ fn native_law_version_context(
     for bound in parameter_range {
         native_optional_f64(bytes, bound.map(cadmpeg_ir::scalar::FiniteReal::get));
     }
-    for discontinuities in context.discontinuities() {
+    write_intcurve_discontinuities(bytes, context.discontinuities())?;
+    Ok(())
+}
+
+/// The Fusion intcurve record always carries three discontinuity arrays.
+/// An unstated list is that record with three empty arrays.
+fn write_intcurve_discontinuities(
+    bytes: &mut Vec<u8>,
+    lanes: Option<&[Vec<cadmpeg_ir::scalar::FiniteReal>; 3]>,
+) -> Result<(), CodecError> {
+    let empty = [Vec::new(), Vec::new(), Vec::new()];
+    for discontinuities in lanes.unwrap_or(&empty) {
         native_i64(
             bytes,
             i64::try_from(discontinuities.len()).map_err(|_| {
@@ -6868,17 +6923,7 @@ fn native_cache_first_curve_context(
     for value in form.solved_range {
         native_optional_f64(bytes, value);
     }
-    for discontinuities in context.discontinuities() {
-        native_i64(
-            bytes,
-            i64::try_from(discontinuities.len()).map_err(|_| {
-                CodecError::NotImplemented("discontinuity count exceeds i64".into())
-            })?,
-        );
-        for value in discontinuities {
-            native_f64(bytes, value.get());
-        }
-    }
+    write_intcurve_discontinuities(bytes, context.discontinuities())?;
     native_i64(bytes, form.extension);
     Ok(())
 }

@@ -16,11 +16,11 @@ use cadmpeg_core::decode::{u64_from_index, ArenaClass, DecodeContext};
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{
-    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureMap2d, TextureRef,
+    Appearance, AppearanceBinding, AppearanceTarget, BumpMap, TextureAssetId, TextureMap2d,
+    TextureRef,
 };
 use cadmpeg_ir::assets::{Asset, AssetContent, AssetData};
 use cadmpeg_ir::codec::DecodeBody;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::{
     NurbsCurve, NurbsPoleGrid, NurbsPoles3, NurbsSurface, NurbsSurfaceAxis,
 };
@@ -32,7 +32,7 @@ use cadmpeg_ir::products::{
     ExternalDocument, Occurrence, ProductDefinition, ProductDefinitionKind, Storage,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
+use cadmpeg_ir::scalar::{Angle, FiniteReal};
 use cadmpeg_ir::tessellation::{
     MeshColors, Meshed, ShadedTriangle, ShadedVertex, Tessellation, TessellationMesh,
     TessellationTriangleGroup, TextureCoordinateAddressing, TextureCoordinates,
@@ -42,6 +42,7 @@ use cadmpeg_ir::topology::{
 };
 use cadmpeg_ir::transform::Transform;
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::unknown::part::{dropped_with, Cause, GivenUpRecord};
 use cadmpeg_ir::up_axis::UpAxis;
 use cadmpeg_ir::CadIr;
@@ -77,6 +78,8 @@ const MESH_VERTEX_BYTES: usize = 48;
 const MESH_TRIANGLE_BYTES: usize = 12;
 /// Bytes one texture-coordinate value holds.
 const MESH_COORDINATE_BYTES: usize = 16;
+/// Bytes one mesh color value holds.
+const MESH_COLOR_BYTES: usize = 32;
 
 /// The stage metrics of a layer (spec §10.1).
 #[derive(Debug, Clone, PartialEq)]
@@ -313,7 +316,7 @@ struct Builder<'s, 'l, 'c, 'a> {
     /// Joint prims, resolved after every occurrence exists.
     pending_joints: Vec<physics::PendingJoint>,
     /// The design joint feature stated for each joint.
-    joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::features::FeatureId>,
+    joint_features: BTreeMap<cadmpeg_ir::products::JointId, cadmpeg_ir::design::ids::FeatureId>,
     pending_physx: Vec<physx::PendingSettings>,
     admitted: u64,
     transferred: bool,
@@ -595,7 +598,6 @@ impl Builder<'_, '_, '_, '_> {
         );
         occurrence.name = Some(display_name(prim).to_owned());
         occurrence.visible = visible;
-        occurrence.native_ref = Some(prim.path.clone());
         self.ir.model.occurrences.push(occurrence);
         self.owned
             .entry(owner.map(str::to_owned))
@@ -634,16 +636,6 @@ impl Builder<'_, '_, '_, '_> {
             let mut occurrence =
                 Occurrence::new(id.clone(), prototype, Some(Transform::identity()));
             occurrence.name = Some(external.asset.clone());
-            occurrence.native_ref = Some(format!(
-                "{} {} @{}@",
-                prim.path,
-                if external.payload {
-                    "payload"
-                } else {
-                    "reference"
-                },
-                external.asset
-            ));
             self.ir.model.occurrences.push(occurrence);
             self.owned
                 .entry(Some(definition.clone()))
@@ -762,17 +754,19 @@ impl Builder<'_, '_, '_, '_> {
             label: None,
             description: prim.metadata_text("documentation").map(str::to_owned),
             part_number: None,
+            title: None,
             bom_properties: BTreeMap::new(),
-            bodies,
-            sketches: Vec::new(),
-            native_ref: Some(prim.path.clone()),
             generated_from: None,
+            bodies,
+            native_ref: None,
             storage: cadmpeg_ir::products::Storage::Embedded,
             occurrences: Vec::new(),
             instance_bodies: Vec::new(),
-            representations: Vec::new(),
+            representations: None,
+            default_representation: None,
             units: None,
             general_tolerance: None,
+            unstated: None,
             active: None,
         });
         self.admit("usd_definition")
@@ -859,13 +853,26 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
+    /// The color space that a gprim's `primvars:displayColor` is stated in.
+    fn display_color_space(&mut self, prim: &Prim<'_>) -> crate::color::ColorSpace {
+        if prim.has_attribute("primvars:displayColor") {
+            crate::color::color_space(self.stage, prim, "primvars:displayColor", &mut self.issues)
+        } else {
+            crate::color::ColorSpace::Linear
+        }
+    }
+
     /// The body color a gprim's constant display color states.
     fn display_color(&mut self, prim: &Prim<'_>) -> Option<Color> {
+        let space = self.display_color_space(prim);
+        if space == crate::color::ColorSpace::Unsupported {
+            return None;
+        }
         let (color, dropped) = crate::schema::mesh::display_color(prim, &mut self.issues);
         if dropped {
             self.tallies.display_colors.insert(prim.path.clone());
         }
-        color.and_then(color_from_values)
+        color.and_then(|values| color_from_values(values, Some(space)))
     }
 
     fn body(&mut self, prim: &Prim<'_>, key: &str, kind: BodyKind) {
@@ -877,7 +884,6 @@ impl Builder<'_, '_, '_, '_> {
             name: Some(definition_name(prim, key).to_owned()),
             color,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }
@@ -906,6 +912,11 @@ impl Builder<'_, '_, '_, '_> {
             .iter()
             .map(|set| set.values.len())
             .sum();
+        // A color space that no conversion reaches leaves the mesh uncolored.
+        let space = match self.display_color_space(prim) {
+            crate::color::ColorSpace::Unsupported => None,
+            space => Some(space),
+        };
         self.ctx.retain_bytes(
             u64_from_index(
                 mesh.points.len() * MESH_VERTEX_BYTES
@@ -914,7 +925,7 @@ impl Builder<'_, '_, '_, '_> {
                     + mesh
                         .colors
                         .as_ref()
-                        .map_or(0, |(_, values)| values.len() * 32),
+                        .map_or(0, |(_, values)| values.len() * MESH_COLOR_BYTES),
             ),
             RETAIN_MESH,
         )?;
@@ -931,7 +942,7 @@ impl Builder<'_, '_, '_, '_> {
         if mesh.subdivision.is_some() {
             self.tallies.subdivision += 1;
         }
-        let tessellation = match self.tessellation(key, &mesh) {
+        let tessellation = match self.tessellation(key, &mesh, space) {
             Ok(tessellation) => tessellation,
             Err(reason) => {
                 self.give_up_mesh(prim, key, Cause::Undecoded, reason, &mesh.subsets);
@@ -943,7 +954,9 @@ impl Builder<'_, '_, '_, '_> {
                 .display_colors
                 .insert(format!("{}:primvars:{name}", prim.path));
         }
-        let color = mesh.color.and_then(color_from_values);
+        let color = mesh
+            .color
+            .and_then(|values| color_from_values(values, space));
         self.ir
             .model
             .tessellations
@@ -1010,7 +1023,12 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    fn tessellation(&self, key: &str, mesh: &MeshData) -> Result<Tessellation, String> {
+    fn tessellation(
+        &self,
+        key: &str,
+        mesh: &MeshData,
+        space: Option<crate::color::ColorSpace>,
+    ) -> Result<Tessellation, String> {
         let points: Vec<FinitePoint3> = mesh
             .points
             .iter()
@@ -1095,13 +1113,17 @@ impl Builder<'_, '_, '_, '_> {
                 })
             })
             .collect::<Result<Vec<_>, &str>>()?;
-        let colors = mesh.colors.as_ref().map(|(addressing, values)| MeshColors {
-            addressing: *addressing,
-            values: values
-                .iter()
-                .filter_map(|value| color_from_values(*value))
-                .collect(),
-        });
+        let colors = match (mesh.colors.as_ref(), space) {
+            (Some((addressing, values)), Some(space)) => Some(MeshColors {
+                addressing: *addressing,
+                values: values
+                    .iter()
+                    .map(|value| color_from_values(*value, Some(space)))
+                    .collect::<Option<_>>()
+                    .ok_or("a color is not a unit fraction")?,
+            }),
+            _ => None,
+        };
         Tessellation::from_parts(crate::ids::tessellation(key), lanes, Vec::new())
             .and_then(|tessellation| tessellation.with_triangle_groups(groups))
             .and_then(|tessellation| tessellation.with_texture_coordinates(coordinates))
@@ -1135,8 +1157,7 @@ impl Builder<'_, '_, '_, '_> {
             target: target.into(),
             appearance,
             precedence: None,
-            source_entity_id: Some(surface.material),
-            object_type: None,
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1192,8 +1213,7 @@ impl Builder<'_, '_, '_, '_> {
             .into(),
             appearance,
             precedence: None,
-            source_entity_id: Some(surface.material),
-            object_type: None,
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::new(),
             native_ref: None,
@@ -1252,7 +1272,7 @@ impl Builder<'_, '_, '_, '_> {
                     media_type: image_media_type(&texture.file)
                         .and_then(|media| NonBlankString::new(media.to_owned())),
                     content,
-                    native_ref: Some(texture.file.clone()),
+                    native_ref: None,
                 });
             }
             let slot_name = match (slot.kind, texture.channel) {
@@ -1261,31 +1281,33 @@ impl Builder<'_, '_, '_, '_> {
             };
             let real = |value: f64| FiniteReal::new(value).unwrap_or(FiniteReal::ZERO);
             out.push(TextureRef {
-                asset_guid: asset.to_string(),
+                asset_guid: TextureAssetId::Asset(asset),
                 slot: slot_name,
                 schema: texture.node.clone(),
                 paths: vec![texture.file.clone()],
                 urn: None,
                 mapping: TextureMap2d {
-                    map_channel: 0,
-                    uvw_source: 0,
-                    u_offset: real(texture.translation[0]),
-                    v_offset: real(texture.translation[1]),
-                    u_scale: real(texture.scale[0]),
-                    v_scale: real(texture.scale[1]),
-                    rotation: Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
-                    repeat_u: texture.repeat[0],
-                    repeat_v: texture.repeat[1],
-                    real_world_offset_x: Length::ZERO,
-                    real_world_offset_y: Length::ZERO,
-                    real_world_scale_x: Length::ZERO,
-                    real_world_scale_y: Length::ZERO,
+                    map_channel: None,
+                    uvw_source: None,
+                    u_offset: Some(real(texture.translation[0])),
+                    v_offset: Some(real(texture.translation[1])),
+                    u_scale: Some(real(texture.scale[0])),
+                    v_scale: Some(real(texture.scale[1])),
+                    rotation: Some(
+                        Angle::new(texture.rotation.to_radians()).unwrap_or(Angle::ZERO),
+                    ),
+                    repeat_u: Some(texture.repeat[0]),
+                    repeat_v: Some(texture.repeat[1]),
+                    real_world_offset_x: None,
+                    real_world_offset_y: None,
+                    real_world_scale_x: None,
+                    real_world_scale_y: None,
                     coordinates: texture.coordinates.clone().and_then(NonBlankString::new),
                 },
                 bump: (slot.kind == SlotKind::Normal).then_some(BumpMap {
-                    normal_map: true,
-                    depth: Length::ZERO,
-                    normal_scale: FiniteReal::ONE,
+                    normal_map: Some(true),
+                    depth: None,
+                    normal_scale: None,
                 }),
             });
         }
@@ -1370,7 +1392,6 @@ impl Builder<'_, '_, '_, '_> {
                 geometry: CurveGeometry::Solved(SolvedCurveGeometry::Nurbs(nurbs)),
                 parameter_range,
                 source_object: None,
-                native_ref: None,
             });
             let start_vertex = crate::ids::vertex(key, ordinal, 0);
             let end_vertex = if closed {
@@ -1393,7 +1414,6 @@ impl Builder<'_, '_, '_, '_> {
                     id: vertex,
                     point,
                     tolerance: None,
-                    native_ref: None,
                 });
             }
             let edge = crate::ids::edge(key, ordinal);
@@ -1405,7 +1425,6 @@ impl Builder<'_, '_, '_, '_> {
                     end_vertex,
                 )),
                 tolerance: None,
-                native_ref: None,
             });
             edges.push(edge);
             self.admit("usd_curve")?;
@@ -1538,7 +1557,6 @@ impl Builder<'_, '_, '_, '_> {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Nurbs(surface)),
             source_object: None,
-            native_ref: None,
         });
         let face = crate::ids::face(key);
         let region = crate::ids::region(key);
@@ -1556,7 +1574,6 @@ impl Builder<'_, '_, '_, '_> {
             name: None,
             color: None,
             tolerance: None,
-            native_ref: None,
         });
         let shell_record = Shell::new(shell.clone(), region.clone());
         self.ir.geometry.shells.push(shell_record);
@@ -1710,7 +1727,12 @@ fn base_color(surface: &SurfaceShader) -> ([f64; 3], f64) {
 fn surface_appearance(surface: &SurfaceShader) -> Appearance {
     let ([r, g, b], opacity) = base_color(surface);
     let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
-    let base_color = Color::new(channel(r), channel(g), channel(b), channel(opacity));
+    let base_color = (!surface.base_color_unsupported)
+        .then(|| {
+            let rgb = [r, g, b].map(channel).map(crate::color::encode);
+            Color::new(rgb[0], rgb[1], rgb[2], channel(opacity))
+        })
+        .flatten();
     let mut properties = BTreeMap::new();
     for (input, value) in &surface.inputs {
         let suffixes: &[&str] = match value.len() {
@@ -1739,7 +1761,6 @@ fn surface_appearance(surface: &SurfaceShader) -> Appearance {
         base_color,
         properties,
         textures: Vec::new(),
-        native_ref: None,
     }
 }
 
@@ -1862,6 +1883,14 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
         format!(
             "prim metadata was not transferred: {}",
             counted(&tallies.metadata)
+        ),
+    );
+    push(
+        UsdLossCode::MetadataNotTransferred,
+        !issues.color_spaces.is_empty(),
+        format!(
+            "no neutral color was stated for unconverted color spaces: {}",
+            joined(issues.color_spaces.iter().cloned())
         ),
     );
     push(
@@ -2125,9 +2154,20 @@ fn tally_losses(tallies: &Tallies, issues: &Issues, metrics: &Metrics) -> Vec<Lo
     losses
 }
 
-fn color_from_values([r, g, b, a]: [f64; 4]) -> Option<Color> {
+/// The CADIR color of `values`, which `space` states. A color space that no
+/// conversion reaches has no color.
+fn color_from_values(
+    [r, g, b, a]: [f64; 4],
+    space: Option<crate::color::ColorSpace>,
+) -> Option<Color> {
     let channel = |value: f64| f64::from(crate::text::value::round_f32(value.clamp(0.0, 1.0)));
-    Color::new(channel(r), channel(g), channel(b), channel(a))
+    let mut rgb = [r, g, b].map(channel);
+    match space? {
+        crate::color::ColorSpace::Linear => rgb = rgb.map(crate::color::encode),
+        crate::color::ColorSpace::Srgb => {}
+        crate::color::ColorSpace::Unsupported => return None,
+    }
+    Color::new(rgb[0], rgb[1], rgb[2], channel(a))
 }
 
 #[cfg(test)]

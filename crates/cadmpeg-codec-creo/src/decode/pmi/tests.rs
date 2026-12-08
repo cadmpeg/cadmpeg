@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use cadmpeg_ir::pmi::modifiers::DatumModifier;
+
 use super::{datum_part, text_magnitude};
 
 const VALUE_TOLERANCE: f64 = 1.0e-12;
@@ -59,11 +61,11 @@ fn reads_composite_segment_magnitudes_from_the_text() {
 fn reads_datum_material_modifiers_from_labels() {
     assert_eq!(
         datum_part("EⓂ"),
-        Some(("E", Some("maximum_material_requirement")))
+        Some(("E", Some(DatumModifier::MaximumMaterialRequirement)))
     );
     assert_eq!(
         datum_part("HⓁ"),
-        Some(("H", Some("least_material_requirement")))
+        Some(("H", Some(DatumModifier::LeastMaterialRequirement)))
     );
     assert_eq!(datum_part("A"), Some(("A", None)));
     assert_eq!(datum_part("A?"), None);

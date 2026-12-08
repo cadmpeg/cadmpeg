@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Geometric validation-property decoding into declared measures.
+//! Geometric validation-property decoding into declared measures, and the
+//! material properties of parts.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -10,10 +11,10 @@ use cadmpeg_ir::declared_measures::{
     DeclaredMeasure, DeclaredQuantity, DeclaredTarget, MeasureBasis,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::{DeclaredMeasureId, IdentityKey, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::FiniteReal;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::unknown::part::Cause;
 
 use crate::ids::{self, kind};
@@ -45,14 +46,21 @@ pub(super) fn decode(
     ir: &mut CadIr,
     ctx: &DecodeContext<'_>,
 ) -> Result<StageOutcome<()>, CodecError> {
-    if !exchange.has_entity("PROPERTY_DEFINITION")
-        || !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION")
-    {
+    if !exchange.has_entity("PROPERTY_DEFINITION") {
         return Ok(StageOutcome {
             value: (),
             claims: HashSet::new(),
             notes: Vec::new(),
             losses: Vec::new(),
+        });
+    }
+    if !exchange.has_entity("PROPERTY_DEFINITION_REPRESENTATION") {
+        let (claims, losses) = materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+        return Ok(StageOutcome {
+            value: (),
+            claims,
+            notes: Vec::new(),
+            losses,
         });
     }
     let mut losses = Vec::new();
@@ -150,7 +158,7 @@ pub(super) fn decode(
             if given_up_items.contains(&item_id) {
                 continue;
             }
-            let Some(item) = exchange.records().get(&item_id) else {
+            let Some(item) = exchange.records().get(item_id) else {
                 continue;
             };
             if item.partial("CARTESIAN_POINT").is_some() {
@@ -186,8 +194,7 @@ pub(super) fn decode(
                 IdentityKey::from(property_id).dash(item_id),
             ));
             let mut measure = DeclaredMeasure::new(id.clone(), target.clone(), quantity)
-                .with_basis(MeasureBasis::Validation)
-                .with_native_ref(format!("#{item_id}"));
+                .with_basis(MeasureBasis::Validation);
             if let Some(description) = description {
                 measure = measure.with_label(description.clone());
             }
@@ -243,6 +250,10 @@ pub(super) fn decode(
     ir.model.attributes.retain(|attribute| {
         !matches!(&attribute.target.entity, AttributeTarget::Point(point) if removed_points.contains(point.as_str()))
     });
+    let (material_claims, mut material_losses) =
+        materials::decode(exchange, definitions_by_shape, ir, ctx)?;
+    typed.extend(material_claims);
+    losses.append(&mut material_losses);
     Ok(StageOutcome {
         value: (),
         claims: typed,
@@ -300,14 +311,26 @@ fn aspect_items(
         let Some(aspect) = usage.parameters.get(2).and_then(ValueExt::reference) else {
             continue;
         };
-        let identified = match usage.parameters.get(4) {
-            Some(Value::Reference(item)) => vec![*item],
-            Some(Value::List(values)) => values.iter().filter_map(ValueExt::reference).collect(),
-            _ => continue,
+        let Some(identified) = usage.parameters.get(4).and_then(identified_items) else {
+            continue;
         };
         items.entry(aspect).or_default().extend(identified);
     }
     items
+}
+
+/// The items that an item usage identifies: one item, a list of items, or a
+/// typed aggregate of them such as `SET_REPRESENTATION_ITEM((#1,#2))`.
+fn identified_items(value: &Value) -> Option<Vec<u64>> {
+    let items = |value: &Value| match value {
+        Value::Reference(item) => Some(vec![*item]),
+        Value::List(values) => Some(values.iter().filter_map(ValueExt::reference).collect()),
+        _ => None,
+    };
+    match value {
+        Value::Typed(_, inner) => items(inner),
+        value => items(value),
+    }
 }
 
 /// The bodies that the property definition `definition` names.
@@ -318,7 +341,7 @@ fn resolve_target(
     definitions_by_shape: &BTreeMap<u64, ProductDefinitionId>,
     aspect_items: &BTreeMap<u64, BTreeSet<u64>>,
 ) -> DeclaredTarget {
-    let Some(record) = exchange.records().get(&definition) else {
+    let Some(record) = exchange.records().get(definition) else {
         return DeclaredTarget::Unresolved;
     };
     if record.partial("PRODUCT_DEFINITION_SHAPE").is_some() {
@@ -337,7 +360,7 @@ fn resolve_target(
     };
     let mut bodies = BTreeSet::new();
     for item in items {
-        let placement = exchange.records().get(item).is_some_and(|record| {
+        let placement = exchange.records().get(*item).is_some_and(|record| {
             record.partial("AXIS2_PLACEMENT_3D").is_some()
                 || record.partial("AXIS2_PLACEMENT_2D").is_some()
         });
@@ -484,7 +507,7 @@ fn measure_scale(
     ctx: &DecodeContext<'_>,
 ) -> Result<Option<f64>, CodecError> {
     let resolved = measure_unit(record)
-        .and_then(|unit| exchange.records().get(&unit))
+        .and_then(|unit| exchange.records().get(unit))
         .and_then(derived_unit_elements)
         .and_then(ValueExt::list);
     let resolved = if let Some(elements) = resolved {
@@ -492,7 +515,7 @@ fn measure_scale(
         let mut dimension = 0.0;
         for element in elements {
             let fields = (|| {
-                let element = exchange.records().get(&element.reference()?)?;
+                let element = exchange.records().get(element.reference()?)?;
                 let element = element.partial("DERIVED_UNIT_ELEMENT")?;
                 Some((
                     element.parameters.first()?.reference()?,
@@ -574,7 +597,7 @@ fn derived_unit_elements(record: &RawRecord) -> Option<&Value> {
 
 fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) {
     typed.insert(id);
-    let Some(record) = exchange.records().get(&id) else {
+    let Some(record) = exchange.records().get(id) else {
         return;
     };
     let Some(elements) = derived_unit_elements(record).and_then(ValueExt::list) else {
@@ -584,7 +607,7 @@ fn collect_unit_records(id: u64, exchange: &Exchange, typed: &mut HashSet<u64>) 
         typed.insert(element);
         if let Some(base) = exchange
             .records()
-            .get(&element)
+            .get(element)
             .and_then(|record| record.partial("DERIVED_UNIT_ELEMENT"))
             .and_then(|record| record.parameters.first())
             .and_then(ValueExt::reference)
@@ -617,6 +640,8 @@ fn collect_validation_references(
     }
     Ok(())
 }
+
+mod materials;
 
 #[cfg(test)]
 mod tests;

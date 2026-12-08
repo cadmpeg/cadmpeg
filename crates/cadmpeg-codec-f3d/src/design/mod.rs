@@ -10,25 +10,38 @@ pub(crate) mod body;
 pub(crate) mod components;
 pub(crate) mod configurations;
 pub(crate) mod constraints;
+pub(crate) mod datum;
 pub(crate) mod decode;
 pub(crate) mod dimensions;
 pub(crate) mod edge_resolve;
+pub(crate) mod extrude_travel;
+pub(crate) mod extrusions;
 pub(crate) mod face_resolve;
 pub(crate) mod feature_project;
+pub(crate) mod features;
 pub(crate) mod geometry;
 pub(crate) mod owners;
+pub(crate) mod parameters;
+pub(crate) mod patch;
 pub(crate) mod position;
 pub(crate) mod presentation;
+pub(crate) mod primitive;
 pub(crate) mod profile_select;
+pub(crate) mod profiles;
 mod relation_kinds;
+pub(crate) mod revolutions;
 pub(crate) mod sketch_names;
 pub(crate) mod sketch_project;
 pub(crate) mod sketch_text_extrude;
+pub(crate) mod sketches;
+pub(crate) mod stored_results;
+pub(crate) mod swept_selections;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 mod text;
+pub(crate) mod treatment_sets;
 
 use crate::records::recipes::ConstructionRecipeKind;
 
@@ -144,6 +157,7 @@ pub(crate) fn design_feature_family(
         | Kind::CopyPaste
         | Kind::JointOrigin
         | Kind::MotionLink
+        | Kind::GeometricRelationship
         | Kind::BaseFlange
         | Kind::SplitFace
         | Kind::PathPattern
@@ -154,7 +168,9 @@ pub(crate) fn design_feature_family(
         | Kind::SurfaceUntrim
         | Kind::UnStitch
         | Kind::RemoveBody
-        | Kind::ReverseNormal => None,
+        | Kind::ReverseNormal
+        | Kind::Rib
+        | Kind::Web => None,
     }
 }
 
@@ -211,3 +227,16 @@ pub(crate) const fn construction_recipe_family_name_len(kind: ConstructionRecipe
 }
 
 mod json_value;
+
+/// The one value of each key of `items`.
+pub(crate) fn unique<K: Eq + std::hash::Hash, V>(
+    items: impl Iterator<Item = (K, V)>,
+) -> std::collections::HashMap<K, Option<V>> {
+    let mut map = std::collections::HashMap::new();
+    for (key, value) in items {
+        map.entry(key)
+            .and_modify(|held| *held = None)
+            .or_insert(Some(value));
+    }
+    map
+}

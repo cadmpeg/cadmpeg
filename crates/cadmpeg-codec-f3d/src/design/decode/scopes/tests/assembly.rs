@@ -1021,6 +1021,7 @@ fn as_built_378_alignment_reads_wide_locators() {
                     .collect::<Vec<_>>(),
                 );
                 draft.paired_byte_offset = draft.byte_offset + draft.frame_length;
+                draft.reference_count_offset = draft.byte_offset + 163 + 11 * u64::from(count);
                 draft.layout_fixture_references();
                 draft.layout_fixture_tail();
             })
@@ -1072,6 +1073,9 @@ fn as_built_378_alignment_reads_wide_locators() {
             bytes[at] = 1;
             bytes[at + 1..at + 5].copy_from_slice(&locator_record_index.to_le_bytes());
         }
+        let joint_at = 73 + extra;
+        bytes[joint_at] = 1;
+        bytes[joint_at + 1..joint_at + 5].copy_from_slice(&(scope_record_index - 1).to_le_bytes());
         push_header(&mut bytes, b"264", scope_record_index);
         bytes.resize(frame_length + 30, 0);
         push_wide_operand_path(

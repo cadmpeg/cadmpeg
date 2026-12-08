@@ -2,10 +2,12 @@
 //! Design-history unit tests over synthesized `FCStd` archives.
 
 pub(crate) mod booleans_patterns;
+pub(crate) mod conic_angles;
 pub(crate) mod construction;
 mod first_feature;
 mod history;
 pub(crate) mod holes_extrude;
+mod legacy_picks;
 mod ordering;
 mod part_extrusion_direction;
 mod pocket_direction;
@@ -15,8 +17,6 @@ mod resource_admission;
 mod revolution;
 pub(crate) mod sketches;
 mod taper;
-
-use cadmpeg_ir::features::FeatureDefinition;
 
 #[test]
 fn singular_reference_link_keeps_one_selector_and_rejects_two() {
@@ -71,35 +71,6 @@ fn a_sketch_placement_of_another_runtime_type_leaves_the_frame_unresolved() {
     };
     assert!(super::sketch_frame(&[&property]).is_none());
     assert!(super::sketch_frame(&[]).is_some());
-}
-
-/// Feature definition selected by exact feature name.
-fn definition<'a>(
-    result: &'a cadmpeg_ir::codec::DecodeResult,
-    name: &str,
-) -> &'a FeatureDefinition {
-    result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some(name))
-        .unwrap_or_else(|| panic!("missing {name}"))
-        .evaluation
-        .definition()
-}
-
-/// Definition of the single `Extrusion` feature.
-fn extrusion_definition(result: &cadmpeg_ir::codec::DecodeResult) -> &FeatureDefinition {
-    result
-        .ir()
-        .model
-        .features
-        .iter()
-        .find(|feature| feature.name.as_deref() == Some("Extrusion"))
-        .expect("extrusion feature")
-        .evaluation
-        .definition()
 }
 
 #[test]

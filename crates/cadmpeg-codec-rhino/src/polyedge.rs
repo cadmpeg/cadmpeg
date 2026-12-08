@@ -2,15 +2,12 @@
 //! Persistent polyedge-reference construction decoding.
 
 use crate::loss::Diagnostics;
-use cadmpeg_core::serde_erase::json;
 use std::ops::Range;
 
 use cadmpeg_core::decode::View;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::FiniteVector;
-use serde::ser::{SerializeMap, SerializeSeq};
-use serde::{Serialize, Serializer};
 
 use crate::mesh::MeshExpand;
 
@@ -49,8 +46,8 @@ pub(crate) struct EdgeDomains<D = [f64; 2]> {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct PersistentReference {
     pub(crate) object_id: Uuid,
-    component: [i32; 2],
-    domains: EdgeDomains<FiniteVector<2>>,
+    pub(crate) component: [i32; 2],
+    pub(crate) domains: EdgeDomains<FiniteVector<2>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -293,58 +290,6 @@ pub(crate) fn decode(
         parameters,
         segments,
     })
-}
-
-struct SemanticJson<'a>(&'a PersistentPolyEdge);
-
-impl Serialize for SemanticJson<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(3))?;
-        map.serialize_entry("kind", "polyedge_reference")?;
-        map.serialize_entry("parameters", &self.0.parameters)?;
-        map.serialize_entry("segments", &SemanticSegments(&self.0.segments))?;
-        map.end()
-    }
-}
-
-struct SemanticSegments<'a>(&'a [Segment<PersistentReference, FiniteVector<2>>]);
-
-impl Serialize for SemanticSegments<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut sequence = serializer.serialize_seq(Some(self.0.len()))?;
-        for segment in self.0 {
-            sequence.serialize_element(&SemanticSegment(segment))?;
-        }
-        sequence.end()
-    }
-}
-
-struct SemanticSegment<'a>(&'a Segment<PersistentReference, FiniteVector<2>>);
-
-impl Serialize for SemanticSegment<'_> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut map = serializer.serialize_map(Some(7))?;
-        map.serialize_entry("component", &self.0.reference.component)?;
-        map.serialize_entry("domain", &self.0.domain)?;
-        map.serialize_entry("edge_domain", &self.0.reference.domains.edge)?;
-        map.serialize_entry("object_id", &SemanticUuid(self.0.reference.object_id))?;
-        map.serialize_entry("proxy_domain", &self.0.proxy_domain)?;
-        map.serialize_entry("reversed", &self.0.reversed)?;
-        map.serialize_entry("trim_domain", &self.0.reference.domains.trim)?;
-        map.end()
-    }
-}
-
-struct SemanticUuid(Uuid);
-
-impl Serialize for SemanticUuid {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_str(&self.0)
-    }
-}
-
-pub(crate) fn semantic_json(polyedge: &PersistentPolyEdge) -> Option<String> {
-    json::to_string(&SemanticJson(polyedge)).ok()
 }
 
 #[cfg(test)]

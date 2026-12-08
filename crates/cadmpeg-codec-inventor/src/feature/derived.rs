@@ -59,6 +59,14 @@ pub(super) fn parser(
     mut source: View<'_>,
     version: u8,
 ) -> Option<super::PropertyParser> {
+    if version == 16 && type_id == SOURCE_TYPE {
+        if source.remaining() != header::LEN + source_field::LEN {
+            return None;
+        }
+        source.take(header::LEN)?;
+        return local_reference(PmDcReference::from_packed(source.u32_le()?))
+            .then_some(parse_source);
+    }
     let shape = Shape::of(version)?;
     let (source_len, component_len) = (shape.source_len(), shape.component_len());
     match type_id {
@@ -145,7 +153,7 @@ fn parse_source(
     source: View<'_>,
     version: u8,
 ) -> Result<PmDcFeaturePropertyPayload, CodecError> {
-    if Shape::of(version).is_none() {
+    if version != 16 && Shape::of(version).is_none() {
         return Err(CodecError::malformed(
             "Inventor derived source version is outside the stored-body form",
         ));
@@ -211,17 +219,12 @@ fn parse_component(
     ))
 }
 
-pub(crate) struct SourceOperands<'a> {
-    pub(crate) source: &'a PmDcFeatureProperty,
-    pub(crate) transform: &'a PmDcTransform,
-}
-
 pub(crate) fn operands<'a>(
     feature: &PmDcFeature,
     mut property: impl FnMut(u32) -> Option<&'a PmDcFeatureProperty>,
     mut record: impl FnMut(u32) -> Option<(String, u64)>,
     transforms: &'a [PmDcTransform],
-) -> Option<SourceOperands<'a>> {
+) -> Option<(&'a PmDcFeatureProperty, &'a PmDcTransform)> {
     let shape = Shape::of(feature.save_version_major)?;
     let (source_len, component_len) = (shape.source_len(), shape.component_len());
     let slots = feature.properties.references();
@@ -295,10 +298,7 @@ pub(crate) fn operands<'a>(
             && Some(transform.identity.record_ordinal) == references[2].record_ordinal()
     });
     let transform = matches.next()?;
-    matches
-        .next()
-        .is_none()
-        .then_some(SourceOperands { source, transform })
+    matches.next().is_none().then_some((source, transform))
 }
 
 pub(crate) fn native_source_loss(
@@ -308,9 +308,23 @@ pub(crate) fn native_source_loss(
         .iter()
         .filter(|label| label.class_id() == CLASS_ID)
         .count();
-    (count != 0).then(|| crate::loss::InventorLossCode::FeatureDerivedSourceNative.note(format!(
-        "{count} derived component source construction(s), including external document selection and source placement, remain in native records. Stored result geometry supplies no replayable external construction."
-    )))
+    (count != 0).then(|| {
+        let mut message = format!(
+            "{count} derived component source construction(s), including external document selection and source placement, remain in native records. Stored result geometry supplies no replayable external construction."
+        );
+        let variable_count = labels
+            .iter()
+            .filter(|label| label.class_id() == CLASS_ID && label.save_version_major == 16)
+            .count();
+        if variable_count != 0 {
+            message.push(' ');
+            message.push_str(&variable_count.to_string());
+            message.push_str(
+                " segment-major-16 component(s) retain variable lists with unresolved bounds and roles, source-body selection, and placement.",
+            );
+        }
+        crate::loss::InventorLossCode::FeatureDerivedSourceNative.note(message)
+    })
 }
 
 #[cfg(test)]

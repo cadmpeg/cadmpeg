@@ -27,16 +27,19 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
                     record: Some(unknown.id().clone()),
                 }),
                 source_object: None,
-                native_ref: None,
             })
             .collect();
         StateRecords {
+            projected_ends: 0,
             records: Topology {
                 surfaces,
                 ..Topology::default()
             },
             unknowns,
             notes: Vec::new(),
+            helix_axes_assumed: 0,
+            sequence: 0,
+            dirty: None,
         }
     };
     let staged_text = u64::try_from(

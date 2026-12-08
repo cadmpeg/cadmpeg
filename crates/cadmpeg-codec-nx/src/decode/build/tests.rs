@@ -24,10 +24,8 @@ fn live_annotation_lookup_scales_with_tree_depth() {
             builder.exactness(&id, cadmpeg_ir::Exactness::Derived);
             ir.geometry.points.push(cadmpeg_ir::topology::Point::new(
                 id,
-                cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                    0., 0., 0.,
-                ))
-                .expect("position"),
+                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(0., 0., 0.))
+                    .expect("position"),
                 None,
             ));
         }
@@ -164,17 +162,14 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
     let body = BodyId::mint("nx:test:body#other").expect("identity");
     ir.geometry.points.push(Point::new(
         point.clone(),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            5.0, 5.0, 5.0,
-        ))
-        .expect("position"),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(5.0, 5.0, 5.0))
+            .expect("position"),
         None,
     ));
     ir.geometry.vertices.push(Vertex {
         id: other_vertex.clone(),
         point,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry.shells.push(Shell::with_free_vertex(
         shell.clone(),
@@ -191,7 +186,6 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -207,8 +201,8 @@ fn inactive_body_pruning_keeps_the_vertex_of_a_kept_vertex_loop() {
         .points
         .iter()
         .any(|point| point.id == kept_vertex.point));
-    let validation = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(&ir).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -433,7 +427,6 @@ fn a_body_that_terminal_lineage_prunes_does_not_set_the_part_tolerance() {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
     }

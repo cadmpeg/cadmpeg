@@ -8,6 +8,8 @@
       "features": [],
       "names": [],
       "parameters": [],
+      "programs": [],
+      "publications": [],
       "scopes": [],
       "sheet_metal_rules": [],
       "sketch_constraints": [],
@@ -52,7 +54,6 @@
       "physics_scenes": [],
       "pmi": [],
       "point_clouds": [],
-      "presentation_documents": [],
       "presentation_layers": [],
       "product_definitions": [
         {
@@ -62,7 +63,6 @@
           "instance_bodies": [],
           "kind": "part",
           "occurrences": [],
-          "representations": [],
           "storage": {
             "document": {},
             "kind": "file"
@@ -70,10 +70,8 @@
         }
       ],
       "rigid_bodies": [],
-      "semantic_annotations": [],
       "solver_settings": [],
-      "tessellations": [],
-      "view_presentations": []
+      "tessellations": []
     },
     "native": {
       "inventor": {
@@ -194,7 +192,8 @@
             "number": 5,
             "payload_len": 0,
             "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "token": "seg"
+            "token": "seg",
+            "untyped_payload": ""
           },
           {
             "discriminator": 0,
@@ -202,7 +201,8 @@
             "number": 6,
             "payload_len": 0,
             "payload_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-            "token": "seg"
+            "token": "seg",
+            "untyped_payload": ""
           },
           {
             "discriminator": 0,
@@ -427,9 +427,23 @@
         "wire_topologies": []
       }
     },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
     "scope": {
       "design": true,
-      "model": true
+      "model": true,
+      "process": false
     },
     "source": {
       "attributes": {
@@ -498,7 +512,6 @@
       "external_references": 0,
       "face_color_appearances": 0,
       "feature_record_issues": 0,
-      "feature_result_topologies_transferred": 0,
       "features_transferred": 0,
       "kernel_unknown_records": 0,
       "kernel_unknown_surface_faces": 0,
@@ -518,6 +531,7 @@
       "pm_dc_sketch_constraints": 0,
       "pm_dc_sketch_entities": 0,
       "pm_dc_sketches": 0,
+      "pm_dc_spatial_sketches": 0,
       "pm_dc_transforms": 0,
       "pm_dc_units": 0,
       "pm_graphics_faces": 0,
@@ -596,6 +610,18 @@
         "code": {
           "kind": "namespaced",
           "value": {
+            "code": "rse.auxiliary-section-untyped",
+            "kind": "record_not_typed",
+            "namespace": "inventor"
+          }
+        },
+        "message": "Retained metadata sections 5 and 6 as exact bytes with unresolved item semantics.",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
             "code": "rse.segment-pair-untyped",
             "kind": "record_not_typed",
             "namespace": "inventor"
@@ -608,7 +634,7 @@
     "notes": [],
     "transfer": {
       "geometry_transferred": false,
-      "kind": "full"
+      "kind": "design"
     },
     "transfer_ledger": {
       "entries": []

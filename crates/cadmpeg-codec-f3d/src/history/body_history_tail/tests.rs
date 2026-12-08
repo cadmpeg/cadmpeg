@@ -5,6 +5,7 @@ use crate::history_records::{
     AsmDeltaState, AsmHistoricalCarrierBinding, AsmHistoricalRelation, AsmHistoricalTopology,
 };
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+use crate::test_support::producers::{FeatureRow, Made};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::products::ProductDefinition;
 
@@ -86,13 +87,13 @@ fn history_at(source: &str, previous: Option<i64>) -> AsmHistory {
 }
 
 fn collect(
-    features: &[Feature],
+    features: &[FeatureRow],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
     scope_histories: &HashMap<String, String>,
     primary_brep: Option<&str>,
 ) -> BodyHistoryTails {
-    let bound = crate::history::feature_outputs::bind_feature_outputs(
+    let bound = crate::test_support::producers::bind_feature_outputs(
         &mut features.to_vec(),
         scopes,
         &mut histories.to_vec(),
@@ -101,7 +102,27 @@ fn collect(
         primary_brep,
     )
     .unwrap();
-    super::collect(features, histories, &bound.placements, primary_brep)
+    super::collect(
+        &changes(features, &bound.placements),
+        histories,
+        primary_brep,
+    )
+}
+
+fn changes<'a>(features: &'a [FeatureRow], placements: &[Option<PlacedState>]) -> Vec<Change<'a>> {
+    let mut placements = placements.iter();
+    features
+        .iter()
+        .filter_map(|feature| {
+            let placement = feature.native_ref.as_ref().and_then(|_| placements.next());
+            (feature.suppressed != Some(true)).then(|| Change {
+                feature: &feature.id,
+                ordinal: feature.ordinal,
+                bodies: feature.outputs.as_slice(),
+                placement: placement.copied().flatten(),
+            })
+        })
+        .collect()
 }
 
 fn scope(current: i64) -> DesignParameterScope {
@@ -120,26 +141,12 @@ fn scope(current: i64) -> DesignParameterScope {
     scope
 }
 
-fn feature(scope: &DesignParameterScope, slot: i64) -> Feature {
-    Feature {
-        id: FeatureId::mint(format!("test:model:feature#{slot}")).unwrap(),
+fn feature(scope: &DesignParameterScope, slot: i64) -> FeatureRow {
+    FeatureRow {
         ordinal: 1,
-        product_definition: None,
-        name: Some("Panel feature".into()),
         suppressed: Some(false),
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Synthetic".into(),
-                parameters: BTreeMap::new(),
-            }),
-            DistinctMembers::try_from(vec![body(slot)]).unwrap(),
-        ),
-        native_ref: Some(scope.id.clone()),
+        outputs: vec![body(slot)],
+        ..FeatureRow::new(&format!("test:model:feature#{slot}"), &scope.id)
     }
 }
 
@@ -147,7 +154,7 @@ fn definition() -> ProductDefinition {
     json::from_value(cadmpeg_core::json!({
         "id": "test:model:component#panel", "kind": "part", "bodies": [body(1)],
         "bom_properties": {}, "storage": {"kind": "embedded"},
-        "occurrences": [], "instance_bodies": [], "representations": []
+        "occurrences": [], "instance_bodies": []
     }))
     .unwrap()
 }
@@ -198,8 +205,6 @@ fn a_feature_at_the_head_state_retains_no_change_when_its_previous_state_is_unli
 
 #[test]
 fn a_stored_result_in_another_history_retains_its_unproved_tail() {
-    use cadmpeg_ir::features::selections::BodySelection;
-
     let mut scope = DesignParameterScope::empty(
         "f3d:Design/BulkStream.dat:design-parameter-scope#1",
         DesignFeatureKind::BaseFeature,
@@ -213,29 +218,20 @@ fn a_stored_result_in_another_history_retains_its_unproved_tail() {
         .unwrap();
     let mut feature = feature(&scope, 1);
     let across = BodyId::mint("f3d:brep/other.smbh/brep:entity#1").unwrap();
-    let results = DistinctMembers::try_from(vec![body(1), across.clone()]).unwrap();
-    feature.evaluation = FeatureEvaluation::new(
-        FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-            bodies: BodySelection::Resolved {
-                bodies: results.clone(),
-                native: scope.id.clone(),
-            },
-        }),
-        Default::default(),
-    );
+    let results = vec![body(1), across.clone()];
+    feature.made = Made::Stored(results.clone());
+    feature.outputs.clear();
     let mut histories = [
         history_at("panel.smbh", None),
         history_at("other.smbh", Some(59)),
         history_at("third.smbh", Some(7)),
     ];
     let bindings = HashMap::from([(scope.id.clone(), histories[0].id.clone())]);
-    let mut model = Model::default();
-    model.features.push(feature);
     let mut owner = definition();
     owner.bodies = results.as_slice().to_vec();
-    model.product_definitions.push(owner);
-    let bound = crate::history::feature_outputs::bind_feature_outputs(
-        &mut model.features,
+    let mut features = vec![feature];
+    let bound = crate::test_support::producers::bind_feature_outputs(
+        &mut features,
         &[scope],
         &mut histories,
         &[],
@@ -243,24 +239,16 @@ fn a_stored_result_in_another_history_retains_its_unproved_tail() {
         None,
     )
     .unwrap();
-    assert_eq!(
-        model.features[0].evaluation.outputs().as_slice(),
-        results.as_slice()
-    );
+    assert_eq!(features[0].outputs.as_slice(), results.as_slice());
     assert!(bound.losses.is_empty());
-    let found = super::collect(&model.features, &histories, &bound.placements, None);
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(model.features.len(), 2);
-    assert_eq!(
-        model.features[1].evaluation.outputs().as_slice(),
-        std::slice::from_ref(&across),
-    );
+    let found = super::collect(&changes(&features, &bound.placements), &histories, None);
+    let losses = losses(&found, &[owner]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
         F3dLossCode::FeatureBodyHistoryIncomplete.kind()
     );
+    assert!(losses[0].message.contains(across.as_str()));
     assert!(losses[0].message.contains("from an unread state to 64"));
 }
 
@@ -280,22 +268,9 @@ fn a_repeated_state_id_does_not_place_the_feature_at_the_history_head() {
         .as_mut()
         .unwrap()
         .previous_state_id = Some(64);
-    let mut model = Model::default();
-    model.features.push(feature(&scope, 1));
-    model.product_definitions.push(definition());
-    let found = collect(
-        &model.features,
-        &[scope],
-        &[history],
-        &Default::default(),
-        None,
-    );
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(
-        model.features[1].evaluation.outputs().as_slice(),
-        &[body(1)]
-    );
+    let features = [feature(&scope, 1)];
+    let found = collect(&features, &[scope], &[history], &Default::default(), None);
+    let losses = losses(&found, &[definition()]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
@@ -307,50 +282,28 @@ fn a_repeated_state_id_does_not_place_the_feature_at_the_history_head() {
 }
 
 #[test]
-fn a_later_body_change_retains_a_native_operation_owned_by_the_target() {
+fn a_later_body_change_is_reported_with_the_definition_that_holds_the_body() {
     let scope = scope(59);
     let before = feature(&scope, 1);
     let mut foreign = feature(&scope, 2);
     foreign.id = FeatureId::mint("test:model:feature#foreign-cut").unwrap();
     foreign.ordinal = 2;
-    foreign.product_definition = Some("test:model:component#guide".try_into().unwrap());
-    foreign.evaluation.set_outputs(Default::default());
-    let features = vec![before, foreign];
+    foreign.outputs.clear();
+    let features = [before, foreign];
     let found = collect(&features, &[scope], &[history()], &Default::default(), None);
     assert_eq!(found.tails.len(), 1);
     let definition = definition();
     let mut guide = definition.clone();
-    guide.id = features[1].product_definition.clone().unwrap();
+    guide.id = "test:model:component#guide".try_into().unwrap();
     guide.bodies.clear();
-    let mut model = Model::default();
-    model.features.clone_from(&features);
-    model.product_definitions = vec![definition.clone(), guide];
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(&model.features[..2], features.as_slice());
-    let retained = &model.features[2];
-    assert_eq!(retained.product_definition, Some(definition.id.clone()));
-    assert_eq!(retained.evaluation.outputs(), &[body(1)]);
-    assert_eq!(
-        retained.dependencies.as_slice(),
-        std::slice::from_ref(&features[0].id)
-    );
-    assert_eq!(retained.ordinal, 3);
-    assert_eq!(
-        retained.native_ref.as_deref(),
-        Some("f3d:BREP.panel.smbh:asm-delta-state#64")
-    );
-    assert!(matches!(
-        retained.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
+    let losses = losses(&found, &[definition.clone(), guide]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
         F3dLossCode::FeatureBodyHistoryIncomplete.kind()
     );
     assert!(losses[0].message.contains(&format!(
-        "Product definition {} holds the body and owns the native history interval.",
+        "Product definition {} holds the body.",
         definition.id
     )));
 }
@@ -381,6 +334,74 @@ fn a_feature_that_reaches_the_head_has_no_tail() {
     )
     .tails
     .is_empty());
+}
+
+/// A history of one body whose states 59, 61 and 64 follow in that order;
+/// state 61 adds a face to the body when `middle_changes` is set.
+fn three_state_history(middle_changes: bool) -> AsmHistory {
+    let history_id = "f3d:BREP.panel.smbh:asm-history#0".to_owned();
+    let states = [
+        (64, 2, Some(1), true),
+        (61, 1, Some(0), middle_changes),
+        (59, 0, None, false),
+    ]
+    .into_iter()
+    .map(|(state_id, node_index, next_ref, extra)| {
+        (
+            AsmDeltaState {
+                id: format!("f3d:BREP.panel.smbh:asm-delta-state#{state_id}"),
+                parent: history_id.clone(),
+                byte_offset: 0,
+                state_id,
+                node_index,
+                next_ref,
+                previous_ref: None,
+                version_flag: 1,
+                state_flag: 0,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(topology(extra)),
+            Vec::new(),
+        )
+    })
+    .collect();
+    crate::test_support::history::history(history_id, 0, None, false, states)
+}
+
+#[test]
+fn a_change_between_two_features_of_a_body_is_retained_though_the_final_state_is_placed() {
+    for (middle_changes, feature_count) in [(true, 1), (false, 0)] {
+        let old = scope(59);
+        let mut new = scope(64);
+        new.id.push_str("-last");
+        let first = feature(&old, 1);
+        let mut last = feature(&new, 1);
+        last.id = FeatureId::mint("test:model:feature#last").unwrap();
+        last.ordinal = 2;
+        let features = vec![first.clone(), last];
+        let found = collect(
+            &features,
+            &[old, new],
+            &[three_state_history(middle_changes)],
+            &Default::default(),
+            None,
+        );
+        let losses = losses(&found, &[definition()]);
+        assert_eq!(found.tails.len(), feature_count);
+        assert_eq!(losses.len(), usize::from(middle_changes));
+        if middle_changes {
+            assert_eq!(
+                losses[0].code,
+                F3dLossCode::FeatureBodyHistoryIncomplete.kind()
+            );
+            assert!(losses[0].message.contains("from state 59 to 61"));
+            assert!(losses[0].message.contains(first.id.as_str()));
+        }
+    }
 }
 
 #[test]
@@ -479,30 +500,26 @@ fn a_body_no_decoded_history_holds_gets_no_interval_and_the_unread_loss() {
     );
     assert!(found.tails.is_empty());
     assert_eq!(found.unread, vec![(body(1), before.id.clone())]);
-    let mut model = Model::default();
-    model.features.push(before.clone());
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(model.features.len(), 1);
+    let losses = losses(&found, &[]);
     assert_eq!(losses.len(), 1);
     assert_eq!(losses[0].code, F3dLossCode::FeatureBodyHistoryUnread.kind());
     assert!(losses[0].message.contains(&body(1).to_string()));
 }
 
 #[test]
-fn a_body_in_zero_product_definitions_retains_an_unowned_native_operation() {
-    assert_unresolved_owner(Vec::new(), "no owner");
+fn a_body_in_zero_product_definitions_has_no_owner() {
+    assert_unresolved_owner(&[], "no owner");
 }
 
 #[test]
-fn a_body_in_two_product_definitions_retains_an_unowned_native_operation() {
+fn a_body_in_two_product_definitions_has_several_owners() {
     let first = definition();
     let mut second = first.clone();
     second.id = "test:model:component#guide".try_into().unwrap();
-    assert_unresolved_owner(vec![first, second], "several owners");
+    assert_unresolved_owner(&[first, second], "several owners");
 }
 
-fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
+fn assert_unresolved_owner(definitions: &[ProductDefinition], gap: &str) {
     let scope = scope(59);
     let before = feature(&scope, 1);
     let found = collect(
@@ -513,26 +530,7 @@ fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
         None,
     );
     assert_eq!(found.tails.len(), 1);
-    let mut model = Model::default();
-    model.features.push(before.clone());
-    model.product_definitions = definitions;
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    assert_eq!(model.features.len(), 2);
-    assert_eq!(model.features[0], before);
-    let retained = &model.features[1];
-    assert_eq!(retained.product_definition, None);
-    assert_eq!(retained.evaluation.outputs(), &[body(1)]);
-    assert_eq!(retained.dependencies.as_slice(), &[before.id]);
-    assert_eq!(retained.ordinal, 2);
-    assert_eq!(
-        retained.native_ref.as_deref(),
-        Some("f3d:BREP.panel.smbh:asm-delta-state#64")
-    );
-    assert!(matches!(
-        retained.evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Native { .. })
-    ));
+    let losses = losses(&found, definitions);
     assert_eq!(losses.len(), 2);
     let ownership = losses
         .iter()
@@ -541,7 +539,7 @@ fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
     assert_eq!(
         ownership.message,
         format!(
-            "Body {} has {gap} in product definitions; the native history interval from state 59 to 64 remains unowned and retains the imported final shape.",
+            "Body {} has {gap} in product definitions; the history interval from state 59 to 64 remains unowned and retains the imported final shape.",
             body(1)
         )
     );
@@ -551,43 +549,37 @@ fn assert_unresolved_owner(definitions: Vec<ProductDefinition>, gap: &str) {
 }
 
 fn assert_unproved(
-    features: &[Feature],
+    features: &[FeatureRow],
     scopes: &[DesignParameterScope],
     histories: &[AsmHistory],
-    native: &str,
+    interval: &str,
 ) {
     let found = collect(features, scopes, histories, &Default::default(), None);
     assert_eq!(found.tails.len(), 1);
-    let mut model = Model::default();
-    model.features.extend_from_slice(features);
     let mut owner = definition();
-    owner.bodies = features[0].evaluation.outputs().clone();
-    model.product_definitions = vec![owner];
-    let mut losses = Vec::new();
-    append(&mut model, &found, &mut losses).unwrap();
-    let retained = model.features.last().unwrap();
-    assert_eq!(retained.source_tag.as_deref(), Some("Body history change"));
-    assert_eq!(retained.native_ref.as_deref(), Some(native));
+    owner.bodies = features[0].outputs.clone();
+    let losses = losses(&found, &[owner]);
     assert_eq!(losses.len(), 1);
     assert_eq!(
         losses[0].code,
         F3dLossCode::FeatureBodyHistoryIncomplete.kind()
     );
+    assert!(losses[0].message.contains(interval), "{losses:?}");
 }
 
 #[test]
-fn a_feature_without_a_readable_history_state_retains_the_tail_native() {
+fn a_feature_without_a_readable_history_state_keeps_the_tail() {
     let scope = scope(59);
     assert_unproved(
         &[feature(&scope, 1)],
         &[],
         &[history()],
-        "f3d:BREP.panel.smbh:asm-delta-state#64",
+        "from an unread state to 64",
     );
 }
 
 #[test]
-fn a_history_without_a_state_order_retains_the_tail_native() {
+fn a_history_without_a_state_order_keeps_the_tail() {
     let scope = scope(59);
     let empty = crate::test_support::history::history(
         "f3d:BREP.panel.smbh:asm-history#0".into(),
@@ -600,22 +592,464 @@ fn a_history_without_a_state_order_retains_the_tail_native() {
         &[feature(&scope, 1)],
         &[scope],
         &[empty],
-        "f3d:BREP.panel.smbh:asm-history#0",
+        "from an unread state to an unread state",
     );
 }
 
 #[test]
-fn a_body_with_an_unknown_slot_retains_the_tail_native() {
+fn a_body_with_an_unknown_slot_keeps_the_tail() {
     let scope = scope(59);
     let mut feature = feature(&scope, 1);
     let unknown = BodyId::mint("f3d:brep/panel.smbh/brep:entity#unread").unwrap();
-    feature
-        .evaluation
-        .set_outputs(DistinctMembers::try_from(vec![unknown]).unwrap());
-    assert_unproved(
-        &[feature],
-        &[scope],
-        &[history()],
-        "f3d:BREP.panel.smbh:asm-delta-state#64",
+    feature.outputs = vec![unknown];
+    assert_unproved(&[feature], &[scope], &[history()], "from state 59 to 64");
+}
+
+fn large_body_history() -> AsmHistory {
+    let template = history();
+    let states = (0..140)
+        .rev()
+        .map(|index| {
+            let mut state = template.states()[0].clone();
+            state.state_id = index;
+            state.node_index = index;
+            state.next_ref = index.checked_sub(1).filter(|&previous| previous >= 0);
+            state.previous_ref = None;
+            state.id = format!("{}:state#{index}", template.id);
+            state.transition = None;
+            let mut topology = topology(index % 2 == 1);
+            for face in 1000..9192 {
+                topology.faces.push(face);
+                topology.shell_faces[1].member_refs.push(face);
+                topology.face_loops.push(AsmHistoricalRelation {
+                    owner_ref: face,
+                    member_refs: Vec::new(),
+                });
+                topology.face_surfaces.push(AsmHistoricalCarrierBinding {
+                    entity: face,
+                    carrier: face + 100_000,
+                });
+                topology.surfaces.push(face + 100_000);
+            }
+            (state, Some(topology), Vec::new())
+        })
+        .collect();
+    crate::test_support::history::history(template.id, 0, None, false, states)
+}
+
+#[test]
+fn a_large_untouched_body_has_a_complete_interval() {
+    let history = large_body_history();
+    let histories = std::slice::from_ref(&history);
+    let work = tail_work(histories);
+    assert!(!changed_after(&history, histories, 0, 139, 2, &work));
+    assert!(!work.exhausted());
+
+    let feature = FeatureId::mint("test:model:feature#base").unwrap();
+    let bodies = [body(2)];
+    let found = super::collect(
+        &[Change {
+            feature: &feature,
+            ordinal: 0,
+            bodies: &bodies,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 0,
+            }),
+        }],
+        histories,
+        None,
     );
+    assert!(found.tails.is_empty());
+    assert!(found.unread.is_empty());
+    let final_feature = FeatureId::mint("test:model:feature#final").unwrap();
+    let found = super::collect(
+        &[
+            Change {
+                feature: &feature,
+                ordinal: 0,
+                bodies: &bodies,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 0,
+                }),
+            },
+            Change {
+                feature: &final_feature,
+                ordinal: 1,
+                bodies: &bodies,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 139,
+                }),
+            },
+        ],
+        histories,
+        None,
+    );
+    assert!(found.tails.is_empty());
+    assert!(found.unread.is_empty());
+}
+
+#[test]
+fn cached_touches_preserve_insertions_deletions_and_untouched_bodies() {
+    let history = three_state_history(true);
+    let histories = std::slice::from_ref(&history);
+    let states = super::super::history_states::history_state_index(&history);
+    let mut cache = TouchCache::new();
+    for _ in 0..2 {
+        for (body, expected) in [(1, true), (2, false)] {
+            let work = WorkBudget::new(MAX_HISTORY_TAIL_WORK);
+            assert_eq!(
+                changed_after_with_cache(
+                    &history,
+                    histories,
+                    &states,
+                    (59, 64),
+                    body,
+                    &work,
+                    &mut cache,
+                ),
+                expected
+            );
+            assert!(!work.exhausted());
+        }
+    }
+    let mut deletion = history.clone();
+    crate::test_support::history::edit(&mut deletion, 0, |current, _| {
+        *current = topology(false);
+    });
+    assert_eq!(
+        deletion.states()[0]
+            .transition
+            .as_ref()
+            .unwrap()
+            .topology
+            .faces
+            .deleted,
+        vec![11]
+    );
+    assert!(changed_after(
+        &deletion,
+        std::slice::from_ref(&deletion),
+        61,
+        64,
+        1,
+        &WorkBudget::new(MAX_HISTORY_TAIL_WORK),
+    ));
+}
+
+#[test]
+fn the_shared_ceiling_bounds_remaining_body_proofs() {
+    assert_eq!(
+        tail_work_limit(usize::MAX, MAX_HISTORY_TAIL_TOTAL_WORK),
+        MAX_HISTORY_TAIL_TOTAL_WORK
+    );
+    let history = history();
+    let histories = std::slice::from_ref(&history);
+    let feature = FeatureId::mint("test:model:feature#base").unwrap();
+    let bodies = [body(1), body(2)];
+    let work = WorkBudget::new(tail_work_limit(usize::MAX, 3));
+    let found = collect_with_work(
+        &[Change {
+            feature: &feature,
+            ordinal: 0,
+            bodies: &bodies,
+            placement: Some(PlacedState {
+                history: 0,
+                state_id: 59,
+            }),
+        }],
+        histories,
+        None,
+        &work,
+    );
+    assert!(work.exhausted());
+    assert_eq!(found.tails.len(), 2);
+    assert!(found.tails.iter().all(|tail| tail.bounded));
+    assert_eq!(
+        losses(&found, &[])
+            .iter()
+            .filter(|loss| {
+                loss.code == F3dLossCode::FeatureBodyHistoryIncomplete.kind()
+                    && loss.message.contains("MAX_HISTORY_TAIL_WORK bounds")
+            })
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_touch_cache_miss_pays_for_topology_and_a_hit_pays_one_unit() {
+    let history = history();
+    let histories = std::slice::from_ref(&history);
+    let states = super::super::history_states::history_state_index(&history);
+    let mut cache = TouchCache::new();
+    let work = tail_work(histories);
+    let initial = work.remaining();
+    assert!(!changed_after_with_cache(
+        &history,
+        histories,
+        &states,
+        (59, 64),
+        2,
+        &work,
+        &mut cache,
+    ));
+    let miss = initial - work.remaining();
+    let cached = work.remaining();
+    assert!(!changed_after_with_cache(
+        &history,
+        histories,
+        &states,
+        (59, 64),
+        2,
+        &work,
+        &mut cache,
+    ));
+    let hit = cached - work.remaining();
+    assert_eq!(hit, history.states().len() + 2);
+    let comparison = tail_work(histories);
+    let initial = comparison.remaining();
+    assert!(!same_body(
+        &history,
+        &history.states()[1],
+        &history.states()[0],
+        1,
+        &comparison,
+    ));
+    assert_eq!(
+        miss - hit,
+        topology_slots(history.topology(&history.states()[0]).unwrap()).unwrap() + initial
+            - comparison.remaining()
+    );
+}
+
+#[test]
+fn delta_slot_counts_size_the_shared_allowance() {
+    let history = three_state_history(false);
+    let slots = history
+        .states()
+        .iter()
+        .map(|state| topology_slots(history.topology(state).unwrap()).unwrap())
+        .sum();
+    assert_eq!(
+        tail_work(std::slice::from_ref(&history)).remaining(),
+        tail_work_limit(slots, MAX_HISTORY_TAIL_TOTAL_WORK)
+    );
+}
+
+fn body_update(lump: i64, transform: i64) -> AsmHistory {
+    body_shape_update(0, -1, lump, -1, transform)
+}
+
+fn body_shape_update(key: i64, pattern: i64, lump: i64, wire: i64, transform: i64) -> AsmHistory {
+    use cadmpeg_asm::sab::{Record, Token};
+    let base = history();
+    let states = base
+        .states()
+        .iter()
+        .enumerate()
+        .map(|(index, state)| {
+            let topology = self::topology(false);
+            let versions = topology
+                .slots()
+                .into_iter()
+                .map(|entity_ref| crate::history_records::AsmEntityVersion {
+                    entity_ref,
+                    record_ref: if entity_ref == 1 {
+                        if index == 0 {
+                            201
+                        } else {
+                            200
+                        }
+                    } else {
+                        entity_ref
+                    },
+                })
+                .collect();
+            (state.clone(), Some(topology), versions)
+        })
+        .collect();
+    let history = crate::test_support::history::history(base.id.clone(), 0, None, false, states);
+    let record = |attribute, key, pattern, lump, wire, transform| Record {
+        index: 1,
+        name: "body".into(),
+        offset: 0,
+        len: 0,
+        tokens: vec![
+            Token::Ref(attribute),
+            Token::Long(key),
+            Token::Ref(pattern),
+            Token::Ref(lump),
+            Token::Ref(wire),
+            Token::Ref(transform),
+        ]
+        .into(),
+    };
+    history.check_transitions().unwrap();
+    history.cache_record_archive(crate::history_records::CachedRecordArchive {
+        archive: HashMap::from([
+            (200, record(149, 0, -1, 3, -1, 4)),
+            (201, record(5, key, pattern, lump, wire, transform)),
+        ]),
+        subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
+    });
+    history
+}
+
+#[test]
+fn an_attribute_only_body_update_has_no_tail() {
+    let scope = scope(59);
+    assert!(collect(
+        &[feature(&scope, 1)],
+        &[scope],
+        &[body_update(3, 4)],
+        &Default::default(),
+        None
+    )
+    .tails
+    .is_empty());
+}
+
+#[test]
+fn a_body_lump_update_retains_a_tail() {
+    let scope = scope(59);
+    assert_eq!(
+        collect(
+            &[feature(&scope, 1)],
+            &[scope],
+            &[body_update(8, 4)],
+            &Default::default(),
+            None
+        )
+        .tails
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn interior_gaps_compare_only_the_output_bodys_records() {
+    use crate::history_records::{AsmEntityVersion, CachedRecordArchive};
+    use cadmpeg_asm::sab::{Record, Token};
+
+    for (changed_body, identical, archived, expected) in [
+        (1, false, true, 0),
+        (2, false, true, 1),
+        (2, true, true, 0),
+        (2, true, false, 1),
+    ] {
+        let source = three_state_history(false);
+        let mut archive = HashMap::new();
+        let states = source
+            .states()
+            .iter()
+            .map(|state| {
+                let topology = topology(false);
+                let versions = topology
+                    .slots()
+                    .into_iter()
+                    .map(|slot| {
+                        let revised = state.state_id != 59
+                            && [changed_body, if changed_body == 1 { 110 } else { 120 }]
+                                .contains(&slot);
+                        let revision = slot + if revised { 1000 } else { 0 };
+                        archive.insert(
+                            revision,
+                            Record {
+                                index: 0,
+                                name: "plane-surface".into(),
+                                tokens: vec![
+                                    Token::Ref(-1),
+                                    Token::Long(i64::from(revised && !identical)),
+                                ]
+                                .into(),
+                                offset: 0,
+                                len: 0,
+                            },
+                        );
+                        AsmEntityVersion {
+                            entity_ref: slot,
+                            record_ref: revision,
+                        }
+                    })
+                    .collect();
+                (state.clone(), Some(topology), versions)
+            })
+            .collect();
+        let history =
+            crate::test_support::history::history(source.id.clone(), 0, None, false, states);
+        if archived {
+            history.cache_record_archive(CachedRecordArchive {
+                archive,
+                subtypes: cadmpeg_asm::nurbs::toks::SubtypeTable::from_records(&[]),
+            });
+        }
+        let output = [body(2)];
+        let first = FeatureId::mint("test:model:feature#first").unwrap();
+        let last = FeatureId::mint("test:model:feature#last").unwrap();
+        let changes = [
+            Change {
+                feature: &first,
+                ordinal: 1,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 59,
+                }),
+            },
+            Change {
+                feature: &last,
+                ordinal: 2,
+                bodies: &output,
+                placement: Some(PlacedState {
+                    history: 0,
+                    state_id: 64,
+                }),
+            },
+        ];
+        let found = super::collect(&changes, &[history], None);
+        assert_eq!(found.tails.len(), expected);
+    }
+}
+
+#[test]
+fn a_body_transform_update_retains_a_tail() {
+    let scope = scope(59);
+    assert_eq!(
+        collect(
+            &[feature(&scope, 1)],
+            &[scope],
+            &[body_update(3, 8)],
+            &Default::default(),
+            None
+        )
+        .tails
+        .len(),
+        1
+    );
+}
+
+#[test]
+fn a_body_key_pattern_or_wire_update_retains_a_tail() {
+    let scope = scope(59);
+    for history in [
+        body_shape_update(1, -1, 3, -1, 4),
+        body_shape_update(0, 7, 3, -1, 4),
+        body_shape_update(0, -1, 3, 9, 4),
+    ] {
+        assert_eq!(
+            collect(
+                &[feature(&scope, 1)],
+                &[scope.clone()],
+                &[history],
+                &Default::default(),
+                None
+            )
+            .tails
+            .len(),
+            1
+        );
+    }
 }

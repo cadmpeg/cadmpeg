@@ -15,13 +15,18 @@ use super::{
     ordered_rectangle_corners, resolve_two_center_semicircle_profile, tangent_bounded_curve,
     unique_dimensioned_rectangle_markers,
 };
+use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
 use crate::records::{SketchInputEntity, SketchInputKind, SketchInputLink};
 use cadmpeg_core::decode::{u64_from_index, DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchEntity, SketchEntityId, SketchGeometry, SketchGeometryDefinition, SketchId,
-};
+
+const EPS_ARC_CONNECT: f64 = 1.0e-9;
+const EPS_RADIUS: f64 = 1.0e-9;
+const EPS_TANGENT_BOUND: f64 = 1.0e-9;
+const EPS_ANGLE_E12: f64 = 1.0e-12;
+const EPS_ANGLE_E9: f64 = 1.0e-9;
 
 fn resolve_connected_arc_test(entities: &mut [SketchEntity], tolerance: f64) {
     super::resolve_connected_marker_arcs(entities, tolerance);
@@ -933,7 +938,7 @@ fn linked_semicircle_records_close_a_two_center_profile() {
     let (payload, records, mut entities) = linked_semicircle_fixture();
     let markers = records.iter().collect::<Vec<_>>();
 
-    resolve_two_center_semicircle_profile(&payload, &markers, &mut entities, 1.0e-9);
+    resolve_two_center_semicircle_profile(&payload, &markers, &mut entities, EPS_ARC_CONNECT);
 
     assert_eq!(
         entities
@@ -961,7 +966,7 @@ fn linked_semicircle_records_close_a_two_center_profile() {
             SketchGeometryDefinition::Arc { radius, .. } => Some(radius.get()),
             _ => None,
         })
-        .all(|radius| (radius - 2.0).abs() < 1.0e-9));
+        .all(|radius| (radius - 2.0).abs() < EPS_RADIUS));
 }
 
 #[test]
@@ -989,7 +994,7 @@ fn compact_curve_detail_tangent_distinguishes_lines_and_arcs() {
             Point2::new(0.0, 2.0),
             Point2::new(0.0, 0.0),
             [-1.0, 0.0],
-            1.0e-9,
+            EPS_TANGENT_BOUND,
         ),
         Some(
             SketchGeometry::try_from(SketchGeometryDefinition::Arc {
@@ -1006,7 +1011,7 @@ fn compact_curve_detail_tangent_distinguishes_lines_and_arcs() {
             Point2::new(0.0, 2.0),
             Point2::new(0.0, 0.0),
             [0.0, -1.0],
-            1.0e-9,
+            EPS_TANGENT_BOUND,
         ),
         Some(
             SketchGeometry::try_from(SketchGeometryDefinition::Line {
@@ -1020,31 +1025,31 @@ fn compact_curve_detail_tangent_distinguishes_lines_and_arcs() {
 
 #[test]
 fn bounded_arc_normalization_uses_angular_tolerance() {
-    let Some(SketchGeometryDefinition::Arc {
-        start_angle,
-        end_angle,
-        ..
-    }) = (minor_arc_geometry(
+    let geometry = minor_arc_geometry(
         Point2::new(10.0, 0.0),
         Point2::new(0.0, -10.0),
         Point2::new(0.0, 0.0),
         4.0,
-    ))
-    .map(SketchGeometry::into_definition)
+    );
+    let Some(SketchGeometryDefinition::Arc {
+        start_angle,
+        end_angle,
+        ..
+    }) = geometry.as_ref().map(SketchGeometry::definition)
     else {
         panic!("valid bounded arc should resolve");
     };
     let sweep = (end_angle.get() - start_angle.get()).rem_euclid(std::f64::consts::TAU);
-    assert!(sweep <= std::f64::consts::PI + 1.0e-9);
-    assert!((start_angle.get() + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
-    assert!(end_angle.get().abs() < 1.0e-12);
+    assert!(sweep <= std::f64::consts::PI + EPS_ANGLE_E9);
+    assert!((start_angle.get() + std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE_E12);
+    assert!(end_angle.get().abs() < EPS_ANGLE_E12);
 }
 
 #[test]
 fn unresolved_fillet_without_tangent_record_remains_native() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
     let entity = |id: &str, geometry, endpoint_refs: &[&str]| {
-        cadmpeg_ir::sketches::SketchEntity::new(
+        crate::design_read::sketches::SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
             sketch.clone(),
             geometry,
@@ -1098,7 +1103,7 @@ fn unresolved_fillet_without_tangent_record_remains_native() {
         ),
     ];
 
-    resolve_connected_arc_test(&mut entities, 1.0e-9);
+    resolve_connected_arc_test(&mut entities, EPS_ARC_CONNECT);
 
     assert!(matches!(
         *entities[4].geometry.definition(),
@@ -1164,7 +1169,7 @@ fn unresolved_fillet_between_arcs_remains_native_without_tangent_relation() {
         ),
     ];
 
-    resolve_connected_arc_test(&mut entities, 1.0e-9);
+    resolve_connected_arc_test(&mut entities, EPS_ARC_CONNECT);
 
     assert!(matches!(
         *entities[4].geometry.definition(),
@@ -1225,7 +1230,7 @@ fn connected_marker_arc_uses_unique_equidistant_point_witness() {
         ),
     ];
 
-    resolve_connected_arc_test(&mut entities, 1.0e-9);
+    resolve_connected_arc_test(&mut entities, EPS_ARC_CONNECT);
 
     assert!(matches!(*entities[3].geometry.definition(),
         SketchGeometryDefinition::Arc {
@@ -1277,7 +1282,7 @@ fn connected_marker_arc_with_mirror_centers_remains_native() {
         .with_endpoint_refs(vec!["point:100".into(), "point:300".into()]),
     ];
 
-    resolve_connected_arc_test(&mut entities, 1.0e-9);
+    resolve_connected_arc_test(&mut entities, EPS_ARC_CONNECT);
 
     assert!(matches!(*entities[4].geometry.definition(),
         SketchGeometryDefinition::Native { ref native_kind }
@@ -1368,13 +1373,13 @@ fn connected_marker_arc_uses_one_resolved_arc_in_a_closed_cycle() {
     .with_geometry_ref(witness.geometry_ref.clone())
     .with_endpoint_refs(witness.endpoint_refs.clone());
     ambiguous_entities.push(duplicate_witness);
-    resolve_connected_arc_test(&mut ambiguous_entities, 1.0e-9);
+    resolve_connected_arc_test(&mut ambiguous_entities, EPS_ARC_CONNECT);
     assert!(matches!(*ambiguous_entities[7].geometry.definition(),
         SketchGeometryDefinition::Native { ref native_kind }
             if native_kind == "sldprt:marker-geometry:2"
     ));
 
-    resolve_connected_arc_test(&mut entities, 1.0e-9);
+    resolve_connected_arc_test(&mut entities, EPS_ARC_CONNECT);
 
     assert!(matches!(*entities[7].geometry.definition(),
         SketchGeometryDefinition::Arc {
@@ -1438,12 +1443,8 @@ fn packed_slot_descriptor_run_is_not_independent_geometry() {
 
 #[test]
 fn native_reference_index_matches_the_first_feature_scan() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::DistinctMembers;
-    use cadmpeg_ir::features::{
-        Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-        SketchFeatureBinding,
-    };
+    use crate::design_read::nodes::{Node, Role};
+    use cadmpeg_ir::design::ids::FeatureId;
 
     let mut state = 0x2545_f491_u64;
     let mut next = |bound: u64| {
@@ -1456,32 +1457,26 @@ fn native_reference_index_matches_the_first_feature_scan() {
         let features = (0..next(12))
             .map(|position| {
                 let native = next(6);
-                Feature {
-                    product_definition: None,
+                Node {
                     id: FeatureId::mint(format!("synthetic:test:id#feature-{position}"))
                         .expect("identity grammar"),
-                    ordinal: 0,
                     name: None,
-                    suppressed: None,
-                    dependencies: DistinctMembers::default(),
-                    source_properties: std::collections::BTreeMap::default(),
-                    source_tag: None,
-                    source_text: None,
-                    source_content: FeatureContent::default(),
-                    evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                        FeatureOperation::Sketch {
-                            sketch: SketchFeatureBinding::Planar(None),
-                        },
-                    )),
-                    native_ref: (native > 0).then(|| format!("native-{native}")),
+                    suppressed: false,
+                    native_ref: if native > 0 {
+                        format!("native-{native}")
+                    } else {
+                        String::new()
+                    },
+                    role: Role::Sketch(None),
+                    component: None,
+                    references: Vec::new(),
+                    repeats: None,
                 }
             })
             .collect::<Vec<_>>();
-        let indexed = super::features_by_native_ref(&features);
+        let indexed = super::nodes_by_record(&features);
         for native in (0..7).map(|native| format!("native-{native}")) {
-            let scanned = features
-                .iter()
-                .find(|feature| feature.native_ref.as_deref() == Some(native.as_str()));
+            let scanned = features.iter().find(|feature| feature.native_ref == native);
             assert_eq!(
                 indexed.get(native.as_str()).map(|feature| &feature.id),
                 scanned.map(|feature| &feature.id)

@@ -28,34 +28,10 @@ mod writers;
 /// there and must state a helper [`null_refusing_helpers`] derives.
 const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
-        "crates/cadmpeg-ir/src/features/sweeps.rs",
-        "SweepCircularRegion",
-        "wall_thickness",
-        "SweepCircularRegionWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/tree.rs",
-        "TreeChildren",
-        "active_child",
-        "TreeChildrenWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "exit_kind",
-        "HoleShapeWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/holes.rs",
-        "HoleShape",
-        "diameter",
-        "HoleShapeWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features/replace_face.rs",
-        "ReplaceFaceOperands",
-        "tangent_chain",
-        "ReplaceFaceOperandsWire",
+        "crates/cadmpeg-ir/src/geometry/sampled.rs",
+        "PolygonalSurface",
+        "chordal_deflection",
+        "PolygonalSurfaceWire",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -84,6 +60,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
         "ProceduralCurveDefinition",
+        "asm",
+        "ProceduralCurveDefinitionWire::Intersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::Intersection",
     ),
@@ -98,6 +80,12 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralCurveDefinition",
         "cache",
         "ProceduralCurveDefinitionWire::TolerantIntersection",
+    ),
+    (
+        "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
+        "ProceduralCurveDefinition",
+        "fit_tolerance",
+        "ProceduralCurveDefinitionWire::SurfaceCurve",
     ),
     (
         "crates/cadmpeg-ir/src/geometry/procedural_curves.rs",
@@ -142,12 +130,6 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "ProceduralSurfaceDefinitionWire::Unknown",
     ),
     (
-        "crates/cadmpeg-ir/src/document.rs",
-        "CadIr",
-        "repro",
-        "CadIrReadWire",
-    ),
-    (
         "crates/cadmpeg-ir/src/repro.rs",
         "Bundle",
         "incomplete_reason",
@@ -166,40 +148,10 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "CadIrReadWire",
     ),
     (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "name",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "suppressed",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "source_tag",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "source_text",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "native_ref",
-        "FeatureReadWire",
-    ),
-    (
-        "crates/cadmpeg-ir/src/features.rs",
-        "Feature",
-        "product_definition",
-        "FeatureReadWire",
+        "crates/cadmpeg-ir/src/provenance.rs",
+        "Provenance",
+        "offset",
+        "AnnotationProvenanceWire",
     ),
     (
         "crates/cadmpeg-ir/src/provenance.rs",
@@ -218,6 +170,18 @@ const HAND_IMPL_NULL_REFUSALS: &[(&str, &str, &str, &str)] = &[
         "FaceSidedness",
         "containment",
         "FaceSidednessWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "font_family",
+        "TextStyleWire",
+    ),
+    (
+        "crates/cadmpeg-ir/src/pmi.rs",
+        "TextStyle",
+        "height",
+        "TextStyleWire",
     ),
 ];
 
@@ -354,7 +318,21 @@ fn every_hand_written_deserialize_refuses_a_null_spelling() {
     );
 }
 
-/// Records the name of every `Option` field of the type named `name` in
+/// Whether serde never reads `field` from input (`skip` or
+/// `skip_deserializing`): no input can spell it, so `null` cannot either.
+fn never_deserialized(field: &syn::Field) -> bool {
+    field.attrs.iter().any(|attr| {
+        attr.path().is_ident("serde")
+            && attr.meta.require_list().is_ok_and(|list| {
+                list.tokens
+                    .to_string()
+                    .split(',')
+                    .any(|item| matches!(item.trim(), "skip" | "skip_deserializing"))
+            })
+    })
+}
+
+/// Records the name of every `Option` field that serde reads of the type named `name` in
 /// module `scope` of `relative`, recursing into inline modules. A field whose
 /// optionality the census cannot read is recorded with the reason, which no
 /// listed guard site matches.
@@ -373,6 +351,9 @@ fn declared_optional_fields(
     };
     let record = |fields: &syn::Fields, generics: &syn::Generics, found: &mut Vec<String>| {
         for field in fields {
+            if never_deserialized(field) {
+                continue;
+            }
             let field_name = field
                 .ident
                 .as_ref()

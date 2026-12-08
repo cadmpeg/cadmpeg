@@ -159,7 +159,7 @@ pub(super) fn check_extend(
 fn law_values<T>(law: &Law<T>) -> Vec<&Dimension<T>> {
     match law {
         Law::Constant(value) => vec![value],
-        Law::Linear { start, end } => vec![start, end],
+        Law::Linear { start, end } => start.iter().chain(end).collect(),
         _ => Vec::new(),
     }
 }
@@ -270,7 +270,13 @@ pub(super) fn check_implicit_sweep(
         }
         _ => {}
     }
-    options::check_solid_output(index, site, &sweep.output, findings);
+    options::check_solid_output(
+        index,
+        site,
+        &sweep.output,
+        options::WallOwner::Other,
+        findings,
+    );
 }
 
 pub(super) fn check_boundary_fill(
@@ -338,7 +344,7 @@ pub(super) fn check_curve(
             }
         }
         CurveDefinition::Polygon { sides, .. } => site.bound(findings, |values| {
-            let sides = values.get(sides)?;
+            let sides = values.get(sides.as_ref()?)?;
             (sides < 3).then(|| {
                 format!("CurveDefinition::Polygon has {sides} sides; a count is at least 3")
             })

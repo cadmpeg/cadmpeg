@@ -21,6 +21,7 @@ pub const DETECTION_PREFIX_LEN: usize = 128 * 1024;
 /// A successfully inspected source: the selected codec's format, how it was
 /// selected, and its complete summary.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Inspected {
     /// Stable format id of the selected codec.
     pub format: FormatId,
@@ -32,6 +33,7 @@ pub struct Inspected {
 
 /// Why [`resolve_and_inspect_with`] produced no summary.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum InspectError {
     /// Typed failure acquiring or probing input before codec selection.
     #[error(transparent)]

@@ -2,6 +2,7 @@
 //! Writable formats and registry-owned CLI format words.
 
 use crate::registry::RegistryLoadError;
+use cadmpeg_core::dialect::DialectId;
 use cadmpeg_ir::codec::FormatId;
 
 /// An output format this build can write.
@@ -10,6 +11,7 @@ use cadmpeg_ir::codec::FormatId;
 /// the dialect half. [`Format::from_name`] resolves the writable subset of the
 /// registry-owned format vocabulary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Format {
     /// CADIR JSON. Also spelled `json`.
     Cadir,
@@ -34,6 +36,9 @@ pub enum Format {
     /// `OpenUSD` `.usda` text layer, or a `.usdz` package.
     #[cfg(feature = "usd")]
     Usd,
+    /// `SolidCraft` `.sc` or `.solidcraft`. Also spelled `sc`.
+    #[cfg(feature = "solidcraft")]
+    Solidcraft,
 }
 
 impl Format {
@@ -61,6 +66,8 @@ impl Format {
             Self::Iges,
             #[cfg(feature = "usd")]
             Self::Usd,
+            #[cfg(feature = "solidcraft")]
+            Self::Solidcraft,
         ]
         .into_iter()
     }
@@ -102,14 +109,14 @@ impl Format {
     /// The dialect that a filename extension of this format names,
     /// case-insensitively, for an extension that names one.
     #[must_use]
-    pub fn dialect_for_extension(self, extension: &str) -> Option<&'static str> {
+    pub fn dialect_for_extension(self, extension: &str) -> Option<DialectId> {
         let extension = extension.to_ascii_lowercase();
         self.descriptor()
             .1
             .extension_dialects
             .iter()
             .find(|(candidate, _)| *candidate == extension)
-            .map(|(_, dialect)| *dialect)
+            .map(|(_, dialect)| DialectId::from_static(*dialect))
     }
 
     /// The stable format id, which is also its canonical `--to` spelling.
@@ -160,6 +167,8 @@ mod tests {
             "edrawings",
             "alibre",
             "usd",
+            "solidcraft",
+            "sc",
         ] {
             assert!(
                 Format::is_known_name(name).expect("embedded registry loads"),
@@ -189,6 +198,20 @@ mod tests {
             Format::from_name("ipt").expect("embedded registry loads"),
             None
         );
+    }
+
+    #[cfg(feature = "usd")]
+    #[test]
+    fn usd_extensions_select_encoder_dialect_ids() {
+        assert_eq!(
+            Format::Usd.dialect_for_extension("USDZ").unwrap().as_str(),
+            "usd:usdz"
+        );
+        assert_eq!(
+            Format::Usd.dialect_for_extension("usdc").unwrap().as_str(),
+            "usd:usdc-0.8.0"
+        );
+        assert_eq!(Format::Usd.dialect_for_extension("usda"), None);
     }
 
     #[test]

@@ -8,14 +8,17 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
 use cadmpeg_ir::ids::{AppearanceBindingId, AppearanceId, BodyId, FaceId, IdentityKey};
+use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Color;
 
 use crate::assembly::count_unresolved;
 use crate::pmdc::{PmDcPairedReferenceList, PmDcReference};
-use crate::record_identity::Located;
+use crate::record_identity::{Located, RecordIdentity};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
-use crate::rse::{RecordFrameState, RseInventory, SegmentBulkState, SegmentKind};
+use crate::rse::{
+    RecordFrameState, RecordReferenceTargets, RseInventory, SegmentBulkState, SegmentKind,
+};
 
 const DEFAULT_STYLE_TYPE: [u8; 16] = [
     0xcd, 0xec, 0xfb, 0x11, 0xd1, 0x11, 0x6b, 0x25, 0x00, 0x08, 0xeb, 0xbb, 0x21, 0xed, 0xdc, 0x09,
@@ -41,6 +44,7 @@ pub(crate) struct PresentationInventory<'a> {
     pub(crate) graphics_style_collections: Vec<Located<PmGraphicsStyleCollection>>,
     pub(crate) graphics_primary_color_styles: Vec<Located<PmGraphicsPrimaryColorStyle>>,
     pub(crate) issues: Vec<RecordIssue>,
+    pub(crate) reference_targets: RecordReferenceTargets,
 }
 
 #[derive(Debug)]
@@ -146,6 +150,8 @@ pub(crate) struct PresentationProjection {
     pub(crate) appearances: Vec<Appearance>,
     pub(crate) bindings: Vec<AppearanceBinding>,
     pub(crate) unresolved_defaults: usize,
+    pub(crate) assumed_diffuse_bindings: usize,
+    pub(crate) additional_style_bindings: usize,
     pub(crate) unresolved_face_overrides: BTreeMap<UnresolvedCause, NonZeroUsize>,
 }
 
@@ -161,60 +167,64 @@ pub(crate) fn project_bindings(
     Ok(projection)
 }
 
+/// The id of the native record of the document-default style at `identity`.
+pub(crate) fn default_style_id(identity: &RecordIdentity) -> String {
+    format!(
+        "inventor:presentation:default-style#{}-{}",
+        identity.segment_token, identity.record_ordinal
+    )
+}
+
+/// The id of the native record of the graphics face at `identity`.
+pub(crate) fn graphics_face_id(identity: &RecordIdentity) -> String {
+    format!(
+        "inventor:presentation:graphics-face#{}-{}",
+        identity.segment_token, identity.record_ordinal
+    )
+}
+
 fn project_default_bindings(
     ctx: &DecodeContext<'_>,
     inventory: &PresentationInventory<'_>,
     appearances: &[Appearance],
     bodies: &[BodyId],
 ) -> Result<PresentationProjection, CodecError> {
-    if inventory.default_styles.len() != 1 {
+    let [default] = inventory.default_styles.as_slice() else {
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
             unresolved_face_overrides: BTreeMap::new(),
         });
-    }
-    let mut selected = Vec::new();
-    for default in &inventory.default_styles {
-        let Some(ordinal) = default.rendering_style_reference.checked_sub(1) else {
-            continue;
-        };
-        let matches = inventory
-            .rendering_styles
-            .iter()
-            .filter(|style| {
-                style.identity.segment_token == default.identity.segment_token
-                    && style.identity.record_ordinal == ordinal
-            })
-            .collect::<Vec<_>>();
-        if matches.len() == 1 {
-            selected.push(matches[0]);
-        }
-    }
-    selected.sort_by(|left, right| {
-        left.identity
-            .segment_token
-            .cmp(&right.identity.segment_token)
-            .then_with(|| {
-                left.identity
-                    .record_ordinal
-                    .cmp(&right.identity.record_ordinal)
-            })
-    });
-    selected.dedup_by(|left, right| {
-        left.identity.segment_token == right.identity.segment_token
-            && left.identity.record_ordinal == right.identity.record_ordinal
-    });
-    if selected.len() != 1 {
+    };
+    let selected = inventory
+        .reference_targets
+        .resolve(
+            default.identity.segment_token.as_str(),
+            default.rendering_style_reference,
+        )
+        .map_or_else(Vec::new, |ordinal| {
+            inventory
+                .rendering_styles
+                .iter()
+                .filter(|style| {
+                    style.identity.segment_token == default.identity.segment_token
+                        && style.identity.record_ordinal == ordinal
+                })
+                .collect::<Vec<_>>()
+        });
+    let [style] = selected.as_slice() else {
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
-            unresolved_defaults: usize::from(!inventory.default_styles.is_empty()),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
+            unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
-    }
-    let style = selected[0];
+    };
     let Some(asset_guid) = style
         .extension
         .as_ref()
@@ -224,6 +234,8 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -252,6 +264,8 @@ fn project_default_bindings(
         return Ok(PresentationProjection {
             appearances: Vec::new(),
             bindings: Vec::new(),
+            assumed_diffuse_bindings: 0,
+            additional_style_bindings: 0,
             unresolved_defaults: 1,
             unresolved_face_overrides: BTreeMap::new(),
         });
@@ -268,19 +282,17 @@ fn project_default_bindings(
             target: AppearanceTarget::Body(body.clone()).into(),
             appearance: appearance.clone(),
             precedence: None,
-            source_entity_id: Some(format!(
-                "inventor:presentation:rendering-style#{}-{}",
-                style.identity.segment_token, style.identity.record_ordinal
-            )),
-            object_type: Some("Body".into()),
+            source_entity_id: None,
             visible: None,
             channels: BTreeMap::default(),
-            native_ref: None,
+            native_ref: native_record_id(default_style_id(&default.identity)),
         });
     }
     Ok(PresentationProjection {
         appearances: Vec::new(),
         bindings,
+        assumed_diffuse_bindings: 0,
+        additional_style_bindings: 0,
         unresolved_defaults: 0,
         unresolved_face_overrides: BTreeMap::new(),
     })
@@ -329,9 +341,13 @@ fn project_face_bindings(
             }
             continue;
         };
-        let Some(collection_ordinal) = graphics_face.styles.index().checked_sub(1) else {
+        if graphics_face.styles.index() == 0 {
             continue;
-        };
+        }
+        let collection_ordinal = inventory.reference_targets.resolve(
+            graphics_face.identity.segment_token.as_str(),
+            graphics_face.styles.index(),
+        );
         if key_counts.get(key) != Some(&1) {
             count_unresolved(
                 &mut projection.unresolved_face_overrides,
@@ -342,7 +358,7 @@ fn project_face_bindings(
         let mut collections = Vec::new();
         for collection in &inventory.graphics_style_collections {
             if collection.identity.segment_token == graphics_face.identity.segment_token
-                && collection.identity.record_ordinal == collection_ordinal
+                && Some(collection.identity.record_ordinal) == collection_ordinal
             {
                 collections.push(collection);
             }
@@ -356,19 +372,28 @@ fn project_face_bindings(
         }
         let collection = collections[0];
         let mut color_styles = Vec::new();
+        let mut additional_styles = false;
         for ordinal in collection
             .style_references
             .references()
             .iter()
-            .filter_map(|reference| reference.index().checked_sub(1))
+            .filter_map(|reference| {
+                inventory.reference_targets.resolve(
+                    collection.identity.segment_token.as_str(),
+                    reference.index(),
+                )
+            })
         {
+            let mut primary = false;
             for style in &inventory.graphics_primary_color_styles {
                 if style.identity.segment_token == collection.identity.segment_token
                     && style.identity.record_ordinal == ordinal
                 {
+                    primary = true;
                     color_styles.push(style);
                 }
             }
+            additional_styles |= !primary;
         }
         if color_styles.len() != 1 {
             count_unresolved(
@@ -410,12 +435,13 @@ fn project_face_bindings(
                 base_color: Some(color),
                 properties: BTreeMap::new(),
                 textures: Vec::new(),
-                native_ref: None,
             });
             appearance_ids.insert(appearance_key, id.clone());
             id
         };
         ctx.charge_entities(1, "project Inventor face appearance binding")?;
+        projection.assumed_diffuse_bindings += 1;
+        projection.additional_style_bindings += usize::from(additional_styles);
         projection.bindings.push(AppearanceBinding {
             id: AppearanceBindingId::compose(
                 &cadmpeg_ir::identity_namespace!("inventor", "presentation", "face-override"),
@@ -424,17 +450,10 @@ fn project_face_bindings(
             target: AppearanceTarget::Face(face_id.clone()).into(),
             appearance: appearance_id,
             precedence: None,
-            source_entity_id: Some(format!(
-                "inventor:presentation:graphics-face#{}-{}",
-                graphics_face.identity.segment_token, graphics_face.identity.record_ordinal
-            )),
-            object_type: Some("Face".into()),
+            source_entity_id: None,
             visible: None,
-            channels: BTreeMap::from([(
-                cadmpeg_core::nonblank_literal!("precedence"),
-                "face_over_body".into(),
-            )]),
-            native_ref: None,
+            channels: BTreeMap::new(),
+            native_ref: native_record_id(graphics_face_id(&graphics_face.identity)),
         });
     }
     Ok(())
@@ -450,6 +469,7 @@ pub(crate) fn inventory<'a>(
     let mut graphics_style_collections = Vec::new();
     let mut graphics_primary_color_styles = Vec::new();
     let mut issues = Vec::new();
+    let mut reference_targets = RecordReferenceTargets::default();
     for segment in &document.segments {
         if !matches!(segment.kind, SegmentKind::PmApp | SegmentKind::PmGraphics) {
             continue;
@@ -463,6 +483,11 @@ pub(crate) fn inventory<'a>(
         let RecordFrameState::Framed(table) = &bulk.records else {
             continue;
         };
+        reference_targets.add_segment(
+            segment.pair.token.as_str(),
+            version,
+            table.records.iter().map(|record| record.ordinal),
+        );
         for record in &table.records {
             let token = segment.pair.token.key();
             let ordinal = record.ordinal;
@@ -543,6 +568,7 @@ pub(crate) fn inventory<'a>(
         graphics_style_collections,
         graphics_primary_color_styles,
         issues,
+        reference_targets,
     })
 }
 
@@ -690,9 +716,15 @@ fn parse_graphics_face(source: View<'_>, version: u8) -> Result<PmGraphicsFace, 
         "graphics-face legacy bounds padding",
     )?;
     let key = cursor.u32("graphics-face key")?;
+    // Segment major versions 10 and below store one trailing value; the
+    // second retained value is then zero.
     let values = [
         cursor.u32("graphics-face value 0")?,
-        cursor.u32("graphics-face value 1")?,
+        if version <= COMPACT_FORM_MAX_MAJOR {
+            0
+        } else {
+            cursor.u32("graphics-face value 1")?
+        },
     ];
     let suffix = cursor.remainder()?;
     if !suffix.window().is_empty() {
@@ -748,10 +780,14 @@ fn parse_default_style(source: View<'_>, version: u8) -> Result<PmAppDefaultStyl
         *reference = cursor.reference(field)?;
     }
     let state = cursor.u8("default-style state")?;
-    cursor.skip(
-        legacy_block_len(version),
-        "default-style legacy state padding",
-    )?;
+    // Segment major versions 11 through 14 store one more record reference
+    // after the state. Major versions 10 and below do not.
+    if version > COMPACT_FORM_MAX_MAJOR {
+        cursor.skip(
+            legacy_block_len(version),
+            "default-style legacy state reference",
+        )?;
+    }
     if version == 15 {
         cursor.skip(4, "default-style version-15 padding")?;
     }
@@ -857,6 +893,11 @@ fn parse_rendering_style<'a>(
         suffix,
     })
 }
+
+/// The highest segment major version of the compact presentation form: its
+/// graphics faces store one trailing value, and its default styles store no
+/// record reference after the state.
+const COMPACT_FORM_MAX_MAJOR: u8 = 10;
 
 const fn legacy_block_len(version: u8) -> usize {
     if version <= 14 {
@@ -1138,6 +1179,7 @@ mod tests {
             graphics_style_collections: Vec::new(),
             graphics_primary_color_styles: Vec::new(),
             issues: Vec::new(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let face = FaceId::mint("inventor:test:face#1").expect("face id");
         let face_keys = std::collections::HashMap::from([(face, 42)]);
@@ -1149,30 +1191,6 @@ mod tests {
                 .expect("presentation projection")
                 .bindings
                 .is_empty()
-        );
-    }
-
-    #[test]
-    fn default_binding_projection_binds_each_body() {
-        let default_bytes = default_style_fixture();
-        let style_bytes = rendering_style_fixture();
-        let arena = DecodeArena::new();
-        let (parse_ctx, default_root) =
-            DecodeContext::from_root_bytes(&default_bytes, &arena, &DecodePolicy::service())
-                .expect("default style view");
-        let (_, style_root) =
-            DecodeContext::from_root_bytes(&style_bytes, &arena, &DecodePolicy::service())
-                .expect("rendering style view");
-        let (inventory, appearance, body) =
-            default_binding_projection_fixture(&parse_ctx, default_root, style_root);
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert_eq!(
-            project_default_bindings(&ctx, &inventory, &[appearance], &[body])
-                .expect("default binding projection")
-                .bindings
-                .len(),
-            1
         );
     }
 
@@ -1234,6 +1252,7 @@ mod tests {
             graphics_style_collections: Vec::new(),
             graphics_primary_color_styles: Vec::new(),
             issues: Vec::new(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let appearance = Appearance {
             id: AppearanceId::mint("inventor:test:appearance#1").expect("appearance id"),
@@ -1247,7 +1266,6 @@ mod tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         };
         let body = BodyId::mint("inventor:test:body#1").expect("body id");
         (inventory, appearance, body)
@@ -1345,22 +1363,6 @@ mod tests {
             assert_eq!(admitted.0, 1, "{operation}");
             assert!(admitted.1.is_empty());
         }
-    }
-
-    #[test]
-    fn presentation_parse_issue_is_recorded() {
-        assert_eq!(
-            inventory_with_record(
-                SegmentKind::PmApp,
-                DEFAULT_STYLE_TYPE,
-                &[],
-                DecodePolicy::service()
-            )
-            .expect("truncated style becomes an issue")
-            .1
-            .len(),
-            1
-        );
     }
 
     #[test]
@@ -1470,6 +1472,7 @@ mod tests {
             graphics_style_collections: Vec::new(),
             graphics_primary_color_styles: Vec::new(),
             issues: Vec::new(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         };
         let appearance = Appearance {
             id: AppearanceId::mint("inventor:test:appearance#1").expect("identity grammar"),
@@ -1483,7 +1486,6 @@ mod tests {
             base_color: None,
             properties: BTreeMap::new(),
             textures: Vec::new(),
-            native_ref: None,
         };
 
         let arena = DecodeArena::new();
@@ -1509,6 +1511,14 @@ mod tests {
             binding.target,
             AppearanceTarget::Body(BodyId::mint("inventor:test:body#1").expect("identity grammar"))
                 .into()
+        );
+        assert_eq!(binding.source_entity_id, None);
+        assert_eq!(
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some("inventor:presentation:default-style#segment-0")
         );
     }
 
@@ -1661,13 +1671,23 @@ mod tests {
     }
 
     fn face_override_inventory(key: u32, has_style: bool) -> PresentationInventory<'static> {
+        face_override_inventory_with(key, if has_style { 5 } else { 0 }, 7)
+    }
+
+    /// A face at ordinal 2, a style collection at 4, and a primary-color
+    /// style at 6, with the face `styles` index and the collection `style_index`.
+    fn face_override_inventory_with(
+        key: u32,
+        styles: u32,
+        style_index: u32,
+    ) -> PresentationInventory<'static> {
         let face = Located::new(
             PmGraphicsFace {
                 segment_version_major: 26,
                 header_value: 0,
                 header_id: 0,
                 flags: 0,
-                styles: PmDcReference::new(if has_style { 5 } else { 0 }, true)
+                styles: PmDcReference::new(styles, true)
                     .expect("test reference index fits 31 bits"),
                 surface: PmDcReference::new(0, false).expect("test reference index fits 31 bits"),
                 parent: PmDcReference::new(0, false).expect("test reference index fits 31 bits"),
@@ -1687,7 +1707,8 @@ mod tests {
                 segment_version_major: 26,
                 style_references: PmDcPairedReferenceList::new(
                     Some([1, 2]),
-                    vec![PmDcReference::new(7, true).expect("test reference index fits 31 bits")],
+                    vec![PmDcReference::new(style_index, true)
+                        .expect("test reference index fits 31 bits")],
                 )
                 .expect("valid reference list"),
             },
@@ -1722,6 +1743,7 @@ mod tests {
             graphics_style_collections: vec![collection],
             graphics_primary_color_styles: vec![style],
             issues: Vec::new(),
+            reference_targets: crate::rse::RecordReferenceTargets::default(),
         }
     }
 
@@ -1738,6 +1760,8 @@ mod tests {
             .expect("face binding projection");
 
         assert!(projection.unresolved_face_overrides.is_empty());
+        assert_eq!(projection.assumed_diffuse_bindings, 1);
+        assert_eq!(projection.additional_style_bindings, 0);
         let [appearance] = projection.appearances.as_slice() else {
             panic!("one primary-color appearance must be projected");
         };
@@ -1758,9 +1782,81 @@ mod tests {
         };
         assert_eq!(binding.target, AppearanceTarget::Face(face_id).into());
         assert_eq!(binding.appearance, appearance.id);
+        assert!(binding.channels.is_empty());
+        assert_eq!(binding.source_entity_id, None);
         assert_eq!(
-            binding.channels.get("precedence").map(String::as_str),
-            Some("face_over_body")
+            binding
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some("inventor:presentation:graphics-face#graphics-2")
+        );
+    }
+
+    #[test]
+    fn additional_style_keeps_diffuse_binding_and_reports_partial_transfer() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_style_collections[0].edit(|collection| {
+            collection.style_references = PmDcPairedReferenceList::new(
+                Some([1, 2]),
+                vec![
+                    PmDcReference::new(7, true).expect("primary reference"),
+                    PmDcReference::new(9, false).expect("additional reference"),
+                ],
+            )
+            .expect("paired references");
+        });
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert_eq!(projection.bindings.len(), 1);
+        assert_eq!(projection.assumed_diffuse_bindings, 1);
+        assert_eq!(projection.additional_style_bindings, 1);
+        assert!(projection.unresolved_face_overrides.is_empty());
+    }
+
+    #[test]
+    fn unstyled_face_has_no_channel_assumption() {
+        let inventory = face_override_inventory(42, false);
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert!(projection.bindings.is_empty());
+        assert_eq!(projection.assumed_diffuse_bindings, 0);
+        assert_eq!(projection.additional_style_bindings, 0);
+    }
+
+    #[test]
+    fn invalid_diffuse_color_has_no_transferred_channel_assumption() {
+        let mut inventory = face_override_inventory(42, true);
+        inventory.graphics_primary_color_styles[0].edit(|style| {
+            style.colors[1][0] = cadmpeg_ir::scalar::FiniteBinary32::new(-0.5)
+                .expect("finite synthetic color component");
+        });
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert!(projection.bindings.is_empty());
+        assert_eq!(projection.assumed_diffuse_bindings, 0);
+        assert_eq!(projection.additional_style_bindings, 0);
+        assert_eq!(
+            projection
+                .unresolved_face_overrides
+                .get(&super::UnresolvedCause::Color)
+                .map(|count| count.get()),
+            Some(1)
         );
     }
 
@@ -1859,6 +1955,126 @@ mod tests {
                 }
             );
         }
+    }
+
+    /// A graphics-face record of a segment major version at or below 14, with
+    /// the four-byte legacy blocks and the `trailing` values after the key.
+    fn legacy_graphics_face_fixture(trailing: &[u32]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(4_u32.to_le_bytes());
+        bytes.extend(5_u16.to_le_bytes());
+        bytes.extend(6_u32.to_le_bytes());
+        bytes.extend(7_u32.to_le_bytes());
+        for reference in [3_u32, 8, 9] {
+            bytes.extend((reference | 0x8000_0000).to_le_bytes());
+        }
+        bytes.extend(10_u32.to_le_bytes());
+        bytes.extend(30_u32.to_le_bytes());
+        bytes.extend(2_u16.to_le_bytes());
+        bytes.extend(0x3000_u16.to_le_bytes());
+        bytes.extend(1_u32.to_le_bytes());
+        bytes.extend(11_u32.to_le_bytes());
+        bytes.extend(12_u32.to_le_bytes());
+        bytes.extend(0x8000_000d_u32.to_le_bytes());
+        bytes.push(1);
+        bytes.extend(31_u32.to_le_bytes());
+        bytes.extend(32_u32.to_le_bytes());
+        for value in [1.0_f64, 2.0, 3.0, 4.0, 5.0, 6.0] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend(33_u32.to_le_bytes());
+        bytes.extend(15_u32.to_le_bytes());
+        for value in trailing {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes
+    }
+
+    #[test]
+    fn compact_graphics_face_stores_one_trailing_value() {
+        let compact = legacy_graphics_face_fixture(&[16]);
+        let arena = DecodeArena::new();
+        let (_, root) = DecodeContext::from_root_bytes(&compact, &arena, &DecodePolicy::default())
+            .expect("synthetic graphics face fits policy");
+        let face = parse_graphics_face(root, 10).expect("compact graphics face parses");
+        assert_eq!(face.styles.index(), 3);
+        assert_eq!(face.surface.index(), 8);
+        assert_eq!(face.parent.index(), 9);
+        assert_eq!(face.edge_references.references().len(), 1);
+        assert_eq!(face.key, 15);
+        assert_eq!(face.values, [16, 0]);
+        assert!(parse_graphics_face(root, 13).is_err());
+
+        let legacy = legacy_graphics_face_fixture(&[16, 17]);
+        let (_, root) = DecodeContext::from_root_bytes(&legacy, &arena, &DecodePolicy::default())
+            .expect("synthetic graphics face fits policy");
+        let face = parse_graphics_face(root, 13).expect("legacy graphics face parses");
+        assert_eq!(face.key, 15);
+        assert_eq!(face.values, [16, 17]);
+        assert!(parse_graphics_face(root, 10).is_err());
+    }
+
+    /// A default-style record of a segment major version at or below 14, with
+    /// or without the record reference after the state.
+    fn legacy_default_style_fixture(state_reference: bool) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend(1_u16.to_le_bytes());
+        bytes.extend(6_u32.to_le_bytes());
+        for reference in 8_u32..=16 {
+            bytes.extend((reference | 0x8000_0000).to_le_bytes());
+        }
+        bytes.push(1);
+        if state_reference {
+            bytes.extend(0x8000_0011_u32.to_le_bytes());
+        }
+        bytes.extend(0x8000_0012_u32.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn compact_default_style_stores_no_state_reference() {
+        let arena = DecodeArena::new();
+        for (version, state_reference) in [(10, false), (13, true)] {
+            let bytes = legacy_default_style_fixture(state_reference);
+            let (_, root) =
+                DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+                    .expect("synthetic default style fits policy");
+            let style = parse_default_style(root, version).expect("default style parses");
+            assert_eq!(style.material_reference, 8);
+            assert_eq!(style.rendering_style_reference, 9);
+            assert_eq!(style.related_references, [10, 11, 12, 13, 14, 15, 16]);
+            assert_eq!(style.state, 1);
+            assert_eq!(style.terminal_reference, 0x12);
+            assert!(style.suffix.window().is_empty());
+        }
+        let bytes = legacy_default_style_fixture(false);
+        let (_, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic default style fits policy");
+        assert!(parse_default_style(root, 13).is_err());
+    }
+
+    #[test]
+    fn compact_face_override_resolves_through_stored_record_positions() {
+        // The face is at ordinal 2, the collection at 4, and the style at 6.
+        // With stored records at ordinals 2, 4, and 6, the collection is the
+        // second and the style the third stored record.
+        let mut inventory = face_override_inventory_with(42, 2, 3);
+        let face_id = FaceId::mint("inventor:test:face#1").expect("identity grammar");
+        let face_keys = std::collections::HashMap::from([(face_id, 42)]);
+        let arena = DecodeArena::new();
+        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+            .expect("projection context");
+        let unresolved = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert!(unresolved.bindings.is_empty());
+        inventory
+            .reference_targets
+            .count_segment(cadmpeg_ir::identity_key!("graphics").as_str(), [2, 4, 6]);
+        let projection = project_bindings(&ctx, &inventory, &[], &[], &face_keys)
+            .expect("face binding projection");
+        assert!(projection.unresolved_face_overrides.is_empty());
+        assert_eq!(projection.bindings.len(), 1);
     }
 
     fn rendering_style_fixture() -> Vec<u8> {

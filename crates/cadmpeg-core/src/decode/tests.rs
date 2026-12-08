@@ -48,13 +48,13 @@ fn read_root_uses_sized_and_fallback_read_paths() {
     let arena = DecodeArena::new();
     let mut seekable = Cursor::new(bytes.clone());
     let (_, root) =
-        DecodeContext::read_root(&mut seekable, &arena, &policy, DecodeDepth::Full).unwrap();
+        DecodeContext::read_root(&mut seekable, &arena, &policy, DecodeDepth::Design).unwrap();
     assert_eq!(root.window(), bytes.as_slice());
 
     let arena = DecodeArena::new();
     let mut fallback = Unseekable::new(bytes.clone());
     let (_, root) =
-        DecodeContext::read_root(&mut fallback, &arena, &policy, DecodeDepth::Full).unwrap();
+        DecodeContext::read_root(&mut fallback, &arena, &policy, DecodeDepth::Design).unwrap();
     assert_eq!(root.window(), bytes.as_slice());
 }
 
