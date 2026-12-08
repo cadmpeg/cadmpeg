@@ -3744,13 +3744,15 @@ A compact Sketch-point termination of an Extrude is tracked in DR-480.
 
 ### DR-489. UnStitch prologue flag and reference runs
 
-**Question.** Which setting does the UnStitch selection flag encode, and which entities do the identity and source reference runs name?
+**Question.** Which setting does the selection flag of the compact and marked UnStitch prologues encode, and which records do their identity and source runs name? How many source references does an UnStitch store when its selection spans two or more bodies?
 
-**Known.** `f3d.md` §3.1 "An `UnStitch` scope separates selected faces" defines the three prologue forms, the three counted reference runs, and the face group. The identity run has one reference for each member face. The selection flag is one in scopes with a nonempty source run and zero in scopes with an empty source run.
+**Known.** `f3d.md` §3.1 "An `UnStitch` scope separates selected faces" defines the three prologue forms, the three counted reference runs, the face group, and the flag and runs of the extended prologue. The extended prologue stores a source run of zero or one reference for a selection in one body.
 
-**Need.** Saves that toggle chain selection and that select a whole body, with the resulting surface bodies identified.
+**Need.** Saves that store the compact or the marked prologue with chain selection on and off. An UnStitch that separates every face of two bodies.
 
-**Note.** The decoder separates exactly the member faces of the face group and records `feature.unstitch-prologue-controls-assumed`.
+**Conflict.** None.
+
+**Note.** The decoder separates the member faces of the face group and states the chain-selection flag of each extended prologue that it reads. It records `feature.unstitch-prologue-controls-assumed` when it reads no extended prologue, when the scope has no single face group with members, when the ordered-reference table holds a record other than the group and its members, when a group member repeats or is no face operand, as in a body selection, and when the extended prologue names another face group, a separated-body count other than the member count, a separated or consumed body that another part names, more than one source reference, or chain selection with an empty source run.
 
 ### DR-488. UnStitch frames outside the three prologue forms and incomplete face groups
 
