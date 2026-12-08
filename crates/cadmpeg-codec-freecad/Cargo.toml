@@ -34,6 +34,7 @@ cadmpeg-measure = { workspace = true, features = ["test-support"] }
 # encoder writes those bytes; this crate hosts the goldens because it owns
 # their inputs. Test-only, so the published library is unchanged.
 cadmpeg-codec-step.workspace = true
+cadmpeg-codec-usd.workspace = true
 
 [lints]
 workspace = true

@@ -16,6 +16,7 @@ mod order;
 mod records;
 mod references;
 mod scope;
+mod unread;
 mod walk;
 
 use std::rc::Rc;
@@ -26,7 +27,6 @@ use cadmpeg_core::CodecError;
 
 use super::design::matching::Matchers;
 use super::design::records::DesignRecords;
-use super::design::states::States;
 use crate::document::CadIr;
 use crate::index::ModelIndex;
 use crate::report::{
@@ -42,13 +42,21 @@ pub(super) fn check_design_and_process(
     ids: &ModelIndex<'_>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
-    check_design_and_process_with(ctx, Rc::new(DesignRecords::new(ir)), ids, findings)
+    let matchers = Matchers::shared(Rc::new(super::design::states::States::new(ir)));
+    check_design_and_process_with(
+        ctx,
+        Rc::new(DesignRecords::new(ir)),
+        ids,
+        &matchers,
+        findings,
+    )
 }
 
-pub(super) fn check_design_and_process_with(
+pub(super) fn check_design_and_process_with<'a>(
     ctx: &DecodeContext<'_>,
-    design: Rc<DesignRecords<'_>>,
+    design: Rc<DesignRecords<'a>>,
     ids: &ModelIndex<'_>,
+    matchers: &Matchers<'a>,
     findings: &mut Vec<Finding>,
 ) -> Result<(), CodecError> {
     let ir = design.ir;
@@ -61,8 +69,7 @@ pub(super) fn check_design_and_process_with(
         walked = walk::walk_records(&records);
         Some((&records, walked.as_slice()))
     };
-    let matchers = Matchers::owned(States::new(ir));
-    let index = super::design::check_design(ctx, design, ids, &matchers, findings)?;
+    let index = super::design::check_design(ctx, design, ids, matchers, findings)?;
     let Some((records, walked)) = process else {
         return Ok(());
     };
@@ -70,10 +77,11 @@ pub(super) fn check_design_and_process_with(
     references::check_references(records, findings);
     references::check_native_refs(records, ids, findings);
     bindings::check_bindings(records, walked, findings);
-    scope::check_scope(records, walked, &index, &matchers, findings);
+    scope::check_scope(records, walked, &index, matchers, findings);
     evaluations::check_evaluations(records, ctx.policy().limits.max_state_chain_depth, findings)?;
     evaluations::check_resolved_states(ctx, records, ids, findings)?;
     operations::check_operations(records, findings);
+    unread::check_unread(records, findings);
     caches::check_caches(records, findings);
     Ok(())
 }

@@ -188,7 +188,7 @@ mod tests {
         let arena = DecodeArena::new();
         let mut policy = DecodePolicy::default();
         policy.limits.max_decompressed_bytes_per_expand = allowance;
-        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Full);
+        let session = DecodeContext::new(&arena, &policy, DecodeDepth::Design);
 
         let error = expand_member(&session, &mut entry, "unread.bin", true).unwrap_err();
 

@@ -259,32 +259,3 @@ fn source_text(value: &SourceField) -> String {
         SourceField::Real(value) => super::number(*value),
     }
 }
-
-/// What the source Global field 19 states, when the source has Global cards
-/// and the field resolves to no positive length in millimetres.
-pub(super) fn unresolved_minimum_resolution(ir: &CadIr) -> Option<String> {
-    let bytes = source_global_bytes(ir)?;
-    let value = crate::global::source_fields(&bytes).map_or(SourceField::Unreadable, |fields| {
-        fields.get(18).cloned().unwrap_or(SourceField::Omitted)
-    });
-    let stated = match &value {
-        SourceField::Omitted => "no value: the source omits field 19".to_owned(),
-        SourceField::Unreadable => "an unreadable value".to_owned(),
-        value => format!("the invalid value {}", source_text(value)),
-    };
-    match crate::global::resolved(&bytes)
-        .as_ref()
-        .and_then(crate::global::ResolvedGlobal::length_context)
-    {
-        None => Some(match value {
-            SourceField::Omitted | SourceField::Unreadable => stated,
-            value => format!(
-                "{} in a length unit the decoder does not resolve",
-                source_text(&value)
-            ),
-        }),
-        Some(context) => cadmpeg_ir::scalar::PositiveLength::new(context.minimum_resolution_mm())
-            .is_none()
-            .then_some(stated),
-    }
-}

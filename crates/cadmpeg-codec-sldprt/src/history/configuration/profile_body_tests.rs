@@ -4,14 +4,12 @@
 
 use std::io::Cursor;
 
+use crate::design_read::nodes::Role;
+use crate::design_read::DesignRead;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
-use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation, SketchFeatureBinding};
-use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::CadIr;
 
-use crate::history::hash::configuration_feature_state_hash;
-use crate::history::write::configurations::prepare_configurations_for_write;
 use crate::resolved_features::profiles::ExactProfiles;
 use crate::test_support::container::{make_block, scan};
 use crate::test_support::history::sldprt_with_nested_sketch_profiles;
@@ -22,11 +20,11 @@ use crate::SldprtCodec;
 /// A decoded part whose lane holds two nested sketch streams after the name of
 /// `Sketch1`, so its interval holds both, and a profile body held by
 /// `Sketch1`'s object that binds the second.
-fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles) {
+fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles, Vec<u8>) {
     let mut file = sldprt_with_nested_sketch_profiles(&triangle_body(), 2);
     file.extend(make_block(
         0x42,
-        "Contents/Keywords",
+        "swXmlContents/KeyWords",
         br#"<Keywords><Configuration Name="Default" id="0" SourceIndex="0"/><Sketch Name="Sketch1" Type="Sketch" id="0"/></Keywords>"#,
     ));
     let stream = scan(&file)
@@ -39,7 +37,7 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles) {
         .and_then(|section| section.ps_streams().get(1).map(|stream| stream.offset))
         .unwrap();
     let decoded = SldprtCodec
-        .decode(&mut Cursor::new(file), &DecodeOptions::default())
+        .decode(&mut Cursor::new(file.clone()), &DecodeOptions::default())
         .unwrap();
     let (ir, _, fidelity) = decoded.into_parts();
     let native = sldprt_native(&ir);
@@ -59,11 +57,16 @@ fn decoded() -> (CadIr, cadmpeg_ir::SourceFidelity, ExactProfiles) {
             owner_end: start + 1,
         }],
     );
-    (ir, fidelity, exact)
+    (ir, fidelity, exact, file)
 }
 
 /// `ir` with its configuration sketch states projected with `exact`.
-fn projected(ir: &CadIr, annotations: &cadmpeg_ir::Annotations, exact: &ExactProfiles) -> CadIr {
+fn projected(
+    ir: &CadIr,
+    annotations: &cadmpeg_ir::Annotations,
+    exact: &ExactProfiles,
+    file: &[u8],
+) -> DesignRead {
     let native = sldprt_native(ir);
     let bytes = native
         .feature_input_lanes
@@ -74,94 +77,80 @@ fn projected(ir: &CadIr, annotations: &cadmpeg_ir::Annotations, exact: &ExactPro
     let (ctx, _) =
         DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service()).unwrap();
     let mut projected = ir.clone();
-    super::project_configuration_sketch_states(
+    let configurations =
+        crate::design_read::configurations::read(&native.feature_histories).unwrap();
+    let nodes = crate::design_read::nodes::read(
+        &native.feature_histories,
+        &crate::resolved_features::datums::Datums::default(),
+        &native.feature_input_lanes,
+    )
+    .unwrap();
+    let configuration_nodes = configurations
+        .iter()
+        .map(|configuration| (configuration.id.clone(), nodes.clone()))
+        .collect();
+    let mut read = DesignRead {
+        nodes,
+        configuration_nodes,
+        configurations,
+        ..DesignRead::default()
+    };
+    let mut source_annotations = annotations.clone();
+    let projected_sketches = crate::resolved_features::sketch_projection::sketches(
+        &ctx,
+        &scan(file),
+        &mut source_annotations,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap();
+    read.sketches = projected_sketches.sketches;
+    read.sketch_entities = projected_sketches.entities;
+    read.sketch_constraints = projected_sketches.constraints;
+    super::project_configuration_sketch_states_with_cache(
         &ctx,
         &mut projected,
-        &native.feature_histories,
-        &native.feature_input_lanes,
-        exact,
+        crate::history::configuration::ConfigurationSketchSources {
+            read: &mut read,
+            histories: &native.feature_histories,
+            exact,
+        },
+        crate::resolved_features::lane_cache::CachedLanes {
+            lanes: &native.feature_input_lanes,
+            context: crate::resolved_features::lane_cache::CachedLaneContext::default(),
+        },
         &mut annotations.clone(),
         &mut crate::resolved_features::compact_reference_planes::PlaneBindings::default(),
     )
     .unwrap();
-    projected
+    read
 }
 
-fn sketch1_binding(ir: &CadIr) -> Option<cadmpeg_ir::sketches::SketchId> {
-    let feature = ir
-        .model
-        .features
+fn sketch1_binding(read: &DesignRead) -> Option<cadmpeg_ir::design::ids::SketchId> {
+    let nodes = &read.configuration_nodes[&read.configurations[0].id];
+    let node = nodes
         .iter()
-        .find(|feature| feature.name.as_deref() == Some("Sketch1"))
+        .find(|node| node.name.as_deref() == Some("Sketch1"))
         .unwrap();
-    match &ir.model.configurations[0].feature_states[&feature.id].definition {
-        FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: SketchFeatureBinding::Planar(sketch),
-        }) => sketch.clone(),
+    match &node.role {
+        Role::Sketch(sketch) => sketch.clone(),
         other => panic!("{other:?}"),
     }
 }
 
 #[test]
 fn a_configuration_binds_the_profile_body_the_interval_rule_leaves_unbound() {
-    let (ir, fidelity, exact) = decoded();
+    let (ir, fidelity, exact, file) = decoded();
     let annotations = fidelity.annotations;
     assert_eq!(
-        sketch1_binding(&projected(&ir, &annotations, &ExactProfiles::default())),
+        sketch1_binding(&projected(
+            &ir,
+            &annotations,
+            &ExactProfiles::default(),
+            &file
+        )),
         None
     );
-    let bound = sketch1_binding(&projected(&ir, &annotations, &exact)).unwrap();
+    let bound = sketch1_binding(&projected(&ir, &annotations, &exact, &file)).unwrap();
     assert!(bound.as_str().ends_with(":1:0"), "{bound:?}");
-}
-
-#[test]
-fn the_writer_projects_configuration_states_with_the_decoded_profile_bodies() {
-    let (ir, fidelity, exact) = decoded();
-    let projected = projected(&ir, &fidelity.annotations, &exact);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    let hash = configuration_feature_state_hash(&ctx, &projected.model.configurations).unwrap();
-    let mut digests = fidelity.codec_digests.clone();
-    digests.insert(
-        cadmpeg_core::nonblank_literal!("sldprt_configuration_feature_states_local_sha256"),
-        Sha256Digest::try_from(hash).unwrap(),
-    );
-    digests.insert(
-        cadmpeg_core::nonblank_literal!("sldprt_configuration_parameter_values_local_sha256"),
-        Sha256Digest::digest(b"stale"),
-    );
-    let write = |ir: &CadIr, profiles: Option<ExactProfiles>| {
-        prepare_configurations_for_write(
-            ir,
-            &digests,
-            &mut Some(sldprt_native(ir)),
-            &fidelity.annotations,
-            &mut crate::history::write::edits::SourceEdits::without_source(
-                ir,
-                &cadmpeg_core::decode::test_support::service_decode_context(),
-            ),
-            |_| Ok(profiles),
-        )
-    };
-    write(&projected, Some(exact.clone())).unwrap();
-
-    // A configuration value edited against a changed native state.
-    let mut edited = projected.clone();
-    let value = edited.model.configurations[0]
-        .parameter_values
-        .values_mut()
-        .next()
-        .unwrap();
-    *value = cadmpeg_ir::features::parameters::ParameterValue::Length(
-        cadmpeg_ir::scalar::Length::new(30.0).unwrap(),
-    );
-    assert!(matches!(
-        write(&edited, None),
-        Err(cadmpeg_core::CodecError::NotImplemented(message))
-            if message.contains("retained source image")
-    ));
-    assert!(matches!(
-        write(&edited, Some(exact)),
-        Err(cadmpeg_core::CodecError::Malformed(_))
-    ));
 }

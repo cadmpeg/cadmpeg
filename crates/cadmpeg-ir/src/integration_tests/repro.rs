@@ -7,7 +7,7 @@ use cadmpeg_core::serde_erase::json;
 fn failing_cube() -> (CadIr, crate::report::check::Finding) {
     let mut document = crate::examples::unit_cube().unwrap();
     document.geometry.points[0].set_position(Point3::new(50.0, 0.0, 0.0).try_into().unwrap());
-    let finding = crate::validate_neutral(&document, Vec::new())
+    let finding = crate::validate_neutral(&document)
         .unwrap()
         .findings
         .into_iter()
@@ -26,7 +26,7 @@ fn repro_closes_edge_and_shell_context_and_round_trips_document() {
     assert_eq!(bundle.document.geometry.edges.len(), 12);
     assert_eq!(bundle.document.geometry.vertices.len(), 8);
     assert_eq!(bundle.document.geometry.points.len(), 8);
-    let report = crate::validate_neutral(&bundle.document, Vec::new()).unwrap();
+    let report = crate::validate_neutral(&bundle.document).unwrap();
     assert!(report
         .findings
         .iter()
@@ -126,31 +126,6 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
             .set_arena(&ctx, arena, records.as_array().unwrap())
             .unwrap();
     }
-    document.model.features.push(crate::features::Feature {
-        product_definition: None,
-        id: crate::features::FeatureId::mint("synthetic:model:feature#1").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: crate::features::selections::DistinctMembers::default(),
-        source_properties: [(
-            cadmpeg_core::text::NonBlankString::new("PLANTED_PROPERTY_PATH/member.cad").unwrap(),
-            "PLANTED_PROPERTY_VALUE".into(),
-        )]
-        .into(),
-        source_tag: None,
-        source_text: None,
-        source_content: crate::features::FeatureContent::default(),
-        evaluation: crate::features::evaluation::FeatureEvaluation::from_definition(
-            crate::features::FeatureDefinition::Operation(
-                crate::features::FeatureOperation::Native {
-                    kind: "scope".into(),
-                    parameters: std::collections::BTreeMap::default(),
-                },
-            ),
-        ),
-        native_ref: Some("synthetic:scope:scope#1".into()),
-    });
     let finding = crate::report::check::Finding {
         rule: crate::rule_name!("test.native-feature-inconsistent"),
         check: Check::NativeLinks,
@@ -173,25 +148,12 @@ fn repro_native_feature_closure_keeps_numeric_joins_and_type_rows() {
     ] {
         assert_eq!(native.arenas()[arena].len(), 1);
     }
-    let mut model_finding = finding.clone();
-    model_finding.entity = Some("synthetic:model:feature#1".into());
-    let model_bundle = cut(&document, &model_finding, &CutOptions::default()).unwrap();
-    assert_eq!(
-        model_bundle
-            .document
-            .native
-            .namespace("synthetic")
-            .unwrap()
-            .arenas()["types"]
-            .len(),
-        1
-    );
-    assert!(model_bundle.document.model.features.is_empty());
-    assert!(!json::to_string(&model_bundle).unwrap().contains("PLANTED"));
     let bytes = json::to_vec(&bundle).unwrap();
-    let parsed: CadIr = json::from_slice(&bytes).unwrap();
+    let envelope: serde_json::Value = json::from_slice(&bytes).unwrap();
+    let parsed: CadIr = json::from_value(envelope["document"].clone()).unwrap();
     assert!(parsed.fragment);
-    assert!(parsed.repro.is_some());
+    assert!(envelope["document"].get("repro").is_none());
+    assert!(envelope["metadata"]["signature"].is_object());
     let read: Bundle = json::from_slice(&bytes).unwrap();
     assert_eq!(read.context, bundle.context);
 }
@@ -243,7 +205,6 @@ fn repro_edge_closure_keeps_pcurves_and_use_curve_carriers() {
             .unwrap(),
         ),
         metadata: PcurveMetadata::default(),
-        native_ref: None,
     });
     let coedge = document
         .geometry
@@ -314,7 +275,7 @@ fn repro_display_name_equal_to_a_geometry_tag_is_redacted() {
         bundle.document.geometry.bodies[0].name.as_deref(),
         Some("line")
     );
-    assert!(crate::validate_neutral(&bundle.document, Vec::new())
+    assert!(crate::validate_neutral(&bundle.document)
         .unwrap()
         .findings
         .iter()
@@ -367,8 +328,8 @@ fn assembly_boundary_document() -> (CadIr, crate::report::check::Finding) {
     }
     value["geometry"]["faces"][6]["surface"] = surface;
     value["model"]["product_definitions"] = cadmpeg_core::json!([
-        {"id":"synthetic:assembly:definition#1", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "representations":[], "bodies":[first_body]},
-        {"id":"synthetic:assembly:definition#2", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "representations":[], "bodies":[second_body]}
+        {"id":"synthetic:assembly:definition#1", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "bodies":[first_body]},
+        {"id":"synthetic:assembly:definition#2", "kind":"part", "bom_properties":{}, "storage":{"kind":"embedded"}, "occurrences":[], "instance_bodies":[], "bodies":[second_body]}
     ]);
     value["geometry"]["points"][0]["source_object"] = cadmpeg_core::json!({
         "format":"f3d", "object_id":"synthetic:assembly:definition#1",
@@ -384,7 +345,7 @@ fn repro_closure_stops_before_a_sibling_body_with_a_shared_surface() {
     assert_eq!(bundle.document.geometry.bodies.len(), 1);
     assert_eq!(bundle.document.geometry.faces.len(), 6);
     assert_eq!(bundle.document.geometry.shells.len(), 1);
-    assert!(crate::validate_neutral(&bundle.document, Vec::new())
+    assert!(crate::validate_neutral(&bundle.document)
         .unwrap()
         .findings
         .iter()

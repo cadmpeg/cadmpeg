@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-use crate::features::geometry::FinitePoint3;
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::ProceduralSurface;
 use crate::ids::{CurveId, ProceduralSurfaceId};
 use crate::math::{Point3, Vector3};
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use cadmpeg_core::serde_erase::json;
 
@@ -26,7 +26,7 @@ fn revolution(
             Some(intervals[1]),
             Some(intervals[2]),
             false,
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )?,
     ))
 }
@@ -60,7 +60,7 @@ fn revolution_requires_three_strict_finite_intervals_on_all_routes() {
             None,
             None,
             false,
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )
         .unwrap(),
     );
@@ -128,7 +128,7 @@ fn axis_revolution_and_sum_reject_nonfinite_frames_and_basepoints() {
             curve(),
             curve(),
             basepoint,
-            crate::geometry::legacy_cache::CacheContract::from_form(None),
+            None,
         )
         .map(ProceduralSurfaceDefinition::Sum)
     };

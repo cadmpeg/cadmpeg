@@ -1,0 +1,729 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Extrudes.
+
+use std::collections::{HashMap, HashSet};
+
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
+use cadmpeg_ir::design::ops::swept::{Extrude, ExtrudeDirection, ExtrudeOrigin};
+use cadmpeg_ir::design::options::{
+    Boolean, BooleanOp, NativeOption, NativeOptions, SolidOutput, SymmetricMeasure,
+};
+use cadmpeg_ir::design::selection::SetSelection;
+use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
+use cadmpeg_ir::units::UnitVector3;
+
+use super::super::profile_check::Unchecked;
+use super::super::swept::suppressed;
+use super::super::typed::{listed, profile_differs, profile_unchecked, sketch_empty};
+use super::picks::{coincident, named, text};
+use super::sizes::{ANGLE, LENGTH};
+use super::swept::{source_boolean, Profiles, SourceBoolean};
+use super::Reader;
+use crate::classification::{native_object_class, NativeClassKind};
+use crate::history::classify::{is_legacy_history_extrusion, source_depth};
+use crate::history::extrude_direction::{label, points, Curve, Reach, Swept};
+use crate::history::literals::{parse_vector3, valid_direction};
+use crate::loss::SldprtLossCode;
+use crate::resolved_features::extrusion_start::StartCondition;
+use crate::resolved_features::terminations::{FaceCondition, SecondDirection, Termination};
+
+/// What the extrudes of a part state with a loss.
+#[derive(Default)]
+pub(super) struct Losses {
+    profiles: Profiles,
+    /// The extrudes whose depth is their record's only dimension, named
+    /// neither `Depth` nor `D1`, with that dimension.
+    assumed: Vec<(FeatureId, ParameterId)>,
+    draft_sense: Vec<FeatureId>,
+    offset_sense: Vec<FeatureId>,
+    through_next: Vec<FeatureId>,
+    /// The extrudes whose solid contradicts the reversal their record states.
+    contradicted: Vec<String>,
+    /// The extrudes whose reversal rests on their record alone.
+    reversal_assumed: Vec<String>,
+}
+
+impl Losses {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        let mut notes = Vec::new();
+        let mut note = |code: SldprtLossCode, features: &[FeatureId], what: &str| {
+            if !features.is_empty() {
+                notes.push(code.note(format!(
+                    "{} extrudes retain their {what}: {}",
+                    features.len(),
+                    listed(features.iter().map(|id| id.as_str().to_owned()))
+                )));
+            }
+        };
+        note(
+            SldprtLossCode::DesignExtrudeDraftSenseUnread,
+            &self.draft_sense,
+            "draft angle as a native option because its taper sense is not established",
+        );
+        note(
+            SldprtLossCode::DesignExtrudeOffsetSenseUnread,
+            &self.offset_sense,
+            "face offset as a native option because its sense is not established",
+        );
+        note(
+            SldprtLossCode::DesignExtrudeThroughNextUnmapped,
+            &self.through_next,
+            "through-next limit as a native kind because it has no equivalent neutral limit",
+        );
+        if !self.assumed.is_empty() {
+            notes.push(SldprtLossCode::DesignExtrudeDepthAssumed.note(format!(
+                "{} extrudes bind their blind depth to their record's only dimension, which is \
+                 named neither Depth nor D1: {}",
+                self.assumed.len(),
+                listed(self.assumed.iter().map(|(feature, parameter)| {
+                    format!("{} ({})", feature.as_str(), parameter.as_str())
+                })),
+            )));
+        }
+        notes.extend(self.contradicted.iter().map(|extrude| {
+            SldprtLossCode::FeatureExtrudeReversalContradicted.note(format!(
+                "Extrusion {extrude} travels along the profile normal, as its solid shows, \
+                 against the reversal flag its record states."
+            ))
+        }));
+        if !self.reversal_assumed.is_empty() {
+            notes.push(SldprtLossCode::FeatureExtrudeReversalAssumed.note(format!(
+                "{} extrusion(s) travel against the profile normal on the reversal flag their \
+                 records state alone, as the solid neither holds nor contradicts that travel: \
+                 {}. Assumed: the flag gives the side of a one-direction extrusion that adds \
+                 material.",
+                self.reversal_assumed.len(),
+                listed(self.reversal_assumed.iter().cloned()),
+            )));
+        }
+        notes.extend(profile_differs(
+            SldprtLossCode::DesignExtrudeProfileDiffers,
+            "extrudes",
+            &self.profiles.differs,
+        ));
+        let (empty, unchecked): (Vec<_>, Vec<_>) = self
+            .profiles
+            .unchecked
+            .iter()
+            .partition(|(_, _, why)| *why == Unchecked::NoProfileCurve);
+        notes.extend(sketch_empty(&empty));
+        notes.extend(profile_unchecked(
+            SldprtLossCode::DesignExtrudeProfileUnchecked,
+            "extrudes",
+            &unchecked,
+        ));
+        notes
+    }
+}
+
+pub(super) fn extrude(mut reader: Reader<'_>) -> FeatureOperation {
+    let context = reader.context;
+    let objects = &context.read.objects;
+    let record = reader.record;
+    let spec = objects.end_specs.get(&record.id);
+    let termination = spec.and_then(|spec| spec.termination.as_ref());
+    let source_op = source_boolean(record);
+    let lane_op = objects.lane_operations.get(&record.id);
+    if let (Some(source), Some(lane)) = (&source_op, lane_op) {
+        let agrees = matches!(source, SourceBoolean::Apply(op) if op == lane);
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    if let (Some(condition), Some(termination)) =
+        (record.properties.get("EndCondition"), termination)
+    {
+        let agrees = matches!(
+            (condition.as_str(), termination),
+            (
+                "Blind",
+                Termination::Blind { .. } | Termination::BlindTwoDirections { .. }
+            ) | ("TwoSided", Termination::BlindTwoDirections { .. })
+                | ("Symmetric", Termination::Symmetric)
+                | ("ThroughAllBoth", Termination::ThroughAllBoth)
+                | ("ThroughAll", Termination::ThroughAll)
+                | ("ThroughNext", Termination::ThroughNext)
+                | ("ToVertex", Termination::ToVertex { .. })
+                | (
+                    "ToFace",
+                    Termination::Face {
+                        condition: FaceCondition::ToFace,
+                        ..
+                    }
+                )
+                | (
+                    "OffsetFromFace",
+                    Termination::Face {
+                        condition: FaceCondition::OffsetFromFace,
+                        ..
+                    }
+                )
+        );
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    if spec.is_some() && termination.is_none() && record.properties.contains_key("EndCondition") {
+        reader.configuration_conflict();
+    }
+    if spec.is_some() && record.properties.contains_key("EndCondition2") {
+        let agrees = matches!(
+            (
+                record.properties.get("EndCondition2").map(String::as_str),
+                termination
+            ),
+            (
+                Some("Blind"),
+                Some(Termination::BlindTwoDirections {
+                    second: SecondDirection::Blind { .. },
+                    ..
+                })
+            ) | (
+                Some("ThroughAll"),
+                Some(Termination::BlindTwoDirections {
+                    second: SecondDirection::ThroughAll,
+                    ..
+                })
+            )
+        );
+        if !agrees {
+            reader.configuration_conflict();
+        }
+    }
+    let new_body = lane_op.is_none() && matches!(source_op, Some(SourceBoolean::NewBody));
+    let explicit = match source_op {
+        Some(SourceBoolean::Apply(op)) => Some(op),
+        _ => None,
+    };
+    let op = if new_body {
+        None
+    } else {
+        lane_op
+            .cloned()
+            .or(explicit)
+            .or_else(|| context.read.extrusion_operation(record))
+    };
+    let sheet = record.input_class.as_deref().map(native_object_class)
+        == Some(NativeClassKind::SurfaceExtrusion);
+    let mut native_options = NativeOptions::new();
+    let span = if spec.is_some()
+        && termination.is_none()
+        && record.properties.contains_key("EndCondition")
+    {
+        reader.unread("where an extrude ends");
+        Span::Between {
+            start: Box::new(Limit::AtOrigin),
+            end: Box::new(Limit::Unread),
+        }
+    } else {
+        reader.span(termination, &mut native_options)
+    };
+    let depth_is_sole = matches!(reader.out.extrudes.assumed.last(),
+        Some((feature, _)) if *feature == reader.feature.id);
+    let walled = record.parameters.contains_key("D5") && !depth_is_sole;
+    let solid = !sheet && !walled && !reader.thin();
+    if record.parameters.contains_key("D3") && !depth_is_sole {
+        reader.unread("the draft of an extrude");
+    }
+    if let Some(value) = reader.named_size("D3", &ANGLE, Angle::new) {
+        native_options.insert(
+            cadmpeg_ir::codec_name!("sldprt:draft_angle"),
+            NativeOption::Angle(value),
+        );
+        let feature = reader.feature.id.clone();
+        reader.out.extrudes.draft_sense.push(feature);
+    }
+    if spec.is_some_and(|spec| spec.reversed) && !matches!(op, Some(BooleanOp::Join)) {
+        reader.unread("the side of a reversed cut");
+    }
+    let reversed = spec.is_some_and(|spec| spec.reversed)
+        && matches!(op, Some(BooleanOp::Join))
+        && !matches!(termination, Some(Termination::BlindTwoDirections { .. }));
+    let sketch = reader.profile_sketch();
+    let direction = if let Some(value) = record.properties.get("Direction") {
+        match parse_vector3(value)
+            .filter(|direction| valid_direction(*direction))
+            .and_then(UnitVector3::normalized)
+        {
+            Some(direction) => Some(ExtrudeDirection::Along {
+                direction: Box::new(super::datum::resolved(direction)),
+                lengths_along_normal: None,
+            }),
+            None => {
+                reader.unread("the direction of an extrude");
+                None
+            }
+        }
+    } else {
+        let swept = sketch
+            .as_ref()
+            .and_then(|sketch| reader.travel(sketch, sheet, reversed, &span));
+        reader.direction(reversed, swept.as_ref())
+    };
+    let origin = match spec.and_then(|spec| spec.start) {
+        Some(StartCondition::Unresolved) => {
+            reader.unread("where an extrude starts");
+            None
+        }
+        Some(StartCondition::ProfilePlane) | None => Some(ExtrudeOrigin::ProfilePlane),
+    };
+    let profile = sketch
+        .and_then(|sketch| reader.profile(&sketch, solid, |out| &mut out.extrudes.profiles))
+        .or_else(|| reader.profile_feature());
+    let mut output = if new_body && !sheet {
+        SolidOutput {
+            body: reader.form(false),
+            boolean: Some(Boolean::NewBody),
+        }
+    } else {
+        reader.output(sheet, op.as_ref(), false)
+    };
+    if walled {
+        if !reader.thin() {
+            reader.unread("the body form of an extrude");
+        }
+        output.body = None;
+    }
+    FeatureOperation::Extrude(Box::new(Extrude {
+        profile: profile.unwrap_or_else(|| reader.unread_picks("the profile of an extrude")),
+        loops: None,
+        direction,
+        origin,
+        span: Some(span),
+        draft: None,
+        fit: None,
+        outside: None,
+        sheet_cut: None,
+        output,
+        native_options,
+        source_settings: NativeOptions::new(),
+    }))
+}
+
+/// The names of the dimension of the first depth, and of the second.
+const DEPTHS: [[&str; 2]; 2] = [["Depth", "D1"], ["Depth2", "D2"]];
+
+impl Reader<'_> {
+    /// The direction of an extrude whose record states that it is
+    /// `reversed`, as the solid settles it for the extrude `swept`.
+    fn direction(&mut self, reversed: bool, swept: Option<&Swept>) -> Option<ExtrudeDirection> {
+        let solid = &self.context.solid;
+        let verdict = swept.and_then(|swept| solid.verdict(swept));
+        let contradicted = verdict == Some(false);
+        if contradicted && !reversed {
+            self.unread("the direction of an extrude that its solid contradicts");
+            return None;
+        }
+        let confirmed = swept.is_some_and(|swept| solid.confirms(swept));
+        if contradicted || confirmed {
+            self.inferred("definition.operation.value.direction");
+        }
+        if reversed && verdict.is_none() && !confirmed {
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.reversal_assumed.push(extrude);
+        } else if reversed && contradicted {
+            let extrude = label(self.feature.name.as_deref(), self.feature.id.as_str());
+            self.out.extrudes.contradicted.push(extrude);
+        }
+        Some(ExtrudeDirection::ProfileNormal {
+            reversed: ((reversed && !contradicted) || confirmed)
+                .then_some(Dimension::Literal(true)),
+        })
+    }
+
+    /// The extrude of the profile `sketch` over `span`, as the solid tests its
+    /// travel.
+    fn travel(
+        &self,
+        sketch: &SketchId,
+        sheet: bool,
+        reversed: bool,
+        span: &Span<Length>,
+    ) -> Option<Swept> {
+        let context = self.context;
+        let objects = &context.read.objects;
+        let spec = objects.end_specs.get(&self.record.id);
+        let unplaced = spec.and_then(|spec| spec.start) == Some(StartCondition::Unresolved);
+        if unplaced || suppressed(self.feature) {
+            return None;
+        }
+        let op = context.read.extrusion_operation(self.record);
+        let adds = match op {
+            _ if sheet => true,
+            Some(BooleanOp::Join) => true,
+            Some(BooleanOp::Cut) => false,
+            _ => return None,
+        };
+        let Span::Between { start, end } = span else {
+            return None;
+        };
+        let (first, second) = match spec.and_then(|spec| spec.termination.as_ref()) {
+            Some(Termination::Blind { depth_m }) => (*depth_m, None),
+            Some(Termination::BlindTwoDirections { depth_m, second }) => (
+                *depth_m,
+                match second {
+                    SecondDirection::Blind { depth_m } => *depth_m,
+                    SecondDirection::ThroughAll | SecondDirection::Unresolved => None,
+                },
+            ),
+            _ => (None, None),
+        };
+        let depth = |limit: &Limit<Length>, lane: Option<f64>| match limit {
+            Limit::Amount(amount) => {
+                let read = self.amount(amount).map(Length::get);
+                read.or_else(|| lane.map(|depth_m| depth_m * 1000.0))
+            }
+            _ => None,
+        };
+        let reach = match (&**start, &**end) {
+            (Limit::AtOrigin, end) => Reach::OneSided {
+                reversed,
+                depth: depth(end, first),
+            },
+            (start, end) if spec.is_some_and(|spec| spec.reversed) => Reach::TwoSided {
+                first: depth(end, first)?,
+                second: depth(start, second)?,
+            },
+            _ => return None,
+        };
+        let stored = context.stored.get(sketch)?;
+        let frame = stored.frame?;
+        let (origin, normal, _) = frame;
+        Some(Swept {
+            origin: origin.get(),
+            normal: normal.get(),
+            points: self
+                .curves(sketch, &stored.loops)
+                .and_then(|curves| points(frame, &curves)),
+            adds,
+            reach,
+        })
+    }
+
+    /// The curves of the profile `loops` of `sketch`, or of the whole sketch
+    /// where it has no loop.
+    fn curves(&self, sketch: &SketchId, loops: &[Vec<SketchEntityId>]) -> Option<Vec<Curve>> {
+        let mut drawn = HashMap::new();
+        for entity in self.context.entities {
+            if &entity.sketch == sketch {
+                drawn.insert(&entity.id, entity);
+            }
+        }
+        let entities = if loops.is_empty() {
+            let entities = self.context.entities.iter();
+            let profile = entities.filter(|entity| {
+                &entity.sketch == sketch
+                    && entity.construction != Some(true)
+                    && !matches!(
+                        &entity.definition,
+                        EntityDefinition::Free(PlanarCurve::Point(_))
+                    )
+            });
+            profile.collect::<Vec<_>>()
+        } else {
+            let mut seen = HashSet::new();
+            let uses = loops.iter().flatten();
+            let once = uses.filter(|id| seen.insert(*id));
+            let entities = once.map(|id| drawn.get(id).copied());
+            entities.collect::<Option<Vec<_>>>()?
+        };
+        entities.into_iter().map(curve).collect()
+    }
+
+    /// The span that `termination` states, which ends the extrude where its
+    /// depth ends it if there is no termination.
+    fn span(
+        &mut self,
+        termination: Option<&Termination>,
+        native_options: &mut NativeOptions,
+    ) -> Span<Length> {
+        if termination.is_none() {
+            if let Some(condition) = self.record.properties.get("EndCondition").cloned() {
+                return self.source_span(&condition, native_options);
+            }
+        }
+        let end = match termination {
+            Some(Termination::Symmetric) => {
+                let amount = self.depth(0).or_else(|| self.sole_depth());
+                if amount.is_none() {
+                    self.unread("the depth of an extrude");
+                }
+                return Span::Symmetric {
+                    amount,
+                    measure: Some(SymmetricMeasure::Total),
+                };
+            }
+            Some(Termination::ThroughAllBoth) => {
+                return Span::Between {
+                    start: Box::new(Limit::ThroughAll),
+                    end: Box::new(Limit::ThroughAll),
+                }
+            }
+            Some(Termination::BlindTwoDirections { depth_m, second }) => {
+                let parameters = &self.record.parameters;
+                let second_only = DEPTHS[1].iter().any(|name| parameters.contains_key(*name));
+                let end = self
+                    .depth(0)
+                    .or_else(|| self.lane_depth(0, *depth_m))
+                    .or_else(|| (!second_only).then(|| self.sole_depth()).flatten());
+                let start = match second {
+                    SecondDirection::Blind { depth_m } => self
+                        .depth(1)
+                        .or_else(|| self.lane_depth(1, *depth_m))
+                        .map(Limit::Amount),
+                    SecondDirection::ThroughAll => Some(Limit::ThroughAll),
+                    SecondDirection::Unresolved => None,
+                };
+                return Span::Between {
+                    start: Box::new(self.limit(start)),
+                    end: Box::new(self.limit(end.map(Limit::Amount))),
+                };
+            }
+            Some(Termination::Blind { depth_m }) => self
+                .depth(0)
+                .or_else(|| self.sole_depth())
+                .or_else(|| self.lane_depth(0, *depth_m))
+                .map(Limit::Amount),
+            Some(Termination::ThroughAll) => Some(Limit::ThroughAll),
+            Some(Termination::ThroughNext) => {
+                self.out.extrudes.through_next.push(self.feature.id.clone());
+                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+                    "sldprt:ThroughNext"
+                )))
+            }
+            Some(Termination::ToVertex { reference }) => self.vertex(reference),
+            Some(Termination::Face {
+                condition,
+                reference,
+                selection,
+                ..
+            }) => {
+                if *condition == FaceCondition::OffsetFromFace {
+                    match self.depth(0).or_else(|| self.sole_depth()) {
+                        Some(offset) => {
+                            native_options.insert(
+                                cadmpeg_ir::codec_name!("sldprt:face_offset"),
+                                NativeOption::Length(offset),
+                            );
+                            self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                            self.unread("the sense of an extrude's offset from its face");
+                        }
+                        None => self.unread("the offset of an extrude from its face"),
+                    }
+                }
+                Some(Limit::ToGeometry {
+                    target: self.face(selection.as_deref(), reference.as_str()),
+                    offset: None,
+                    extend: None,
+                    far: None,
+                })
+            }
+            None => self.unstated_depth(),
+        };
+        let second = termination
+            .is_none()
+            .then(|| self.record.properties.get("EndCondition2").cloned())
+            .flatten();
+        let start = match second.as_deref() {
+            Some("ThroughAll") => Some(Limit::ThroughAll),
+            Some("Blind") => self.depth(1).map(Limit::Amount),
+            Some(_) => None,
+            None => Some(Limit::AtOrigin),
+        };
+        Span::Between {
+            start: Box::new(self.limit(start)),
+            end: Box::new(self.limit(end)),
+        }
+    }
+
+    /// The end condition explicitly stated by the history record.
+    fn source_span(&mut self, condition: &str, native_options: &mut NativeOptions) -> Span<Length> {
+        if condition == "Symmetric" {
+            let amount = self.depth(0).or_else(|| self.sole_depth());
+            if amount.is_none() {
+                self.unread("the depth of an extrude");
+            }
+            return Span::Symmetric {
+                amount,
+                measure: Some(SymmetricMeasure::Total),
+            };
+        }
+        if condition == "ThroughAllBoth" {
+            return Span::Between {
+                start: Box::new(Limit::ThroughAll),
+                end: Box::new(Limit::ThroughAll),
+            };
+        }
+        let end = match condition {
+            "Blind" => self
+                .depth(0)
+                .or_else(|| self.sole_depth())
+                .map(Limit::Amount),
+            "TwoSided" => self.depth(0).map(Limit::Amount),
+            "ThroughAll" => Some(Limit::ThroughAll),
+            "ThroughNext" => {
+                self.out.extrudes.through_next.push(self.feature.id.clone());
+                Some(Limit::Native(cadmpeg_core::nonblank_literal!(
+                    "sldprt:ThroughNext"
+                )))
+            }
+            "ToVertex" => self
+                .record
+                .properties
+                .get("Vertex")
+                .cloned()
+                .and_then(|reference| self.vertex(&reference)),
+            "ToFace" | "OffsetFromFace" => {
+                if condition == "OffsetFromFace" {
+                    if let Some(offset) = self.depth(0).or_else(|| self.sole_depth()) {
+                        native_options.insert(
+                            cadmpeg_ir::codec_name!("sldprt:face_offset"),
+                            NativeOption::Length(offset),
+                        );
+                        self.out.extrudes.offset_sense.push(self.feature.id.clone());
+                        self.unread("the sense of an extrude's offset from its face");
+                    } else {
+                        self.unread("the offset of an extrude from its face");
+                    }
+                }
+                let reference = self.record.properties.get("Face").cloned();
+                reference.and_then(|reference| {
+                    let picks = named(std::iter::once(text(&reference, None)))?;
+                    Some(Limit::ToGeometry {
+                        target: self.selection(picks),
+                        offset: None,
+                        extend: None,
+                        far: None,
+                    })
+                })
+            }
+            _ => None,
+        };
+        let second = self
+            .record
+            .properties
+            .get("EndCondition2")
+            .map(String::as_str)
+            .map(str::to_owned);
+        let start = match second.as_deref() {
+            Some("ThroughAll") => Some(Limit::ThroughAll),
+            Some("Blind") => self.depth(1).map(Limit::Amount),
+            Some(_) => None,
+            None if condition == "TwoSided" => self.depth(1).map(Limit::Amount),
+            None => Some(Limit::AtOrigin),
+        };
+        Span::Between {
+            start: Box::new(self.limit(start)),
+            end: Box::new(self.limit(end)),
+        }
+    }
+
+    fn limit(&mut self, limit: Option<Limit<Length>>) -> Limit<Length> {
+        limit.unwrap_or_else(|| {
+            self.unread("where an extrude ends");
+            Limit::Unread
+        })
+    }
+
+    /// The depth of an extrude whose lanes state no termination.
+    fn unstated_depth(&mut self) -> Option<Limit<Length>> {
+        let record = self.record;
+        let named = DEPTHS[0].iter().any(|name| {
+            record.parameters.contains_key(*name)
+                || self.context.entries.owned(&self.feature.id, name).is_some()
+        });
+        let blind = named
+            || is_legacy_history_extrusion(record)
+            || (record.input_class.as_deref() == Some("moExtrusion_c")
+                && source_depth(record).is_some());
+        if !blind {
+            return None;
+        }
+        let depth = self.depth(0).or_else(|| self.sole_depth());
+        depth.map(Limit::Amount)
+    }
+
+    /// The depth that a dimension of `DEPTHS[side]` holds.
+    fn depth(&mut self, side: usize) -> Option<Dimension<Length>> {
+        DEPTHS[side]
+            .iter()
+            .find_map(|name| self.named_size(name, &LENGTH, length))
+    }
+
+    /// The depth that the one dimension of the record holds.
+    fn sole_depth(&mut self) -> Option<Dimension<Length>> {
+        let mut names = self.record.parameters.keys();
+        let name = names.next().filter(|_| names.next().is_none())?;
+        let depth = self.named_size(name.as_str(), &LENGTH, length)?;
+        if let Dimension::Parameter(parameter) = &depth {
+            let assumed = (self.feature.id.clone(), parameter.clone());
+            self.out.extrudes.assumed.push(assumed);
+            self.inferred("definition.operation.value.span");
+        }
+        Some(depth)
+    }
+
+    /// The depth that the lanes hold as `depth_m` metres.
+    fn lane_depth(&mut self, side: usize, depth_m: Option<f64>) -> Option<Dimension<Length>> {
+        let depth = PositiveLength::new(depth_m? * 1000.0)?;
+        self.bind(DEPTHS[side][1], &LENGTH, Some(Length::from(depth)))
+    }
+
+    /// The vertex whose reference in the lanes is `reference`.
+    fn vertex(&mut self, reference: &str) -> Option<Limit<Length>> {
+        let picks = named(std::iter::once(text(reference, None)))?;
+        Some(Limit::ToPoint(coincident(self.selection(picks))))
+    }
+
+    /// The face that the surface selection `selection` holds, whose reference
+    /// in the lanes is `reference`.
+    fn face(&mut self, selection: Option<&str>, reference: Option<&str>) -> SetSelection {
+        let read = self.context.read;
+        let stored = selection.and_then(|selection| read.face(selection));
+        let faces = stored.and_then(|face| self.faces(std::iter::once(&face)));
+        faces.unwrap_or_else(|| {
+            let mut unread = self.unread_picks("the face an extrude ends at");
+            unread.native = reference.and_then(|text| vec![text.to_owned()].try_into().ok());
+            unread
+        })
+    }
+}
+
+/// The curve of `entity`, where the solid can test it.
+fn curve(entity: &SketchEntity<Planar>) -> Option<Curve> {
+    let curve = match &entity.definition {
+        EntityDefinition::Free(curve) => curve,
+        EntityDefinition::Defined { solved, .. } => solved.as_ref()?,
+    };
+    Some(match curve {
+        PlanarCurve::Point(point) => Curve::Point(point.get()),
+        PlanarCurve::Line { start, end } => Curve::Line(start.get(), end.get()),
+        PlanarCurve::Circle { center, radius } => Curve::circle(*center, *radius),
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => Curve::arc(*center, *radius, [*start, *end]),
+        PlanarCurve::Ellipse {
+            center,
+            major,
+            radii,
+            range,
+        } => {
+            let [u, v] = major.get();
+            Curve::ellipse(*center, *radii, v.atan2(u), *range)
+        }
+        _ => return None,
+    })
+}
+
+fn length(value: f64) -> Option<Length> {
+    PositiveLength::new(value).map(Length::from)
+}

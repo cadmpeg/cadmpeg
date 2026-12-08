@@ -138,7 +138,7 @@ pub(crate) fn scene_units(payload: &[u8]) -> SceneUnits {
         });
     }
     let [length, angle, mass] = resolved;
-    scene.units = length.zip(angle).map(|(length, angle)| UnitSystem {
+    scene.units = length.map(|length| UnitSystem {
         length,
         angle,
         mass,

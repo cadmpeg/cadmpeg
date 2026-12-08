@@ -11,17 +11,6 @@ pub(super) enum Admission {
     Unverified { declaration: Option<String> },
 }
 
-impl Admission {
-    /// Neutral presentation schema identity exists only for a declaration that
-    /// verified the schema-1 GUI vocabulary.
-    pub(super) const fn neutral_schema_version(&self) -> Option<u32> {
-        match self {
-            Self::Schema1 => Some(1),
-            Self::Unverified { .. } => None,
-        }
-    }
-}
-
 /// Select the `GuiDocument.xml` parser admission path from the exact declaration.
 ///
 /// GUI schema is not an `FCStd` host identity row. The declaration is matched
@@ -44,7 +33,6 @@ mod tests {
     fn admission_matches_the_verbatim_declaration() {
         let admitted = classify(Some("1"));
         assert_eq!(admitted, Admission::Schema1);
-        assert_eq!(admitted.neutral_schema_version(), Some(1));
         for declaration in ["01", "2", "not-an-integer", "missing"] {
             let admission = classify(Some(declaration));
             assert_eq!(
@@ -53,10 +41,8 @@ mod tests {
                     declaration: Some(declaration.to_owned()),
                 }
             );
-            assert_eq!(admission.neutral_schema_version(), None);
         }
         let missing = classify(None);
         assert_eq!(missing, Admission::Unverified { declaration: None });
-        assert_eq!(missing.neutral_schema_version(), None);
     }
 }

@@ -16,7 +16,6 @@ fn body(id: &str) -> Body {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
     }
 }
 

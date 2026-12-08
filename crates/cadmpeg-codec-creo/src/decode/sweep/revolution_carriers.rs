@@ -81,7 +81,6 @@ pub(in crate::decode) fn transfer_active_boundary_planes(
                     ))?,
                     instance_path: Vec::new(),
                 }),
-                native_ref: None,
             },
         )?;
     }
