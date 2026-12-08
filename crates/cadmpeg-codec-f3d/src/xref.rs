@@ -8,6 +8,7 @@
 //! a BREP-less placement assembly.
 
 pub(crate) mod api_export;
+pub(crate) mod lineage;
 pub(crate) mod operation_pose;
 
 use cadmpeg_core::container::ContainerRole;
@@ -404,7 +405,18 @@ fn reference_data(
         Err(_) => {
             let source = XrefSource::ManifestReferences;
             api_export::decode(ctx, scan)
-                .map(|table| table.map(|table| (table, source.clone())))
+                .map(|table| {
+                    table.map(|mut table| {
+                        // Only an absent table is replaced by identity; a listed but
+                        // unreadable table keeps the manifest paths.
+                        if !scan.lists_entry(REDIRECTIONS_ENTRY) {
+                            if let Some(index) = &scan.lineage_members {
+                                lineage::resolve(&mut table, index);
+                            }
+                        }
+                        (table, source.clone())
+                    })
+                })
                 .map_err(XrefFailure::of(source))
         }
     }
@@ -905,11 +917,14 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
 /// Return the occurrence bound to a construction carrier in its Design stream.
 /// A carrier that stores no equal matrix keeps its own placement, so only an
 /// equal repeated matrix requires the reference to carry the scope transform.
+/// The leading-placement form repeats the scope transform as its source
+/// placement, and its local placement is then independent of it.
 pub(crate) fn component_insert_reference<'a>(
     references: &'a [XrefReference],
     stream: &str,
     construction: &DesignComponentInsertConstruction,
 ) -> Option<&'a XrefReference> {
+    let placed = <[[f64; 4]; 4]>::from(*construction.transform());
     let kept_placement = construction
         .placement
         .as_ref()
@@ -924,7 +939,12 @@ pub(crate) fn component_insert_reference<'a>(
                 || reference
                     .transform
                     .map(crate::records::xref::XrefPlacementTransform::rows)
-                    == Some((*construction.transform()).into()))
+                    == Some(placed)
+                || reference.placement_source.as_ref().is_some_and(|source| {
+                    legacy_attributed_placement_details(&source.frame_bytes)
+                        .and_then(|details| details.source_transform)
+                        == Some(placed)
+                }))
     });
     let reference = matches.next()?;
     matches.next().is_none().then_some(reference)
@@ -1769,6 +1789,9 @@ struct LegacyExternalPlacementDetails<'a> {
     role_offset: usize,
     transform: Option<[[f64; 4]; 4]>,
     transform_offset: Option<usize>,
+    /// The source placement that the leading-placement form states before the
+    /// two UUIDs, independent of the owner-relative local placement.
+    source_transform: Option<[[f64; 4]; 4]>,
 }
 
 fn legacy_external_placement(
@@ -1901,6 +1924,7 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
         role_offset,
         transform,
         transform_offset,
+        source_transform: None,
     })
 }
 
@@ -1917,26 +1941,15 @@ fn legacy_attributed_placement_generation(
     let attributes = body.get(legacy_prefix::LEN..)?;
     let attributes_len = legacy_placement_attributes_len(attributes)?;
     let members_start = legacy_prefix::LEN + attributes_len;
-    let leading_len = if leading_placement {
-        // The leading placement follows either attribute form: the empty run or
-        // the three gating attributes.
-        if attributes_len
-            != crate::layout::legacy_attributed_external_placement_empty_attributes::LEN
-            && attributes_len != legacy_attributes::LEN
-        {
-            return None;
-        }
+    let (leading_len, source_transform) = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
-            1 => 1,
-            0 => {
-                decode_rigid_matrix(body, flag_at + 1)?;
-                129
-            }
+            1 => (1, None),
+            0 => (129, Some(decode_rigid_matrix(body, flag_at + 1)?)),
             _ => return None,
         }
     } else {
-        0
+        (0, None)
     };
     let member_offset = |offset: usize| {
         offset
@@ -2052,6 +2065,7 @@ fn legacy_attributed_placement_generation(
         role_offset: identity_tail_start + legacy_identity_tail::ROLE_LENGTH + 4,
         transform,
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
+        source_transform,
     })
 }
 
