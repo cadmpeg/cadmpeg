@@ -589,18 +589,21 @@ fn an_earlier_explicit_creator_without_creation_type_follows_the_rollback_produc
 }
 
 fn untyped_blends(compact: bool) -> Vec<u8> {
-    edit(&blends_after_tangent_fillet(compact, "Plate"), |path, response| {
-        if path.ends_with("features.json") {
-            for feature in &mut response["features"].as_array_mut().unwrap()[3..] {
-                let query = &mut parameter(feature, "entities")["queries"][0];
-                if compact {
-                    replace_query(query, &json!({"operationId":["Plate.opExtrude"]}));
-                } else {
-                    query.as_object_mut().unwrap().remove("historyType");
+    edit(
+        &blends_after_tangent_fillet(compact, "Plate"),
+        |path, response| {
+            if path.ends_with("features.json") {
+                for feature in &mut response["features"].as_array_mut().unwrap()[3..] {
+                    let query = &mut parameter(feature, "entities")["queries"][0];
+                    if compact {
+                        replace_query(query, &json!({"operationId":["Plate.opExtrude"]}));
+                    } else {
+                        query.as_object_mut().unwrap().remove("historyType");
+                    }
                 }
             }
-        }
-    })
+        },
+    )
 }
 
 #[test]
