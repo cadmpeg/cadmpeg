@@ -102,9 +102,34 @@ pub(super) fn decode(
             .collect::<std::collections::BTreeSet<_>>(),
         callouts,
     };
+    let occurrence_indices_by_id = ir
+        .model
+        .occurrences
+        .iter()
+        .enumerate()
+        .map(|(index, occurrence)| (occurrence.id.as_str().to_owned(), index))
+        .collect::<HashMap<_, _>>();
+    let mut cdsr_by_relationship = BTreeMap::<u64, Option<u64>>::new();
+    for (&id, record) in exchange.records() {
+        if record
+            .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+            .is_none()
+        {
+            continue;
+        }
+        if let Some(rel_id) = named_parameter(record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 0)
+            .and_then(ValueExt::reference)
+        {
+            cdsr_by_relationship
+                .entry(rel_id)
+                .and_modify(|slot| *slot = None)
+                .or_insert(Some(id));
+        }
+    }
     let mut appearance_ids = BTreeMap::<(u64, u64), AppearanceId>::new();
     let mut hidden_style_ids = BTreeSet::new();
     let mut hidden_layer_ids = BTreeSet::new();
+    let mut hidden_occurrence_indices = BTreeSet::new();
     let mut deferred_invisibility = BTreeMap::<u64, (bool, BTreeSet<u64>, BTreeSet<u64>)>::new();
     for (&id, record) in exchange.records() {
         if record.partial("INVISIBILITY").is_none() {
@@ -130,6 +155,20 @@ pub(super) fn decode(
             {
                 hidden_layer_ids.insert(target);
                 layer_targets.insert(target);
+                continue;
+            }
+            if let Some(occurrence_idx) = invisible_occurrence_index(
+                target,
+                exchange,
+                &occurrence_indices_by_id,
+                &cdsr_by_relationship,
+            ) {
+                hidden_occurrence_indices.insert(occurrence_idx);
+                if let Some(target_record) = exchange.records().get(target) {
+                    if cdorsi_has_no_color_style(target_record, exchange, ctx)? {
+                        typed.insert(target);
+                    }
+                }
                 continue;
             }
             if exchange
@@ -554,6 +593,9 @@ pub(super) fn decode(
                 typed.insert(invisibility_id);
             }
         }
+    }
+    for occurrence_idx in hidden_occurrence_indices {
+        ir.model.occurrences[occurrence_idx].visible = Some(false);
     }
     for (target, candidates) in scalar_color_candidates {
         let mut color = candidates.first().1;
@@ -1889,6 +1931,60 @@ fn contains_null_style(
         }
         _ => Ok(false),
     }
+}
+
+fn invisible_occurrence_index(
+    target: u64,
+    exchange: &Exchange,
+    occurrence_indices_by_id: &HashMap<String, usize>,
+    cdsr_by_relationship: &BTreeMap<u64, Option<u64>>,
+) -> Option<usize> {
+    let record = exchange.records().get(target)?;
+    let partial = record.partial("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")?;
+    let context_items = partial.parameters.last().and_then(ValueExt::list)?;
+    if context_items.len() != 1 {
+        return None;
+    }
+    let context_id = context_items[0].reference()?;
+    let cdsr_id = if exchange
+        .records()
+        .get(context_id)?
+        .partial("CONTEXT_DEPENDENT_SHAPE_REPRESENTATION")
+        .is_some()
+    {
+        context_id
+    } else {
+        (*cdsr_by_relationship.get(&context_id)?)?
+    };
+    let cdsr_record = exchange.records().get(cdsr_id)?;
+    let pds_id = named_parameter(cdsr_record, "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION", 1)
+        .and_then(ValueExt::reference)?;
+    let pds_record = exchange.records().get(pds_id)?;
+    let usage_id =
+        named_parameter(pds_record, "PRODUCT_DEFINITION_SHAPE", 2).and_then(ValueExt::reference)?;
+    let expected_id = ids::product(kind!("occurrence"), usage_id);
+    occurrence_indices_by_id.get(expected_id.as_str()).copied()
+}
+
+fn cdorsi_has_no_color_style(
+    record: &RawRecord,
+    exchange: &Exchange,
+    ctx: &DecodeContext<'_>,
+) -> Result<bool, CodecError> {
+    let styles = if let Some(parts) = styled_item_parts(record) {
+        Some(parts.styles)
+    } else {
+        record
+            .partial("CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM")
+            .and_then(|partial| (partial.parameters.len() >= 5).then(|| &partial.parameters[1]))
+    };
+    let Some(styles) = styles else {
+        return Ok(false);
+    };
+    if styles.list().is_some_and(<[Value]>::is_empty) {
+        return Ok(true);
+    }
+    contains_null_style(styles, exchange, &mut BTreeSet::new(), ctx)
 }
 
 fn predefined(name: &str) -> Option<Color> {

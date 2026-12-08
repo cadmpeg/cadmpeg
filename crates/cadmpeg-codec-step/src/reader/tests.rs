@@ -1138,7 +1138,7 @@ fn reference_walk_refuses_depth_limit() {
     let (ctx, _) = DecodeContext::from_root_bytes(b"reference", &arena, &policy)
         .expect("root fits depth policy");
     let error = super::collect_references(
-        &crate::parse::Value::List(vec![crate::parse::Value::Reference(7)]),
+        &crate::parse::Value::List(vec![crate::parse::Value::Reference(7)].into()),
         &mut BTreeSet::new(),
         &ctx,
     )

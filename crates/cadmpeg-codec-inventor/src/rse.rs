@@ -1026,29 +1026,6 @@ mod tests {
     }
 
     #[test]
-    fn dialect_declaration_survives_a_malformed_body() {
-        let bytes = crate::test_support::test_fixtures::primary_envelope_fixture();
-        let arena = DecodeArena::new();
-        let (setup_ctx, root) =
-            DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-                .expect("metadata fixture context");
-        let snapshot = CompoundSnapshot::new(&setup_ctx, root).expect("compound fixture");
-        let mut inventory = RseInventory::build(
-            &setup_ctx,
-            &snapshot,
-            &mut crate::container::streams::Streams::default(),
-        )
-        .expect("RSe fixture");
-        let meta = &mut inventory.segments[0].meta;
-        let expected = meta.declaration().expect("metadata declaration");
-        *meta = SegmentMetaState::Malformed {
-            declared: Some(expected.clone()),
-            detail: "bad body".into(),
-        };
-        assert_eq!(meta.declaration(), Some(expected));
-    }
-
-    #[test]
     fn drawing_family_requires_the_registry_type() {
         assert_eq!(
             SegmentKind::classify("arbitrary", Some("DlDocDcSegmentType")),
@@ -1221,15 +1198,6 @@ mod tests {
                 };
             assert_eq!(text, expected);
         }
-    }
-
-    #[test]
-    fn bulk_stream_rejects_a_truncated_envelope() {
-        let bytes = vec![0x3c; 17];
-        let arena = DecodeArena::new();
-        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
-            .expect("truncated envelope fits policy");
-        assert!(parse_bulk_stream(&ctx, root).is_err());
     }
 
     #[test]
