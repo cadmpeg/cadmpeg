@@ -19,7 +19,7 @@ use cadmpeg_core::CodecError;
 /// support selection frame carries no persistent identity.
 #[derive(Debug)]
 enum Bound {
-    Placement(DesignCoilPlacement),
+    Placement(Box<DesignCoilPlacement>),
     Frame(DesignCoilTransform),
 }
 
@@ -85,12 +85,10 @@ fn resolved_placement(
     if candidates.next().is_some() {
         return None;
     }
-    let frame = (version == 12).then(|| {
-        Bound::Frame(DesignCoilTransform {
-            transform: transform.value,
-            transform_offset: transform.offset,
-        })
-    });
+    let frame = (version == 12).then_some(Bound::Frame(DesignCoilTransform {
+        transform: transform.value,
+        transform_offset: transform.offset,
+    }));
     let Some(selection) = parse_entity_selection_frame(
         bytes,
         selection_index,
@@ -105,7 +103,7 @@ fn resolved_placement(
     ) else {
         return frame;
     };
-    Some(Bound::Placement(DesignCoilPlacement {
+    Some(Bound::Placement(Box::new(DesignCoilPlacement {
         selection_record_index: selection_index,
         selection_record_byte_offset: header.byte_offset,
         selection_class_tag: header.class_tag.clone(),
@@ -126,7 +124,7 @@ fn resolved_placement(
         transform_record_byte_offset: placement.byte_offset,
         transform_class_tag: placement.class_tag.clone(),
         explicit_transform: placement.fields.matrix.map(|_| transform),
-    }))
+    })))
 }
 
 pub(crate) fn bind(
@@ -158,7 +156,7 @@ pub(crate) fn bind(
         if let DesignScopePayloadMut::CoilPrimitive(slot) = scope.payload_mut() {
             let coil = slot.get_or_insert_with(Default::default);
             match placement {
-                Bound::Placement(placement) => coil.placement = Some(placement),
+                Bound::Placement(placement) => coil.placement = Some(*placement),
                 Bound::Frame(frame) => coil.transform = Some(frame),
             }
         }

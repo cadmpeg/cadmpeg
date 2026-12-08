@@ -5,7 +5,7 @@ use crate::test_support::{indexed_header, lp_utf16};
 
 fn placed(bound: Option<Bound>) -> DesignCoilPlacement {
     match bound {
-        Some(Bound::Placement(placement)) => placement,
+        Some(Bound::Placement(placement)) => *placement,
         other => panic!("expected a placement with its selection, found {other:?}"),
     }
 }

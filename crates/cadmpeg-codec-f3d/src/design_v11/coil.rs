@@ -208,7 +208,7 @@ fn agreeing<const N: usize>(
 ) -> ([Option<Dimension<PositiveLength>>; N], bool) {
     let reversed = lengths
         .iter()
-        .flat_map(|(length, _, _)| length.as_ref().map(|length| length.reversed));
+        .filter_map(|(length, _, _)| length.as_ref().map(|length| length.reversed));
     let (any, all) = reversed.fold((false, true), |(any, all), reversed| {
         (any || reversed, all && reversed)
     });
