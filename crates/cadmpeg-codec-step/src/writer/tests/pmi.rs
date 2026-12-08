@@ -25,6 +25,7 @@ mod presentations;
 mod records;
 mod rules;
 mod semantics;
+mod validation_usages;
 
 const EDITIONS: [StepSchema; 3] = [
     StepSchema::Ap242Edition1,

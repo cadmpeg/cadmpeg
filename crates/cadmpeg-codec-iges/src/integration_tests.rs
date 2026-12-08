@@ -51,9 +51,12 @@ use crate::test_support::test_surface_fixtures::{
     tabulated_cylinder_file,
 };
 
+mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;
+mod shell_groups;
 mod truncated_fixed_ascii;
+mod unbounded_lines;
 
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");

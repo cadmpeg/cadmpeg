@@ -150,3 +150,22 @@ fn face_conflict_count_names_only_withheld_identities() {
     assert!(partition.bridges().contains_key(&10));
     assert_eq!(partition.ambiguous_bridge_count(), 0);
 }
+
+#[test]
+fn face_frames_preserve_each_stored_sense() {
+    use cadmpeg_ir::topology::Sense;
+
+    for (mut frame, sense_offset) in [
+        (topology_bridge(10, 20), crate::layout::face_bare::SENSE),
+        (
+            face_conflict_tripled(10),
+            crate::layout::face_tripled::SENSE,
+        ),
+    ] {
+        for (marker, expected) in [(b'+', Sense::Forward), (b'-', Sense::Reversed)] {
+            frame[2 + sense_offset] = marker;
+            let tables = face_conflict_scan(&frame, false);
+            assert_eq!(tables.bridges()[&10].sense, expected);
+        }
+    }
+}
