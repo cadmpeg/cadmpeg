@@ -15,8 +15,8 @@ use super::expr::Expression;
 use super::ids::{ContainerId, ParameterProgramId};
 use super::options::NativeOptions;
 use super::units::{Unit, ValueKind};
-use crate::features::{FeatureId, ParameterId};
-use crate::ids::{AttributeId, ProductDefinitionId};
+use crate::design::ids::{FeatureId, ParameterId};
+use crate::ids::{AttributeId, Identity, ProductDefinitionId};
 use crate::pmi::LimitsAndFits;
 use crate::scalar::FiniteReal;
 
@@ -24,6 +24,7 @@ use crate::scalar::FiniteReal;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct DesignParameter {
     /// The parameter's identity.
     pub id: ParameterId,
@@ -54,8 +55,15 @@ pub struct DesignParameter {
         deserialize_with = "deserialize_name"
     )]
     pub name: Option<NonBlankString>,
-    /// The declared quantity.
-    pub kind: ValueKind,
+    /// The declared quantity. `None` states that the source does not say it
+    /// or the decoder has not read it: the value is the source's number,
+    /// unconverted, with meaning only to a writer of the same codec.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_kind"
+    )]
+    pub kind: Option<ValueKind>,
     /// The unit the source declares for the parameter. It occurs only with a
     /// `Quantity` kind and has that quantity's exponents.
     #[serde(
@@ -119,7 +127,7 @@ pub struct DesignParameter {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The record the source lists a parameter under.
@@ -131,6 +139,7 @@ pub struct DesignParameter {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParameterOwner {
     /// A model parameter of a feature.
     Feature(FeatureId),
@@ -150,6 +159,7 @@ pub enum ParameterOwner {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParameterDefinition {
     /// By an expression; a literal parameter holds a one-literal expression.
     Expression(Expression),
@@ -172,6 +182,7 @@ pub enum ParameterDefinition {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ParameterValue {
     /// A quantity, in its canonical unit.
     Number(FiniteReal),
@@ -187,6 +198,7 @@ pub enum ParameterValue {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum DimensionDisplay {
     /// As a diameter.
     Diameter,
@@ -294,6 +306,7 @@ cadmpeg_core::named_optional_field!(deserialize_comment<T>, T, "comment");
 cadmpeg_core::named_optional_field!(deserialize_decimals<T>, T, "decimals");
 cadmpeg_core::named_optional_field!(deserialize_deviations<T>, T, "deviations");
 cadmpeg_core::named_optional_field!(deserialize_display<T>, T, "display");
+cadmpeg_core::named_optional_field!(deserialize_kind<T>, T, "kind");
 cadmpeg_core::named_optional_field!(deserialize_mate<T>, T, "mate");
 cadmpeg_core::named_optional_field!(deserialize_name<T>, T, "name");
 cadmpeg_core::named_optional_field!(deserialize_native_ref<T>, T, "native_ref");

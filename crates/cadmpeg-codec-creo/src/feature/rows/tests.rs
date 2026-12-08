@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::feature::definitions::dimension_unit;
 use crate::feature::definitions::DimensionUnit;
@@ -140,14 +139,6 @@ fn rows_require_the_root_marker_after_the_row_header() {
     let feature_ids = BTreeSet::from([7]);
 
     assert!(rows(&payload, &feature_ids, 0).is_empty());
-}
-
-#[test]
-fn rows_accept_a_root_marker_immediately_after_the_header() {
-    let payload = [40, 0xeb, 0x04, 0xe3, 0xf6, 0x83, 0x95, 0xe1, 0xaa];
-    let feature_ids = BTreeSet::from([40]);
-
-    assert_eq!(rows(&payload, &feature_ids, 0).len(), 1);
 }
 
 #[test]

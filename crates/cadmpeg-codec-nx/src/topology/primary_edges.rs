@@ -7,7 +7,7 @@ use cadmpeg_core::CodecError;
 use cadmpeg_parasolid::records::primary::PrimaryRecord;
 use cadmpeg_parasolid::records::{node_type, EdgeFrame, PrimaryRecords};
 use cadmpeg_parasolid::xmt::NonNullXmt;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 /// Primary framing of one stream, which outranks the fixed-record scan.
@@ -45,6 +45,43 @@ impl PrimaryFrames {
             .get(index)
             .is_some_and(|frame| frame.range.start < candidate.end)
     }
+}
+
+/// BODY link fields with no projected role.
+const UNPROJECTED_BODY_LINKS: [&str; 7] = [
+    "lattice",
+    "mesh",
+    "polyline",
+    "boundary_lattice",
+    "boundary_mesh",
+    "boundary_polyline",
+    "mesh_offset_data",
+];
+
+/// The fields of each framed BODY node, by XMT, that hold a value the decode
+/// does not project: a non-null `child` or link of [`UNPROJECTED_BODY_LINKS`],
+/// and a nonzero `lowest_node_id`.
+fn body_unprojected_fields(primary: &PrimaryRecords<'_>) -> BTreeMap<u32, Vec<&'static str>> {
+    primary
+        .nodes()
+        .filter(|node| node.kind() == node_type::BODY)
+        .filter_map(|node| {
+            let fields: Vec<_> = UNPROJECTED_BODY_LINKS
+                .into_iter()
+                .chain(["child"])
+                .filter(|name| {
+                    node.pointer(name)
+                        .is_some_and(|xmt| NonNullXmt::try_from(xmt).is_ok())
+                })
+                .chain(
+                    node.integer("lowest_node_id")
+                        .is_some_and(|id| id != 0)
+                        .then_some("lowest_node_id"),
+                )
+                .collect();
+            (!fields.is_empty()).then(|| (node.index(), fields))
+        })
+        .collect()
 }
 
 /// The stored `res_linear` (metres) of each BODY node, by XMT: framed nodes,
@@ -139,6 +176,7 @@ impl Graph {
         graph.primary_records = frames.terminated_records().map(<[_]>::to_vec);
         graph.primary_limit_term_use = limit_term_use;
         graph.body_linear_resolutions = body_linear_resolutions(&primary, &graph);
+        graph.body_unprojected_fields = body_unprojected_fields(&primary);
         Ok((graph, Some(primary)))
     }
 
@@ -146,6 +184,14 @@ impl Graph {
     /// records read, by XMT.
     pub(crate) fn body_linear_resolutions(&self) -> &BTreeMap<u32, f64> {
         &self.body_linear_resolutions
+    }
+
+    /// The fields of a framed BODY node that hold a value the decode does
+    /// not project.
+    pub(crate) fn body_unprojected_fields(&self, xmt: u32) -> &[&'static str] {
+        self.body_unprojected_fields
+            .get(&xmt)
+            .map_or(&[], Vec::as_slice)
     }
 
     /// Where the stream's auxiliary records start: the node starts of a
@@ -236,8 +282,9 @@ impl Graph {
 }
 
 /// The fixed records of a terminated node sequence: one candidate per
-/// supported node with the base field layout, with an identity that two nodes
-/// share left out before the family checks. The kind and start of every
+/// supported node with the base field layout, and per BODY with the 34-, 35-,
+/// or 36-field list that a selected SHELL names, with an identity that two
+/// nodes share left out before the family checks. The kind and start of every
 /// supported non-EDGE node follow the selection.
 fn node_selection(
     stream: &[u8],
@@ -249,6 +296,7 @@ fn node_selection(
     let mut typed = Vec::new();
     let mut ownership = Vec::new();
     let mut supported = Vec::new();
+    let mut mesh_bodies = BTreeSet::new();
     for node in primary.nodes() {
         let Some(kind) = u8::try_from(node.kind())
             .ok()
@@ -261,7 +309,10 @@ fn node_selection(
             supported.push((kind, node.index(), range.clone()));
         }
         if !node.has_base_layout() {
-            continue;
+            if !node.has_mesh_body_layout() {
+                continue;
+            }
+            mesh_bodies.insert(range.start);
         }
         let Some(shift) = node
             .fields_start()
@@ -303,9 +354,20 @@ fn node_selection(
             })
             .collect()
     };
-    let selection = FixedRecordSelection {
-        typed: valid(typed),
-        ownership: valid(ownership),
-    };
+    let typed: Vec<NodeCandidate> = valid(typed);
+    let named_bodies: BTreeSet<u32> = typed
+        .iter()
+        .filter(|candidate| candidate.kind == NodeKind::Shell)
+        .filter_map(|candidate| candidate.materialize(stream)?.shell_fields()?.body)
+        .map(u32::from)
+        .collect();
+    let ownership: Vec<NodeCandidate> = valid(ownership)
+        .into_iter()
+        .filter(|candidate| {
+            !mesh_bodies.contains(&candidate.pos)
+                || named_bodies.contains(&u32::from(candidate.xmt))
+        })
+        .collect();
+    let selection = FixedRecordSelection { typed, ownership };
     (selection, supported)
 }

@@ -885,3 +885,94 @@ fn order_tables_do_not_infer_a_reference_slot_without_its_prototype() {
         assert_eq!(table.internal_id(10), None);
     }
 }
+
+#[test]
+fn named_first_bucket_retains_its_positional_trim_entity() {
+    let payload =
+        crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [27, 28]);
+    let table = crate::feature::definitions::trim_entity_table(&payload, 0, payload.len())
+        .expect("named trim table");
+    assert!(table.has_complete_bucket_frame());
+    assert_eq!(table.rows.len(), 1);
+    assert_eq!(table.rows[0].external_id, 27);
+    assert_eq!(table.rows[0].vertices, [81, 82]);
+    assert_eq!(table.rows[0].kind, TrimEntityKind::Line);
+    assert_eq!(table.solved_external_ids, vec![27]);
+}
+
+#[test]
+fn named_trim_vertex_retains_its_incident_entities() {
+    let payload =
+        crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [27, 28]);
+    let table =
+        crate::feature::definitions::trim_vertex_table(&payload, 0, payload.len(), None, None)
+            .expect("named vertex table");
+    assert!(table.has_complete_bucket_frame());
+    assert_eq!(table.rows.len(), 2);
+    assert_eq!(table.rows[0].vertex_id, 81);
+    assert_eq!(table.rows[0].entities, [27, 28]);
+    assert!(table.rows[0].section_coordinates.is_none());
+}
+
+#[test]
+fn named_trim_vertex_resolves_a_shared_point_only_with_unique_segments() {
+    let payload =
+        crate::feature::definitions::test_support::named_trim_tables(27, [81, 82], [27, 28]);
+    let segment = |external_id, point_ids| FeatureSegment {
+        kind: FeatureSegmentKind::Line(point_ids),
+        directions: [None; 3],
+        center_id: None,
+        arc_orientation: None,
+        vertical_horizontal: None,
+        radius_ref: None,
+        radius2_ref: None,
+        external_id,
+        body: Vec::new(),
+        offset: 0,
+    };
+    let variables = with_points(
+        FeatureVariableTable {
+            rows_end: 0,
+            declared_count: 0,
+            entity_ref: None,
+            rows: Vec::new(),
+            offset: 0,
+        },
+        vec![FeatureSectionPoint {
+            point_id: 53,
+            u: Some(6.25),
+            v: Some(-3.5),
+        }],
+    );
+    for ambiguous in [false, true] {
+        let mut rows = vec![segment(27, [52, 53]), segment(28, [53, 54])];
+        if ambiguous {
+            rows.push(segment(27, [55, 56]));
+        }
+        let segments = FeatureSegmentTable {
+            declared_count: u32::try_from(rows.len()).expect("fixture count fits"),
+            has_elided_prototype: false,
+            entity_ref: None,
+            rows: rows
+                .into_iter()
+                .map(crate::feature::segment_rows::SegmentRow::Ordinary)
+                .collect(),
+            offset: 0,
+        };
+        let table = crate::feature::definitions::trim_vertex_table(
+            &payload,
+            0,
+            payload.len(),
+            Some(&segments),
+            Some(&variables),
+        )
+        .expect("named vertex table");
+        let expected = (!ambiguous).then_some(cadmpeg_ir::math::Point2::new(6.25, -3.5));
+        assert_eq!(
+            table.rows[0]
+                .section_coordinates
+                .map(cadmpeg_ir::units::FinitePoint2::get),
+            expected
+        );
+    }
+}

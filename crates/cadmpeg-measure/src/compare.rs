@@ -20,7 +20,7 @@ mod rows;
 
 use std::collections::{BTreeMap, HashSet};
 
-use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceFailure, ResourceLimit};
+use cadmpeg_core::decode::{u64_from_index, ResourceDimension, ResourceLimit};
 use cadmpeg_ir::CadIr;
 use serde::Serialize;
 
@@ -449,15 +449,13 @@ pub fn compare(
         .collect();
     let count = bodies.len();
     let Some(allowance) = options.work.pair_allowance(count) else {
-        return Err(ResourceLimit {
-            scope: cadmpeg_core::decode::LimitScope::for_dimension(ResourceDimension::Entities),
-            dimension: ResourceDimension::Entities,
-            reason: ResourceFailure::BudgetExceeded,
-            limit: 0,
-            used: u64_from_index(count),
-            additional: 0,
-            operation: "geometry comparison pair allowance",
-        });
+        return Err(ResourceLimit::budget_exceeded(
+            ResourceDimension::Entities,
+            0,
+            u64_from_index(count),
+            0,
+            "geometry comparison pair allowance",
+        ));
     };
     let mut work = PairWork { allowance, used: 0 };
     let members: Vec<&BodyMeasures> = bodies.iter().map(|(_, body)| *body).collect();

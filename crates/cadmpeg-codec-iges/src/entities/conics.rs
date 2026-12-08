@@ -12,13 +12,13 @@ use crate::parameter::ParameterRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::eval::finite_or_refusal;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, SolvedCurveGeometry};
 use cadmpeg_ir::ids::EdgeId;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, PositiveLength};
 use cadmpeg_ir::topology::{Edge, Point, Vertex};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::{OrthonormalFrame3, UnitVector3};
 use cadmpeg_ir::CadIr;
 use std::collections::{BTreeMap, BTreeSet};
@@ -87,13 +87,11 @@ fn add_bounded_curve(
             id: start_vertex.clone(),
             point: start_point,
             tolerance,
-            native_ref: None,
         },
         Vertex {
             id: end_vertex.clone(),
             point: end_point,
             tolerance,
-            native_ref: None,
         },
     ]);
     sequences.record_curve(&curve, entry.sequence);
@@ -104,7 +102,6 @@ fn add_bounded_curve(
         id: curve.clone(),
         geometry,
         source_object: Some(source_object(entry)?),
-        native_ref: None,
     });
 
     ctx.charge_entities(1, "iges_geometry_conics")?;
@@ -117,7 +114,6 @@ fn add_bounded_curve(
             end_vertex,
         )),
         tolerance,
-        native_ref: None,
     });
     Ok(edge)
 }

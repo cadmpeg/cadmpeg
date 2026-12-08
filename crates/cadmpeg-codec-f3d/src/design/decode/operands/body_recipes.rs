@@ -552,14 +552,13 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
         });
         cursor = cursor.checked_add(12)?;
     }
-    if bytes.get(cursor) != Some(&1)
-        || bytes.get(cursor + 9..cursor + 11)? != [0; 2]
-        || View::u32_le_at(bytes, cursor + 11)? != 1
-    {
+    let nested_reference_at = cursor;
+    let nested_reference = crate::bytes::take_reference(bytes, &mut cursor)?;
+    let nested_record_index = nested_reference.local()?.0;
+    if View::u32_le_at(bytes, cursor)? != 1 {
         return None;
     }
-    let nested_record_index = View::u64_le_at(bytes, cursor + 1)?;
-    let asset_id_at = cursor.checked_add(15)?;
+    let asset_id_at = cursor.checked_add(4)?;
     let (asset_id, after_asset_id) = lp_utf16_bounded(bytes, asset_id_at, 1..=256)?;
     let (context_id, after_context_id) = lp_utf16_bounded(bytes, after_asset_id, 1..=256)?;
     let selector_tail_at = after_context_id.checked_add(4)?;
@@ -593,7 +592,7 @@ pub(super) fn parse_body_recipe_operand_frame_with_index(
             }),
             references,
             nested_record_index,
-            nested_record_index_offset: u64::try_from(cursor + 1).ok()?,
+            nested_record_index_offset: u64::try_from(nested_reference_at + 1).ok()?,
             recipe_id,
             resolved_face_slot: None,
             resolved_body_state_id: None,

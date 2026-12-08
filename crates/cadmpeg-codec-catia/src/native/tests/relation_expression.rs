@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Native-namespace tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
@@ -167,7 +167,7 @@ fn decode_retains_an_opened_parser_version_expression_without_formula_incidence(
         )
         .expect("decode opened parser-version expression");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -271,7 +271,7 @@ fn decode_retains_an_unprefixed_parser_version_expression_without_formula_incide
         )
         .expect("decode unprefixed parser-version expression");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -351,7 +351,7 @@ fn decode_retains_a_parser_version_expression_without_fabricating_formula_incide
         )
         .expect("decode parser-version expression");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
