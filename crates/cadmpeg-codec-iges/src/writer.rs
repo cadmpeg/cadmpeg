@@ -1383,8 +1383,9 @@ impl crate::IgesVersion {
             ),
             crate::IgesVersion::V5_1 | crate::IgesVersion::V5_2 | crate::IgesVersion::V5_3 => {
                 match entity.type_code {
-                    100 | 102 | 110 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143
-                    | 144 | 186 | 314 => entity.form == 0,
+                    100 | 102 | 116 | 120 | 122 | 123 | 124 | 126 | 128 | 141 | 142 | 143 | 144
+                    | 186 | 314 => entity.form == 0,
+                    110 => matches!(entity.form, 0..=2),
                     104 => matches!(entity.form, 0 | 2 | 3),
                     190 | 192 | 194 | 196 | 198 => entity.form == 1,
                     502 | 504 | 508 | 510 => entity.form == 1,
@@ -7513,6 +7514,7 @@ fn append_unowned_curves(
     } = request;
     let mut curves = ir.geometry.curves.iter().collect::<Vec<_>>();
     curves.sort_by(|left, right| left.id.as_str().cmp(right.id.as_str()));
+    let line_forms = source_line_forms(ir);
     let mut ignored_curves = 0_usize;
     let mut dependent = Vec::new();
     for curve in curves {
@@ -7535,6 +7537,20 @@ fn append_unowned_curves(
             curve.id.as_str(),
             |entities, _| {
                 let geometry = flatten_curve(solved_curve(curve)?)?;
+                let form = match source_sequence(curve.source_object.as_ref())
+                    .and_then(|sequence| line_forms.get(&sequence))
+                {
+                    Some(0) => None,
+                    Some(1) => Some(1),
+                    _ => Some(2),
+                };
+                if let (None, CurveGeometry::Solved(SolvedCurveGeometry::Line(line)), Some(form)) =
+                    (curve.parameter_range, &geometry, form)
+                {
+                    append_unbounded_line(entities, &curve.id, line, form, status, version)?;
+                    mark_curve_descendants(ir, &curve.id, consumed, &mut BTreeSet::new())?;
+                    return Ok(());
+                }
                 let span = curve
                     .parameter_range
                     .map(|_| curve_reference_span(ctx, ir, &curve.id, &geometry))
@@ -7572,6 +7588,101 @@ fn append_unowned_curves(
         }
     }
     Ok(ignored_curves)
+}
+
+/// The largest distance between the unit direction of a written line and the
+/// unit direction that its two written points state: the rounding of its
+/// step.
+const UNBOUNDED_LINE_DIRECTION: f64 = 8.0 * f64::EPSILON;
+
+/// The Directory sequence of the IGES entity that `source` names.
+fn source_sequence(source: Option<&cadmpeg_ir::SourceObjectAssociation>) -> Option<u32> {
+    source
+        .filter(|source| source.format == cadmpeg_ir::codec_id!("iges"))
+        .and_then(|source| source.object_id.as_str().strip_prefix('D'))
+        .and_then(|sequence| sequence.parse::<u32>().ok())
+}
+
+/// The form of each native Type 110 entity, by Directory sequence.
+fn source_line_forms(ir: &CadIr) -> BTreeMap<u32, i64> {
+    ir.native
+        .namespace("iges")
+        .and_then(|namespace| namespace.arenas().get("entities"))
+        .into_iter()
+        .flatten()
+        .filter(|record| record.field("entity_type").and_then(|value| value.as_i64()) == Some(110))
+        .filter_map(|record| {
+            let sequence = record
+                .id()
+                .strip_prefix("iges:entity:directory#")?
+                .parse::<u32>()
+                .ok()?;
+            let form = record.field("form").and_then(|value| value.as_i64())?;
+            Some((sequence, form))
+        })
+        .collect()
+}
+
+/// Appends the free line `line`, which states no parameter range, as the
+/// Type 110 of `form` through its origin and the point `step` along its unit
+/// direction, where `step` is the least power of two that is at least 1 and
+/// at least the largest absolute coordinate of the origin: the unbounded
+/// line (Form 2), or the line from its origin (Form 1) where its source is
+/// that semi-bounded line.
+fn append_unbounded_line(
+    entities: &mut Vec<Entity>,
+    curve_id: &CurveId,
+    line: &cadmpeg_ir::geometry::analytic::LineCurve,
+    form: i64,
+    status: EntityStatus,
+    version: crate::IgesVersion,
+) -> Result<usize, CodecError> {
+    if matches!(version, crate::IgesVersion::V4_0 | crate::IgesVersion::V5_0) {
+        return Err(CodecError::NotImplemented(format!(
+            "IGES {} defines no Type 110 Form {form} for a line without a parameter range",
+            version.name()
+        )));
+    }
+    let origin = line.origin().get();
+    let direction = cadmpeg_ir::units::UnitVector3::normalized(*line.direction().as_raw())
+        .map(|direction| *direction.as_raw())
+        .ok_or_else(|| CodecError::NotImplemented("IGES line direction has no unit form".into()))?;
+    let magnitude = origin.x.abs().max(origin.y.abs()).max(origin.z.abs());
+    let mut step = 1.0_f64;
+    while step < magnitude {
+        step *= 2.0;
+    }
+    let through = origin.translated(direction, step);
+    let stated = cadmpeg_ir::units::UnitVector3::normalized(through.vector_from(origin))
+        .map(|stated| *stated.as_raw());
+    if !stated.is_some_and(|stated| (stated - direction).norm() <= UNBOUNDED_LINE_DIRECTION) {
+        return Err(CodecError::NotImplemented(
+            "IGES Type 110 points do not state the direction of the line".into(),
+        ));
+    }
+    let [start_x, start_y, start_z] = admitted_point(origin, "line origin")?.coordinates();
+    let [end_x, end_y, end_z] = admitted_point(through, "line direction point")?.coordinates();
+    let index = entities.len();
+    entities.push(Entity {
+        type_code: 110,
+        form,
+        label: "LINE",
+        status,
+        parameter_body: format!(
+            "{},{},{},{},{},{};",
+            number(start_x),
+            number(start_y),
+            number(start_z),
+            number(end_x),
+            number(end_y),
+            number(end_z)
+        )
+        .into_bytes(),
+        transform: None,
+        restates: Vec::new(),
+    });
+    restate(&mut entities[index..], curve_id.as_str());
+    Ok(index)
 }
 
 fn mark_curve_descendants(

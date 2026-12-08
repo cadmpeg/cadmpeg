@@ -55,6 +55,7 @@ mod conic_pcurves;
 mod global_attributes;
 mod measured_geometry;
 mod truncated_fixed_ascii;
+mod unbounded_lines;
 
 fn assert_valid(result: &EditableDecodeResult) {
     let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
