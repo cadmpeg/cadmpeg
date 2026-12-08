@@ -174,12 +174,13 @@ pub(crate) fn project(
     let scope_records = records.design_parameter_scopes.as_slice();
     let ordinals = features::ordinals(scope_records, timelines);
     // The decode of each document raises the losses of this read.
-    let stored = features::read(
+    let mut stored = features::read(
         scope_records,
         &ordinals,
         &records.design_sketch_placements,
         &mut Vec::new(),
     );
+    joint::motion_suppression(&mut stored, &records.design_joint_motions, losses);
     let merged;
     let sketches = match sources {
         Some(sources) => sources.sketches,

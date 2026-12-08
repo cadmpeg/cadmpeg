@@ -48960,6 +48960,85 @@ source = "spec"
 anchor = "followed by a u32"
 
 [[record]]
+name = "assembly_freedom_entry"
+kind = "byte"
+section = "Assembly operands"
+anchor = "Each freedom entry stores the lock byte at entry offset 4"
+size = 25
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "byte `1`, eight lock bytes"
+value = 1
+
+[[record.gap]]
+offset = 1
+size = 3
+note = "Lock bytes before the lock byte at offset 4; zero."
+
+[[record.field]]
+name = "locked"
+offset = 4
+type = "u8"
+source = "spec"
+anchor = "stores the lock byte at entry offset 4"
+
+[[record.gap]]
+offset = 5
+size = 16
+note = "Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code."
+
+[[record.field]]
+name = "code"
+offset = 21
+type = "u32"
+source = "spec"
+anchor = "Entry offset 21 stores the u32 freedom code"
+
+[[record]]
+name = "assembly_motion_suffix"
+kind = "byte"
+section = "Assembly operands"
+anchor = "ends with a 64-byte suffix"
+size = 64
+parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs"
+
+[[record.field]]
+name = "suppressed"
+offset = 0
+type = "u8"
+source = "spec"
+anchor = "Suffix offset 0 stores the"
+
+[[record.field]]
+name = "joint_type"
+offset = 1
+type = "u8"
+source = "spec"
+anchor = "stores the joint type"
+
+[[record.gap]]
+offset = 2
+size = 3
+note = "Zero bytes."
+
+[[record.field]]
+name = "light_bulb"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "Offset 5 stores the light-bulb byte"
+
+[[record.gap]]
+offset = 6
+size = 58
+note = "Suffix remainder after the light-bulb byte."
+
+[[record]]
 name = "motion_link_rotation_scope"
 kind = "byte"
 section = "Assembly operands"

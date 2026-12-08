@@ -14398,6 +14398,42 @@ Parsed by:
 | 0 | 11 | `reference` | `bytes[11]` | little | spec | stores an eleven-byte marked reference |
 | 11 | 4 | `word` | `u32` | little | spec | followed by a u32 |
 
+## `assembly_freedom_entry`
+
+Spec §Assembly operands · layout: byte offsets · size: 25 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | byte `1`, eight lock bytes · value `1` |
+| 4 | 1 | `locked` | `u8` | little | spec | stores the lock byte at entry offset 4 |
+| 21 | 4 | `code` | `u32` | little | spec | Entry offset 21 stores the u32 freedom code |
+
+Unstated regions:
+
+- `1..4` (3 B): Lock bytes before the lock byte at offset 4; zero.
+- `5..21` (16 B): Zero lock bytes after offset 4, the f64 π, and the u32 word. A word-`1` entry stores an f64 after the code.
+
+## `assembly_motion_suffix`
+
+Spec §Assembly operands · layout: byte offsets · size: 64 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `suppressed` | `u8` | little | spec | Suffix offset 0 stores the |
+| 1 | 1 | `joint_type` | `u8` | little | spec | stores the joint type |
+| 5 | 1 | `light_bulb` | `u8` | little | spec | Offset 5 stores the light-bulb byte |
+
+Unstated regions:
+
+- `2..5` (3 B): Zero bytes.
+- `6..64` (58 B): Suffix remainder after the light-bulb byte.
+
 ## `motion_link_rotation_scope`
 
 Spec §Assembly operands · layout: byte offsets · size: 297 B
