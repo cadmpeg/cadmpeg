@@ -113,9 +113,7 @@ fn decode_snapshot_from(
 /// decoded value.
 const ELIDED_PATH_PREFIX: &str = "__elided_authoring_path_sha256:";
 
-/// Replaces every string leaf carrying a POSIX home path or a Windows drive
-/// path with its digest. The decoded value stays pinned; the path does not
-/// enter the repository.
+/// Pins authoring paths by digest in string leaves.
 fn elide_authoring_paths(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::String(text) => {
@@ -140,11 +138,8 @@ fn elide_authoring_paths(value: &mut serde_json::Value) {
     }
 }
 
-/// True when the text carries an absolute filesystem path of an authoring
-/// machine. A URL path segment is not one: it follows a host name, so the
-/// character before the segment is not a quote, a space, or the start.
 fn carries_authoring_path(text: &str) -> bool {
-    const ROOTS: [&str; 3] = ["/home/", "/Users/", "/root/"];
+    const ROOTS: [&str; 5] = ["/home/", "/Users/", "/root/", "/work/", "/side"];
     for root in ROOTS {
         for (index, _) in text.match_indices(root) {
             let preceding = text[..index].chars().next_back();
@@ -153,9 +148,68 @@ fn carries_authoring_path(text: &str) -> bool {
             }
         }
     }
-    text.as_bytes().windows(3).any(|window| {
-        window[0].is_ascii_alphabetic() && window[1] == b':' && matches!(window[2], b'\\' | b'/')
+    let bytes = text.as_bytes();
+    bytes.windows(3).enumerate().any(|(index, window)| {
+        let standalone = index == 0 || !bytes[index - 1].is_ascii_alphanumeric();
+        standalone
+            && window[0].is_ascii_alphabetic()
+            && window[1] == b':'
+            && matches!(window[2], b'\\' | b'/')
     })
+}
+
+#[test]
+fn authoring_path_detection() {
+    for root in [
+        "/home/",
+        "/Users/",
+        "/root/",
+        "/work/",
+        "/side",
+        concat!("/side", "2/"),
+    ] {
+        let path = format!("{root}synthetic/template.svg");
+        assert!(carries_authoring_path(&path), "{path}");
+        assert!(carries_authoring_path(&format!("<File name=\"{path}\"/>")));
+        assert!(!carries_authoring_path(&format!(
+            "https://example.invalid{path}"
+        )));
+    }
+    for path in [
+        r"C:\synthetic\template.svg",
+        "D:/synthetic/template.svg",
+        "<File name=\"E:/synthetic/template.svg\"/>",
+    ] {
+        assert!(carries_authoring_path(path), "{path}");
+    }
+    for text in [
+        "techdraw-template.svg",
+        "cc0_template.svg",
+        "templates/frame.svg",
+        "42",
+        "",
+    ] {
+        assert!(!carries_authoring_path(text), "{text}");
+    }
+}
+
+#[test]
+fn authoring_path_elision() {
+    let path = format!("{}synthetic/template.svg", "/work/");
+    let mut value = cadmpeg_core::json!({
+        "nested": [{"path": path}, "cc0_template.svg", 42, null, true],
+        "relative": "techdraw-template.svg",
+        "url": "https://example.invalid/work/synthetic/template.svg",
+    });
+    let mut expected = value.clone();
+    expected["nested"][0]["path"] = cadmpeg_core::json!(format!(
+        "{ELIDED_PATH_PREFIX}{}",
+        cadmpeg_ir::hash::sha256_hex(path.as_bytes())
+    ));
+    elide_authoring_paths(&mut value);
+    assert_eq!(value, expected);
+    elide_authoring_paths(&mut value);
+    assert_eq!(value, expected);
 }
 
 /// The block the decode snapshot writes in place of the native arenas.

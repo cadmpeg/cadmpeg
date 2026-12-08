@@ -473,7 +473,7 @@ impl EntitySchema for crate::geometry::ProceduralCurve {
 }
 impl_entity_schema!(crate::assets::Asset, Asset, id; id, name, media_type, content, native_ref);
 impl_entity_schema!(crate::products::ProductDefinition, ProductDefinition, id; id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref);
-impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref);
+impl_entity_schema!(crate::products::Occurrence, Occurrence, id; id, prototype, transform, suppressed, visible, excluded_from_bom, representation, overrides, name, native_ref);
 impl_entity_schema!(crate::drawings::Drawing, Drawing, id; id, name, visible, definition, assets, native_ref, unstated, native_options, source_settings);
 impl sealed::Entity for crate::tessellation::Tessellation {}
 impl EntitySchema for crate::tessellation::Tessellation {

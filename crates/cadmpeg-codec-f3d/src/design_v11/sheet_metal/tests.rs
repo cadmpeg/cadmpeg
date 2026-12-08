@@ -933,3 +933,127 @@ fn a_bend_states_its_line_and_one_positive_angle() {
     }
     assert!(document(&[]).stated().lost("the angle"));
 }
+
+#[test]
+fn each_stored_side_selects_its_normal_side() {
+    use crate::records::feature::sheet_metal::DesignFlangeSide;
+    use crate::records::identity::Located;
+    for (stored, expected) in [
+        (DesignFlangeSide::SideOne, NormalSide::Along),
+        (DesignFlangeSide::SideTwo, NormalSide::Against),
+        (DesignFlangeSide::Centered, NormalSide::Symmetric),
+    ] {
+        for read in [true, false] {
+            let mut document = base_flange_document(read);
+            document.records.design_parameter_scopes[0].flange_side = Some(Located {
+                value: stored,
+                offset: 45,
+            });
+            let (stated, _) = wall(&document);
+            assert!(!stated.noted(F3dLossCode::BaseFlangeSideAssumed));
+            assert!(
+                matches!(&sheet(&stated).kind, SheetMetalKind::Wall { side: Some(side), .. } if *side == expected),
+                "{stored:?} read={read}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stored_side_selects_the_thickness_direction() {
+    each_stored_side_selects_its_normal_side();
+}
+
+#[test]
+fn base_face_projects_each_stored_side() {
+    for (stored, expected) in [
+        (DesignFlangeSide::SideOne, NormalSide::Along),
+        (DesignFlangeSide::SideTwo, NormalSide::Against),
+        (DesignFlangeSide::Centered, NormalSide::Symmetric),
+    ] {
+        let mut face_scope = scope(DesignFeatureKind::Face);
+        crate::design::test_support::name_scope_references(&mut face_scope, [SETTINGS]);
+        let mut document = Document::new([face_scope]);
+        document.records.design_parameter_scopes[0].flange_side = Some(Located {
+            value: stored,
+            offset: 45,
+        });
+        document.records.design_sheet_metal_settings = vec![settings(Some(0.125))];
+        let (stated, _) = wall(&document);
+        assert!(matches!(&sheet(&stated).kind,
+            SheetMetalKind::Wall { side: Some(side), rule: Some(rule), .. }
+            if *side == expected && *rule == rule_id()));
+        crate::test_support::with_decode_context(|ctx| {
+            let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+            let rules = rules(ctx, &document.records, &definitions, &mut Vec::new()).unwrap();
+            assert_eq!(rules[0].thickness, length_mm(1.25));
+        });
+    }
+}
+
+#[test]
+fn unread_operation_keeps_the_profile_and_owned_rule_thickness() {
+    let mut document = base_flange_document(false);
+    crate::design::test_support::name_scope_references(
+        &mut document.records.design_parameter_scopes[0],
+        [100, 101, SETTINGS],
+    );
+    document.records.design_sheet_metal_settings = vec![settings(Some(0.125))];
+    let (stated, profile) = wall(&document);
+    assert_eq!(profile, [101]);
+    assert!(matches!(&sheet(&stated).kind,
+        SheetMetalKind::Wall { thickness: None, side: None, rule: Some(rule), .. }
+        if *rule == rule_id()));
+    assert!(!stated.noted(F3dLossCode::SheetThicknessUnruled));
+    crate::test_support::with_decode_context(|ctx| {
+        let definitions = BTreeMap::from([(String::new(), crate::tree::file_root_id())]);
+        let rules = rules(ctx, &document.records, &definitions, &mut Vec::new()).unwrap();
+        assert_eq!(rules[0].thickness, length_mm(1.25));
+    });
+}
+
+#[test]
+fn unread_thickness_and_side_keep_the_readable_profile() {
+    let (stated, profile) = wall(&base_flange_document(false));
+    assert_eq!(profile, [101]);
+    assert!(matches!(
+        &sheet(&stated).kind,
+        SheetMetalKind::Wall {
+            thickness: None,
+            side: None,
+            ..
+        }
+    ));
+    assert!(!stated.noted(F3dLossCode::SheetThicknessUnruled));
+}
+
+#[test]
+fn unread_profile_keeps_fixed_form_thickness_and_side() {
+    let mut document = base_flange_document(true);
+    let DesignScopePayloadMut::BaseFlange(slot) =
+        document.records.design_parameter_scopes[0].payload_mut()
+    else {
+        panic!("base flange")
+    };
+    slot.as_mut()
+        .unwrap()
+        .base_flange_operation
+        .as_mut()
+        .unwrap()
+        .thickness = PositiveReal::new(0.2).unwrap();
+    document.records.design_construction_operand_groups.clear();
+    let (stated, _) = wall(&document);
+    let SheetMetalKind::Wall {
+        profile,
+        thickness,
+        side,
+        ..
+    } = &sheet(&stated).kind
+    else {
+        panic!("base flange")
+    };
+    assert!(matches!(profile.picks, Picks::Unread));
+    assert_eq!(*thickness, length_mm(2.0));
+    assert_eq!(*side, Some(NormalSide::Along));
+    assert!(stated.noted(F3dLossCode::SheetThicknessUnruled));
+}

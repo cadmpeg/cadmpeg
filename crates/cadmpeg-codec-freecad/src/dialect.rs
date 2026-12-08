@@ -43,21 +43,8 @@ use std::collections::BTreeMap;
 pub(crate) mod registry_ids;
 use self::registry_ids::{FCSTD_SCHEMA_2, FCSTD_SCHEMA_3, FCSTD_SCHEMA_4, FCSTD_UNKNOWN};
 
-/// The synthesis catalog: the dialects this encoder produces for an input whose
-/// retained document graph already declares them.
-///
-/// Preservation is not listed here. [`crate::writer`] repacks the
-/// retained entry set and patches `Document.xml` in place, so it preserves every
-/// schema this codec reads — schema 2 included — while it regenerates none. The
-/// catalog is what an explicit `--to` may name; [`TargetRequest::Inherit`], and
-/// a request that names no target, ask for the retained document's own dialect
-/// instead, whatever that is.
-/// No row is a cross-format default because this writer cannot synthesize an
-/// `FCStd` document graph from another format. Such a request with no
-/// recorded source dialect resolves to the newest row, and the writer writes
-/// the dialect the retained `Document.xml` declares.
-///
-/// [`TargetRequest::Inherit`]: cadmpeg_ir::codec::write::target::TargetRequest::Inherit
+/// Schema 4 is the neutral topology construction target. Retained documents
+/// keep their declared schema through the patch path.
 pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
     id: FcstdDialect::Schema4.id(),
     aliases: &["4"],
