@@ -72,17 +72,24 @@ fn native_options() -> Vec<NativeOption> {
 fn thin_walls() -> Vec<ThinWall> {
     vec![
         ThinWall {
-            thickness: Thickness::OneSide {
-                value: Some(Dimension::Literal(positive_length(1.0))),
-                side: Some(WallSide::Inside),
-            },
             ends: Some(ThinEnds::Capped(Dimension::Literal(positive_length(0.5)))),
             corner_round: Some(CornerRound::Round(Dimension::Literal(positive_length(0.2)))),
+            ..ThinWall::new(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive_length(1.0))),
+                side: Some(WallSide::Inside),
+            })
         },
+        ThinWall::new(Thickness::Symmetric(Dimension::Literal(positive_length(
+            2.0,
+        )))),
         ThinWall {
-            thickness: Thickness::Symmetric(Dimension::Literal(positive_length(2.0))),
-            ends: None,
-            corner_round: None,
+            start: Some(Thickness::OneSide {
+                value: Some(Dimension::Literal(positive_length(2.0))),
+                side: Some(WallSide::Outside),
+            }),
+            ..ThinWall::new(Thickness::Symmetric(Dimension::Literal(positive_length(
+                1.0,
+            ))))
         },
     ]
 }
