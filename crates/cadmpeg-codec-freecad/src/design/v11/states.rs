@@ -201,6 +201,7 @@ pub(crate) fn state(
     objects: &[ObjectRecord],
     properties: &[PropertyRecord],
     losses: &mut Vec<LossNote>,
+    state_ids: &mut HashMap<String, String>,
 ) -> Result<(), CodecError> {
     if intermediate.is_empty() {
         return Ok(());
@@ -275,7 +276,12 @@ pub(crate) fn state(
     if moving.is_empty() {
         return Ok(());
     }
+    let carriers = carrier_index(&ir.geometry);
     let mut drained = drain(&mut ir.geometry, &moving);
+    close_carriers(ctx, &mut ir.geometry, &carriers)?;
+    for records in drained.values_mut() {
+        close_carriers(ctx, records, &carriers)?;
+    }
 
     let mut evaluations = Vec::new();
     // Each body a state holds, by its id in the payload, and its id in the
@@ -302,7 +308,7 @@ pub(crate) fn state(
                     ir,
                     ir.design.scopes[0].current[body.current].at.clone(),
                     bodies,
-                )))
+                )?))
             };
             let mut base = if matches!(current.at, Position::After(Member::Feature(_))) {
                 None
@@ -330,6 +336,7 @@ pub(crate) fn state(
                 let snapshot = snapshot(ctx, topology, resolved)?;
                 let of = Evaluated::State(Position::After(Member::Feature(feature.clone())));
                 let id = evaluation_id(key)?;
+                state_ids.extend(snapshot.selection_ids);
                 moved.extend(snapshot.renamed);
                 payload_states.insert((*key).to_owned());
                 evaluations.push(Evaluation {
@@ -707,35 +714,86 @@ struct Base {
 
 impl Base {
     /// The extent of the current state at `at`: its bodies and the records
-    /// of the payloads that hold them.
-    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Self {
-        let keys = bodies
-            .iter()
-            .filter_map(|body| id_key(body.as_str()).rsplit_once(':'))
-            .map(|(key, _)| key)
-            .collect::<HashSet<_>>();
-        let mut records = Topology::default();
-        macro_rules! select {
-            ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
-                records.$arena = ir
-                    .geometry
-                    .$arena
-                    .iter()
-                    .filter(|record| payload_of(record.id.as_str(), |key| keys.contains(key)).is_some())
-                    .cloned()
-                    .collect();
-            )*};
-        }
-        with_arenas!(select);
+    /// reached from those bodies.
+    fn current(ir: &CadIr, at: Position, bodies: &[BodyId]) -> Result<Self, CodecError> {
+        let scope = ir
+            .design
+            .scopes
+            .first()
+            .ok_or_else(|| CodecError::malformed("missing design scope"))?;
+        let state = ir
+            .resolved_current_state(&scope.definition, &at)
+            .map_err(CodecError::malformed)?;
+        let mut records = state.records().clone();
         records.finalize();
-        Self {
+        Ok(Self {
             reference: StateBase::Current(at),
             resolved: Resolved {
                 records,
                 bodies: bodies.iter().map(|body| body.as_str().to_owned()).collect(),
             },
-        }
+        })
     }
+}
+
+fn carrier_index(topology: &Topology) -> Topology {
+    let mut carriers = Topology::default();
+    macro_rules! copy {
+        ($($arena:ident),*) => {$( carriers.$arena = topology.$arena.clone(); )*};
+    }
+    copy!(
+        points,
+        surfaces,
+        curves,
+        subds,
+        pcurves,
+        procedural_surfaces,
+        procedural_curves
+    );
+    carriers.finalize();
+    carriers
+}
+
+fn close_carriers(
+    ctx: &DecodeContext<'_>,
+    topology: &mut Topology,
+    carriers: &Topology,
+) -> Result<(), CodecError> {
+    let mut held = record_ids(topology).into_iter().collect::<HashSet<_>>();
+    let mut pending = Vec::new();
+    macro_rules! names {
+        ($($arena:ident: $ty:ty => $variant:ident),*) => {$(
+            for record in &topology.$arena {
+                record.visit_identity_references(ctx, &mut |id| { pending.push(id.to_owned()); Ok(()) })?;
+            }
+        )*};
+    }
+    with_arenas!(names);
+    let owners = Owners::of(carriers, &str::to_owned);
+    while let Some(id) = pending.pop() {
+        if !held.insert(id.clone()) {
+            continue;
+        }
+        macro_rules! append {
+            ($($arena:ident),*) => {$(
+                if let Some((_, record)) = find(&carriers.$arena, &id) {
+                    named(ctx, record, &owners, &mut pending)?;
+                    topology.$arena.push(record.clone());
+                }
+            )*};
+        }
+        append!(
+            points,
+            surfaces,
+            curves,
+            subds,
+            pcurves,
+            procedural_surfaces,
+            procedural_curves
+        );
+    }
+    topology.finalize();
+    Ok(())
 }
 
 /// A state as a delta on its base.
@@ -744,6 +802,7 @@ struct Snapshot {
     removed: Vec<RecordRef>,
     /// Each body's id in the payload and in the state, in body order.
     renamed: Vec<(String, String)>,
+    selection_ids: Vec<(String, String)>,
     resolved: Resolved,
 }
 
@@ -772,6 +831,14 @@ fn snapshot(
         .iter()
         .map(|body| (body.id.as_str().to_owned(), in_state(body.id.as_str())))
         .collect::<Vec<_>>();
+
+    let selection_ids = topology
+        .edges
+        .iter()
+        .map(|edge| edge.id.as_str())
+        .chain(topology.faces.iter().map(|face| face.id.as_str()))
+        .map(|id| (id.to_owned(), in_state(id)))
+        .collect();
 
     // The state: every record under its id in the state; a record equal to
     // the base's record of that id but for `source_object` is shared and
@@ -802,6 +869,7 @@ fn snapshot(
         records: stated,
         removed,
         renamed,
+        selection_ids,
         resolved: Resolved {
             records: state,
             bodies,
