@@ -89,7 +89,7 @@ fn project(fixture: &MoveFaceFixture) -> Projection {
             cadmpeg_core::decode::DecodeDepth::Design,
             &[],
             &std::collections::HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut decoded.losses,
         )
         .unwrap();

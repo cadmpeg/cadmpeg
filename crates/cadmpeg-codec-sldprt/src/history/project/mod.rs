@@ -183,7 +183,7 @@ pub(crate) fn unique_source_bindings(
         if metadata.contains(feature) {
             continue;
         }
-        let Some(source) = feature.source_id else {
+        let Some(source) = feature.source_id.filter(|_| feature.names_object()) else {
             continue;
         };
         if let Some(existing) = bindings.get_mut(&source) {
@@ -213,7 +213,7 @@ pub(crate) fn incomplete_history_reference_features(
         for feature in &history.features {
             let owner_id = neutral_feature_id(&feature.id)?;
             let duplicate_source = feature
-                .source_id
+                .object_identity()
                 .is_some_and(|source| sources.get(&source).is_some_and(Option::is_none));
             let parent_requested = feature.tree_parent.is_some();
             let parent_resolved = feature

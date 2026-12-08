@@ -194,8 +194,8 @@ pub(crate) fn backlink(r: &Reader<'_>, q: usize) -> bool {
     q + 10 <= r.len() && r.pu16(q).is_ok_and(|w| 0 < w && w < 0x8000) && r.zeros(q + 2, 8)
 }
 
-/// `block`: the feature-object block; returns the children.
-pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+/// The counted inputs of a feature-object block.
+pub(crate) fn block_inputs(reader: &mut Reader<'_>, class: &str) -> Res<(u16, Vec<Ptr>)> {
     reader.expect_zeros(4, &format!("{class} head zeros"))?;
     let _w4 = reader.u16()?;
     let count = reader.u16()?;
@@ -215,6 +215,35 @@ pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V
             reader.ptr(None)?;
         }
     }
+    if let Some((_, at)) = reader
+        .open
+        .last()
+        .filter(|(class, _)| matches!(class.as_ref(), "moRevolution_c" | "moRevCut_c"))
+    {
+        let mut profiles = kids
+            .iter()
+            .filter(|kid| kid.class() == Some("moProfileFeature_c"));
+        if let (Some(kid), None) = (profiles.next(), profiles.next()) {
+            let profile = match kid {
+                Ptr::Ref { index, .. } => reader
+                    .positions
+                    .get(index)
+                    .and_then(|at| reader.names.get(at))
+                    .cloned(),
+                Ptr::Obj { value, .. } => value.get("name").as_str().map(str::to_owned),
+                Ptr::Null => None,
+            };
+            if let (Some(owner), Some(profile)) = (reader.names.get(at), profile) {
+                reader.profile_inputs.push((owner.clone(), profile));
+            }
+        }
+    }
+    Ok((count, kids))
+}
+
+/// The feature-object block and its children.
+pub(crate) fn block(reader: &mut Reader<'_>, class: &str, endtag: bool) -> Res<V> {
+    let (count, mut kids) = block_inputs(reader, class)?;
     while count != 0
         && isclass(
             reader,
@@ -486,6 +515,15 @@ pub(crate) fn isver(r: &Reader<'_>, p: usize) -> bool {
         .is_ok_and(|x| (9000..=40000).contains(&x) && x % 100 == 0)
 }
 
+/// The end of a `moContourChooser_c` list: two zero bytes, or none when an
+/// object follows at once (parts of `swVersion` 10000; EV-49).
+pub(crate) fn chooser_end(r: &mut Reader<'_>, what: &str) -> Res<()> {
+    if r.zeros(r.p, 2) || !objat(r, r.p) {
+        r.expect_zeros(2, what)?;
+    }
+    Ok(())
+}
+
 /// `objat`: an object (a declaration or a known class's tag) at `q`.
 pub(crate) fn objat(r: &Reader<'_>, q: usize) -> bool {
     if q + 2 > r.len() {
@@ -744,7 +782,7 @@ pub(crate) fn geo_frame(r: &mut Reader<'_>, limit: usize) -> Res<()> {
         for _ in 0..k {
             r.ptr(None)?;
         }
-        r.expect_bytes(&[0, 0], "geometry chooser zero")?;
+        chooser_end(r, "geometry chooser zero")?;
         return Ok(());
     }
     let w = r.pu16(r.p + 2)?;
@@ -1268,7 +1306,9 @@ pub(crate) fn compedge(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::from(e))
 }
 
-/// `moHistoryFeatItemData_c`.
+/// `moHistoryFeatItemData_c` and `moHistoryCompItemData_c`, which write the
+/// same fields: the pointer is to a `moCompFeature_c` or to a
+/// `moChainComponent_c`.
 pub(crate) fn histitem(r: &mut Reader<'_>) -> Res<V> {
     r.expect_bytes(&[0, 0], "")?;
     r.u32()?;
@@ -1284,7 +1324,10 @@ pub(crate) fn histfolder(r: &mut Reader<'_>) -> Res<V> {
     let n = feature(r, "moHistoryFolder_c")?;
     let k = r.u16()?;
     for _ in 0..k {
-        r.obj(Some(&["moHistoryFeatItemData_c"]))?;
+        r.obj(Some(&[
+            "moHistoryFeatItemData_c",
+            "moHistoryCompItemData_c",
+        ]))?;
     }
     Ok(n)
 }

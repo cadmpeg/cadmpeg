@@ -43,6 +43,9 @@ use cadmpeg_ir::scalar::{Angle, Length};
 use cadmpeg_ir::AnnotationBuilder;
 use std::collections::{BTreeMap, HashMap};
 
+const EPS_MARKER_FRAME: f64 = 1.0e-8;
+const EPS_RADIUS: f64 = 1.0e-12;
+
 #[test]
 fn circle_dimension_driver_supplies_the_center_operand() {
     let operand = |index, marker: &str| FeatureInputOperand {
@@ -689,7 +692,7 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
-    let transform = sketch_frame_marker_transform(&sketch, 1.0e-8).expect("axis frame");
+    let transform = sketch_frame_marker_transform(&sketch, EPS_MARKER_FRAME).expect("axis frame");
     assert_eq!(
         transform.apply((2_865_000_000, -2_385_000_000)),
         Some((2_420_000_000, 0))
@@ -706,7 +709,12 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         ..transform
     };
     assert_eq!(
-        marker_transforms_with_frame_fallback(vec![other, transform], &sketch, 1.0e-8, &[]),
+        marker_transforms_with_frame_fallback(
+            vec![other, transform],
+            &sketch,
+            EPS_MARKER_FRAME,
+            &[]
+        ),
         vec![other, transform]
     );
     let translated = MarkerTransform {
@@ -714,15 +722,20 @@ fn axis_aligned_sketch_frame_projects_native_plane_coordinates() {
         ..transform
     };
     assert_eq!(
-        marker_transforms_with_frame_fallback(vec![other, translated], &sketch, 1.0e-8, &[]),
+        marker_transforms_with_frame_fallback(
+            vec![other, translated],
+            &sketch,
+            EPS_MARKER_FRAME,
+            &[]
+        ),
         vec![other, translated]
     );
     assert_eq!(
-        marker_transforms_with_frame_fallback(vec![other], &sketch, 1.0e-8, &[]),
+        marker_transforms_with_frame_fallback(vec![other], &sketch, EPS_MARKER_FRAME, &[]),
         vec![other]
     );
     assert_eq!(
-        marker_transforms_with_frame_fallback(vec![], &sketch, 1.0e-8, &[]),
+        marker_transforms_with_frame_fallback(vec![], &sketch, EPS_MARKER_FRAME, &[]),
         vec![transform]
     );
 }
@@ -825,7 +838,8 @@ fn rotated_sketch_frame_projects_native_plane_coordinates() {
         profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
-    let transform = sketch_frame_marker_transform(&sketch, 1.0e-8).expect("rotated frame");
+    let transform =
+        sketch_frame_marker_transform(&sketch, EPS_MARKER_FRAME).expect("rotated frame");
 
     assert!(matches!(transform.axes, Axes::Affine(_)));
     assert_eq!(
@@ -983,7 +997,7 @@ fn dimensioned_circle_materializes_from_an_alternate_handle_frame() {
     )
     .expect("implicit circle pair");
     assert_eq!(resolved.id(), "implicit-center");
-    assert!((radius - 5.0).abs() < 1.0e-12);
+    assert!((radius - 5.0).abs() < EPS_RADIUS);
     assert!(implicit_circle_marker(
         std::slice::from_ref(&implicit_lane),
         "feature-native",
@@ -1050,7 +1064,7 @@ fn implicit_circle_uses_its_solver_relation_in_a_mixed_point_roster() {
     .expect("solver-owned implicit circle");
 
     assert_eq!(resolved.id(), "center");
-    assert!((radius - 5.0).abs() < 1.0e-12);
+    assert!((radius - 5.0).abs() < EPS_RADIUS);
 }
 
 #[test]
@@ -1095,7 +1109,7 @@ fn implicit_circle_uses_unique_terminal_radial_point() {
     .expect("unique terminal radial pair");
 
     assert_eq!(resolved.id(), "center");
-    assert!((radius - 5.0).abs() < 1.0e-12);
+    assert!((radius - 5.0).abs() < EPS_RADIUS);
 }
 
 #[test]
@@ -1157,7 +1171,7 @@ fn declared_entity_handle_uses_one_linked_center_radial_pair() {
     .expect("declared entity-handle circle");
 
     assert_eq!(resolved.id(), "center");
-    assert!((radius - 5.0).abs() < 1.0e-12);
+    assert!((radius - 5.0).abs() < EPS_RADIUS);
 
     for kind in [SketchInputKind::LineOrCircle, SketchInputKind::Arc] {
         let mut lane = lane.clone();
