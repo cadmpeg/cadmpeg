@@ -5,6 +5,11 @@ use std::collections::{hash_map::Entry, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Fast deterministic hasher for bounded internal document identity tables.
+///
+/// The final mix makes the low bits, by which a hash table places a key,
+/// depend on every byte of the key. Without it they depend mostly on its last
+/// bytes, and ids that differ only before a shared tail collide in long probe
+/// runs.
 #[derive(Default)]
 pub struct IdentityHasher(u64);
 
@@ -20,7 +25,10 @@ impl IdentityHasher {
 impl Hasher for IdentityHasher {
     #[inline]
     fn finish(&self) -> u64 {
-        self.0
+        let folded = self.0 ^ (self.0 >> 32);
+        // wrapping-exception: 64-bit multiplicative hash mixing operates modulo 2^64
+        let mixed = folded.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^ (mixed >> 29)
     }
 
     #[inline]
@@ -209,6 +217,18 @@ impl<'ir> BorrowedIdentities<'ir> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn identity_hash_low_bits_spread_ids_that_share_a_tail() {
+        use std::hash::BuildHasher;
+        const COUNT: usize = 4096;
+        let hasher = super::FastBuildHasher::default();
+        let slots: std::collections::BTreeSet<u64> = (0..COUNT)
+            .map(|index| hasher.hash_one(format!("test:model:curve#D{index}").as_str()) & 0x1fff)
+            .collect();
+        // 4096 keys over 8192 slots fill about 3200 when the hash is uniform.
+        assert!(slots.len() > 3000, "{} distinct slots", slots.len());
+    }
+
     #[test]
     fn borrowed_identity_values_preserve_last_duplicate() {
         let index = super::BorrowedIdentities::build(|add| {

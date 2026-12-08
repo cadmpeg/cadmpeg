@@ -1295,6 +1295,13 @@ globally within that context. ISO 10303-43 requires a
 must receive the same unit. The format defines no document-wide unit
 occurrence or precedence between independent contexts.
 
+CADIR decision: a unit-owning representation reaches geometry through the
+`item` of `STYLED_ITEM`, `OVER_RIDING_STYLED_ITEM`, and
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`. This includes a
+`DRAUGHTING_MODEL` with a `REPRESENTATION` partial. Presentation representation
+types contribute styles; unit candidates come from the unit-owning
+representations that reach the geometry.
+
 CADIR decision: a carrier used by several representation contexts receives a
 per-carrier scale only when all length or plane-angle scales for that carrier
 agree. A conflict does not select a context or source occurrence; the carrier
@@ -1506,6 +1513,12 @@ Bounded-surface boundaries use `BOUNDARY_CURVE` or a degenerate pcurve. A
 segments resolve to bounded surface curves, bounded pcurves, or nested
 composite curves on that surface. A plain three-dimensional composite curve
 has a general curve role.
+
+ISO 10303-42 defines `OFFSET_SURFACE` by a basis surface, a signed
+normal distance in the active length unit, and a `self_intersect` logical.
+The surface retains the basis parameterization. Its point is the basis point
+plus the distance times the oriented unit normal of the basis. The logical
+can be TRUE, FALSE, or UNKNOWN.
 
 ISO 10303-42 defines `RECTANGULAR_TRIMMED_SURFACE` by applying the
 `TRIMMED_CURVE` interval construction independently to its U and V boundary
@@ -1940,6 +1953,19 @@ mapped representation of the body's `REPRESENTATION_MAP`, so no empty
 body-local representation is written, and the body's `MAPPED_ITEM` is an item
 of the product's shape representation.
 
+The reader states the name of a representation item that is a free curve,
+surface or point, not one that topology owns, as the carrier's `name` source
+attribute. The writer writes a free curve, surface or point as a member of
+the one `GEOMETRIC_SET` or `GEOMETRIC_CURVE_SET` of free geometry. That
+member, the carrier or the trim around it, takes as its name the value of
+the carrier's `name` attribute when the carrier has exactly one, of the
+carrier in its definition's current geometry, and it holds one non-empty
+string. A `CARTESIAN_POINT` that an instance written before it already uses
+stays unnamed, and the named member is a copy of it. A carrier without such
+an attribute keeps the empty name. Each other source attribute, among them
+the name of a carrier that the writer does not write as a member, is counted
+in `attribute.source-record-not-written`.
+
 CADIR decision: a `CURVE_BOUNDED_SURFACE` member has one ring loop for each
 boundary composite curve and one edge for each composite segment. A trimmed
 segment curve bounds its edge on `[0, span]`, a B-spline segment on its knot
@@ -2371,6 +2397,39 @@ body placement. A mapped item directly owned by a drawing graph, or contained
 in its geometric or tessellated item sets, is presentation geometry and does
 not infer a product body placement.
 
+A user-defined attribute of a part is a `PROPERTY_DEFINITION` whose name is
+the attribute name, whose definition is a product definition or its
+`PRODUCT_DEFINITION_SHAPE`, and that `GENERAL_PROPERTY_ASSOCIATION`s relate
+to `GENERAL_PROPERTY`s of the same name. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
+item, which holds the value. A `DESCRIPTIVE_REPRESENTATION_ITEM` states text
+in its description, and a `VALUE_REPRESENTATION_ITEM` a typed value, in their
+own attribute after the inherited name. An `INTEGER_REPRESENTATION_ITEM`, a
+`REAL_REPRESENTATION_ITEM` and a `BOOLEAN_REPRESENTATION_ITEM` state an
+integer, a real and a boolean: after the name in a simple instance, and in a
+complex one in the item's own partial or in its `INT_LITERAL`,
+`REAL_LITERAL`, `LITERAL_NUMBER` or `BOOLEAN_LITERAL` partial. A property named `semantic text` is PMI semantic
+text. An `attribute validation property` of the product definition states,
+in an `INTEGER_REPRESENTATION_ITEM` or `VALUE_REPRESENTATION_ITEM` named
+`part user attributes`, the number of the part's user-defined attributes.
+
+The decoder reads each such attribute of a product definition that the
+product structure reads, other than semantic text, as a source attribute of
+that product definition, with the property name and its one value. A
+`COUNT_MEASURE` value is an integer, or a real where it has a fraction; a
+`NUMERIC_MEASURE`, `RATIO_MEASURE` or `POSITIVE_RATIO_MEASURE` value is a
+real; a `DESCRIPTIVE_MEASURE`, `LABEL` or `TEXT` value is text. It reports an
+attribute that it does not read with `user-attribute.unread`: a name that is
+not valid text, a general property of another name, no single linked representation, a representation
+without a single item, a `MEASURE_REPRESENTATION_ITEM` or another typed value
+with a unit, which an attribute value does not carry, an item of another
+type, or an item without a value of its type. It compares the part count of
+the attribute validation property with the attributes it finds on the part,
+read or reported, and reports a difference with
+`user-attribute.count-differs`; the counts of each value kind are not
+compared, and a count that does not read, or part
+counts that differ between properties, with `user-attribute.count-unread`.
+
 Product definitions and product-definition formations use the inherited base
 attribute prefix. A direct subtype carries that prefix in its own parameter
 list. A multiple-inheritance complex instance uses the parameters of its
@@ -2392,6 +2451,37 @@ emitted assignment reports `presentation.hidden-layer-omitted`.
 STEP has no layer hierarchy. The writer writes a sublayer as a top-level
 layer, hidden where it or a layer above it is hidden, and reports
 `layer.hierarchy-flattened`.
+
+The writer writes each declared measure whose basis is a validation value as
+a geometric validation property, in the form the reader reads, to every
+target schema except AP203 edition 1: one `PROPERTY_DEFINITION` named
+`geometric validation property` whose description is the measure's label,
+or unset without one, linked by a `PROPERTY_DEFINITION_REPRESENTATION` to a
+`REPRESENTATION` in the model context that holds the one item. A volume is a
+`MEASURE_REPRESENTATION_ITEM` named `volume measure` with a `VOLUME_MEASURE`
+in a `DERIVED_UNIT` of the model's length unit cubed; the solid, wetted and
+sheet areas are `surface area measure`, `wetted area measure` and
+`independent surface area measure` with an `AREA_MEASURE` in that unit
+squared; the solid and sheet centroids are `CARTESIAN_POINT`s named
+`centre point` and `surface centre point` in the context's length unit. The
+property's definition is the `PRODUCT_DEFINITION_SHAPE` of a written product
+definition for a measure of that definition, and of the document's product
+definition for a measure of the one product definition of a document that
+states no product structure. For a measure of bodies it is a `SHAPE_ASPECT`
+of the shape of the one written product definition that owns them all, or of
+the document's product definition where the document states no product
+structure, with one `GEOMETRIC_ITEM_SPECIFIC_USAGE` for each item of the
+bodies, which names the shape representation of the definition or the
+representation related to it that holds the item. Points and wires that
+stand for lost region topology are not identified. The bodies are written
+without a placement. The writer reports each other measure with
+`validation.declared-measure-not-written`: the target schema AP203 edition 1,
+a basis that is not a validation value, a state target, a target that names
+no bodies or does not resolve, a product definition that is not written,
+bodies that are not all bodies of one product definition, or a target body
+that is not written, is written in a placement, or whose items are outside
+the definition's shape representations. It reports the precision of a written
+measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a
 complex instance, its name, item list, and context use the populated

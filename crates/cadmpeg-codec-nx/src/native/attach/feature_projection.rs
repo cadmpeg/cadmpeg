@@ -16,9 +16,7 @@ use cadmpeg_ir::geometry::{
     Curve, CurveGeometry, ProceduralSurface, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
     SurfaceGeometry,
 };
-use cadmpeg_ir::ids::{
-    BodyId, CurveId, EdgeId, LoopId, ProceduralSurfaceId, RegionId, ShellId, SurfaceId,
-};
+use cadmpeg_ir::ids::{BodyId, CurveId, EdgeId, LoopId, RegionId, ShellId, SurfaceId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{
     FiniteReal, InteriorAngle, Length, NonZeroLength, PositiveAngle, PositiveLength,
@@ -171,10 +169,10 @@ impl<'a> FeatureProjectionIndex<'a> {
                 sphere_surfaces.insert(&surface.id);
             }
         }
-        let owners = procedural_surface_owners(arenas.surfaces);
+        let owners = crate::decode::procedural_owners::index_surface_owners(arenas.surfaces);
         let mut owned_procedurals = BTreeMap::<_, Vec<_>>::new();
         for (position, procedural) in arenas.procedural_surfaces.iter().enumerate() {
-            if let Some(owner) = owners.get(&procedural.id).copied().flatten() {
+            if let Some(owner) = owners.owner(&procedural.id) {
                 owned_procedurals
                     .entry(owner)
                     .or_default()
@@ -293,23 +291,6 @@ fn last_surfaces(surfaces: &[Surface]) -> BTreeMap<&SurfaceId, &Surface> {
         .iter()
         .map(|surface| (&surface.id, surface))
         .collect()
-}
-
-/// The sole surface carrying each procedural construction, or `None` when
-/// several carry it.
-fn procedural_surface_owners(
-    surfaces: &[Surface],
-) -> BTreeMap<&ProceduralSurfaceId, Option<&SurfaceId>> {
-    let mut owners = BTreeMap::new();
-    for surface in surfaces {
-        if let Some(construction) = surface.geometry.procedural_construction() {
-            owners
-                .entry(construction)
-                .and_modify(|owner| *owner = None)
-                .or_insert(Some(&surface.id));
-        }
-    }
-    owners
 }
 
 pub(super) fn selection_indices_native(indices: impl Iterator<Item = u32>) -> String {
@@ -944,6 +925,8 @@ pub(super) struct LabelSources<'a> {
     pub(super) mode: Option<PrimitiveMode>,
     pub(super) wave_source: Option<WaveSource>,
     pub(super) native_parameters: BTreeMap<NonBlankString, String>,
+    /// The parameter-class name of the operation's `SWP104` leading branch.
+    pub(super) sweep_class: Option<&'a str>,
 }
 
 pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definition {
@@ -957,11 +940,19 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "POINT" => Definition::Datum(DatumKind::Point),
         "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
         "BRIDGE_CURVE" => Definition::BridgeCurve,
+        "LINE" => Definition::AssociativeLine,
         "EXTRACT_BODY" => Definition::ExtractBody {
             source: BodyOperand::Unread,
         },
         "MASTER SNAPSHOT BODY" => Definition::Snapshot,
         "SKIN" | "THRU_CURVE" => Definition::Loft,
+        "SWP104" => match sources.sweep_class {
+            Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve,
+            Some("UGS::SWEEP_swept_parms") => Definition::Sweep,
+            _ => Definition::Native {
+                parameters: sources.native_parameters,
+            },
+        },
         "THRU_CURVE_MESH" => Definition::CurveMesh,
         "Studio Surface" => Definition::FreeformSurface,
         "DRAFT" => Definition::Draft,
@@ -1010,6 +1001,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
+        "Mirror Feature" => Definition::MirrorFeature,
         "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,

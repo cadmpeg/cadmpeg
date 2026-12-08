@@ -206,7 +206,7 @@ fn compressed_visualization_point_bindings(
         Some((scalar_count, scalars))
     })()?;
 
-    let mut previous = None::<[u32; 3]>;
+    let mut previous = [0.0f32; 3].map(f32::to_bits);
     let mut scalar = 0usize;
     let mut bindings = HashMap::new();
     for index in 0..count {
@@ -223,16 +223,14 @@ fn compressed_visualization_point_bindings(
             scalar = scalar.checked_add(1)?;
             Some(View::f32_le_at(source, at)?.to_bits())
         };
-        let point = (|| {
-            Some(match (code, previous) {
-                (0, _) => [read_scalar()?, read_scalar()?, read_scalar()?],
-                (1, Some(previous)) => previous,
-                (2, Some(previous)) => [previous[0], previous[1], read_scalar()?],
-                (3, Some(previous)) => [previous[0], read_scalar()?, read_scalar()?],
-                _ => return None,
-            })
-        })()?;
-        previous = Some(point);
+        let point = match code {
+            0 => [read_scalar()?, read_scalar()?, read_scalar()?],
+            1 => previous,
+            2 => [previous[0], previous[1], read_scalar()?],
+            3 => [previous[0], read_scalar()?, read_scalar()?],
+            _ => return None,
+        };
+        previous = point;
         let handle = u32::try_from(index).ok()?;
         if terminal_handles.contains(&handle) {
             let &point = point_by_bits.get(&point)?;
@@ -2044,7 +2042,16 @@ fn standard_mesh_missing_edge_assignment_domains(
         &'a MeshCornerPoints,
     );
     type PointTransitions = HashMap<usize, Arc<HashSet<usize>>>;
-    type DeadState = (usize, usize, u64, Option<u32>, Vec<usize>, bool);
+    /// Distinct mesh points in ascending order.
+    type PointSet = Arc<[usize]>;
+    type DeadState = (usize, usize, u64, Option<u32>, PointSet, bool);
+    type FastBuildHasher = cadmpeg_ir::index::FastBuildHasher;
+
+    fn point_set(points: &HashSet<usize>) -> PointSet {
+        let mut sorted = points.iter().copied().collect::<Vec<_>>();
+        sorted.sort_unstable();
+        sorted.into()
+    }
 
     struct EnumerateFaceInputs<'input0, 'input1, 'input2, 'input3, 'input4, 'input5> {
         face: usize,
@@ -2077,7 +2084,9 @@ fn standard_mesh_missing_edge_assignment_domains(
             corner_points: &'a MeshCornerPoints,
             canonical_spans: bool,
             canonical_gap_partitions: bool,
-            dead_states: HashSet<DeadState>,
+            dead_states: HashSet<DeadState, FastBuildHasher>,
+            edge_point_sets: HashMap<usize, PointSet, FastBuildHasher>,
+            no_points: PointSet,
             remaining_states: &'a mut usize,
             states: usize,
             assignments: usize,
@@ -2088,7 +2097,7 @@ fn standard_mesh_missing_edge_assignment_domains(
             offset: usize,
             used: u64,
             current_port: Option<u32>,
-            current_points: Option<Arc<HashSet<usize>>>,
+            current_points: Option<PointSet>,
             gap_placed_start: usize,
             placed: &'input0 mut Vec<MeshEdgePlacementCandidate>,
         }
@@ -2097,7 +2106,7 @@ fn standard_mesh_missing_edge_assignment_domains(
             offset: usize,
             used: u64,
             current_port: Option<u32>,
-            current_points: Option<Arc<HashSet<usize>>>,
+            current_points: Option<PointSet>,
             gap_placed_start: usize,
             placed: &'input0 mut Vec<MeshEdgePlacementCandidate>,
         }
@@ -2113,11 +2122,9 @@ fn standard_mesh_missing_edge_assignment_domains(
                     placed,
                 } = inputs;
 
-                let mut points = Vec::new();
-                if let Some(current) = current_points.as_ref() {
-                    points.extend(current.iter().copied());
-                }
-                points.sort_unstable_by(Ord::cmp);
+                let points = current_points
+                    .clone()
+                    .unwrap_or_else(|| Arc::clone(&self.no_points));
                 let has_flexible = placed.len() > gap_placed_start;
                 let state = (gap, offset, used, current_port, points, has_flexible);
                 if self.dead_states.contains(&state) {
@@ -2191,10 +2198,13 @@ fn standard_mesh_missing_edge_assignment_domains(
                         )
                         .is_none_or(|(actual, expected)| actual == expected);
                     let end_points = self.corner_points.get(&(self.face, value.cycle, end));
-                    let points_close = current_points
-                        .as_ref()
-                        .zip(end_points)
-                        .is_none_or(|(actual, expected)| !actual.is_disjoint(expected));
+                    let points_close =
+                        current_points
+                            .as_ref()
+                            .zip(end_points)
+                            .is_none_or(|(actual, expected)| {
+                                actual.iter().any(|point| expected.contains(point))
+                            });
                     if port_closes && points_close {
                         let next_port = self.gaps.get(gap + 1).and_then(|next| {
                             self.corner_ports
@@ -2207,7 +2217,7 @@ fn standard_mesh_missing_edge_assignment_domains(
                             .and_then(|next| {
                                 self.corner_points.get(&(self.face, next.cycle, next.start))
                             })
-                            .map(|source| Arc::new((source).clone()));
+                            .map(point_set);
 
                         let saved = placed[gap_placed_start..].to_vec();
                         if offset < target {
@@ -2313,21 +2323,23 @@ fn standard_mesh_missing_edge_assignment_domains(
                             self.edge_points.filter(|points| !points[edge].is_empty())
                         {
                             match &current_points {
-                                None => Some(Arc::clone(&edge_points[edge])),
+                                None => Some(Arc::clone(
+                                    self.edge_point_sets
+                                        .entry(edge)
+                                        .or_insert_with(|| point_set(&edge_points[edge])),
+                                )),
                                 Some(current) => {
-                                    let mut next = HashSet::new();
+                                    let mut next = Vec::new();
                                     if let Some(transitions) = self.point_transitions {
                                         for point in current.iter() {
                                             if let Some(points) = transitions[edge].get(point) {
-                                                for &point in points.iter() {
-                                                    if !next.contains(&point) {
-                                                        next.insert(point);
-                                                    }
-                                                }
+                                                next.extend(points.iter().copied());
                                             }
                                         }
                                     }
-                                    Some(Arc::new(next))
+                                    next.sort_unstable();
+                                    next.dedup();
+                                    Some(PointSet::from(next))
                                 }
                             }
                         } else {
@@ -2403,7 +2415,9 @@ fn standard_mesh_missing_edge_assignment_domains(
             // placement API above still enumerates every span allocation.
             canonical_spans: canonicalize_spans,
             canonical_gap_partitions: canonicalize_spans,
-            dead_states: HashSet::new(),
+            dead_states: HashSet::default(),
+            edge_point_sets: HashMap::default(),
+            no_points: PointSet::from([]),
             remaining_states,
             states: 0,
             assignments: 0,
@@ -2415,7 +2429,7 @@ fn standard_mesh_missing_edge_assignment_domains(
         let first_points = gaps
             .first()
             .and_then(|gap| corner_points.get(&(face, gap.cycle, gap.start)))
-            .map(|source| Arc::new((source).clone()));
+            .map(point_set);
         if search
             .walk(GapSearchState {
                 gap: 0,

@@ -12,6 +12,7 @@ use super::pcurves::{
     pcurve_matches_edge_range_with_index_and_budget, pcurve_parameter_range, EndpointWitnesses,
     IntersectionEntityStarts, IntersectionIncidenceIndex, TransferBudget,
 };
+use super::procedural_owners::index_curve_owners;
 use super::Scan;
 use crate::decode::ids::IdScope;
 use crate::framing::node_kind::NodeKind;
@@ -352,6 +353,16 @@ pub(super) fn emit_topology(
             scope.id_from_display(&cadmpeg_ir::identity_component!("body"), body_xmt)?;
         if let Some(node) = graph.get(NodeKind::Body, body_xmt) {
             annotate_node(annotations, &id, source_stream, node, "BODY");
+            let unprojected = graph.body_unprojected_fields(body_xmt);
+            if !unprojected.is_empty() {
+                let fields = unprojected.join(", ");
+                topology_losses.push(crate::loss::NxLossCode::TopologyBodyFieldsUnprojected.note(
+                    format!(
+                        "parasolid#{stream_index} BODY {body_xmt} stores {fields} with no \
+                         projected role; the values are not transferred."
+                    ),
+                ));
+            }
         } else {
             annotations.note(
                 &id,
@@ -563,8 +574,9 @@ pub(super) fn emit_topology(
         }
     }
     let mut procedural_curve_ids: BTreeSet<CurveId> = BTreeSet::new();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     for procedural in &ir.geometry.procedural_curves {
-        if let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) {
+        if let Some(owner) = curve_owners.owner(&procedural.id) {
             procedural_curve_ids.insert(owner.clone());
         }
     }
@@ -1099,12 +1111,13 @@ pub(super) fn emit_topology(
     // unrelated coedge pcurve must not become a general admission shortcut.
     let mut endpoint_witnesses = EndpointWitnesses::new();
     let mut intersection_pcurves = IntersectionPcurveIndex::new();
+    let curve_owners = index_curve_owners(&ir.geometry.curves);
     for procedural in &ir.geometry.procedural_curves {
         let ProceduralCurveDefinition::Intersection { context, .. } = procedural.definition()
         else {
             continue;
         };
-        let Some(owner) = ir.geometry.procedural_curve_owner(&procedural.id) else {
+        let Some(owner) = curve_owners.owner(&procedural.id) else {
             continue;
         };
         for side in context.sides() {

@@ -23,6 +23,8 @@ use crate::records::{
 use cadmpeg_core::decode::{index_from_u32, DecodeContext};
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
+use cadmpeg_ir::scalar::{Angle, PositiveLength};
+use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
 use std::collections::{HashMap, HashSet};
 
 const EPS_SPATIAL_OWNER_DEPTH: f64 = 1.0e-9;
@@ -30,6 +32,39 @@ const EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_DESIGN_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E9: f64 = 1.0e-9;
 const EPS_SKETCH_PROJECT_PROJECT_SPATIAL_SKETCH_CONSTRAINTS_E12: f64 = 1.0e-12;
+
+/// The neutral ellipse of an elliptical arc that lies in the sketch plane. The
+/// neutral minor axis is the major axis turned a quarter counterclockwise, so a
+/// clockwise source arc takes the negated parameter range.
+fn planar_ellipse(
+    center: Point3,
+    [major, minor]: [Vector3; 2],
+    radii: [PositiveLength; 2],
+    [start, end]: [f64; 2],
+) -> Option<SketchGeometry> {
+    if !planar_point(&center)
+        || major.z.abs() > EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
+        || minor.z.abs() > EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
+    {
+        return None;
+    }
+    let orientation = sketch_normal_sign(&major.cross(minor))?;
+    let range = if (end - start).abs()
+        >= std::f64::consts::TAU - EPS_SKETCH_PROJECT_PROJECT_SKETCH_DESIGN_E9
+    {
+        None
+    } else if orientation > 0.0 {
+        Some([Angle::new(start)?, Angle::new(end)?])
+    } else {
+        Some([Angle::new(-end)?, Angle::new(-start)?])
+    };
+    Some(SketchGeometry::Curve(PlanarCurve::Ellipse {
+        center: FinitePoint2::new(Point2::new(center.x, center.y))?,
+        major: UnitVector2::new([major.x, major.y])?,
+        radii,
+        range,
+    }))
+}
 
 fn record_spline_segment<'a>(
     segments: &mut HashMap<(&'a str, u32), Option<[Point3; 2]>>,
@@ -418,6 +453,25 @@ pub(crate) fn project_planar_sketches(
                 };
                 geometry
             }
+            SketchCurveGeometry::Ellipse {
+                center,
+                major_direction,
+                minor_direction,
+                major_radius,
+                minor_radius,
+                start_parameter,
+                end_parameter,
+            } => {
+                let Some(geometry) = planar_ellipse(
+                    center.get(),
+                    [*major_direction.as_raw(), *minor_direction.as_raw()],
+                    [*major_radius, *minor_radius],
+                    [start_parameter.get(), end_parameter.get()],
+                ) else {
+                    continue;
+                };
+                geometry
+            }
             SketchCurveGeometry::Nurbs { geometry, .. }
                 if geometry.degree() != 0
                     && geometry.poles().point_count() > index_from_u32(geometry.degree())
@@ -439,6 +493,23 @@ pub(crate) fn project_planar_sketches(
                         geometry.knots_copy(),
                         planar_poles,
                         weights,
+                        false,
+                    )?,
+                ))
+            }
+            SketchCurveGeometry::Conic { geometry, .. }
+                if geometry.poles().points().all(planar_point) =>
+            {
+                let poles = geometry.poles();
+                SketchGeometry::Curve(PlanarCurve::Nurbs(
+                    cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        poles
+                            .points()
+                            .map(|point| Point2::new(point.x, point.y))
+                            .collect(),
+                        Some(poles.weights().collect()),
                         false,
                     )?,
                 ))
@@ -717,6 +788,7 @@ pub(crate) fn project_spatial_sketch_design(
                     };
                     geometry
                 }
+                SketchCurveGeometry::Ellipse { .. } => continue,
                 SketchCurveGeometry::Nurbs { geometry, .. } => {
                     let poles = geometry.poles();
                     let transformed_poles = poles
@@ -733,6 +805,23 @@ pub(crate) fn project_spatial_sketch_design(
                         geometry.knots_copy(),
                         transformed_poles,
                         weights,
+                        false,
+                    )?;
+                    let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {
+                        continue;
+                    };
+                    geometry
+                }
+                SketchCurveGeometry::Conic { geometry, .. } => {
+                    let poles = geometry.poles();
+                    let curve3d = cadmpeg_ir::geometry::nurbs::NurbsCurve::from_lanes(
+                        geometry.degree(),
+                        geometry.knots_copy(),
+                        poles
+                            .points()
+                            .map(|point| transform_point(placement, point))
+                            .collect(),
+                        Some(poles.weights().collect()),
                         false,
                     )?;
                     let Some(geometry) = SpatialSketchGeometry::nurbs(curve3d) else {

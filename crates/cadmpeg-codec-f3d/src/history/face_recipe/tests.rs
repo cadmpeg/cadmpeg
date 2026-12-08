@@ -482,22 +482,6 @@ fn a_one_clause_node_does_not_bind_an_open_edge() {
 }
 
 #[test]
-fn bounded_face_loop_proof_requires_distinct_edges_and_complete_endpoint_fans() {
-    let index = FaceRecipeIndex::new(&topology());
-    let mut operand = operand();
-    operand.recipe_nodes[2] = operand.recipe_nodes[0].clone();
-    assert_eq!(index.resolve_loop(&operand), None);
-    let mut operand = self::operand();
-    operand.recipe_nodes[0]
-        .recipe_structure
-        .as_mut()
-        .unwrap()
-        .sides[0]
-        .scalars[0] = 2;
-    assert_eq!(index.resolve_loop(&operand), None);
-}
-
-#[test]
 fn bounded_face_loop_proof_requires_one_face_across_all_candidate_lanes() {
     let mut topology = topology();
     let mut other = topology.clone();

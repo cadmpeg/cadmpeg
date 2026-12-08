@@ -134,15 +134,15 @@ class LocalMoveTest(unittest.TestCase):
 
 
 class SourcesTest(unittest.TestCase):
-    def test_a_build_directory_is_skipped_and_a_source_module_named_target_is_kept(self) -> None:
+    def test_sources_under_root_skip_target_and_hidden_directories(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for relative in ("crates/demo/src/writer/target/tests.rs",
-                             "crates/demo/target/debug/build/out.rs"):
-                (root / relative).parent.mkdir(parents=True)
+            for relative in ("src/lib.rs", "nested/src/lib.rs", "target/out.rs",
+                             "nested/target/out.rs", ".hidden/lib.rs"):
+                (root / relative).parent.mkdir(parents=True, exist_ok=True)
                 (root / relative).write_text("")
             found = [path.relative_to(root).as_posix() for path in mover.sources(root)]
-        self.assertEqual(found, ["crates/demo/src/writer/target/tests.rs"])
+        self.assertEqual(found, ["nested/src/lib.rs", "src/lib.rs"])
 
 
 class CensusTest(unittest.TestCase):

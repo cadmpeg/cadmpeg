@@ -38,6 +38,7 @@ macro_rules! geometric {
 }
 
 mod counted_incidence;
+pub(super) mod loop_nesting;
 pub(super) mod member_loop_union;
 
 /// Radians between the departure tangents of two arrangement edges at one
@@ -4399,14 +4400,21 @@ pub(super) fn region_containing_points(
         let projected_point = project_to_sketch(sketch, *point);
         projected.push(projected_point);
     }
+    let profile_entities = sketch
+        .profiles
+        .iter()
+        .map(|profile| {
+            profile
+                .iter()
+                .filter_map(|use_| work.find_entity(entities, &use_.entity))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
     let mut incidences = Vec::new();
     for point in &projected {
         let mut incident = HashSet::new();
-        for (index, profile) in sketch.profiles.iter().enumerate() {
-            for use_ in profile {
-                let Some(entity) = work.find_entity(entities, &use_.entity) else {
-                    continue;
-                };
+        for (index, profile) in profile_entities.iter().enumerate() {
+            for &entity in profile {
                 if point_on_sketch_entity(*point, entity, tolerance) {
                     incident.insert(index);
                     break;

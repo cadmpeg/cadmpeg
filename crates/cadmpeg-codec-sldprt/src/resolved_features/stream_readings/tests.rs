@@ -8,7 +8,7 @@ use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 
-use super::{marker_reading, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
+use super::{marker_reading, Addition, EntityIndex, MarkerReading, SolidEdges, UnboundReason};
 
 fn sketch(id: &str, loops: &[&[&SketchEntity]]) -> Sketch {
     Sketch {
@@ -576,4 +576,304 @@ fn a_parallel_marker_reading_off_the_solid_leaves_a_stream_circle_on_it_bound() 
         moved,
         "a circular edge of another radius does not carry the stream circle"
     );
+}
+
+/// A marker circle that repeats the stream circle keeps the stream binding
+/// and adds nothing, so no second sketch joins the model.
+#[test]
+fn a_marker_circle_that_repeats_the_stream_circle_adds_nothing() {
+    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
+    let marker_circle = circle("marker-circle", [0.0, 0.0], 40.0);
+    let stream = sketch("stream", &[&[&stream_circle]]);
+    let marker = sketch("marker", &[&[&marker_circle]]);
+    let entities = EntityIndex::new([&stream_circle, &marker_circle]);
+    assert_eq!(reading(&marker, &stream, &entities), MarkerReading::Stays);
+    assert_eq!(
+        addition(&marker, [&marker_circle], &stream, &entities),
+        None
+    );
+}
+
+/// The addition with the given parts.
+fn added(loops: bool, open_curves: bool, free_points: bool) -> Addition {
+    Addition {
+        loops,
+        open_curves,
+        free_points,
+    }
+}
+
+/// A marker box that repeats a stream box adds nothing; beside a stream
+/// box with a hole it adds nothing.
+#[test]
+fn a_marker_box_adds_loops_only_where_the_stream_loops_differ() {
+    let stream_sides = rectangle("stream", 460.0, 60.0);
+    let hole = circle("hole", [10.0, 10.0], 5.0);
+    let marker_sides = rectangle("marker", 460.0, 60.0);
+    let marker = sketch("marker", &[&marker_sides.iter().collect::<Vec<_>>()]);
+    let same = sketch("stream", &[&stream_sides.iter().collect::<Vec<_>>()]);
+    let holed = sketch(
+        "holed",
+        &[&stream_sides.iter().collect::<Vec<_>>(), &[&hole]],
+    );
+    let entities = EntityIndex::new(stream_sides.iter().chain(&marker_sides).chain([&hole]));
+    assert_eq!(addition(&marker, &marker_sides, &same, &entities), None);
+    assert_eq!(addition(&marker, &marker_sides, &holed, &entities), None);
+}
+
+/// Loops of the same lengths are not the same loops: a 400 x 120 marker box
+/// beside a 460 x 60 stream box, whose perimeters are equal, adds loops; so
+/// does a marker circle of the stream circle's radius about another centre.
+#[test]
+fn a_marker_loop_of_the_stream_loop_length_and_other_shape_adds_loops() {
+    let stream_sides = rectangle("stream", 460.0, 60.0);
+    let marker_sides = rectangle("marker", 400.0, 120.0);
+    let stream = sketch("stream", &[&stream_sides.iter().collect::<Vec<_>>()]);
+    let marker = sketch("marker", &[&marker_sides.iter().collect::<Vec<_>>()]);
+    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
+    let moved_circle = circle("moved-circle", [5.0, 0.0], 40.0);
+    let circled = sketch("circled", &[&[&stream_circle]]);
+    let moved = sketch("moved", &[&[&moved_circle]]);
+    let entities = EntityIndex::new(
+        stream_sides
+            .iter()
+            .chain(&marker_sides)
+            .chain([&stream_circle, &moved_circle]),
+    );
+    assert_eq!(
+        reading(&marker, &stream, &entities),
+        MarkerReading::Stays,
+        "the binding comparison keeps the stream box"
+    );
+    assert_eq!(
+        addition(&marker, &marker_sides, &stream, &entities),
+        Some(added(true, false, false))
+    );
+    assert_eq!(
+        addition(&moved, [&moved_circle], &circled, &entities),
+        Some(added(true, false, false))
+    );
+}
+
+/// The same box on a plane that is not the stream sketch's plane adds
+/// loops: on a plane at a right angle, and on a parallel plane apart from
+/// it. On the stream sketch's plane, with another origin and the box drawn
+/// where it lands on the stream box, it adds nothing.
+#[test]
+fn a_marker_box_on_another_plane_adds_loops() {
+    let stream_sides = rectangle("stream", 460.0, 60.0);
+    let marker_sides = rectangle("marker", 460.0, 60.0);
+    let corners = [[-10.0, -20.0], [450.0, -20.0], [450.0, 40.0], [-10.0, 40.0]];
+    let shifted_sides: [SketchEntity; 4] = std::array::from_fn(|index| {
+        let [start, end] = [corners[index], corners[(index + 1) % 4]];
+        entity(
+            &format!("shifted-{index}"),
+            SketchGeometryDefinition::Line {
+                start: Point2::new(start[0], start[1]),
+                end: Point2::new(end[0], end[1]),
+            },
+        )
+    });
+    let stream = sketch("stream", &[&stream_sides.iter().collect::<Vec<_>>()]);
+    let marker = sketch("marker", &[&marker_sides.iter().collect::<Vec<_>>()]);
+    let entities = EntityIndex::new(
+        stream_sides
+            .iter()
+            .chain(&marker_sides)
+            .chain(&shifted_sides),
+    );
+    let upright = placed(
+        marker.clone(),
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [1.0, 0.0, 0.0],
+    );
+    assert_eq!(
+        addition(&upright, &marker_sides, &stream, &entities),
+        Some(added(true, false, false))
+    );
+    let above = placed(marker, [0.0, 0.0, 5.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+    assert_eq!(
+        addition(&above, &marker_sides, &stream, &entities),
+        Some(added(true, false, false))
+    );
+    let shifted = placed(
+        sketch("shifted", &[&shifted_sides.iter().collect::<Vec<_>>()]),
+        [10.0, 20.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0],
+    );
+    assert_eq!(addition(&shifted, &shifted_sides, &stream, &entities), None);
+}
+
+/// A curve that closes no loop is an addition beside any stream sketch,
+/// alone or with loops the stream sketch lacks. A point at the end or the
+/// centre of a curve, or one that a curve names as its end, is none; any
+/// other point is a free point, also in a sketch that closes no loop.
+#[test]
+fn a_curve_in_no_loop_is_an_open_addition() {
+    let stream_circle = circle("stream-circle", [0.0, 0.0], 40.0);
+    let marker_circle = circle("marker-circle", [0.0, 0.0], 40.0);
+    let other_circle = circle("other-circle", [0.0, 0.0], 25.0);
+    let open = entity(
+        "open",
+        SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(5.0, 0.0),
+        },
+    );
+    let point_at = |id: &str, u: f64, v: f64| {
+        entity(
+            id,
+            SketchGeometryDefinition::Point {
+                position: Point2::new(u, v),
+            },
+        )
+    };
+    let centre = point_at("centre", 0.0, 0.0);
+    let end = point_at("end", 5.0, 0.0);
+    let free = point_at("free", 1.0, 1.0);
+    let named = free.clone().with_native_ref(Some("named-point".to_owned()));
+    let naming = circle("naming", [7.0, 7.0], 2.0).with_center_ref(Some("named-point".to_owned()));
+    let stream = sketch("stream", &[&[&stream_circle]]);
+    let repeating = sketch("repeating", &[&[&marker_circle]]);
+    let other = sketch("other", &[&[&other_circle]]);
+    let unclosed = sketch("unclosed", &[]);
+    let named_loop = sketch("named-loop", &[&[&marker_circle], &[&naming]]);
+    let entities = EntityIndex::new([&stream_circle, &marker_circle, &other_circle, &naming]);
+    assert_eq!(
+        addition(&repeating, [&marker_circle, &centre], &stream, &entities),
+        None
+    );
+    assert_eq!(
+        addition(&repeating, [&marker_circle, &free], &stream, &entities),
+        Some(added(false, false, true))
+    );
+    assert_eq!(
+        addition(&repeating, [&marker_circle, &open], &stream, &entities),
+        Some(added(false, true, false))
+    );
+    assert_eq!(
+        addition(&unclosed, [&open, &end], &stream, &entities),
+        Some(added(false, true, false))
+    );
+    assert_eq!(
+        addition(&unclosed, [&free], &stream, &entities),
+        Some(added(false, false, true))
+    );
+    assert_eq!(
+        addition(&other, [&other_circle, &open], &stream, &entities),
+        Some(added(true, true, false))
+    );
+    assert_eq!(
+        addition(
+            &named_loop,
+            [&marker_circle, &naming, &named],
+            &stream,
+            &entities
+        ),
+        Some(added(true, false, false)),
+        "a point that a curve names as its centre is no free point"
+    );
+}
+
+/// The reason of a retained marker sketch states what it adds.
+#[test]
+fn the_stream_binding_reason_states_the_addition() {
+    let text = |loops, open_curves, free_points| {
+        UnboundReason::StreamBinding(Addition {
+            loops,
+            open_curves,
+            free_points,
+        })
+        .text()
+    };
+    let loops = text(true, false, false);
+    let open = text(false, true, false);
+    let points = text(false, false, true);
+    let all = text(true, true, true);
+    assert!(loops.contains("closes loops") && !loops.contains("close no loop"));
+    assert!(open.contains("close no loop") && !open.contains("closes loops"));
+    assert!(points.contains("points that end no curve") && !points.contains("loop"));
+    assert!(
+        all.contains("closes loops")
+            && all.contains("close no loop")
+            && all.contains("points that end no curve")
+    );
+}
+
+#[test]
+fn mixed_placement_resolution_adds_loops_in_either_direction() {
+    let sides = rectangle("box", 460.0, 60.0);
+    let resolved = sketch("resolved", &[&sides.iter().collect::<Vec<_>>()]);
+    let mut unresolved = resolved.clone();
+    unresolved.placement = SketchPlacement::Unresolved {};
+    let entities = EntityIndex::new(&sides);
+    assert_eq!(
+        addition(&resolved, &sides, &unresolved, &entities),
+        Some(added(true, false, false))
+    );
+    assert_eq!(
+        addition(&unresolved, &sides, &resolved, &entities),
+        Some(added(true, false, false))
+    );
+}
+
+fn addition<'a>(
+    marker: &Sketch,
+    drawn: impl IntoIterator<Item = &'a SketchEntity>,
+    stream: &Sketch,
+    entities: &EntityIndex<'_>,
+) -> Option<Addition> {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    super::addition(&ctx, marker, drawn, stream, entities).unwrap()
+}
+
+#[test]
+fn elliptical_arc_and_nurbs_ends_are_curve_marks() {
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let policy = cadmpeg_core::decode::DecodePolicy::service();
+    let ctx = cadmpeg_core::decode::DecodeContext::new(
+        &arena,
+        &policy,
+        cadmpeg_core::decode::DecodeDepth::Design,
+    );
+    let ellipse = SketchGeometry::try_from(SketchGeometryDefinition::Ellipse {
+        center: Point2::new(0.0, 0.0),
+        major_angle: Angle::new(0.0).unwrap(),
+        radii: EllipseRadii {
+            major_radius: Length::new(5.0).unwrap(),
+            minor_radius: Length::new(2.0).unwrap(),
+        },
+        bounds: Some([
+            Angle::new(0.0).unwrap(),
+            Angle::new(std::f64::consts::FRAC_PI_2).unwrap(),
+        ]),
+    })
+    .unwrap();
+    let marks = super::curve_marks(&ctx, ellipse.definition()).unwrap();
+    for expected in [Point2::new(5.0, 0.0), Point2::new(0.0, 2.0)] {
+        assert!(marks
+            .iter()
+            .any(|point| (point.u - expected.u).hypot(point.v - expected.v)
+                <= crate::brep::graph::LINEAR_RESOLUTION_MM));
+    }
+    let ends = [Point2::new(1.0, 2.0), Point2::new(4.0, 6.0)];
+    let curve = cadmpeg_ir::geometry::pcurve::PcurveNurbs::from_lanes(
+        1,
+        vec![0.0, 0.0, 1.0, 1.0],
+        ends.to_vec(),
+        None,
+        false,
+    )
+    .unwrap();
+    let nurbs = SketchGeometry::try_from(SketchGeometryDefinition::Nurbs { curve }).unwrap();
+    let marks = super::curve_marks(&ctx, nurbs.definition()).unwrap();
+    assert_eq!(marks, ends);
 }
