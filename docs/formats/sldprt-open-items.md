@@ -34,14 +34,6 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** An explicit native field relation must distinguish a complete selector from a prefix-only selector before a colliding source/local pair can select one face.
 
-### BC-09. Dummy-FIN partner corroboration
-
-**Question.** Which native field corroborates the ring-order endpoints of an unwalked boundary-dummy canonical FIN before the dummy joins a face loop?
-
-**Known.** `decode.rs` withholds an edge through `TopologyFinPartnerUnresolved` when an unwalked boundary-dummy canonical FIN lacks reciprocal partner corroboration of both ring-order endpoints, or when a mutual twin FIN contradicts the ring-order endpoint; every dummy in a public face loop carries this corroboration (#517).
-
-**Need.** We must know the corroborating field that admits a dummy FIN to a face loop.
-
 ### BC-10. FIN-link withholding
 
 **Question.** Which native field distinguishes a FIN forward link that names no reciprocal same-loop backward link from a valid ring closure?

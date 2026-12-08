@@ -2531,14 +2531,59 @@ fn recover_dummy_partner_edge(
     else {
         return DummyRecovery::Absent;
     };
-    let vertexless = fin.refs[4] <= 1 && partner.refs[4] <= 1 && incidence.ring_vuse <= 1;
-    if !vertexless
-        && (fin.refs[4] <= 1 || partner.refs[4] <= 1 || fin.refs[4] != incidence.ring_vuse)
-    {
+    let ring_vuse = incidence.ring_vuse;
+    if fin.refs[4] <= 1 && partner.refs[4] <= 1 && ring_vuse <= 1 {
+        let (start, end) = incidence.ends(fin.refs[4], partner.refs[4]);
+        return DummyRecovery::Admitted(start, end, *incidence);
+    }
+    let dummy_vuse = fin_vertex_use(canonical, fin.refs[4], t);
+    let partner_vuse = fin_vertex_use(partner_attr, partner.refs[4], t);
+    let corroborated = dummy_vuse > 1
+        && partner_vuse > 1
+        && (dummy_vuse == ring_vuse
+            || (ring_vuse <= 1 && vertex_fin_ring_names(dummy_vuse, canonical, t)));
+    if !corroborated {
         return DummyRecovery::Withheld;
     }
-    let (start, end) = incidence.ends(fin.refs[4], partner.refs[4]);
+    let (start, end) = incidence.ends(dummy_vuse, partner_vuse);
     DummyRecovery::Admitted(start, end, *incidence)
+}
+
+/// The vertex-use at which FIN `fin_attr` ends. A stored `vertex` pointer
+/// is authoritative. For a null pointer, the unique VERTEX whose fin ring
+/// names the FIN supplies it; otherwise the result stays null.
+fn fin_vertex_use(fin_attr: u32, stored: u32, t: &topology::Tables) -> u32 {
+    if stored > 1 {
+        return stored;
+    }
+    let mut naming = t
+        .vertex_uses()
+        .keys()
+        .filter(|&&vuse| vertex_fin_ring_names(vuse, fin_attr, t));
+    match (naming.next(), naming.next()) {
+        (Some(&vuse), None) => vuse,
+        _ => stored,
+    }
+}
+
+/// Whether the fin ring of VERTEX `vuse` names FIN `fin_attr`: the ring
+/// starts at the VERTEX FIN pointer and follows each FIN's `next_at_vx`.
+fn vertex_fin_ring_names(vuse: u32, fin_attr: u32, t: &topology::Tables) -> bool {
+    let first = t
+        .vertex_uses()
+        .get(&vuse)
+        .map_or(0, |vertex| vertex.refs[1]);
+    let mut at = first;
+    for _ in 0..=t.coedges().len() {
+        if at <= 1 || at == fin_attr {
+            return at == fin_attr;
+        }
+        at = t.coedges().get(&at).map_or(0, |fin| fin.refs[8]);
+        if at == first {
+            return false;
+        }
+    }
+    false
 }
 
 fn admit_vertexless_ring_edge(

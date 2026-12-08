@@ -418,6 +418,87 @@ fn dummy_partner_null_nose_withholds_the_edge() {
     );
 }
 
+fn patch_vertex_ref(body: &mut [u8], attr: u16, slot: usize, value: u16) {
+    let id = attr.to_be_bytes();
+    let at = body
+        .windows(4)
+        .position(|window| {
+            window[0] == 0x00 && window[1] == 0x12 && window[2] == id[0] && window[3] == id[1]
+        })
+        .expect("synthetic VERTEX record");
+    let start = at + 8 + 2 * slot;
+    body[start..start + 2].copy_from_slice(&value.to_be_bytes());
+}
+
+fn null_nose_dummy_body(ring: &[(u16, u16)]) -> Vec<u8> {
+    let mut body = triangle_body();
+    patch_fin_ref(&mut body, 30, 5, 33);
+    patch_edge_use_canonical(&mut body, 40, 33);
+    body.extend(boundary_dummy_fin(33, 1, 30, 40));
+    for &(vertex, first_fin) in ring {
+        patch_vertex_ref(&mut body, vertex, 1, first_fin);
+    }
+    body
+}
+
+#[test]
+fn dummy_partner_null_nose_takes_the_vertex_fin_ring() {
+    for links in [&[][..], &[(31, 8, 33)][..]] {
+        let first = if links.is_empty() { 33 } else { 31 };
+        let mut body = null_nose_dummy_body(&[(51, first)]);
+        for &(fin, slot, value) in links {
+            patch_fin_ref(&mut body, fin, slot, value);
+        }
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&body)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+
+        let [face] = &result.ir().geometry.faces[..] else {
+            panic!("the face is kept");
+        };
+        assert!(!face.loops.is_partial());
+        assert_eq!(result.ir().geometry.edges.len(), 3);
+        assert_eq!(
+            super::given_up(&result, &[crate::brep::graph::FIN_PARTNERS_UNCORROBORATED]),
+            0
+        );
+        assert!(cadmpeg_ir::validate_neutral(result.ir())
+            .expect("validate the neutral model")
+            .is_ok());
+    }
+}
+
+#[test]
+fn dummy_partner_null_nose_on_another_vertex_fin_ring_withholds_the_edge() {
+    for ring in [&[(50, 33)][..], &[(50, 33), (51, 33)][..]] {
+        let body = null_nose_dummy_body(ring);
+        let result = SldprtCodec
+            .decode(
+                &mut Cursor::new(sldprt_with_body(&body)),
+                &DecodeOptions::default(),
+            )
+            .unwrap();
+
+        let [face] = &result.ir().geometry.faces[..] else {
+            panic!("the face is kept");
+        };
+        assert!(face.loops.is_partial());
+        assert_eq!(
+            super::given_up(
+                &result,
+                &[
+                    crate::brep::graph::FIN_PARTNERS_UNCORROBORATED,
+                    crate::brep::graph::LOOP_FIN_UNREAD,
+                ]
+            ),
+            1
+        );
+    }
+}
+
 #[test]
 fn nonreciprocal_backward_link_withholds_the_ring() {
     let mut body = triangle_body();
