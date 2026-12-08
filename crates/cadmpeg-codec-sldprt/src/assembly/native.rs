@@ -197,6 +197,7 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.suppressed = placement.suppressed;
             occurrences.push(occurrence);
         }
         AssemblyProjection {
@@ -330,6 +331,7 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    suppressed: Option<bool>,
 }
 
 impl NativePlacement {
@@ -358,6 +360,7 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            suppressed: None,
         }
     }
 
@@ -374,6 +377,17 @@ impl NativePlacement {
         self.name = Some(name);
         self.visible = visible;
         self
+    }
+
+    /// State whether the source holds the instance out of the product.
+    pub(super) fn with_suppression(mut self, suppressed: Option<bool>) -> Self {
+        self.suppressed = suppressed;
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn suppressed(&self) -> Option<bool> {
+        self.suppressed
     }
 
     #[cfg(test)]

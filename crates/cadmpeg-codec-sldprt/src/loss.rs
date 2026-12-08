@@ -202,6 +202,12 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    SplitBodyOperandsUnread,
+    SplitBodyHeadUnread,
+    SplitBodyHeadInferred,
+    SplitBodyDocumentsInferred,
+    /// A source property is kept over a different decoded split-body value.
+    SplitBodySourceValueKept,
     /// Thin revolve dimensions use the wall-length reading; wall controls remain native.
     FeatureThinRevolveRetained,
     /// Native feature-input operation object does not bind uniquely to a feature.
@@ -211,6 +217,9 @@ pub(crate) enum SldprtLossCode {
     /// The archive walk of a feature-input lane stopped before the stream's
     /// end, so the lane scalars keep no archive parameter class.
     FeatureInputArchiveWalkStopped,
+    FeatureBoundingBoxBodyListNative,
+    FeatureDetailCabinetTailUnresolved,
+    FeatureArchiveLayoutAssumed,
     /// A fillet or chamfer names its edges by the feature-local component paths
     /// of the feature that made them; the sketch entities that generate those
     /// edges are not established, so the selection keeps the paths.
@@ -230,6 +239,17 @@ pub(crate) enum SldprtLossCode {
     FeatureSweepPathHeaderAssumed,
     /// A generated solid sweep uses the Merge reading of its Boolean operation.
     FeatureSweepMergeAssumed,
+    /// A loft keeps sections unread: the loft record has no object identifier,
+    /// its section records are unreadable or its configurations disagree on
+    /// them, or a section names no unique preceding sketch of the design.
+    FeatureLoftSectionsUnresolved,
+    /// A loft with three or more sections takes their stored order as the
+    /// section order.
+    FeatureLoftSectionOrderAssumed,
+    /// A loft keeps no guide curves: the loft record has no object identifier,
+    /// its section or guide-curve records are unreadable, or its
+    /// configurations disagree on them.
+    FeatureLoftGuidesUnresolved,
     /// Extrusion keeps the travel its solid shows against the reversal flag its
     /// record states.
     FeatureExtrudeReversalContradicted,
@@ -361,16 +381,16 @@ pub(crate) enum SldprtLossCode {
     ContainerNoncanonical,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
-    /// The document carries no usable `swVersion`, so no declared identity was
-    /// verified.
+    /// The source dialect identity is not verified.
     ///
-    /// Charged exactly when the primary-layer [`crate::dialect`] match is
-    /// `Admission::Residual`, from the same predicate that decides the
-    /// admission. A residual `unknown` row is the absence of a declared
-    /// identity, and admission verifies a declared identity, so the pair
-    /// (`sldprt:unknown`, `Admitted`) is unreachable: a part that declares
-    /// nothing must be distinguishable from one whose declaration was
-    /// verified.
+    /// Charged when the primary-layer [`crate::dialect`] match is
+    /// `Admission::Residual` (no usable declared identity); when a row
+    /// selected from `_MO_VERSION_<n>` storage names is retained while a
+    /// given-up section can hold a different `swVersion` declaration; and once
+    /// for each storage-name version that disagrees with another storage name
+    /// or with `swVersion`. A residual `unknown` row is the absence of a
+    /// declared identity, so the pair (`sldprt:unknown`, `Admitted`) is
+    /// unreachable.
     SourceDialectUnverified,
     /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
@@ -486,9 +506,6 @@ pub(crate) enum SldprtLossCode {
     /// not transferred: the document is absent, its section gives no decoded
     /// body, or its section shares a name with another.
     AssemblyVirtualComponentsNotTransferred,
-    /// Suppressed component instances, and the instances below them, are
-    /// omitted from the occurrence tree.
-    AssemblySuppressedComponentsOmitted,
     /// A component instance has no valid identity, placement, or component
     /// model; the instance is omitted.
     AssemblyPlacementUnresolved,
@@ -730,9 +747,17 @@ impl SldprtLossCode {
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
+            Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
+            Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
+            Self::SplitBodyDocumentsInferred => "feature.split-body-documents-inferred",
+            Self::SplitBodySourceValueKept => "feature.split-body-source-value-kept",
             Self::FeatureThinRevolveRetained => "feature.thin-revolve-retained",
             Self::FeatureInputObjectUnbound => "feature.input-object-unbound",
             Self::FeatureInputSolidBodyRetained => "feature.input-solid-body-retained",
+            Self::FeatureBoundingBoxBodyListNative => "feature.bounding-box-body-list-native",
+            Self::FeatureArchiveLayoutAssumed => "feature.archive-layout-assumed",
+            Self::FeatureDetailCabinetTailUnresolved => "feature.detail-cabinet-tail-unresolved",
             Self::FeatureInputArchiveWalkStopped => "feature.input-archive-walk-stopped",
             Self::FeatureBlendEdgeGeneratorUnstated => "feature.blend-edge-generator-unstated",
             Self::FeatureBlendMarkReferencesAssumed => "feature.blend-mark-references-assumed",
@@ -741,6 +766,9 @@ impl SldprtLossCode {
             Self::FeatureSweepPathRosterAssumed => "feature.sweep-path-roster-assumed",
             Self::FeatureSweepPathHeaderAssumed => "feature.sweep-path-header-assumed",
             Self::FeatureSweepMergeAssumed => "feature.sweep-merge-assumed",
+            Self::FeatureLoftSectionsUnresolved => "feature.loft-sections-unresolved",
+            Self::FeatureLoftSectionOrderAssumed => "feature.loft-section-order-assumed",
+            Self::FeatureLoftGuidesUnresolved => "feature.loft-guides-unresolved",
             Self::FeatureExtrudeReversalContradicted => "feature.extrude-reversal-contradicted",
             Self::FeatureExtrudeReversalAssumed => "feature.extrude-reversal-assumed",
             Self::FeatureOffsetPlaneSideAssumed => "feature.offset-plane-side-assumed",
@@ -871,7 +899,6 @@ impl SldprtLossCode {
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
             }
-            Self::AssemblySuppressedComponentsOmitted => "assembly.suppressed-components-omitted",
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
@@ -1032,9 +1059,17 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1043,6 +1078,9 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureLoftSectionsUnresolved
+            | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
@@ -1156,7 +1194,6 @@ impl SldprtLossCode {
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
@@ -1237,7 +1274,6 @@ impl SldprtLossCode {
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred => {
@@ -1389,9 +1425,17 @@ impl SldprtLossCode {
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
             | Self::FeatureNativeKindRetained
+            | Self::SplitBodyOperandsUnread
+            | Self::SplitBodyHeadUnread
+            | Self::SplitBodyHeadInferred
+            | Self::SplitBodyDocumentsInferred
+            | Self::SplitBodySourceValueKept
             | Self::FeatureThinRevolveRetained
             | Self::FeatureInputSolidBodyRetained
             | Self::FeatureInputObjectUnbound
+            | Self::FeatureBoundingBoxBodyListNative
+            | Self::FeatureArchiveLayoutAssumed
+            | Self::FeatureDetailCabinetTailUnresolved
             | Self::FeatureInputArchiveWalkStopped
             | Self::FeatureBlendEdgeGeneratorUnstated
             | Self::FeatureBlendMarkReferencesAssumed
@@ -1400,6 +1444,9 @@ impl SldprtLossCode {
             | Self::FeatureSweepPathRosterAssumed
             | Self::FeatureSweepPathHeaderAssumed
             | Self::FeatureSweepMergeAssumed
+            | Self::FeatureLoftSectionsUnresolved
+            | Self::FeatureLoftSectionOrderAssumed
+            | Self::FeatureLoftGuidesUnresolved
             | Self::FeatureExtrudeReversalContradicted
             | Self::FeatureExtrudeReversalAssumed
             | Self::FeatureOffsetPlaneSideAssumed
@@ -1655,10 +1702,18 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.split-body-operands-unread",
+                "feature.split-body-head-unread",
+                "feature.split-body-head-inferred",
+                "feature.split-body-documents-inferred",
+                "feature.split-body-source-value-kept",
                 "feature.thin-revolve-retained",
                 "feature.input-object-unbound",
                 "feature.input-solid-body-retained",
                 "feature.input-archive-walk-stopped",
+                "feature.bounding-box-body-list-native",
+                "feature.detail-cabinet-tail-unresolved",
+                "feature.archive-layout-assumed",
                 "feature.blend-edge-generator-unstated",
                 "feature.blend-mark-references-assumed",
                 "feature.sweep-path-retained",
@@ -1666,6 +1721,9 @@ mod tests {
                 "feature.sweep-path-roster-assumed",
                 "feature.sweep-path-header-assumed",
                 "feature.sweep-merge-assumed",
+                "feature.loft-sections-unresolved",
+                "feature.loft-section-order-assumed",
+                "feature.loft-guides-unresolved",
                 "feature.extrude-reversal-contradicted",
                 "feature.extrude-reversal-assumed",
                 "feature.offset-plane-side-assumed",
@@ -1766,7 +1824,6 @@ mod tests {
                 "assembly.mate-flip-assumed",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
-                "assembly.suppressed-components-omitted",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",
