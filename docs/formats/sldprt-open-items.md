@@ -1147,6 +1147,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
 
+### EV-175. Split operands after the surface-reference prefix
+
+**Question.** Which surface references select tools, which body records select targets, and which operands assign the resulting bodies?
+
+**Known.** `moSplit_c` holds a u16 count followed by surface-identity references. The count can occupy the common tail's word-60 position or follow four zero bytes. A reference can declare `moEndFace3IntSurfIdRep_c` or repeat a surface-identity class. The short first surface identity holds a leading word, `moFR_c` class and producer tokens, a feature identifier, a stamp and three identity words. The decoder retains up to eight scalar words in `SplitFirstSurfaceIdentityWords`; an extended reference contributes its full u32 tag value. It retains the count, first token and bound class as native properties and charges `feature.split-surface-prefix-assumed`. It retains the remaining operands in the native payload and charges `feature.split-operands-unread`.
+
+**Need.** A part with one solid and one splitting plane, saved before and after a Split, then saved with a second splitting tool and with each resulting body selected in turn. Compare the reference lists, body records and result assignments.
+
 ### DR-1173. Count in a flat pattern's 269-byte block
 
 **Question.** What does the u32 count at +261 of the 269-byte block of a `moTemplateFlatPattern_c` state?
@@ -1907,6 +1915,22 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-195. Blend edge operands and mark references
+
+**Question.** Which edge vectors select the operands of a blend when every vector lies inside a mark record?
+
+**Known.** An edge vector lists the two faces beside its edge and the faces at its ends. Each entry carries an instance cell and a local identifier. Mark records also carry edge vectors. The decoder uses vectors outside mark records as operands when these are present. When all vectors lie inside mark records, it retains them as operands and charges `feature.blend-mark-references-assumed`.
+
+**Need.** A rectangular extrusion with one vertical edge filleted, saved before and after adding a second edge to the selection; compare the edge vectors inside and outside the mark records. Repeat with one top edge chamfered.
+
+### EV-196. Complete generator joins for blend operands
+
+**Question.** How does a blend operand name a sketch generator when a side-face local identifier has no unique profile-line join?
+
+**Known.** An extrusion edge path stores its adjacent faces followed by its endpoint faces. The side-face and end-face classes distinguish equal local identifiers. A class-83 side face stores two integers after its local identifier, and two such faces can store the same local identifier with different integers; the role of those integers is not established, so the decoder gives the faces one name and assigns no index. A side-face local identifier joins to a profile line through the line record's next-side field. An unread line handle supplies no typed sketch entity. The decoder retains the face identifier and reports the selection and unresolved component position with `feature.blend-edge-generator-unstated`.
+
+**Need.** Save a polygon extrusion with each blend operand selected separately. Replace each line handle with a full line record while the profile stays fixed. Compare the side-face identities, next-side fields, and operand paths.
 
 ### EV-165. Extrusion profile ownership across intervening objects
 

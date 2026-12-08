@@ -592,6 +592,57 @@ fn reciprocal_hole_tail_length_follows_its_members_and_further_reference() {
     }
 }
 
+/// `tail` with byte `marker` before its second suppression flag.
+fn marked_reciprocal_hole_tail(mut tail: Vec<u8>, marker: u8) -> Vec<u8> {
+    let second_flag = tail.len() - 25;
+    tail.insert(second_flag, marker);
+    tail
+}
+
+#[test]
+fn a_two_member_reciprocal_hole_tail_reads_its_second_flag_after_a_marker_byte() {
+    for (further, length) in [(false, 110), (true, 120)] {
+        for flags in [[0, 0], [1, 1], [0, 1], [1, 0]] {
+            let tail = marked_reciprocal_hole_tail(
+                reciprocal_hole_tail_with_flags(&[12, 100], further, flags),
+                1,
+            );
+            assert_eq!(tail.len(), length);
+            let scope = parse_hole_scope(&tail).expect("marked reciprocal Hole tail");
+            assert_eq!(scope.previous_history_state_id(), Some(8), "{length}");
+            assert_eq!(scope.stored_suppression(), Some(flags[0] == 1), "{length}");
+            let [first_at, second_at] = scope
+                .reciprocal_hole_suppression_offsets()
+                .expect("flag offsets");
+            let bytes = hole_scope_frame(&tail, 9);
+            let read = |at: u64| bytes[usize::try_from(at).unwrap()];
+            assert_eq!([read(first_at), read(second_at)], flags, "{length}");
+            assert_eq!(read(second_at - 1), 1, "{length}");
+            let wire = json::to_string(&scope).unwrap();
+            let decoded: crate::records::feature::scope::DesignParameterScope =
+                serde_json::from_str(&wire).unwrap();
+            assert_eq!(json::to_string(&decoded).unwrap(), wire);
+        }
+    }
+    for marker in [0, 2] {
+        let tail =
+            marked_reciprocal_hole_tail(reciprocal_hole_tail(&[12, 100], false, false), marker);
+        let scope = parse_hole_scope(&tail);
+        let read = scope.map(|scope| {
+            (
+                scope.stored_suppression(),
+                scope.previous_history_state_id(),
+            )
+        });
+        assert!(
+            matches!(read, None | Some((None, None))),
+            "marker {marker}: {read:?}"
+        );
+    }
+    let one_member = marked_reciprocal_hole_tail(reciprocal_hole_tail(&[12], false, false), 1);
+    assert!(parse_hole_scope(&one_member).is_none());
+}
+
 /// The 88-byte companion tail of Thread scope 12, which owns Hole 5.
 fn thread_companion_tail(suppressed: bool) -> Vec<u8> {
     use crate::layout::thread_hole_companion_tail as companion;

@@ -1011,5 +1011,7 @@ pub(super) fn pcurve_geometry(spline: Spline) -> Result<PcurveGeometry, String> 
     })
 }
 
+pub(super) mod projected;
+
 #[cfg(test)]
 mod tests;

@@ -537,11 +537,23 @@ fn axis(
     })
 }
 
-/// The polygon whose vertices are `members` but the last, in boundary order,
-/// and whose center is the last member: the line that joins each two
-/// consecutive vertices is one edge.
+/// The polygon on `members`: its center is the one member that no line joins
+/// to another member, and its vertices are the other members in boundary
+/// order, where the line that joins each two consecutive vertices is one edge.
 fn polygon(members: &[SketchEntityId], points: &Points<'_>) -> Option<SketchRelation<Planar>> {
-    let (center, vertices) = members.split_last()?;
+    let joined = |member: &SketchEntityId| {
+        members
+            .iter()
+            .any(|other| other != member && points.joining(member, other).is_some())
+    };
+    let mut centers = members.iter().filter(|member| !joined(member));
+    let (Some(center), None) = (centers.next(), centers.next()) else {
+        return None;
+    };
+    let vertices = members
+        .iter()
+        .filter(|member| *member != center)
+        .collect::<Vec<_>>();
     if vertices.len() < 3 {
         return None;
     }
