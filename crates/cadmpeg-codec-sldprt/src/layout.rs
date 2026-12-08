@@ -3550,6 +3550,20 @@ pub(crate) mod profile_block_after_instance_prefix {
     pub(crate) const LEN: usize = 11;
 }
 
+/// Byte offsets for the `feature_object_block_tail` record.
+///
+/// Spec §2.3. Record length 64 B.
+///
+/// ```text
+/// Offsets from the end of the head's +55 CString. The tail has 60, 64 or 68 bytes; the last two u32 fields are optional.
+/// ```
+pub(crate) mod feature_object_block_tail {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 64;
+    /// Offset of `two` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const TWO: usize = 54;
+}
+
 /// Byte offsets for the `units_length_unit_compound_three_word` record.
 ///
 /// Spec §Configuration objects. Record length 46 B.
@@ -4486,6 +4500,170 @@ pub(crate) mod sketch_dimension_parameter_trailer_before_10000 {
     pub(crate) const WORD: usize = 24;
 }
 
+/// Byte offsets for the `mate_list_compact_header` record.
+///
+/// Spec §11.3. Record length 2 B.
+pub(crate) mod mate_list_compact_header {
+    /// Record length in bytes. Spec §11.3.
+    pub(crate) const LEN: usize = 2;
+    /// Offset of `mate_count` (`u16`, little-endian). Spec §11.3.
+    pub(crate) const MATE_COUNT: usize = 0;
+}
+
+/// Byte offsets for the `net_blend_controls` record.
+///
+/// Spec §Native net-blend inputs. Record length 20 B.
+pub(crate) mod net_blend_controls {
+    /// Record length in bytes. Spec §Native net-blend inputs.
+    pub(crate) const LEN: usize = 20;
+    /// Offset of `first` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIRST: usize = 0;
+    /// Offset of `second` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SECOND: usize = 2;
+    /// Offset of `third` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const THIRD: usize = 6;
+    /// Offset of `fourth` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FOURTH: usize = 10;
+    /// Offset of `fifth` (`u32`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIFTH: usize = 14;
+    /// Offset of `sixth` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SIXTH: usize = 18;
+}
+
+/// Byte offsets for the `net_blend_reference_prefix` record.
+///
+/// Spec §Native net-blend inputs. Record length 18 B.
+pub(crate) mod net_blend_reference_prefix {
+    /// Record length in bytes. Spec §Native net-blend inputs.
+    pub(crate) const LEN: usize = 18;
+    /// Offset of `zero` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const ZERO: usize = 0;
+    /// Stated value of `zero` (`u16`). Spec §Native net-blend inputs.
+    pub(crate) const ZERO_VALUE: u16 = 0x0000;
+    /// Offset of `first_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_MARKER: usize = 2;
+    /// Stated value of `first_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_MARKER_VALUE: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+    /// Offset of `first_tag` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_TAG: usize = 6;
+    /// Stated value of `first_tag` (`u16`). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_TAG_VALUE: u16 = 0x0001;
+    /// Offset of `first_reference` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const FIRST_REFERENCE: usize = 8;
+    /// Offset of `second_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_MARKER: usize = 10;
+    /// Stated value of `second_marker` (`bytes[4]`). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_MARKER_VALUE: [u8; 4] = [0x01, 0x00, 0x00, 0x00];
+    /// Offset of `second_tag` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_TAG: usize = 14;
+    /// Stated value of `second_tag` (`u16`). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_TAG_VALUE: u16 = 0x0001;
+    /// Offset of `second_reference` (`u16`, little-endian). Spec §Native net-blend inputs.
+    pub(crate) const SECOND_REFERENCE: usize = 16;
+}
+
+/// Byte offsets for the `cam_box_geometry` record.
+///
+/// Spec §13. Record length 48 B.
+pub(crate) mod cam_box_geometry {
+    /// Offset of `x_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const X_MIN: usize = 0;
+    /// Offset of `x_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const X_MAX: usize = 8;
+    /// Offset of `y_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const Y_MIN: usize = 16;
+    /// Offset of `y_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const Y_MAX: usize = 24;
+    /// Offset of `z_min` (`f64`, little-endian). Spec §13.
+    pub(crate) const Z_MIN: usize = 32;
+    /// Offset of `z_max` (`f64`, little-endian). Spec §13.
+    pub(crate) const Z_MAX: usize = 40;
+}
+
+/// Byte offsets for the `cam_workpiece_offset` record.
+///
+/// Spec §13. Record length 50 B.
+///
+/// ```text
+/// The fixed prefix of the offset object.
+/// ```
+pub(crate) mod cam_workpiece_offset {
+    /// Offset of `offsets` (`f64[6]`, little-endian). Spec §13.
+    pub(crate) const OFFSETS: usize = 2;
+}
+
+/// Byte offsets for the `cam_class_declaration` record.
+///
+/// Spec §13. Record length 6 B.
+pub(crate) mod cam_class_declaration {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 6;
+    /// Offset of `tag` (`u16`, little-endian). Spec §13.
+    pub(crate) const TAG: usize = 0;
+    /// Offset of `schema` (`u16`, little-endian). Spec §13.
+    pub(crate) const SCHEMA: usize = 2;
+    /// Offset of `name_length` (`u16`, little-endian). Spec §13.
+    pub(crate) const NAME_LENGTH: usize = 4;
+}
+
+/// Byte offsets for the `cam_tool_crib_prefix` record.
+///
+/// Spec §13. Record length 4 B.
+pub(crate) mod cam_tool_crib_prefix {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 4;
+    /// Offset of `identity` (`u32`, little-endian). Spec §13.
+    pub(crate) const IDENTITY: usize = 0;
+}
+
+/// Byte offsets for the `cam_machine_label` record.
+///
+/// Spec §13. Record length 32 B.
+///
+/// ```text
+/// The window of a machine declaration body that holds its label.
+/// ```
+pub(crate) mod cam_machine_label {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 32;
+}
+
+/// Byte offsets for the `wrap_scalar_compact` record.
+///
+/// Spec §Wrap scalar records. Record length 73 B.
+pub(crate) mod wrap_scalar_compact {
+    /// Record length in bytes. Spec §Wrap scalar records.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 73;
+    /// Offset of `header_value` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const HEADER_VALUE: usize = 0;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const SCALAR: usize = 55;
+    /// Offset of `reference` (`u16`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const REFERENCE: usize = 63;
+    /// Offset of `marker` (`u32`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const MARKER: usize = 65;
+    /// Offset of `empty_text` (`bytes[4]`). Spec §Wrap scalar records.
+    pub(crate) const EMPTY_TEXT: usize = 69;
+}
+
+/// Byte offsets for the `wrap_scalar_expanded` record.
+///
+/// Spec §Wrap scalar records. Record length 81 B.
+pub(crate) mod wrap_scalar_expanded {
+    /// Record length in bytes. Spec §Wrap scalar records.
+    #[cfg(test)]
+    pub(crate) const LEN: usize = 81;
+    /// Offset of `scalar` (`f64`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const SCALAR: usize = 63;
+    /// Offset of `reference` (`u16`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const REFERENCE: usize = 71;
+    /// Offset of `marker` (`u32`, little-endian). Spec §Wrap scalar records.
+    pub(crate) const MARKER: usize = 73;
+    /// Offset of `empty_text` (`bytes[4]`). Spec §Wrap scalar records.
+    pub(crate) const EMPTY_TEXT: usize = 77;
+}
+
 /// Byte offsets for the `draft_addressed_face_reference` record.
 ///
 /// Spec §2. Record length 128 B.
@@ -5035,4 +5213,20 @@ pub(crate) mod component_mirror_plane {
     pub(crate) const TRANSLATION: usize = 121;
     /// Offset of `scale` (`f64`, little-endian). Spec §11.7.
     pub(crate) const SCALE: usize = 145;
+}
+
+/// Byte offsets for the `extrusion_drafted_compact_tail` record.
+///
+/// Spec §Extrusion feature objects. Record length 32 B.
+pub(crate) mod extrusion_drafted_compact_tail {
+    /// Record length in bytes. Spec §Extrusion feature objects.
+    pub(crate) const LEN: usize = 32;
+    /// Offset of `leading_zeros` (`bytes[20]`). Spec §Extrusion feature objects.
+    pub(crate) const LEADING_ZEROS: usize = 0;
+    /// Offset of `flag` (`u32`, little-endian). Spec §Extrusion feature objects.
+    pub(crate) const FLAG: usize = 20;
+    /// Stated value of `flag` (`u32`). Spec §Extrusion feature objects.
+    pub(crate) const FLAG_VALUE: u32 = 0x0000_0001;
+    /// Offset of `trailing_zeros` (`bytes[8]`). Spec §Extrusion feature objects.
+    pub(crate) const TRAILING_ZEROS: usize = 24;
 }

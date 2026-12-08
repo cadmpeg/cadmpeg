@@ -26,7 +26,7 @@ use super::profile_check::{Difference, Unchecked};
 use super::read::Read;
 use super::sketch::{DimensionCircle, Sketches};
 use super::tree::Timeline;
-use super::{ops, sketch, swept};
+use super::{ops, sheet_metal, sketch, swept};
 use crate::design_read::nodes::Node;
 use crate::design_read::DesignRead;
 use crate::history::extrude_direction::Evidence;
@@ -79,6 +79,8 @@ pub(super) struct Scope<'a> {
     /// The lane of each configuration, and what is read from it.
     pub(super) configured: &'a [(ConfigurationId, Read<'a>)],
     pub(super) active: Option<&'a ConfigurationId>,
+    /// What the sheet-metal features are typed from.
+    pub(super) sheet: sheet_metal::Inputs<'a>,
 }
 
 /// Type the sketches, then the other operations, of `timeline`.
@@ -155,7 +157,13 @@ pub(super) fn project<'a>(
         profiles: RefCell::default(),
     };
     let untyped = timeline.features.clone();
-    let operations = ops::project(&mut timeline.features, &context);
+    let mut operations = ops::project(&mut timeline.features, &context);
+    let sheet = sheet_metal::project(&mut timeline.features, &context, &scope.sheet);
+    let walls = sheet
+        .bound
+        .into_iter()
+        .map(|(parameter, quantity)| (parameter, ValueKind::Quantity(quantity)));
+    operations.bound.extend(walls);
     let mut named = context.named.take();
     let mut configured = Vec::new();
     let mut configured_kinds = Vec::new();
@@ -236,6 +244,7 @@ pub(super) fn project<'a>(
     let state_construction = state_construction(&sketches.outside_profile);
     let dimension_circles = dimension_circles(&sketches.dimension_circles);
     let mut notes = operations.notes();
+    notes.extend(sheet.notes);
     if scope.configured.is_empty() && !operations.configuration_conflicts.is_empty() {
         let mut conflicts = operations
             .configuration_conflicts

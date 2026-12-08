@@ -13241,6 +13241,27 @@ Unstated regions:
 - `11..21` (10 B): Ten zero bytes follow the indexed header.
 - `30..32` (2 B): Six zero bytes follow the prologue record index.
 
+## `derived_instance_prefix_flagged`
+
+Spec §3.1 · layout: byte offsets · size: 40 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/derived_instance.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | has an eleven-byte indexed header, nine zero bytes |
+| 20 | 1 | `extension_flag` | `u8` | little | spec | `u8 1` at offset 20 · value `1` |
+| 25 | 1 | `reference_marker` | `u8` | little | spec | the marked prologue reference at offset 25 · value `1` |
+| 26 | 8 | `reference_target` | `u64` | little | spec | names the `ExternalDerived` record |
+| 36 | 4 | `source_count` | `u32` | little | spec | the source-placement count follows that reference at offset 36 |
+
+Unstated regions:
+
+- `11..20` (9 B): Nine zero bytes follow the indexed header.
+- `21..25` (4 B): Four zero bytes follow the extension flag.
+- `34..36` (2 B): Two zero segment flags follow the prologue record index.
+
 ## `derived_instance_source_entry_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 12 B
@@ -13676,6 +13697,7 @@ Spec §3.1 · layout: byte offsets · size: 34 B
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/feature_project/unstitch.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
@@ -13686,6 +13708,20 @@ Parsed by:
 | 25 | 1 | `selection_flag` | `u8` | little | spec | the selection flag byte at offset 25 |
 | 26 | 4 | `zero_word` | `u32` | little | spec | a zero u32 at offset 26 · value `0` |
 | 30 | 4 | `identity_count` | `u32` | little | spec | stores `N` at offset 30 |
+
+## `unstitch_group_tail`
+
+Spec §3.1 · layout: byte offsets · size: 94 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/unstitch.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `one_word` | `u32` | little | spec | u32 `1` with the face-group reference · value `1` |
+| 4 | 11 | `face_group` | `bytes[11]` | little | spec | the face-group reference |
+| 15 | 76 | `link_guid` | `bytes[76]` | little | spec | The 36-code-unit LP-UTF16 GUID `00000000-0000-0000-0000-000000000000` |
+| 91 | 3 | `zero_tail` | `bytes[3]` | little | spec | three zero bytes follow |
 
 ## `surface_delete_face_wide_prologue`
 
@@ -16741,6 +16777,30 @@ Parsed by:
 | 157 | 60 | `repeated_target` | `bytes[60]` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 | 217 | 1 | `identity_flag` | `u8` | little | spec | A compact legacy external placement uses the 88-byte legacy target prefix. |
 
+## `joint_record_freedom_lane`
+
+Spec §Assembly operands · layout: byte offsets · size: 55 B
+
+Offsets start at the lane's u32 `1`. A joint record stores one lane per degree of freedom; zero bytes can separate lanes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/joint_motion.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `presence` | `u32` | little | spec | A lane is u32 `1` |
+| 4 | 1 | `self_reference_marker` | `u8` | little | spec | 51 bytes from the marked self-reference through the freedom code |
+| 5 | 8 | `self_reference_index` | `u64` | little | spec | 51 bytes from the marked self-reference through the freedom code |
+| 15 | 1 | `limit_flags` | `u8` | little | spec | the two limit flags and the rest flag eleven bytes after the self-reference |
+| 27 | 8 | `maximum` | `f64` | little | spec | the maximum, minimum and rest f64 values twenty-three bytes after it |
+| 51 | 4 | `freedom_code` | `u32` | little | spec | the u32 freedom code forty-seven bytes after it |
+
+Unstated regions:
+
+- `13..15` (2 B): Bytes between the self-reference and the limit flags.
+- `16..27` (11 B): The second limit flag, the rest flag and the bytes before the maximum.
+- `35..51` (16 B): The minimum and the rest value, both f64 after the maximum.
+
 ## `compact_body_operand_reference_prefix`
 
 Spec §Assembly operands · layout: byte offsets · size: 19 B
@@ -16906,6 +16966,59 @@ Unstated regions:
 
 - `0..38` (38 B): Indexed selection header and the nested-record prefix.
 
+## `external_derive_prefix`
+
+Spec §1.5 · layout: byte offsets · size: 24 B
+
+Offsets are relative to the primary indexed header of an ExternalDerived record. The counted result elements start at the end of the prefix.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 19 | 1 | `result_marker` | `u8` | little | spec | A derive operation is stored as one `ExternalDerived` record · value `1` |
+| 20 | 4 | `result_count` | `u32` | little | spec | A derive operation is stored as one `ExternalDerived` record |
+
+Unstated regions:
+
+- `0..19` (19 B): The indexed header and eight zero bytes precede the result marker.
+
+## `external_derive_result`
+
+Spec §1.5 · layout: byte offsets · size: 15 B
+
+Offsets are relative to the start of one result element.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | Each result element is `u8 1` · value `1` |
+| 1 | 8 | `target` | `u64` | little | spec | Each result element is `u8 1` |
+| 9 | 2 | `zero` | `bytes[2]` | little | spec | Each result element is `u8 1` |
+| 11 | 4 | `flag` | `u32` | little | spec | Each result element is `u8 1` |
+
+## `external_derive_element`
+
+Spec §1.5 · layout: byte offsets · size: 59 B
+
+Offsets are relative to the start of one cross-document typed reference element.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/external_derive.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | A cross-document typed reference element follows · value `1` |
+| 1 | 8 | `target` | `u64` | little | spec | A cross-document typed reference element follows |
+| 9 | 1 | `document_marker` | `u8` | little | spec | A cross-document typed reference element follows · value `1` |
+| 10 | 8 | `document_key` | `u64` | little | spec | A cross-document typed reference element follows |
+| 18 | 1 | `separator` | `u8` | little | spec | A cross-document typed reference element follows · value `0` |
+| 19 | 4 | `type_guid_length` | `u32` | little | spec | A cross-document typed reference element follows · value `36` |
+| 23 | 36 | `type_guid_ascii` | `bytes[36]` | little | spec | A cross-document typed reference element follows |
+
 ## `end_anchored_scope_tail_suffix`
 
 Spec §Records of a sketch-and-extrude design · layout: byte offsets · size: 15 B
@@ -16969,6 +17082,44 @@ Unstated regions:
 
 - `0..262` (262 B): Operation prefix and scope envelope.
 - `365..474` (109 B): History state, feature kind, and scope tail.
+
+## `circular_pattern_linked_axis_record`
+
+Spec §Assembly operands · layout: byte offsets · size: 241 B
+
+The paired header starts at offset 241.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/pattern.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 21 | 4 | `selection_kind` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `8` |
+| 25 | 24 | `origin` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 49 | 24 | `displacement` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 73 | 16 | `zero_run_16` | `bytes[16]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 89 | 4 | `control` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `7` |
+| 93 | 1 | `spacing_flag` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. · value `0` |
+| 94 | 24 | `negative_ones` | `f64[3]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 118 | 4 | `selection_count` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 122 | 11 | `selection_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 133 | 11 | `selection_link_one` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 144 | 11 | `selection_link_two` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 155 | 4 | `auxiliary_count` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 159 | 11 | `auxiliary_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 170 | 8 | `role` | `u64` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 178 | 10 | `zero_run_after_role` | `bytes[10]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 188 | 4 | `opaque_index` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 192 | 8 | `opaque_scalar` | `f64` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 200 | 4 | `opaque_index_repeat` | `u32` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 204 | 11 | `index_plus_two_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 215 | 1 | `separator_flag` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 216 | 2 | `separator_zero_run` | `bytes[2]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 218 | 11 | `index_plus_one_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 229 | 1 | `scope_separator` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+| 230 | 11 | `scope_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 
 ## `coil_matrix_boolean_section`
 
