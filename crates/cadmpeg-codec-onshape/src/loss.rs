@@ -27,6 +27,7 @@ pub(super) enum OnshapeLossCode {
     SweepNotSupported,
     SweepScaleAssumed,
     ShellNotSupported,
+    LoftNotSupported,
     HistoricalPartName,
     FillBoundaryUnresolved,
     BoundaryNetworkUnsupported,
@@ -42,6 +43,7 @@ pub(super) enum OnshapeLossCode {
     MemberUnreadable,
     EdgeGeometryUnsampled,
     StepUnreadable,
+    StepTextUnavailable,
     RollbackUnread,
     AssemblyReferenceUnresolved,
     AssemblyRecordUnsupported,
@@ -80,6 +82,7 @@ impl OnshapeLossCode {
             Self::SweepNotSupported => "sweep.not-supported",
             Self::SweepScaleAssumed => "sweep.scale-interpolation-assumed",
             Self::ShellNotSupported => "shell.not-supported",
+            Self::LoftNotSupported => "loft.not-supported",
             Self::ThinNotSupported => "extrude.thin-not-supported",
             Self::HistoricalPartName => "history.intermediate-part-name-untransferred",
             Self::FillBoundaryUnresolved => "surface.fill-boundary-unresolved",
@@ -96,6 +99,7 @@ impl OnshapeLossCode {
             Self::MemberUnreadable => "member.unreadable",
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
+            Self::StepTextUnavailable => "step.source-text-unavailable",
             Self::RollbackUnread => "history.rollback-unread",
             Self::AssemblyReferenceUnresolved => "assembly.reference-unresolved",
             Self::AssemblyRecordUnsupported => "assembly.record-unsupported",
@@ -127,9 +131,10 @@ impl OnshapeLossCode {
                     Self::AssemblyRecordUnsupported => {
                         LossTaxonomy::AssemblyPlacementsNotTransferred
                     }
-                    Self::EmptyMember | Self::MemberUnreadable | Self::HistoricalPartName => {
-                        LossTaxonomy::MetadataNotTransferred
-                    }
+                    Self::EmptyMember
+                    | Self::MemberUnreadable
+                    | Self::HistoricalPartName
+                    | Self::StepTextUnavailable => LossTaxonomy::MetadataNotTransferred,
                     _ => LossTaxonomy::FeatureHistoryRetained,
                 },
             ),

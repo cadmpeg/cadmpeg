@@ -323,6 +323,7 @@ struct DesignProjectionGaps {
     unresolved_parameter_owners: usize,
     untyped_parameter_units: usize,
     native_sketch_relations: usize,
+    native_equal_ellipses: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -397,21 +398,54 @@ fn design_projection_gaps(
         .iter()
         .map(|relation| relation.id.as_str())
         .collect::<std::collections::HashSet<_>>();
+    let ellipses = sketches
+        .entities
+        .iter()
+        .filter(|entity| {
+            matches!(
+                entity.geometry,
+                crate::design::sketches::SketchGeometry::Curve(
+                    cadmpeg_ir::design::ops::sketch::PlanarCurve::Ellipse { .. }
+                )
+            )
+        })
+        .filter_map(|entity| entity.native_ref.as_deref())
+        .collect::<std::collections::HashSet<_>>();
     let mut native_sketch_relations = 0;
+    let mut native_equal_ellipses = 0;
     let mut native_dimensions = 0;
     for constraint in &sketches.constraints {
-        if !matches!(
-            constraint.definition,
-            crate::design::sketches::SketchConstraintDefinition::Native { .. }
-        ) {
+        let crate::design::sketches::SketchConstraintDefinition::Native {
+            native_kind,
+            operands,
+            ..
+        } = &constraint.definition
+        else {
             continue;
-        }
+        };
         if constraint
             .native_ref
             .as_deref()
             .is_some_and(|native_ref| native_sketch_relation_ids.contains(native_ref))
         {
-            native_sketch_relations += 1;
+            let returned = operands
+                .iter()
+                .filter(|operand| {
+                    operand
+                        .field
+                        .as_ref()
+                        .is_some_and(|field| field.name.as_str() == "return")
+                })
+                .map(|operand| operand.native_ref.as_deref())
+                .collect::<Vec<_>>();
+            if native_kind.as_str() == "equal"
+                && matches!(returned.as_slice(), [Some(first), Some(second)]
+                    if first != second && ellipses.contains(first) && ellipses.contains(second))
+            {
+                native_equal_ellipses += 1;
+            } else {
+                native_sketch_relations += 1;
+            }
         } else {
             native_dimensions += 1;
         }
@@ -504,6 +538,7 @@ fn design_projection_gaps(
             &native.design_parameters,
         ),
         native_sketch_relations,
+        native_equal_ellipses,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -1112,6 +1147,14 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch relation(s) retain native operands because no unique neutral relation was resolved.",
             gaps.native_sketch_relations
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.native_equal_ellipses,
+        format_args!(
+            "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
+            gaps.native_equal_ellipses
         ),
     )?;
     push(
@@ -4055,6 +4098,7 @@ fn decode_result(
             .extend(crate::tree::state_root_definition(ctx, &mut ir)?);
         crate::design::decode::units::state_document_units(scan, &mut ir);
     }
+    crate::cam::project::collect(ctx, scan, &mut ir, &mut report.losses)?;
     let source = crate::report::classify_document(
         scan,
         report_scope,
