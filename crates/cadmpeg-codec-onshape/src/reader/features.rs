@@ -1037,6 +1037,9 @@ pub(super) fn map(
             let state = scoped.map_or_else(|| load(inputs, ordinal, feature), Ok)?;
             shell(feature, ordinal, &state, history, staged)
         }
+        "loft" => Err(Refusal::form(
+            "loft: stored geometry replay is unresolved; design sections are projected separately",
+        )),
         other => Err(format!("{other} features are not supported yet").into()),
     }
 }

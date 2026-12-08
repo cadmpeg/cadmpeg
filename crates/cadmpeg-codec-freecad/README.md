@@ -69,7 +69,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Writing operates on the `fcstd` native document graph (`ir.native["fcstd"]`) and patches the retained `Document.xml` in place while repacking retained side entries deterministically with `Document.xml` first. Unedited XML records and named side entries remain intact; checked leaf property edits and side-entry replacements update in place.
 
-`Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` when supplied (reporting `NotConsumed`, and naming carried records with `export:source.carried` / `export:source.unchecked`). Writing preserves the schema declared by the retained `Document.xml` (including schemas 2 and 3). A document without a retained `Document.xml` fails with `UnsupportedTarget`.
+`Encoder::plan` reads the codec digest and untyped retained records from `SourceFidelity` when supplied (reporting `NotConsumed`, and naming carried records with `export:source.carried` / `export:source.unchecked`). Writing preserves the schema declared by the retained `Document.xml` (including schemas 2 and 3). A document with no FCStd native graph, or whose graph retains no archive entry while the model holds a body, is constructed as `fcstd:schema-4` from neutral topology. A document whose graph retains no archive entry and whose model holds no body fails with `UnsupportedTarget`.
 
 Optional FreeCAD interop checks run through `tools/validate_fcstd_interop.py`.
 

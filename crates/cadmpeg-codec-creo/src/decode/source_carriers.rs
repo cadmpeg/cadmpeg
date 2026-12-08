@@ -966,6 +966,7 @@ mod tests {
             transform: Some(transform),
             suppressed: None,
             visible: None,
+            excluded_from_bom: None,
             representation: None,
             overrides: Vec::new(),
             name: None,

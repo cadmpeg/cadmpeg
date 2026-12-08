@@ -15,6 +15,8 @@ use cadmpeg_ir::CadIr;
 pub(crate) struct Owners<'ir> {
     pub(crate) ir: &'ir CadIr,
     pub(crate) index: ModelIndex<'ir>,
+    pub(crate) sampled:
+        Option<&'ir BTreeMap<String, (cadmpeg_ir::geometry::SolvedSurfaceGeometry, f64)>>,
     /// Coedges of each edge, in coedge arena order.
     edge_coedges: HashMap<&'ir str, Vec<&'ir Coedge>, FastBuildHasher>,
     /// Edges of each body, sorted.
@@ -33,6 +35,7 @@ impl<'ir> Owners<'ir> {
         let mut owners = Self {
             ir,
             index: ModelIndex::new_model_only(ir),
+            sampled: None,
             edge_coedges: HashMap::with_hasher(FastBuildHasher::default()),
             body_edges: BTreeMap::new(),
             edge_owner: HashMap::with_hasher(FastBuildHasher::default()),

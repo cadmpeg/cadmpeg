@@ -5,6 +5,11 @@ use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::PositiveLength;
 use std::collections::HashMap;
 
+const EPS_ON_CURVE: f64 = 1.0e-9;
+const EPS_PARAMETER_E12: f64 = 1.0e-12;
+const EPS_PARAMETER_E9: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-12;
+
 fn length(value: f64) -> PositiveLength {
     PositiveLength::new(value).expect("positive radius")
 }
@@ -15,7 +20,7 @@ fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
         Point2::new(-35.0, -5.85),
         length(1.25),
         Point2::new(-75.0, -8.85),
-        1.0e-9,
+        EPS_ON_CURVE,
     ));
     assert!(!ellipse_contains_point(
         Point2::new(-60.0, -150.0),
@@ -23,7 +28,7 @@ fn rejects_analytic_carriers_that_do_not_contain_the_edge_vertex() {
         length(7.5),
         length(f64::MIN_POSITIVE),
         Point2::new(140.0, -70.5),
-        1.0e-9,
+        EPS_ON_CURVE,
     ));
 }
 
@@ -33,7 +38,7 @@ fn accepts_vertices_on_nondegenerate_analytic_carriers() {
         Point2::new(2.0, 3.0),
         length(4.0),
         Point2::new(6.0, 3.0),
-        1.0e-9,
+        EPS_ON_CURVE,
     ));
     assert!(ellipse_contains_point(
         Point2::new(2.0, 3.0),
@@ -41,7 +46,7 @@ fn accepts_vertices_on_nondegenerate_analytic_carriers() {
         length(4.0),
         length(2.0),
         Point2::new(2.0, 5.0),
-        1.0e-9,
+        EPS_ON_CURVE,
     ));
 }
 
@@ -222,8 +227,116 @@ fn sketch_projection_shares_endpoint_constraint() {
         },
         &mut annotations,
         &mut constraints,
-    );
+        &mut Vec::new(),
+    )
+    .expect("project endpoint constraints");
     assert_eq!(constraints.len(), 1);
+}
+
+#[test]
+fn sketch_projection_states_no_endpoint_locus_of_a_full_circle() {
+    use crate::design_read::relations::SketchLocus;
+    use crate::design_read::sketches::{SketchEntity, SketchGeometry, SketchGeometryDefinition};
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
+
+    let sketch = SketchId::mint("test:model:sketch#circle").expect("valid sketch ID");
+    let circle = SketchGeometry::try_from(SketchGeometryDefinition::Circle {
+        center: Point2::new(0.0, -3.25),
+        radius: cadmpeg_ir::scalar::Length::from(length(3.25)),
+    })
+    .expect("valid circle");
+    let line = |end: f64| {
+        SketchGeometry::try_from(SketchGeometryDefinition::Line {
+            start: Point2::new(0.0, 0.0),
+            end: Point2::new(end, 0.0),
+        })
+        .expect("valid line")
+    };
+    let entity = |name: &str, geometry, refs: [&str; 2]| {
+        SketchEntity::new(
+            SketchEntityId::mint(format!("test:model:sketch-entity#{name}")).expect("entity ID"),
+            sketch.clone(),
+            geometry,
+        )
+        .with_endpoint_refs(refs.map(str::to_owned).into())
+    };
+    let project = |entities: &[SketchEntity]| {
+        let mut constraints = Vec::new();
+        let mut losses = Vec::new();
+        super::project_endpoint_constraints(
+            super::EndpointConstraintSource {
+                sketch: &sketch,
+                entities,
+                block_offset: 0,
+                stream_ordinal: 0,
+                face_ordinal: 0,
+            },
+            &mut cadmpeg_ir::annotations::Annotations::default(),
+            &mut constraints,
+            &mut losses,
+        )
+        .expect("project endpoint constraints");
+        (constraints, losses)
+    };
+    let circle_and_line = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("line", line(4.0), ["seam", "tail"]),
+    ];
+    let (constraints, losses) = project(&circle_and_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 1);
+    assert_eq!(
+        constraints[0].definition.kind(),
+        &crate::design_read::relations::SketchConstraintDefinitionInput::PointOnObject {
+            point: SketchLocus::Start(circle_and_line[1].id().clone()),
+            entity: circle_and_line[0].id().clone(),
+        }
+    );
+    let with_second_line = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("first", line(4.0), ["seam", "tail"]),
+        entity("second", line(5.0), ["head", "seam"]),
+    ];
+    let (constraints, losses) = project(&with_second_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 2);
+    let crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci { loci } =
+        constraints[0].definition.kind()
+    else {
+        panic!("a shared endpoint is a coincidence");
+    };
+    assert_eq!(loci.len(), 2);
+    assert!(loci.iter().all(
+        |locus| matches!(locus, SketchLocus::Start(_) | SketchLocus::End(_))
+            && !locus.entity().as_str().ends_with("circle")
+    ));
+    let point = SketchGeometry::try_from(SketchGeometryDefinition::Point {
+        position: Point2::new(0.0, 0.0),
+    })
+    .expect("valid point");
+    let point_and_line = [
+        entity("point", point, ["seam", "seam"]),
+        entity("line", line(4.0), ["tail", "seam"]),
+    ];
+    let (constraints, losses) = project(&point_and_line);
+    assert!(losses.is_empty());
+    assert_eq!(constraints.len(), 1);
+    assert_eq!(
+        constraints[0].definition.kind(),
+        &crate::design_read::relations::SketchConstraintDefinitionInput::CoincidentLoci {
+            loci: vec![
+                SketchLocus::Entity(point_and_line[0].id().clone()),
+                SketchLocus::End(point_and_line[1].id().clone()),
+            ],
+        }
+    );
+    let circles = [
+        entity("circle", circle.clone(), ["seam", "seam"]),
+        entity("other", circle, ["seam", "seam"]),
+    ];
+    let (constraints, losses) = project(&circles);
+    assert!(constraints.is_empty());
+    assert_eq!(losses.len(), 1);
 }
 
 #[test]
@@ -291,11 +404,13 @@ fn degree_one_nurbs_parameter_inverts_each_segment() {
         false,
     )
     .expect("valid degree-one curve");
-    let parameter = super::degree_one_nurbs_parameter(&curve, Point3::new(1.0, 0.25, 0.0), 1.0e-9)
-        .expect("the point is on the second segment");
-    assert!((parameter - 0.625).abs() < 1.0e-9);
+    let parameter =
+        super::degree_one_nurbs_parameter(&curve, Point3::new(1.0, 0.25, 0.0), EPS_ON_CURVE)
+            .expect("the point is on the second segment");
+    assert!((parameter - 0.625).abs() < EPS_PARAMETER_E9);
     assert!(
-        super::degree_one_nurbs_parameter(&curve, Point3::new(2.0, 0.0, 0.0), 1.0e-9).is_none()
+        super::degree_one_nurbs_parameter(&curve, Point3::new(2.0, 0.0, 0.0), EPS_ON_CURVE)
+            .is_none()
     );
 }
 
@@ -314,9 +429,10 @@ fn a_rational_degree_one_span_inverts_through_its_weights() {
         false,
     )
     .expect("valid rational degree-one curve");
-    let parameter = super::degree_one_nurbs_parameter(&curve, Point3::new(1.0, 0.0, 0.0), 1.0e-9)
-        .expect("the midpoint is on the span");
-    assert!((parameter - 1.0 / 3.0).abs() < 1.0e-12);
+    let parameter =
+        super::degree_one_nurbs_parameter(&curve, Point3::new(1.0, 0.0, 0.0), EPS_ON_CURVE)
+            .expect("the midpoint is on the span");
+    assert!((parameter - 1.0 / 3.0).abs() < EPS_PARAMETER_E12);
 }
 
 /// A one-vertex edge on the closed square `(0,0) → (1,0) → (1,1) → (0,1) → (0,0)`.
@@ -463,8 +579,8 @@ fn a_circle_turning_clockwise_in_the_sketch_projects_a_negative_sweep() {
     else {
         panic!("the edge is an arc");
     };
-    assert!(start_angle.get().abs() < 1.0e-12);
-    assert!((end_angle.get() + std::f64::consts::FRAC_PI_2).abs() < 1.0e-12);
+    assert!(start_angle.get().abs() < EPS_ANGLE);
+    assert!((end_angle.get() + std::f64::consts::FRAC_PI_2).abs() < EPS_ANGLE);
 }
 
 #[test]
@@ -535,8 +651,8 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
     )
     .expect("trim range")
     .expect("both vertices invert");
-    assert!((range[0] - 0.25).abs() < 1.0e-9);
-    assert!((range[1] - 0.75).abs() < 1.0e-9);
+    assert!((range[0] - 0.25).abs() < EPS_PARAMETER_E9);
+    assert!((range[1] - 0.75).abs() < EPS_PARAMETER_E9);
     let frame = super::SketchPlaneFrame {
         origin: Point3::new(0.0, 0.0, 0.0),
         u_axis: Vector3::new(1.0, 0.0, 0.0),
@@ -559,6 +675,6 @@ fn a_cubic_edge_trims_to_its_interior_vertices() {
         panic!("the trimmed edge is a NURBS");
     };
     let poles = curve.control_points();
-    assert!((poles[0].get().u - 0.75).abs() < 1.0e-9);
-    assert!((poles[poles.len() - 1].get().u - 2.25).abs() < 1.0e-9);
+    assert!((poles[0].get().u - 0.75).abs() < EPS_PARAMETER_E9);
+    assert!((poles[poles.len() - 1].get().u - 2.25).abs() < EPS_PARAMETER_E9);
 }

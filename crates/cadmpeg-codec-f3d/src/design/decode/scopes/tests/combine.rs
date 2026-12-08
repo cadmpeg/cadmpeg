@@ -576,6 +576,8 @@ struct OperandListFixture {
     guid_units: u32,
     guid_tail_zeros: usize,
     node_flag: u8,
+    /// The u32 after the u32 two of each body-selection record.
+    selection_word: u32,
     node_entries: usize,
     node_trailing_bytes: usize,
     property_block: bool,
@@ -631,6 +633,7 @@ impl OperandListFixture {
             guid_units: 36,
             guid_tail_zeros: 3,
             node_flag: 1,
+            selection_word: 0,
             node_entries: 1,
             node_trailing_bytes: 0,
             property_block: false,
@@ -819,7 +822,7 @@ impl OperandListFixture {
             lp_utf16(&mut bytes, "00000000-0000-0000-0000-000000000001");
             lp_utf16(&mut bytes, "10000000-0000-0000-0000-000000000001");
             bytes.extend_from_slice(&2u32.to_le_bytes());
-            bytes.extend_from_slice(&0u32.to_le_bytes());
+            bytes.extend_from_slice(&self.selection_word.to_le_bytes());
             marked_list(&mut bytes, &[selection + 50]);
             let node = self.body_node(*selection);
             marked_list(&mut bytes, &vec![node; self.node_entries]);
@@ -1136,9 +1139,10 @@ fn operand_list_selections_name_their_browser_nodes() {
         body_entity_suffix: selection + 150,
         creating_scope_record_index: selection + 200,
     };
-    for node_flag in [0, 1] {
+    for (node_flag, selection_word) in [(0, 0), (1, 0), (1, 1)] {
         let mut fixture = OperandListFixture::new(0, 0).two_tools();
         fixture.node_flag = node_flag;
+        fixture.selection_word = selection_word;
         let operation = fixture.decode().expect("operand-list Combine");
         assert_eq!(operation.target_body_node, Some(node(96)));
         assert_eq!(operation.tools.first.body_node, Some(node(92)));
@@ -1156,7 +1160,15 @@ fn operand_list_keeps_its_operation_when_a_browser_node_is_not_exact() {
     no_entry.node_entries = 0;
     let mut trailing_bytes = OperandListFixture::new(1, 0);
     trailing_bytes.node_trailing_bytes = 1;
-    for fixture in [invalid_flag, two_entries, no_entry, trailing_bytes] {
+    let mut invalid_word = OperandListFixture::new(1, 0);
+    invalid_word.selection_word = 2;
+    for fixture in [
+        invalid_flag,
+        two_entries,
+        no_entry,
+        trailing_bytes,
+        invalid_word,
+    ] {
         let operation = fixture.decode().expect("operand-list Combine");
         assert_eq!(
             operation.operation,

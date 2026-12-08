@@ -68,6 +68,7 @@ mod annotation_paths;
 mod assembly_occurrences;
 mod attachment_containment;
 mod current_bodies;
+mod declared_bodies;
 mod deltas_source;
 mod dialect;
 mod enlarge;
