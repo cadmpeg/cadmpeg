@@ -26,7 +26,7 @@ fn references(scope: &DesignParameterScope, placement: &DesignPlacementConstruct
             .any(|index| u64::from(*index) == placement.record_index)
 }
 
-fn unique_placement<'a>(
+pub(crate) fn unique_placement<'a>(
     scope: &DesignParameterScope,
     placements: &'a [DesignPlacementConstruction],
 ) -> Option<&'a DesignPlacementConstruction> {

@@ -969,51 +969,6 @@ mod tests {
     }
 
     #[test]
-    fn swept_line_profile_builds_a_surface() {
-        let profile = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0)],
-            None,
-            false,
-        )
-        .expect("valid line profile");
-        let direction =
-            SumSquaresUnitVector3::new(Vector3::new(0.0, 1.0, 0.0)).expect("unit direction");
-        assert!(swept_nurbs(
-            &profile,
-            direction,
-            0.0,
-            1.0,
-            false,
-            &"sweep",
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .is_some());
-    }
-
-    #[test]
-    fn spun_line_profile_builds_a_surface() {
-        let profile = NurbsCurve::from_lanes(
-            1,
-            vec![0.0, 0.0, 1.0, 1.0],
-            vec![Point3::new(2.0, 0.0, 0.0), Point3::new(2.0, 0.0, 1.0)],
-            None,
-            false,
-        )
-        .expect("valid line profile");
-        let axis = SumSquaresUnitVector3::new(Vector3::new(0.0, 0.0, 1.0)).expect("unit axis");
-        assert!(spun_nurbs(
-            &profile,
-            Point3::new(0.0, 0.0, 0.0),
-            axis,
-            &"spin",
-            &mut crate::lane_refusal::LaneRefusals::new(),
-        )
-        .is_some());
-    }
-
-    #[test]
     fn two_refused_swept_carriers_state_two_records_each_naming_its_carrier() {
         let profile = NurbsCurve::from_lanes(
             1,

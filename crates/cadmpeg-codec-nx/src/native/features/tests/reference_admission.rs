@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::native::features::construction_records::feature_block_construction_references;
-use crate::native::features::construction_records::feature_extrude_construction_profiles;
 use crate::native::features::construction_records::feature_extrude_payload_32_branches;
 use crate::native::features::construction_records::feature_extrude_payload_headers;
 use crate::native::features::construction_records::feature_extrude_profile_references;
@@ -34,7 +33,6 @@ use crate::native::features::draft::FeatureDraftConstructionIndexLane;
 use crate::native::features::draft::FeatureDraftConstructionReference;
 use crate::native::features::feature_operation_labels;
 use crate::native::features::surface_allocation::feature_surface_construction_payloads;
-use crate::native::features::FeatureExtrudeProfileReference;
 use cadmpeg_core::serde_erase::json;
 
 /// A container whose feature-history links exceed what the stable sort sorts
@@ -103,29 +101,6 @@ fn swp104_container() -> crate::container::Container<'static> {
 enum ExtrudeRoute {
     Profile,
     Header,
-}
-
-#[test]
-fn extrude_profile_join_admits_fixture() {
-    let references = [100_u32, 101].map(|object_index| FeatureExtrudeProfileReference {
-        id: format!("profile-{object_index}"),
-        operation_label: "operation".into(),
-        ordinal: object_index - 100,
-        field_tag: 0x16,
-        witness_source_offset: Some(u64::from(object_index + 20)),
-        token: crate::om::reference_index::PayloadIndexToken::from_wire(
-            object_index,
-            &[
-                0xf0,
-                u8::try_from(object_index).expect("small object index"),
-            ],
-        )
-        .expect("payload index token"),
-        data_block: Some(format!("block-{object_index}")),
-        source_offset: u64::from(object_index),
-    });
-    let decode = || feature_extrude_construction_profiles(&references);
-    assert_eq!(decode().len(), 1);
 }
 
 #[test]

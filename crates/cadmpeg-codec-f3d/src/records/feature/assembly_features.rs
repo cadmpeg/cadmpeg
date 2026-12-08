@@ -116,6 +116,19 @@ pub(crate) struct DesignComponentInsertMatrix {
 }
 
 impl DesignComponentInsertConstruction {
+    /// Whether the occurrence moved after the insertion: the scope keeps its
+    /// insertion matrix while the attributed carrier it names keeps another,
+    /// current one (a joint or move placed the occurrence later). The carrier
+    /// then holds the occurrence's pose and the scope matrix is history.
+    #[must_use]
+    pub(crate) fn carrier_moved(&self) -> bool {
+        self.occurrence_key.is_some()
+            && self
+                .placement
+                .as_ref()
+                .is_some_and(|matrix| matrix.carrier_offset.is_none())
+    }
+
     #[must_use]
     pub(crate) fn transform(&self) -> &SketchPlacementMatrix {
         self.placement
@@ -463,6 +476,8 @@ const BASE_OWNER_OFFSET: u64 = 219;
 const PLACED_OWNER_OFFSET: u64 = 347;
 /// Bytes of one row-major 4 x 4 f64 matrix.
 const MATRIX_BYTES: u64 = 128;
+/// UTF-16 code units of a hyphenated GUID occurrence key.
+const GUID_KEY_UNITS: usize = 36;
 
 /// One exact local component-occurrence carrier.
 #[derive(Debug, PartialEq, Deserialize)]
@@ -495,6 +510,8 @@ pub(crate) struct DesignComponentOccurrence {
     pub(crate) current_pose: Option<crate::records::xref::XrefCurrentPose>,
     /// The definition-local pose retained from a direct operation table.
     pub(crate) operation_pose: Option<crate::records::xref::XrefOperationPose>,
+    /// The nonempty instance name the frame stores before its owner.
+    instance_name: Option<String>,
 }
 
 pub(crate) const OCCURRENCE_OWNER_TYPE_GUID: &str = "904F885E-D859-4755-A7EF-6EBED8732FAD";
@@ -629,6 +646,7 @@ impl Clone for DesignComponentOccurrence {
             owner_type_guid: self.owner_type_guid.clone(),
             current_pose: self.current_pose.clone(),
             operation_pose: self.operation_pose.clone(),
+            instance_name: self.instance_name.clone(),
         }
     }
 }
@@ -701,6 +719,7 @@ impl DesignComponentOccurrence {
             owner_type_guid: None,
             current_pose: None,
             operation_pose: None,
+            instance_name: None,
         })
     }
 
@@ -734,6 +753,52 @@ impl DesignComponentOccurrence {
             .ok_or("component occurrence offsets overflow byte_offset")?;
         self.frame = DesignComponentOccurrenceFrame::EmptyAttributes;
         Ok(self)
+    }
+
+    /// Give a fixed frame its nonempty instance name, which moves its owner
+    /// entity by two bytes per UTF-16 code unit.
+    pub(crate) fn with_instance_name(mut self, name: String) -> Result<Self, String> {
+        if matches!(self.frame, DesignComponentOccurrenceFrame::LeadingFlag(_)) {
+            return Err("a leading-flag frame stores no instance name".into());
+        }
+        if name.is_empty() {
+            return Err("a stored instance name is nonempty".into());
+        }
+        self.instance_name = Some(name);
+        self.instance_name_bytes()
+            .and_then(|bytes| self.owner_entity_offset_checked(bytes))
+            .ok_or("component occurrence offsets overflow byte_offset")?;
+        Ok(self)
+    }
+
+    /// How many bytes earlier than a GUID key a shorter occurrence key of a
+    /// fixed frame ends.
+    fn short_key_bytes(&self) -> u64 {
+        let units = self.occurrence_guid.as_str().encode_utf16().count();
+        GUID_KEY_UNITS.checked_sub(units).map_or(0, |shorter| {
+            cadmpeg_core::decode::u64_from_index(shorter * 2)
+        })
+    }
+
+    /// The instance name a fixed frame stores, when it is nonempty.
+    pub(crate) fn instance_name(&self) -> Option<&str> {
+        self.instance_name.as_deref()
+    }
+
+    /// The bytes of the instance name's UTF-16 code units.
+    fn instance_name_bytes(&self) -> Option<u64> {
+        self.instance_name.as_deref().map_or(Some(0), |name| {
+            u64::try_from(name.encode_utf16().count())
+                .ok()?
+                .checked_mul(2)
+        })
+    }
+
+    fn owner_entity_offset_checked(&self, name_bytes: u64) -> Option<u64> {
+        self.byte_offset
+            .checked_add(Self::empty_attributes_shift())?
+            .checked_add(PLACED_OWNER_OFFSET)?
+            .checked_add(name_bytes)
     }
 
     fn empty_attributes_shift() -> u64 {
@@ -814,10 +879,11 @@ impl DesignComponentOccurrence {
         }
         match (frame.ordinal_prefix_bytes, frame.ordinal_prefix) {
             (2, _) => {}
-            (1, 0) if frame.guid_marker.is_none() => {}
-            (1, 1) if frame.guid_marker.is_none() && frame.persistent_key.is_some() => {}
+            (1, 0 | 1) if frame.guid_marker.is_none() => {}
             (1, _) => {
-                return Err("a one-byte ordinal prefix is zero, or one after an object prelude, and has no source flag".into());
+                return Err(
+                    "a one-byte ordinal prefix is zero or one and has no source flag".into(),
+                );
             }
             _ => return Err("an ordinal prefix is one or two bytes".into()),
         }
@@ -909,9 +975,19 @@ impl DesignComponentOccurrence {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if !frame.property_names.is_empty() && frame.guid_marker.is_none())
     }
 
-    /// Whether the stored frame has the one-byte ordinal prefix value `1`
-    /// after its object prelude, read with the placement rules of value `0`.
-    pub(crate) fn has_keyed_ordinal_prefix_one(&self) -> bool {
+    /// Whether this occurrence was read from an untyped attributed frame that
+    /// stores the path terminator in place of the attribute run.
+    pub(crate) fn lacks_attribute_run(&self) -> bool {
+        matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame)
+        if frame.component_guid_offset.checked_sub(self.byte_offset)
+            == Some(cadmpeg_core::decode::u64_from_index(
+                crate::layout::local_component_occurrence_unmarked_prefix::CARRIER_GUID + 4,
+            )))
+    }
+
+    /// Whether the stored frame has the one-byte ordinal prefix value `1`,
+    /// read with the placement rules of value `0`.
+    pub(crate) fn has_one_byte_ordinal_prefix_one(&self) -> bool {
         matches!(&self.frame, DesignComponentOccurrenceFrame::Attributed(frame) if frame.ordinal_prefix_bytes == 1 && frame.ordinal_prefix == 1)
     }
 
@@ -1041,10 +1117,13 @@ impl DesignComponentOccurrence {
                         | DesignComponentOccurrencePlacement::Identity { .. } => BASE_OWNER_OFFSET,
                         DesignComponentOccurrencePlacement::Explicit { .. } => PLACED_OWNER_OFFSET,
                     }
+                    + self.instance_name_bytes().unwrap_or_default()
+                    - self.short_key_bytes()
             }
             DesignComponentOccurrenceFrame::FixedTyped { separated, role } => {
                 self.byte_offset
                     + Self::typed_owner_offset(&self.placement, *separated, role.as_deref())
+                    + self.instance_name_bytes().unwrap_or_default()
             }
             DesignComponentOccurrenceFrame::Attributed(frame) => frame.owner_entity_offset,
             DesignComponentOccurrenceFrame::LeadingFlag(frame) => {
@@ -1078,11 +1157,14 @@ impl DesignComponentOccurrence {
                     DesignComponentOccurrenceFrame::Attributed(frame) => {
                         frame.transform_offset.unwrap_or(self.byte_offset + 209)
                     }
-                    DesignComponentOccurrenceFrame::Fixed => self.byte_offset + 209,
+                    DesignComponentOccurrenceFrame::Fixed => {
+                        self.byte_offset + 209 - self.short_key_bytes()
+                    }
                     DesignComponentOccurrenceFrame::EmptyAttributes => self.byte_offset
                         + cadmpeg_core::decode::u64_from_index(
                             crate::layout::local_component_occurrence_empty_attributes_prefix::LEN,
-                        ),
+                        )
+                        - self.short_key_bytes(),
                     DesignComponentOccurrenceFrame::FixedTyped { separated, .. } => {
                         self.byte_offset
                             + cadmpeg_core::decode::u64_from_index(if *separated {
@@ -1191,6 +1273,12 @@ struct DesignComponentOccurrenceWire {
         deserialize_with = "deserialize_occurrence_operation_pose"
     )]
     operation_pose: Option<crate::records::xref::XrefOperationPose>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_occurrence_instance_name"
+    )]
+    instance_name: Option<String>,
 }
 
 cadmpeg_core::named_optional_field!(deserialize_persistent_key, String, "persistent_key");
@@ -1280,6 +1368,12 @@ cadmpeg_core::named_optional_field!(
     "operation_pose"
 );
 
+cadmpeg_core::named_optional_field!(
+    deserialize_occurrence_instance_name,
+    String,
+    "instance_name"
+);
+
 impl Serialize for DesignComponentOccurrence {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
@@ -1314,6 +1408,8 @@ impl Serialize for DesignComponentOccurrence {
             current_pose: Option<&'a crate::records::xref::XrefCurrentPose>,
             #[serde(skip_serializing_if = "Option::is_none")]
             operation_pose: Option<&'a crate::records::xref::XrefOperationPose>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            instance_name: Option<&'a str>,
         }
         let transform = self.transform();
         WireRef {
@@ -1338,6 +1434,7 @@ impl Serialize for DesignComponentOccurrence {
             role: self.typed_role(),
             current_pose: self.current_pose.as_ref(),
             operation_pose: self.operation_pose.as_ref(),
+            instance_name: self.instance_name.as_deref(),
         }
         .serialize(serializer)
     }
@@ -1376,6 +1473,7 @@ impl From<DesignComponentOccurrence> for DesignComponentOccurrenceWire {
             role,
             current_pose: value.current_pose,
             operation_pose: value.operation_pose,
+            instance_name: value.instance_name,
         }
     }
 }
@@ -1448,6 +1546,9 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
             record.owner_type_guid = value.owner_type_guid;
             record.current_pose = value.current_pose;
             record.operation_pose = value.operation_pose;
+            if let Some(name) = value.instance_name {
+                record = record.with_instance_name(name)?;
+            }
             return Ok(record);
         }
         let mut record = if let Some(frame) = value.leading_flag {
@@ -1463,7 +1564,13 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
                 crate::layout::local_component_occurrence_typed_prefix::CARRIER_GUID + 4,
             ))
         {
-            let separated = value.owner_entity_offset.checked_sub(value.byte_offset)
+            let name_bytes = value.instance_name.as_deref().map_or(0, |name| {
+                cadmpeg_core::decode::u64_from_index(name.encode_utf16().count() * 2)
+            });
+            let separated = value
+                .owner_entity_offset
+                .checked_sub(value.byte_offset)
+                .and_then(|offset| offset.checked_sub(name_bytes))
                 == Some(Self::typed_owner_offset(
                     &draft.placement,
                     true,
@@ -1485,6 +1592,9 @@ impl TryFrom<DesignComponentOccurrenceWire> for DesignComponentOccurrence {
             }
             Self::try_new(draft)?
         };
+        if let Some(name) = value.instance_name {
+            record = record.with_instance_name(name)?;
+        }
         if record.has_unresolved_identity_ordinal() {
             return Err("occurrence_ordinal must be 1 when transform is absent".into());
         }

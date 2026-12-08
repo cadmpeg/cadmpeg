@@ -36,8 +36,8 @@ use crate::records::feature::sheet_metal::edge::{
 use crate::records::feature::sheet_metal::fold::{DesignRefoldOperation, DesignUnfoldOperation};
 use crate::records::feature::sheet_metal::{
     DesignBendPosition, DesignEdgeFlangeHeightExtent, DesignEdgeFlangeOperation,
-    DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignHemGapForm,
-    DesignHemOperation, DesignHemParameterOwners, DesignSheetMetalHeightDatum,
+    DesignEdgeFlangeShape, DesignEdgeFlangeWidthParameterSource, DesignFlangeSide,
+    DesignHemGapForm, DesignHemOperation, DesignHemParameterOwners, DesignSheetMetalHeightDatum,
 };
 use crate::records::identity::Located;
 use crate::records::sheet_metal_settings::DesignSheetMetalSettings;
@@ -172,8 +172,18 @@ fn wall_thickness(
     thickness
 }
 
-/// A base flange: a flat sheet from a closed profile. Its frame stores no
-/// readable side; one whose frame is read lies on the profile's normal.
+/// The side of the profile's normal that a stored flange side selects.
+fn normal_side(stored: DesignFlangeSide) -> NormalSide {
+    match stored {
+        DesignFlangeSide::SideOne => NormalSide::Along,
+        DesignFlangeSide::SideTwo => NormalSide::Against,
+        DesignFlangeSide::Centered => NormalSide::Symmetric,
+    }
+}
+
+/// A base flange: a flat sheet from a closed profile. The scope states its
+/// side when its frame stores an admitted side pair; otherwise a base flange
+/// whose operation frame is read lies on the profile's normal.
 pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
     let stored = source.scope.base_flange_operation();
     let group = source.group(DesignOperandRole::PROFILE);
@@ -190,19 +200,23 @@ pub(super) fn base_flange(source: &mut Source<'_>) -> FeatureOperation {
         stored.map(|stored| (stored.thickness.get(), stored.thickness_record_index)),
         source,
     );
-    if stored.is_some() {
+    let side = if let Some(side) = source.scope.flange_side {
+        Some(normal_side(side.value))
+    } else if stored.is_some() {
         source.assume(
             F3dLossCode::BaseFlangeSideAssumed,
-            "the sheet is assumed to lie along the normal of its profile, because the operation frame stores no readable side (DR-67)",
+            "the sheet is assumed to lie along the normal of its profile, because the scope stores no admitted side (DR-67)",
         );
+        Some(NormalSide::Along)
     } else {
         source.unstated("the material side");
-    }
+        None
+    };
     sheet_metal(
         SheetMetalKind::Wall {
             profile,
             thickness,
-            side: stored.map(|_| NormalSide::Along),
+            side,
             rule: rule(settings, source),
         },
         NativeOptions::new(),
@@ -220,13 +234,16 @@ pub(super) fn face(source: &mut Source<'_>) -> FeatureOperation {
         .collect();
     let profile = source.selection(picks, "the profile");
     let thickness = wall_thickness(None, None, source);
-    source.unstated("the material side");
+    let side = source.scope.flange_side.map(|side| normal_side(side.value));
+    if side.is_none() {
+        source.unstated("the material side");
+    }
     source.unstated("the result body or component");
     sheet_metal(
         SheetMetalKind::Wall {
             profile,
             thickness,
-            side: None,
+            side,
             rule: rule(None, source),
         },
         NativeOptions::new(),

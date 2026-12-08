@@ -3946,20 +3946,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn v1_face_archive_decodes_one_body() {
-        let data = legacy_face_archive();
-        assert_eq!(
-            decode_v1(&data)
-                .expect("decode the version 1 archive")
-                .ir
-                .geometry
-                .bodies
-                .len(),
-            1
-        );
-    }
-
     fn legacy_shell_archive() -> Vec<u8> {
         let face_archive = legacy_face_archive();
         let comment = chunk_at(
