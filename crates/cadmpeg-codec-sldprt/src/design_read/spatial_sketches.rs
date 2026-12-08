@@ -2,12 +2,12 @@
 //! The spatial sketches of a part as its records state them.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ids::SpatialSketchConstraintId;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::{SpatialSketchEntityId, SpatialSketchId};
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point3;
-use cadmpeg_ir::sketches::{SpatialSketchEntityId, SpatialSketchId};
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::relations::SketchNativeOperand;
 

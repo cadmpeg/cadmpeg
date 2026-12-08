@@ -526,7 +526,7 @@ fn schema_configuration_productions_retain_exact_same_graph_incidence() {
         ),
         0
     );
-    assert!(decoded.ir().model.configurations.is_empty());
+    assert!(decoded.ir().design.configurations.is_empty());
 }
 
 #[test]

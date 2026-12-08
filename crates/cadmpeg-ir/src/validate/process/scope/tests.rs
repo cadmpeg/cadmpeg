@@ -10,13 +10,13 @@ use crate::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, Selection, SetSelection,
 };
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::Point3;
 use crate::process::groups::ProcessOwner;
 use crate::process::operation::{GeometryRole, GeometrySource, ProcessGeometry};
 use crate::process::setup::Step;
 use crate::process::ProcessConstruction;
 use crate::report::Severity;
+use crate::units::FinitePoint3;
 use crate::validate::design::fixture as design;
 use crate::validate::process::fixture::{
     assert_error, assert_finding, assert_no_process_finding, document, id, place_pin,

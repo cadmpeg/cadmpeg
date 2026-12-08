@@ -2,10 +2,10 @@
 //! The design operation of each kind of record (`catia.md` §7.3.2).
 
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::selection::Picks;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::sketches::SketchId;
 
 use super::*;
 use crate::design_v11::classes;
@@ -45,9 +45,7 @@ fn record(name: &str, operation: Operation) -> Record {
         id: feature_id(name),
         native_ref: format!("catia:outer:design-object#{name}"),
         ordinal: 7,
-        class: "GSMPlaneOffset".to_owned(),
         operation,
-        owner: None,
         parents: Vec::new(),
     }
 }
@@ -261,14 +259,13 @@ fn a_class_with_no_family_is_native_and_an_unread_member_is_a_marked_placeholder
     }
 }
 
-/// A feature's parents are an option and its owner is not. A pick names a
-/// feature that the container orders before it, and a design object elsewhere.
+/// A feature's parents are an option. A pick names a feature that the
+/// container orders before it, and a design object elsewhere.
 #[test]
 fn parents_name_the_features_that_precede_and_the_objects_that_do_not() {
     let earlier = record("earlier", Operation::Plane);
     let outside = record("outside", Operation::Plane);
     let child = Record {
-        owner: Some(outside.id.clone()),
         parents: vec![earlier.id.clone(), outside.id.clone()],
         ..record("child", Operation::Plane)
     };

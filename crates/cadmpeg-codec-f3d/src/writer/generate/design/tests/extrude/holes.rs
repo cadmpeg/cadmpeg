@@ -9,9 +9,6 @@ use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::design::selection::PrincipalEntity;
 use cadmpeg_ir::design::units::UnitSymbol;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::extents::{ExtrudeExtent, LinearTermination};
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
 use cadmpeg_ir::geometry::analytic::{CircleCurve, CylinderSurface, LineCurve};
 use cadmpeg_ir::geometry::{
     Curve, CurveGeometry as ModelCurve, SolvedCurveGeometry, SolvedSurfaceGeometry, Surface,
@@ -26,6 +23,7 @@ use cadmpeg_ir::topology::{
     Coedge, Edge, EdgeCarrier, EdgeEnds, Face, FaceLoops, Loop, LoopBoundary, LoopRing, Point,
     Sense, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_test_support::solids::{closed_edge, solid_cylinder, CYLINDER_HEIGHT, CYLINDER_RADIUS};
 
 use super::super::super::extrude::profile::{LoopEntry, ProfileLoop};
@@ -35,14 +33,14 @@ use super::super::sketch::{feature_id, frame, picked, point2, principal, sketch_
 use super::super::{loss, neutral, number, parameter_id, write, write_bytes};
 use super::NESTED_MEET;
 use super::{
-    blind, decoded_extrude, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of,
-    square, u32_at, u64_at, CONTACT, SIDE, TOLERANCE,
+    blind, entry, kinds, loops, planned, reference_at, sketch_and_extrude_of, square, u32_at,
+    u64_at, CONTACT, SIDE, TOLERANCE,
 };
 
 /// `lines` (see [`planned`]) then one circle per `(center, radius)`, in cm.
 pub(super) fn with_circles<'a>(
-    id: &'a cadmpeg_ir::features::FeatureId,
-    sketch: &'a cadmpeg_ir::sketches::SketchId,
+    id: &'a cadmpeg_ir::design::ids::FeatureId,
+    sketch: &'a cadmpeg_ir::design::ids::SketchId,
     lines: &[([f64; 2], [f64; 2])],
     circles: &[([f64; 2], f64)],
 ) -> PlannedSketch<'a> {
@@ -501,32 +499,7 @@ fn disc() -> CadIr {
 
 /// The decoded Extrude's one-sided blind depth, in mm.
 pub(super) fn depth(decoded: &CadIr) -> f64 {
-    let cadmpeg_ir::features::FeatureDefinition::Operation(
-        cadmpeg_ir::features::FeatureOperation::Extrude {
-            profile, extent, ..
-        },
-    ) = decoded_extrude(decoded).evaluation.definition()
-    else {
-        panic!("an Extrude");
-    };
-    assert!(
-        matches!(
-            profile,
-            ProfileRef::Planar(
-                PlanarProfileRef::Sketch(_)
-                    | PlanarProfileRef::SketchProfiles { .. }
-                    | PlanarProfileRef::SketchRegions { .. }
-            )
-        ),
-        "{profile:?}"
-    );
-    let ExtrudeExtent::OneSided { side } = extent else {
-        panic!("one side: {extent:?}");
-    };
-    let LinearTermination::Blind { length } = &side.termination else {
-        panic!("blind: {side:?}");
-    };
-    length.get()
+    super::decoded_depth(decoded)
 }
 
 /// The decoded face of each side token, with its surface.

@@ -5,12 +5,12 @@ use super::super::holes::placement::ExtrusionSpan;
 use super::nurbs::{oriented_sketch_nurbs_curve, sketch_nurbs_curve, sketch_nurbs_pcurve};
 use crate::decode::analytic::edges::nurbs_intrinsic_parameter_range;
 use crate::decode::section::SectionGeometry;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{
     nurbs::NurbsCurve, pcurve::PcurveGeometry, CurveGeometry, SolvedCurveGeometry,
 };
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::SketchId;
 
 macro_rules! require_some {
     ($value:expr) => {

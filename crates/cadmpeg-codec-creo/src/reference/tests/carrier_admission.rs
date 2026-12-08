@@ -2,8 +2,8 @@
 use crate::reference::{
     ReferenceCircle, ReferenceCircleCenter, ReferenceEllipse, ReferenceLine, ReferenceLineKind,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 fn point(value: [f64; 3]) -> FinitePoint3 {

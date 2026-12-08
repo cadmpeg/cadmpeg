@@ -8,8 +8,10 @@ mod authored_drawing;
 mod authored_gui;
 mod authored_history;
 mod authored_operations;
+mod brep_counts;
 mod design_v11;
 mod distance_joints;
+mod free_vertex_incidence;
 mod geometry_topology;
 mod gui_expand;
 mod measured_geometry;
@@ -303,7 +305,7 @@ fn compatibility_and_refusal_pipeline_keeps_states_atomic() {
         )
         .expect("container-only FCStd decode");
     assert!(result.report().container_only());
-    assert!(result.ir().model.features.is_empty());
+    assert!(result.ir().design.features.is_empty());
     assert!(result
         .ir()
         .native
@@ -654,3 +656,5 @@ fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
 }
 
 mod techdraw;
+
+mod topology_export;

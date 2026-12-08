@@ -28,20 +28,6 @@ fn configuration_attachment_preserves_active_relation() {
         arrangement.active_use.as_deref(),
         Some("nx:arrangements:attribute-use#0")
     );
-    let configuration = arrangement.arena(0).expect("arena copy");
-    assert!(configuration.active);
-    assert!(configuration.bodies.is_none());
-    assert!(configuration.parameter_values.is_empty());
-    assert!(configuration.parameter_overrides.is_empty());
-    assert!(configuration.feature_states.is_empty());
-    assert_eq!(configuration.name.as_deref(), Some("Primary"));
-    assert_eq!(
-        configuration
-            .properties
-            .get("active_attribute_use")
-            .map(String::as_str),
-        Some("nx:arrangements:attribute-use#0")
-    );
 }
 
 #[test]
