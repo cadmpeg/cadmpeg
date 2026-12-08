@@ -1432,6 +1432,9 @@ pub(crate) fn unlimited_lanes(
 fn joint_motion_kind(
     motion: &crate::records::feature::joint_motion::DesignJointMotion,
 ) -> Result<JointMotionKind, String> {
+    if motion.lanes_malformed {
+        return Err("malformed freedom lane".to_owned());
+    }
     let codes = motion
         .freedoms
         .iter()
@@ -3129,6 +3132,7 @@ mod tests {
                 .collect(),
             entry_words: Vec::new(),
             lane_limits: Vec::new(),
+            lanes_malformed: false,
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 811,
                 first_flag: flags[0],
@@ -3345,6 +3349,12 @@ mod tests {
             motion(&[2, 7], [0, 0]),
             motion(&[2], [1, 0]),
             motion(&[8], [0, 1]),
+            // Readable lanes of a record with a malformed lane: code `2`
+            // alone would be revolute.
+            DesignJointMotion {
+                lanes_malformed: true,
+                ..motion(&[2], [0, 0])
+            },
         ] {
             let mut projection = project(&[undecoded]);
             assert_eq!(kind(&projection), "fixed");

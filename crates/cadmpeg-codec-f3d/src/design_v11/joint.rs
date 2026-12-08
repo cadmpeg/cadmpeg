@@ -880,6 +880,14 @@ impl Freedom {
     fn of(motion: &DesignJointMotion) -> Self {
         let lanes = crate::design::assembly::unlimited_lanes(motion);
         match freedom_codes(motion).as_slice() {
+            codes if motion.lanes_malformed => Self::Native(nonblank_literal!(
+                "f3d:freedom:malformed:{}",
+                codes
+                    .iter()
+                    .map(u32::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            )),
             [1] => Self::Rotation(FrameAxis::Y),
             [2] => Self::Rotation(FrameAxis::Z),
             [8] => Self::Translation(FrameAxis::Z),

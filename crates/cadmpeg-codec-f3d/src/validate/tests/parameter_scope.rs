@@ -559,6 +559,7 @@ fn validation_accepts_malformed_rest_with_retained_limits() {
             }],
             entry_words: Vec::new(),
             lane_limits: Vec::new(),
+            lanes_malformed: false,
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 42,
                 first_flag: 1,

@@ -361,6 +361,7 @@ fn decode_stream(
             freedoms,
             entry_words: if usual { Vec::new() } else { words },
             lane_limits: Vec::new(),
+            lanes_malformed: false,
             limits: joint_limits(bytes, joint_start, record_end(joint_start), joint_index),
         });
     }
@@ -378,10 +379,12 @@ fn decode_stream(
             continue;
         };
         let joint_end = record_end(joint_start);
-        let Some(lanes) = joint_lanes(bytes, joint_start, joint_end, joint_index) else {
+        let Some((lanes, lanes_malformed)) =
+            joint_lanes(bytes, joint_start, joint_end, joint_index)
+        else {
             continue;
         };
-        if lanes.is_empty() {
+        if lanes.is_empty() && !lanes_malformed {
             continue;
         }
         out.push(DesignJointMotion {
@@ -393,6 +396,7 @@ fn decode_stream(
             lane_limits: lanes.iter().map(|lane| lane.limited).collect(),
             freedoms: lanes.into_iter().map(|lane| lane.code).collect(),
             entry_words: Vec::new(),
+            lanes_malformed,
             limits: joint_limits(bytes, joint_start, joint_end, joint_index),
             activation: None,
         });
@@ -410,51 +414,67 @@ struct JointLane {
 /// The freedom lanes of a joint record, in record order: each lane is u32 `1`,
 /// the marked self-reference, the three limit and rest flags eleven bytes
 /// after it, the maximum, minimum and rest values twenty-three bytes after
-/// it, and the u32 freedom code forty-seven bytes after it. `None` when a
-/// self-reference does not open a complete lane.
+/// it, and the u32 freedom code forty-seven bytes after it. In a record where
+/// a self-reference opens a lane, a self-reference that does not open a
+/// complete, valid lane is skipped and marks the record malformed; the lanes
+/// that read are kept. `None` when the record is out of bounds.
 fn joint_lanes(
     bytes: &[u8],
     joint_start: usize,
     joint_end: usize,
     joint_index: u32,
-) -> Option<Vec<JointLane>> {
+) -> Option<(Vec<JointLane>, bool)> {
     let bytes = bytes.get(..joint_end)?;
     let window = bytes.get(joint_start + 11..)?;
     let mut needle = [0u8; 5];
     needle[0] = 1;
     needle[1..].copy_from_slice(&joint_index.to_le_bytes());
     let mut lanes = Vec::new();
+    let (mut opened, mut malformed) = (false, false);
     for at in memchr::memmem::find_iter(window, &needle)
         .filter(|&at| marked_record_reference(window, at) == Some(joint_index))
     {
         let marker = joint_start + 11 + at;
-        if View::u32_le_at(bytes, marker.checked_sub(4)?)? != 1 {
-            return None;
+        let opens = marker
+            .checked_sub(4)
+            .and_then(|at| View::u32_le_at(bytes, at))
+            .is_some_and(|word| word == 1);
+        opened |= opens;
+        match joint_lane(bytes, marker).filter(|_| opens) {
+            Some(lane) => lanes.push(lane),
+            None => malformed = true,
         }
-        let flags = bytes.get(
-            marker + LIMIT_FLAGS_AFTER_SELF_REFERENCE..marker + REST_FLAG_AFTER_SELF_REFERENCE + 1,
-        )?;
-        if flags.iter().any(|flag| *flag > 1) {
-            return None;
-        }
-        let values = crate::bytes::f64s_at::<3>(bytes, marker + LIMIT_VALUES_AFTER_SELF_REFERENCE)?;
-        if values.iter().any(|value| !value.is_finite()) {
-            return None;
-        }
-        let code_at = marker + LANE_CODE_AFTER_SELF_REFERENCE;
-        let code = View::u32_le_at(bytes, code_at)?;
-        if code > MAXIMUM_LANE_CODE {
-            return None;
-        }
-        lanes.push(JointLane {
-            code: Located {
-                value: code,
-                offset: u64_from_index(code_at),
-            },
-            limited: flags.iter().any(|flag| *flag != 0),
-        });
     }
-    Some(lanes)
+    // A record none of whose self-references opens a lane states no lanes.
+    Some((lanes, opened && malformed))
+}
+
+/// The lane whose marked self-reference is at `marker`, when its flags are
+/// `0` or `1`, its values are finite, its code is at most
+/// [`MAXIMUM_LANE_CODE`], and it lies within `bytes`.
+fn joint_lane(bytes: &[u8], marker: usize) -> Option<JointLane> {
+    let flags = bytes.get(
+        marker + LIMIT_FLAGS_AFTER_SELF_REFERENCE..marker + REST_FLAG_AFTER_SELF_REFERENCE + 1,
+    )?;
+    if flags.iter().any(|flag| *flag > 1) {
+        return None;
+    }
+    let values = crate::bytes::f64s_at::<3>(bytes, marker + LIMIT_VALUES_AFTER_SELF_REFERENCE)?;
+    if values.iter().any(|value| !value.is_finite()) {
+        return None;
+    }
+    let code_at = marker + LANE_CODE_AFTER_SELF_REFERENCE;
+    let code = View::u32_le_at(bytes, code_at)?;
+    if code > MAXIMUM_LANE_CODE {
+        return None;
+    }
+    Some(JointLane {
+        code: Located {
+            value: code,
+            offset: u64_from_index(code_at),
+        },
+        limited: flags.iter().any(|flag| *flag != 0),
+    })
 }
 
 /// A record holding freedom entries: its header offset, end, and index.

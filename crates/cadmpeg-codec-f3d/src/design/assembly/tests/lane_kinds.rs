@@ -21,6 +21,7 @@ fn lane_kinds_need_lanes_without_limits() {
             .collect(),
         entry_words: Vec::new(),
         lane_limits: lanes.to_vec(),
+        lanes_malformed: false,
         limits: Some(DesignJointLimitLanes {
             flags_offset: 811,
             first_flag: flags,

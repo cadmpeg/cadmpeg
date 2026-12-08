@@ -36,6 +36,12 @@ pub(crate) struct DesignJointMotion {
     /// Empty when a motion record holds the freedoms.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) lane_limits: Vec<bool>,
+    /// For a joint record that stores its freedoms in lanes, a self-reference
+    /// opens a lane that is truncated or fails a gate: a flag byte above `1`,
+    /// a non-finite value, a code above `8`, or no u32 `1` before it. The
+    /// lanes that read are kept in `freedoms`; the motion is not decoded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) lanes_malformed: bool,
     /// The joint record's limit lanes, when its self-reference is present.
     #[serde(
         default,

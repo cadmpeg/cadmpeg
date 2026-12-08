@@ -294,6 +294,7 @@ fn assert_compact_slider(
         }],
         entry_words: Vec::new(),
         lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: Some(DesignJointLimitLanes {
             flags_offset: 2931,
             first_flag: 0,

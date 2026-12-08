@@ -402,6 +402,7 @@ fn malformed_rest_lanes_keep_limits() {
                 }],
                 entry_words: Vec::new(),
                 lane_limits: Vec::new(),
+                lanes_malformed: false,
                 limits: Some(lanes.clone()),
             };
             let projection = crate::design::assembly::project_assembly_joints(
@@ -428,6 +429,55 @@ fn malformed_rest_lanes_keep_limits() {
         }
     }
     assert!(super::joint_limits(&bytes, 0, flag_at, 10).is_none());
+}
+
+/// Joint record `index` that stores its freedoms in lanes: each lane is u32
+/// `1`, the marked self-reference, the three flags, the three values, and the
+/// code, after eight zero bytes.
+fn lane_joint(out: &mut Vec<u8>, index: u32, lanes: &[([u8; 3], u32)]) {
+    header(out, *b"331", index);
+    for (flags, code) in lanes {
+        out.extend_from_slice(&[0; 8]);
+        out.extend_from_slice(&1u32.to_le_bytes());
+        reference(out, index);
+        out.extend_from_slice(flags);
+        out.extend_from_slice(&[0; 9]);
+        out.extend_from_slice(&[0; 24]);
+        out.extend_from_slice(&code.to_le_bytes());
+    }
+    out.extend_from_slice(&[0; 8]);
+}
+
+/// A lane that fails a gate leaves the lanes that read, and the record is
+/// marked malformed; the projection charges the joint as an undecoded motion.
+#[test]
+fn a_malformed_lane_keeps_the_lanes_that_read() {
+    let scopes = HashMap::from([(5, true)]);
+    let decoded = |third: ([u8; 3], u32)| {
+        let mut bytes = Vec::new();
+        lane_joint(&mut bytes, 4, &[([0; 3], 2), ([0; 3], 8), third]);
+        scope(&mut bytes, 5, 4);
+        decode_stream(&bytes, "Design/BulkStream.dat", &scopes)
+    };
+    let valid = decoded(([0; 3], 3));
+    assert_eq!(valid.len(), 1);
+    assert!(!valid[0].lanes_malformed);
+    for third in [([2, 0, 0], 3), ([0; 3], 9)] {
+        let motions = decoded(third);
+        assert_eq!(motions.len(), 1);
+        let motion = &motions[0];
+        assert_eq!(
+            motion
+                .freedoms
+                .iter()
+                .map(|code| code.value)
+                .collect::<Vec<_>>(),
+            [2, 8]
+        );
+        assert_eq!(motion.lane_limits, [false, false]);
+        assert!(motion.lanes_malformed);
+        assert_eq!(json::to_value(motion).unwrap()["lanes_malformed"], true);
+    }
 }
 
 #[test]
@@ -486,6 +536,7 @@ fn only_an_aligned_scope_of_the_stream_without_a_motion_takes_its_kinds_motion()
         freedoms: Vec::new(),
         entry_words: Vec::new(),
         lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: None,
     };
     assert_eq!(
