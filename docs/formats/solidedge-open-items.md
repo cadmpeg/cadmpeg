@@ -190,20 +190,25 @@ have exactly one owner, with zero views named by two sheet lists.
 Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
 1 and 3 for one-sheet groups.
 
-**Need.** Build one asymmetric model with unequal model-axis extents and a
-marked positive x axis. Keep the model, sheet, view label, sheet position,
-scale and projection angle fixed. Change only the base-view orientation control
-through front, top, right and isometric, then save a known oblique orientation.
-Record the selected orientation separately from the builder view-type code;
-record sheet-reference order and object-reference order separately. Repeat the
-front save without an edit to separate save changes from orientation changes.
-Compare the complete view bodies after the placement block and resolve each
-candidate reference by scope, cluster, object class and body offset. A unit
-vector pair must occupy separate fields, have zero dot product and change with
-the orientation control. A principal front frame and the known oblique x axis
-must select matrix order and view-normal sign. Follow references from candidate
-targets and resolve cross-cluster candidates with explicit ambiguity counts
-when direct same-cluster targets do not select a frame. Keep overlapping byte
-windows separate from vector fields. Switch only the projection-angle control
-and compare the same records. For derived views, record the parent reference
-separately from the model reference.
+**Need.** Keep the model and placement controls fixed. Record the orientation
+control, view vector, local x vector and rotation for each view. Export a table
+of every companion record reachable from each view, with source scope, source
+cluster, source class, reference field offset, target scope, target cluster,
+target class, target body length and target body bytes. Include the view
+definition and view table classes, reference streams and unresolved references.
+Give each reference its candidate count. Include an unchanged save to separate
+save changes from control changes. Compare the principal, oblique, projected
+and rotated views in the same table. Read candidate vectors at every byte
+alignment and test both matrix orders and both signs. Test the rotation as an
+angle and as matrix components. Compare the projection-angle control
+separately. Record parent and model references separately.
+
+**Note.** A complete view-body candidate scan covers 10 views. The oblique
+and isometric views have zero matches for either contiguous direction or
+contiguous local x vectors. Both rotated views have zero matches for the
+positive direction, positive local x, rotation in radians and rotation in
+degrees. The orientation-code sequence has zero common byte offsets for
+one-, two- and four-byte unsigned little-endian readings. The numeric prefix identity
+diagonal remains unchanged. These results leave the frame encoding and its
+record owner unresolved. The IR drawing view has direction and x direction
+fields; it has no named principal-view field.
