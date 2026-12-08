@@ -1639,6 +1639,7 @@ mod sketch_names;
 mod spine_limits;
 mod split_tools;
 mod targets;
+mod thin_walls;
 mod transitions;
 
 #[test]
