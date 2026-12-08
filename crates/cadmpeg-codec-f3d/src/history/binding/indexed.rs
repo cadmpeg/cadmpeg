@@ -2,8 +2,9 @@
 use super::FastMap;
 use crate::history_records::{
     AsmHistoricalBodyDesignLink, AsmHistoricalCarrierBinding, AsmHistoricalCoedge,
-    AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge, AsmHistoricalEdgeSample,
-    AsmHistoricalEnvelope, AsmHistoricalFaceSample, AsmHistoricalOptionalCarrierBinding,
+    AsmHistoricalCone, AsmHistoricalCurveAxis, AsmHistoricalCylinder, AsmHistoricalEdge,
+    AsmHistoricalEdgeSample, AsmHistoricalEnvelope, AsmHistoricalFaceSample,
+    AsmHistoricalFaceSense, AsmHistoricalOptionalCarrierBinding,
     AsmHistoricalPersistentSubentityTag, AsmHistoricalPlane, AsmHistoricalPoint,
     AsmHistoricalRelation, AsmHistoricalSurfaceAxis, AsmHistoricalSurfaceRadius,
     AsmHistoricalTopology,
@@ -272,6 +273,7 @@ indexed_topology! {
         coedge_topology = 17: AsmHistoricalCoedge => |row: &AsmHistoricalCoedge| row.coedge,
         edge_vertices = 18: AsmHistoricalEdge => |row: &AsmHistoricalEdge| row.edge,
         face_surfaces = 19: AsmHistoricalCarrierBinding => |row: &AsmHistoricalCarrierBinding| row.entity,
+        face_senses = 37: AsmHistoricalFaceSense => |row: &AsmHistoricalFaceSense| row.face,
         edge_curves = 20: AsmHistoricalOptionalCarrierBinding => |row: &AsmHistoricalOptionalCarrierBinding| row.entity,
         coedge_pcurves = 21: AsmHistoricalOptionalCarrierBinding => |row: &AsmHistoricalOptionalCarrierBinding| row.entity,
         vertex_points = 22: AsmHistoricalCarrierBinding => |row: &AsmHistoricalCarrierBinding| row.entity,
@@ -280,6 +282,7 @@ indexed_topology! {
         face_envelopes = 34: AsmHistoricalEnvelope => |row: &AsmHistoricalEnvelope| row.entity,
         edge_envelopes = 35: AsmHistoricalEnvelope => |row: &AsmHistoricalEnvelope| row.entity,
         face_samples = 36: AsmHistoricalFaceSample => |row: &AsmHistoricalFaceSample| row.face,
+        surface_cones = 38: AsmHistoricalCone => |row: &AsmHistoricalCone| row.surface,
     }
     containers {
         bodies = 25: i64 => |row: &i64| *row,

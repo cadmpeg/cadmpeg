@@ -27,12 +27,12 @@ fn semantic_writer_splices_two_renames_in_one_lane_at_the_offsets_the_first_move
     // "RenamedSketchLong1" is eleven UTF-16 units longer than "Sketch1", so
     // every later name moves twenty-two bytes.
     let renames = [
-        crate::history::write::features::FeatureInputRename {
+        crate::writer::patch::FeatureInputRename {
             lane: lane.id.clone(),
             name_index: 0,
             value: cadmpeg_core::nonblank_literal!("RenamedSketchLong1"),
         },
-        crate::history::write::features::FeatureInputRename {
+        crate::writer::patch::FeatureInputRename {
             lane: lane.id.clone(),
             name_index: 2,
             value: cadmpeg_core::nonblank_literal!("Dia"),

@@ -654,6 +654,20 @@ fn writer_reports_a_placed_external_occurrence_only_as_external() {
     assert!(reported(StepLossCode::OccurrenceExternalProduct));
     assert!(!reported(StepLossCode::OccurrenceNoLocalProduct));
     assert!(!reported(StepLossCode::OccurrencePlacementNotRigid));
+
+    ir.model.occurrences[1].suppressed = Some(true);
+    let report = write_step(
+        &ir,
+        &mut Vec::new(),
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write suppressed external occurrence");
+    assert_eq!(losses(&report, StepLossCode::OccurrenceExternalProduct), 0);
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        1
+    );
 }
 
 fn translation(x: f64, y: f64, z: f64) -> Transform {
@@ -673,6 +687,22 @@ fn path(occurrences: &[&str]) -> cadmpeg_ir::design::selection::OccurrencePath {
             })
             .collect(),
     )
+}
+
+fn nested_override(
+    transform: Option<Transform>,
+    suppressed: Option<bool>,
+    visible: Option<bool>,
+) -> cadmpeg_ir::products::NestedOverride {
+    let mut value: cadmpeg_ir::products::NestedOverride =
+        cadmpeg_core::serde_erase::json::from_value(
+            cadmpeg_core::json!({"path": path(&["test:model:occurrence#component"])}),
+        )
+        .unwrap();
+    value.transform = transform;
+    value.suppressed = suppressed;
+    value.visible = visible;
+    value
 }
 
 /// The reused sub-assembly with the assemblies at `(10, 0, 0)` and
@@ -788,17 +818,210 @@ fn writer_places_a_nested_override_in_a_definition_of_its_own() {
         .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
         .expect("second assembly")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: Some(translation(5.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
     assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn metadata_and_unchanged_nested_values_do_not_split_the_definition() {
+    let mut ir = placed_subassembly();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    occurrence.overrides.push(nested_override(
+        Some(translation(1.0, 2.0, 3.0)),
+        Some(false),
+        Some(false),
+    ));
+    let (report, decoded) = written_and_read(&ir);
+    assert_eq!(decoded.model.occurrences.len(), 4);
+    assert_eq!(decoded.model.product_definitions.len(), 4);
+    assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 0);
+    assert!(report.losses.iter().any(|loss| loss.code
+        == StepLossCode::OccurrenceMetadataOmitted.kind()
+        && loss.message.contains("second-assembly")
+        && loss.message.contains("component")));
+}
+
+#[test]
+fn nested_override_rows_merge_the_fields_they_state() {
+    let mut ir = placed_subassembly();
+    let occurrence = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|row| row.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    occurrence.overrides.push(nested_override(
+        Some(translation(5.0, 0.0, 0.0)),
+        None,
+        None,
+    ));
+    occurrence
+        .overrides
+        .push(nested_override(None, None, Some(false)));
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[5.0, 20.0, 0.0], [11.0, 2.0, 3.0]]);
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+    let (_, decoded) = written_and_read(&ir);
+    assert!(decoded.model.occurrences.iter().any(|row| {
+        row.visible == Some(false)
+            && resolved_transform(&decoded, &row.id).is_some_and(|transform| {
+                let rows = transform.rows();
+                [rows[0][3], rows[1][3], rows[2][3]] == [5.0, 20.0, 0.0]
+            })
+    }));
+}
+
+#[test]
+fn writer_omits_a_suppressed_occurrence_and_reports_it() {
+    let mut ir = placed_subassembly();
+    let first = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#first-assembly")
+        .unwrap();
+    first.suppressed = Some(true);
+    let second = ir
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap();
+    second.suppressed = Some(false);
+    second.visible = Some(true);
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[1.0, 22.0, 3.0]]);
+    let loss = report
+        .losses
+        .iter()
+        .find(|loss| loss.code == StepLossCode::OccurrenceSuppressedOmitted.kind())
+        .unwrap();
+    assert_eq!(loss.severity, cadmpeg_ir::report::Severity::Warning);
+    assert!(loss
+        .message
+        .contains("test:model:occurrence#first-assembly"));
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn an_instance_of_an_inactive_definition_is_written_as_a_suppressed_one() {
+    let written = |ir: &CadIr| {
+        let mut output = Vec::new();
+        let options = StepWriteOptions::default();
+        let report = write_step(ir, &mut output, StepSchema::Ap242Edition3, &options).unwrap();
+        (
+            String::from_utf8(output).unwrap(),
+            losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        )
+    };
+    let placed = placed_subassembly();
+    let mut suppressed = placed.clone();
+    let component = suppressed
+        .model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#component")
+        .unwrap();
+    component.suppressed = Some(true);
+    let mut inactive = placed.clone();
+    inactive
+        .model
+        .product_definitions
+        .iter_mut()
+        .find(|definition| definition.id == component.prototype)
+        .unwrap()
+        .active = Some(false);
+    assert_ne!(written(&inactive), written(&placed));
+    assert_eq!(written(&inactive), written(&suppressed));
+}
+
+#[test]
+fn nested_override_reactivates_only_one_use_of_a_suppressed_child() {
+    let mut ir = placed_subassembly();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#component")
+        .unwrap()
+        .suppressed = Some(true);
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#second-assembly")
+        .unwrap()
+        .overrides
+        .push(nested_override(None, Some(false), None));
+    let (report, translations) = written_body_translations(&ir);
+    assert_eq!(translations, [[1.0, 22.0, 3.0]]);
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        1
+    );
+    assert_eq!(losses(&report, StepLossCode::OccurrenceMetadataOmitted), 0);
+}
+
+#[test]
+fn a_suppressed_only_product_does_not_become_a_root() {
+    let mut ir = single_use_subassembly();
+    ir.model
+        .occurrences
+        .iter_mut()
+        .find(|occurrence| occurrence.id.as_str() == "test:model:occurrence#assembly")
+        .unwrap()
+        .suppressed = Some(true);
+    let mut output = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(!text.contains("NEXT_ASSEMBLY_USAGE_OCCURRENCE"), "{text}");
+    assert!(!text.contains("MANIFOLD_SOLID_BREP"), "{text}");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceSuppressedOmitted),
+        1
+    );
+    assert_eq!(
+        losses(&report, StepLossCode::InstancePrototypeBodiesOmitted),
+        0
+    );
+}
+
+/// STEP holds no bill-of-materials exclusion, so only a stated exclusion is
+/// omitted metadata.
+#[test]
+fn writer_reports_a_bill_of_materials_exclusion_as_omitted_metadata() {
+    let mut ir = placed_subassembly();
+    for (state, reported) in [(Some(true), 1), (Some(false), 0), (None, 0)] {
+        ir.model.occurrences[0].excluded_from_bom = state;
+        let report = write_step(
+            &ir,
+            &mut Vec::new(),
+            StepSchema::Ap242Edition3,
+            &StepWriteOptions::default(),
+        )
+        .expect("write a bill-of-materials exclusion");
+        assert_eq!(
+            losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+            reported,
+            "{state:?}"
+        );
+    }
 }
 
 /// The path names the component below the other product, which owns no
@@ -983,13 +1206,11 @@ fn writer_does_not_leave_a_once_placed_prototype_beside_its_nested_override() {
         .find(|row| row.id.as_str() == "test:model:occurrence#assembly")
         .expect("assembly occurrence")
         .overrides
-        .push(cadmpeg_ir::products::NestedOverride {
-            path: path(&["test:model:occurrence#component"]),
-            transform: Some(translation(5.0, 0.0, 0.0)),
-            suppressed: None,
-            visible: None,
-            representation: None,
-        });
+        .push(nested_override(
+            Some(translation(5.0, 0.0, 0.0)),
+            None,
+            None,
+        ));
     let (report, translations) = written_body_translations(&ir);
     assert_eq!(translations, [[15.0, 0.0, 0.0]]);
     assert_eq!(losses(&report, StepLossCode::InstanceDefinitionSplit), 1);
@@ -1063,4 +1284,159 @@ fn writer_writes_a_definition_no_occurrence_places_as_a_top_level_product() {
         "{:?}",
         report.losses
     );
+}
+
+fn mirror_x_with_translation(tx: f64, ty: f64, tz: f64) -> Transform {
+    Transform::affine([
+        [-1.0, 0.0, 0.0, tx],
+        [0.0, 1.0, 0.0, ty],
+        [0.0, 0.0, 1.0, tz],
+    ])
+    .expect("finite mirror")
+}
+
+#[test]
+fn writer_charges_metadata_omitted_for_hidden_occurrence_without_cdsr() {
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let mut external = ProductDefinition::new(
+        ProductDefinitionId::mint("test:model:product-definition#external")
+            .expect("identity grammar"),
+        Storage::External(ExternalDocument::default()),
+    );
+    external.kind = Some(cadmpeg_ir::products::ProductDefinitionKind::Part);
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &["test:model:occurrence#ext-hidden"],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+        external,
+    ];
+    let mut ext_hidden = named_occurrence(
+        "test:model:occurrence#ext-hidden",
+        "test:model:product-definition#external",
+        "ExtHidden",
+    );
+    ext_hidden.visible = Some(false);
+    ir.model.occurrences = vec![ext_hidden];
+
+    let mut output = Vec::new();
+    let report = write_step(
+        &ir,
+        &mut output,
+        StepSchema::Ap242Edition3,
+        &StepWriteOptions::default(),
+    )
+    .expect("write hidden external occurrence");
+    assert_eq!(
+        losses(&report, StepLossCode::OccurrenceMetadataOmitted),
+        1,
+        "{:#?}",
+        report.losses
+    );
+}
+
+#[test]
+fn writer_supports_caller_file_description_and_is_byte_deterministic() {
+    use cadmpeg_ir::appearance::{Appearance, AppearanceBinding, AppearanceTarget};
+    use cadmpeg_ir::ids::AppearanceId;
+
+    let mut ir = unit_cube().expect("unit cube fixture is admitted");
+    let body = ir.geometry.bodies[0].id.clone();
+    let face_a = ir.geometry.faces[0].id.clone();
+    let face_b = ir.geometry.faces[1].id.clone();
+    let red = AppearanceId::mint("test:model:appearance#red").expect("identity grammar");
+    let blue = AppearanceId::mint("test:model:appearance#blue").expect("identity grammar");
+    ir.model.appearances.push(Appearance {
+        id: red.clone(),
+        name: Some("Red".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(1.0, 0.0, 0.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearances.push(Appearance {
+        id: blue.clone(),
+        name: Some("Blue".into()),
+        asset_guid: None,
+        library_id: None,
+        visual_guid: None,
+        physical_token: None,
+        schema: None,
+        category: None,
+        base_color: cadmpeg_ir::topology::Color::new(0.0, 0.0, 1.0, 1.0),
+        textures: Vec::new(),
+        properties: std::collections::BTreeMap::new(),
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-a"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_a).into(),
+        appearance: red,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.appearance_bindings.push(AppearanceBinding {
+        id: "test:model:appearance-binding#face-b"
+            .try_into()
+            .expect("valid identity"),
+        target: AppearanceTarget::Face(face_b).into(),
+        appearance: blue,
+        precedence: None,
+        source_entity_id: None,
+        visible: None,
+        channels: std::collections::BTreeMap::new(),
+        native_ref: None,
+    });
+    ir.model.product_definitions = vec![
+        root_definition(
+            "test:model:product-definition#assembly",
+            &[
+                "test:model:occurrence#first",
+                "test:model:occurrence#second",
+            ],
+        ),
+        unnamed_definition("test:model:product-definition#part-0", vec![body]),
+    ];
+    let first = named_occurrence(
+        "test:model:occurrence#first",
+        "test:model:product-definition#part-0",
+        "First",
+    );
+    let mut second = named_occurrence(
+        "test:model:occurrence#second",
+        "test:model:product-definition#part-0",
+        "Second",
+    );
+    second.transform = Some(mirror_x_with_translation(15.0, 0.0, 0.0));
+    second.visible = Some(false);
+    ir.model.occurrences = vec![first, second];
+
+    let options = StepWriteOptions {
+        product_name: "Assembly".into(),
+        file_description: vec!["Exact B-Rep".into(), "PARTIAL_EXPORT".into()],
+        ..StepWriteOptions::default()
+    };
+    let mut run_a = Vec::new();
+    write_step(&ir, &mut run_a, StepSchema::Ap242Edition3, &options).expect("first write");
+    let mut run_b = Vec::new();
+    write_step(&ir, &mut run_b, StepSchema::Ap242Edition3, &options).expect("second write");
+    assert_eq!(run_a, run_b, "STEP export must be byte-deterministic");
+    let text = String::from_utf8(run_a).expect("UTF-8 STEP");
+    assert!(
+        text.contains("FILE_DESCRIPTION(('Exact B-Rep','PARTIAL_EXPORT'),'2;1');"),
+        "{text}"
+    );
+    assert!(text.starts_with("ISO-10303-21;\n"));
+    assert!(!text.contains("\r\n"));
 }

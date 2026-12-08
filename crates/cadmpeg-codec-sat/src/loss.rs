@@ -22,6 +22,7 @@ const NAMESPACE: LossNamespace<'static> = match LossNamespace::new("sat") {
     Err(_) => panic!("reserved codec namespace"),
 };
 
+cadmpeg_ir::loss_codes! {
 /// A stable, machine-readable identifier for one SAT/ASM transfer loss.
 ///
 /// Variants are grouped by the record family whose transfer degraded. The
@@ -34,6 +35,9 @@ pub(crate) enum SatLossCode {
     GeometryProceduralSurfaceUntyped,
     /// A tolerant-coedge use curve has decreasing carrier endpoints.
     GeometryUseCurveIntervalInvalid,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    GeometryHelixAxisAssumed,
     /// A native support pcurve has no surface in its construction chart.
     GeometrySupportChartUnresolved,
     /// A tolerant vertex has no positive finite evaluated tolerance.
@@ -69,31 +73,9 @@ pub(crate) enum SatLossCode {
     /// A later text stream has an unreadable or different native record layout.
     SourceStreamLayoutUnprojected,
 }
+}
 
 impl SatLossCode {
-    /// Every code, in declaration order.
-    #[cfg(test)]
-    const ALL: &'static [SatLossCode] = &[
-        Self::GeometryFramedWithoutCarriers,
-        Self::GeometryProceduralSurfaceUntyped,
-        Self::GeometryUseCurveIntervalInvalid,
-        Self::GeometrySupportChartUnresolved,
-        Self::VertexToleranceUnresolved,
-        Self::EdgeToleranceUnresolved,
-        Self::TopologyFaceBoundaryUnstated,
-        Self::TopologyWireOwnerUnprojected,
-        Self::SourceRecordNameUnresolved,
-        Self::SourceRecordExtensionsUnprojected,
-        Self::HeaderToleranceUnresolved,
-        Self::HeaderMetadataNoncanonical,
-        Self::HeaderLengthUnitUnresolved,
-        Self::FramingTerminatorMissing,
-        Self::FramingRecordsUnread,
-        Self::SourceDialectUnverified,
-        Self::SourceConcatenatedStreamsRecovered,
-        Self::SourceStreamLayoutUnprojected,
-    ];
-
     /// The stable string identifier. This is the gating contract.
     #[must_use]
     const fn code(self) -> &'static str {
@@ -101,6 +83,7 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => "geometry.framed-without-carriers",
             Self::GeometryProceduralSurfaceUntyped => "geometry.procedural-surface-untyped",
             Self::GeometryUseCurveIntervalInvalid => "geometry.use-curve-interval-invalid",
+            Self::GeometryHelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::GeometrySupportChartUnresolved => "geometry.support-chart-unresolved",
             Self::VertexToleranceUnresolved => "vertex.tolerance-unresolved",
             Self::EdgeToleranceUnresolved => "edge.tolerance-unresolved",
@@ -126,6 +109,7 @@ impl SatLossCode {
             Self::GeometryFramedWithoutCarriers => Severity::Blocking,
             Self::GeometryProceduralSurfaceUntyped
             | Self::GeometryUseCurveIntervalInvalid
+            | Self::GeometryHelixAxisAssumed
             | Self::GeometrySupportChartUnresolved
             | Self::EdgeToleranceUnresolved
             | Self::VertexToleranceUnresolved
@@ -157,6 +141,7 @@ impl SatLossCode {
             | Self::HeaderLengthUnitUnresolved
             | Self::FramingRecordsUnread
             | Self::SourceStreamLayoutUnprojected => LossTaxonomy::GeometryNotTransferred,
+            Self::GeometryHelixAxisAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::SourceDialectUnverified => LossTaxonomy::SourceDialectUnverified,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::SourceRecordExtensionsUnprojected => LossTaxonomy::GeometryNotTransferred,
@@ -257,6 +242,7 @@ mod tests {
                 "geometry.framed-without-carriers",
                 "geometry.procedural-surface-untyped",
                 "geometry.use-curve-interval-invalid",
+                "geometry.helix-axis-assumed",
                 "geometry.support-chart-unresolved",
                 "vertex.tolerance-unresolved",
                 "edge.tolerance-unresolved",

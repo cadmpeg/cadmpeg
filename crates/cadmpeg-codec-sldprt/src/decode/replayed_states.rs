@@ -10,9 +10,11 @@ use cadmpeg_ir::annotations::Annotations;
 use cadmpeg_ir::document::Topology;
 use cadmpeg_ir::ids::{BodyId, FaceId};
 use cadmpeg_ir::report::loss::LossNote;
+use cadmpeg_parasolid::records::PrimaryRecords;
 
 use crate::brep::attrib::NativeIdentity;
-use crate::brep::graph::{decode_bodies, Brep, DroppedRecord};
+use crate::brep::graph::{decode_records_with_solves, Brep, DroppedRecord};
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::Section;
 use crate::loss::SldprtLossCode;
 
@@ -28,22 +30,31 @@ pub(crate) struct DecodedState {
     pub(crate) losses: Vec<LossNote>,
 }
 
-/// Decode `transmit`, a state of the partition site `section`, with the ids
-/// of the site's current records: qualified by `qualifier` where the site is
-/// not the active one. A transmit that does not decode gives the reason.
+/// Decode the transmit that `records` frames, a state of the partition site
+/// `section`, with the ids of the site's current records: qualified by
+/// `qualifier` where the site is not the active one. A transmit that does not
+/// decode gives the reason.
 pub(crate) fn decode_state(
     ctx: &DecodeContext<'_>,
     section: Section<'_>,
     qualifier: Option<&str>,
-    transmit: &[u8],
+    records: &PrimaryRecords<'_>,
+    solves: &ReplaySolves,
 ) -> Result<Result<DecodedState, String>, CodecError> {
-    let header = match crate::parasolid::stream_header(transmit) {
+    solves.next_state();
+    let header = match crate::parasolid::stream_header(records.source()) {
         Ok(Some(header)) => header,
         Ok(None) => return Ok(Err("the state transmit has no header".to_owned())),
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),
     };
-    let mut brep = match decode_bodies(ctx, &[(transmit, &header)], section.source_stream()) {
+    let mut brep = match decode_records_with_solves(
+        ctx,
+        records,
+        &header,
+        section.source_stream(),
+        Some(solves),
+    ) {
         Ok(brep) => brep,
         Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
         Err(error) => return Ok(Err(error.to_string())),

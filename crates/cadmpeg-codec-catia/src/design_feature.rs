@@ -2,12 +2,12 @@
 //! Transfer of exact CATIA reference history nodes.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{
-    Feature, FeatureDefinition, FeatureId, FeatureOperation, PrincipalPlane, UnresolvedFamily,
-};
-use cadmpeg_ir::sketches::{Sketch, SketchId, SketchPlacement};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::SketchId;
+
+use crate::operation::{Operation, PrincipalPlane, Record as OperationRecord};
+use crate::sketch::record::{ConstraintRecord, SketchRecord};
+use std::collections::{HashMap, HashSet};
 
 use crate::chain_walk::{ChainStep, ChainStops};
 
@@ -19,12 +19,16 @@ use crate::native::{
 };
 use crate::object_graph::{PayloadField, PayloadSubtype};
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct DesignFeatureTransfer {
-    pub(crate) feature_ids: HashMap<String, FeatureId>,
     pub(crate) principal_plane_records: HashSet<String>,
     pub(crate) reference_plane_records: HashSet<String>,
     pub(crate) sketch_owner_records: HashSet<String>,
+    /// The admitted features, in source order. A sketch feature holds its
+    /// sketch.
+    pub(crate) operations: Vec<OperationRecord>,
+    /// Constraint ranges admitted for those sketches.
+    pub(crate) constraints: Vec<ConstraintRecord>,
 }
 
 impl DesignFeatureTransfer {
@@ -34,163 +38,86 @@ impl DesignFeatureTransfer {
             .chain(self.reference_plane_records.iter())
     }
 
-    /// Bind a neutral feature to a transferred structural parent.
-    ///
-    /// The object graph records an exact owner-design-object chain. The
-    /// nearest transferred feature on a complete chain is a feature parent;
-    /// intermediate non-feature groups do not change that identity. Do not use
-    /// a field relation here: those relations are typed incidences, but their
-    /// operation roles remain unresolved. A malformed owner cycle or a parent
-    /// that does not precede its child is omitted rather than creating an
-    /// invalid neutral history.
-    fn assign_feature_parents(
-        &self,
-        ir: &mut CadIr,
-        native: &CatiaNative,
-    ) -> Result<(), CodecError> {
-        let parents = self.feature_parents(ir, native);
-        for feature in &mut ir.model.features {
-            feature.dependencies.retain(|dependency| {
-                parents
-                    .get(&feature.id)
-                    .is_none_or(|parent| dependency != parent)
-            });
-        }
-        for (child, parent) in parents {
-            ir.model.set_feature_regeneration_parent(&child, &parent)?;
-        }
-        Ok(())
+    pub(crate) fn sketches(&self) -> impl Iterator<Item = &SketchRecord> {
+        self.operations
+            .iter()
+            .filter_map(|record| match &record.operation {
+                Operation::Sketch(sketch) => Some(&**sketch),
+                _ => None,
+            })
     }
 
-    fn feature_parents(&self, ir: &CadIr, native: &CatiaNative) -> HashMap<FeatureId, FeatureId> {
-        let design_objects = native
-            .design_objects
+    pub(crate) fn sketches_mut(&mut self) -> impl Iterator<Item = &mut SketchRecord> {
+        self.operations
+            .iter_mut()
+            .filter_map(|record| match &mut record.operation {
+                Operation::Sketch(sketch) => Some(&mut **sketch),
+                _ => None,
+            })
+    }
+
+    /// The admitted features by the design object they come from.
+    pub(crate) fn by_design_object(&self) -> HashMap<&str, &OperationRecord> {
+        self.operations
             .iter()
-            .map(|object| (object.id.as_str(), object))
-            .collect::<std::collections::HashMap<_, _>>();
-        let feature_ordinals = ir
-            .model
-            .features
-            .iter()
-            .map(|feature| (&feature.id, feature.ordinal))
-            .collect::<std::collections::HashMap<_, _>>();
+            .map(|record| (record.native_ref.as_str(), record))
+            .collect()
+    }
+
+    /// The earlier transferred features each exact payload reference selects. A
+    /// target may resolve through its complete owner-design-object chain.
+    /// Storage selectors, unresolved targets, self-links, and forward targets
+    /// do not establish history edges.
+    fn parents(&self, native: &CatiaNative) -> HashMap<FeatureId, Vec<FeatureId>> {
+        let design_objects = design_objects_by_id(native);
+        let by_object = self.by_design_object();
+        let mut nearest = nearest_features(&design_objects, &by_object);
         let mut parents = HashMap::new();
-        let mut nearest = nearest_features(&design_objects, &self.feature_ids);
-        for feature in &ir.model.features {
-            let Some(native_ref) = feature.native_ref.as_deref() else {
-                continue;
-            };
-            let Some(object) = design_objects.get(native_ref) else {
-                continue;
-            };
-            let Some(parent_object) = object.owner_design_object.as_deref() else {
-                continue;
-            };
-            let Some(parent) = nearest.of(parent_object) else {
-                continue;
-            };
-            let Some(parent_ordinal) = feature_ordinals.get(parent) else {
-                continue;
-            };
-            if parent == &feature.id || *parent_ordinal >= feature.ordinal {
-                continue;
-            }
-            let child = feature.id.clone();
-            let parent = parent.clone();
-            parents.insert(child, parent);
-        }
-        for feature in cyclic_feature_parents(&parents) {
-            parents.remove(&feature);
-        }
-        parents
-    }
-
-    /// Bind exact payload references to earlier transferred features as
-    /// structural dependencies. A target may resolve through its complete
-    /// owner-design-object chain. Storage selectors, unresolved targets,
-    /// self-links, and forward targets do not establish history edges.
-    fn assign_feature_dependencies(&self, ir: &mut CadIr, native: &CatiaNative) {
-        let design_objects = native
-            .design_objects
-            .iter()
-            .map(|object| (object.id.as_str(), object))
-            .collect::<std::collections::HashMap<_, _>>();
-        let feature_ordinals = ir
-            .model
-            .features
-            .iter()
-            .map(|feature| (&feature.id, feature.ordinal))
-            .collect::<std::collections::HashMap<_, _>>();
-        let mut dependencies_by_feature = HashMap::<FeatureId, Vec<FeatureId>>::new();
-        let mut nearest = nearest_features(&design_objects, &self.feature_ids);
-
-        for feature in &ir.model.features {
-            let Some(native_ref) = feature.native_ref.as_deref() else {
-                continue;
-            };
-            let Some(object) = design_objects.get(native_ref) else {
-                continue;
-            };
-            let mut seen = feature
-                .dependencies
-                .iter()
-                .collect::<std::collections::HashSet<_>>();
-            for relation in &object.relations {
+        for record in &self.operations {
+            let mut selected = Vec::new();
+            let mut seen = HashSet::new();
+            let relations = design_objects
+                .get(record.native_ref.as_str())
+                .map_or(&[][..], |object| &object.relations);
+            for relation in relations {
                 if !matches!(
                     &relation.source,
                     CatiaDesignObjectRelationSource::Payload { .. }
                 ) {
                     continue;
                 }
-                let Some(target_object) = relation.target_design_object.as_deref() else {
-                    continue;
-                };
-                let Some(target) = nearest.of(target_object) else {
-                    continue;
-                };
-                if target == &feature.id || seen.contains(target) {
-                    continue;
+                let target = relation
+                    .target_design_object
+                    .as_deref()
+                    .and_then(|target| nearest.of(target))
+                    .filter(|target| target.id != record.id && target.ordinal < record.ordinal);
+                if let Some(target) = target {
+                    if seen.insert(&target.id) {
+                        selected.push(target.id.clone());
+                    }
                 }
-                let Some(target_ordinal) = feature_ordinals.get(target) else {
-                    continue;
-                };
-                if *target_ordinal >= feature.ordinal {
-                    continue;
-                }
-                seen.insert(target);
-                if !dependencies_by_feature.contains_key(&feature.id) {
-                    let id = feature.id.clone();
-                    dependencies_by_feature.insert(id, Vec::new());
-                }
-                let target = target.clone();
-                if let Some(dependencies) = dependencies_by_feature.get_mut(&feature.id) {
-                    dependencies.push(target);
-                }
+            }
+            if !selected.is_empty() {
+                parents.insert(record.id.clone(), selected);
             }
         }
+        parents
+    }
 
-        for feature in &mut ir.model.features {
-            if let Some(dependencies) = dependencies_by_feature.remove(&feature.id) {
-                feature.dependencies.extend(dependencies);
-            }
+    fn assign_dependencies(&mut self, native: &CatiaNative) {
+        let mut parents = self.parents(native);
+        for record in &mut self.operations {
+            record.parents = parents.remove(&record.id).unwrap_or_default();
         }
     }
 }
 
-/// Features whose parent chain reaches a cycle.
-fn cyclic_feature_parents(parents: &HashMap<FeatureId, FeatureId>) -> Vec<FeatureId> {
-    let mut chain_ends = ChainStops::new(|feature: &FeatureId| {
-        parents
-            .get(feature)
-            .map_or(ChainStep::Stop, ChainStep::Next)
-    });
-    let mut cyclic = Vec::new();
-    for feature in parents.keys() {
-        if chain_ends.stop(feature).is_none() {
-            cyclic.push(feature.clone());
-        }
-    }
-    cyclic
+fn design_objects_by_id(native: &CatiaNative) -> HashMap<&str, &CatiaDesignObject> {
+    native
+        .design_objects
+        .iter()
+        .map(|object| (object.id.as_str(), object))
+        .collect()
 }
 
 /// Walk one exact owner-design-object chain to the first object that
@@ -223,35 +150,34 @@ pub(crate) fn owner_chain_step<'a>(
 /// the chain instead of inferring a relationship from field vocabulary.
 struct NearestFeatures<'a, F> {
     stops: ChainStops<&'a str, F>,
-    feature_ids: &'a HashMap<String, FeatureId>,
+    features: &'a HashMap<&'a str, &'a OperationRecord>,
 }
 
 fn nearest_features<'a>(
     design_objects: &'a HashMap<&'a str, &'a CatiaDesignObject>,
-    feature_ids: &'a HashMap<String, FeatureId>,
+    features: &'a HashMap<&'a str, &'a OperationRecord>,
 ) -> NearestFeatures<'a, impl FnMut(&'a str) -> ChainStep<&'a str>> {
     NearestFeatures {
         stops: ChainStops::new(move |id: &'a str| {
             owner_chain_step(id, design_objects.get(id).copied(), |id| {
-                feature_ids.contains_key(id)
+                features.contains_key(id)
             })
         }),
-        feature_ids,
+        features,
     }
 }
 
 impl<'a, F: FnMut(&'a str) -> ChainStep<&'a str>> NearestFeatures<'a, F> {
-    fn of(&mut self, design_object: &'a str) -> Option<&'a FeatureId> {
+    fn of(&mut self, design_object: &'a str) -> Option<&'a OperationRecord> {
         self.stops
             .stop(design_object)
-            .and_then(|object| self.feature_ids.get(object))
+            .and_then(|object| self.features.get(object).copied())
     }
 }
 
 /// Transfer exact owner-bound reference history nodes.
 pub(crate) fn transfer_design_features(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
     native: &CatiaNative,
     graph_scope: &crate::decode::ModelingGraphScope,
 ) -> Result<DesignFeatureTransfer, cadmpeg_core::CodecError> {
@@ -286,13 +212,13 @@ pub(crate) fn transfer_design_features(
             .filter(|_| admits(&design_v11::classes::PLANES));
         match (plane_candidate, sketch_owner, reference_plane) {
             (Some(candidate), None, None) => {
-                transfer_principal_plane(ctx, ir, &mut transfer, candidate)?;
+                transfer_principal_plane(ctx, &mut transfer, &candidate)?;
             }
             (None, Some(owner_record), None) => {
-                transfer_sketch(ctx, ir, &mut transfer, object, owner_record)?;
+                transfer_sketch(ctx, &mut transfer, object, owner_record)?;
             }
             (None, None, Some(candidate)) => {
-                transfer_reference_plane(ctx, ir, &mut transfer, &candidate)?;
+                transfer_reference_plane(ctx, &mut transfer, &candidate)?;
             }
             _ => {
                 // One object cannot safely occupy two neutral feature identities.
@@ -302,158 +228,94 @@ pub(crate) fn transfer_design_features(
         }
     }
 
-    transfer.assign_feature_parents(ir, native)?;
-    transfer.assign_feature_dependencies(ir, native);
+    transfer.assign_dependencies(native);
     Ok(transfer)
 }
 
-fn transfer_principal_plane(
+/// The record of the feature `object` is.
+fn record(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
-    transfer: &mut DesignFeatureTransfer,
-    candidate: PrincipalPlaneCandidate<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let object = candidate.object;
-    let feature_id = FeatureId::from(neutral_history_id(
+    object: &CatiaDesignObject,
+    operation: impl FnOnce(&FeatureId) -> Operation,
+) -> Result<OperationRecord, CodecError> {
+    let id = FeatureId::from(neutral_history_id(
         &object.id,
         &cadmpeg_ir::identity_component!("feature"),
     )?);
     ctx.charge_entities(1, "admit CATIA design feature")?;
-    let map_feature_id = feature_id.clone();
-    let source_tag = candidate.declaration_class.to_owned();
-    let native_ref = object.id.clone();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature_id,
+    let operation = operation(&id);
+    Ok(OperationRecord {
+        id,
+        native_ref: object.id.clone(),
         ordinal: object.first_field_byte_offset,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some(source_tag),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
+        operation,
+        parents: Vec::new(),
+    })
+}
 
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::DatumPrincipalPlane {
-                plane: candidate.plane,
-            }),
-        ),
-        native_ref: Some(native_ref),
-    });
-    let map_key = object.id.clone();
-    transfer.feature_ids.insert(map_key, map_feature_id);
-    for record in candidate.declarations {
-        let id = record.id.clone();
-        transfer.principal_plane_records.insert(id);
-    }
+fn transfer_principal_plane(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    transfer: &mut DesignFeatureTransfer,
+    candidate: &PrincipalPlaneCandidate<'_>,
+) -> Result<(), CodecError> {
+    let plane = candidate.plane;
+    transfer
+        .operations
+        .push(record(ctx, candidate.object, |_| Operation::Origin {
+            plane,
+        })?);
+    transfer.principal_plane_records.extend(
+        candidate
+            .declarations
+            .iter()
+            .map(|record| record.id.clone()),
+    );
     Ok(())
 }
 
 fn transfer_reference_plane(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
     transfer: &mut DesignFeatureTransfer,
     candidate: &ReferencePlaneCandidate<'_>,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let object = candidate.object;
-    let feature_id = FeatureId::from(neutral_history_id(
-        &object.id,
-        &cadmpeg_ir::identity_component!("feature"),
-    )?);
-    ctx.charge_entities(1, "admit CATIA design feature")?;
-    let map_feature_id = feature_id.clone();
-    let source_tag = candidate.kind.to_owned();
-    let native_ref = object.id.clone();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature_id,
-        ordinal: object.first_field_byte_offset,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some(source_tag),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Unresolved {
-                family: UnresolvedFamily::DatumPlane,
-            }),
-        ),
-        native_ref: Some(native_ref),
-    });
-    let map_key = object.id.clone();
-    transfer.feature_ids.insert(map_key, map_feature_id);
-    let record = candidate.owner_record.id.clone();
-    transfer.reference_plane_records.insert(record);
+) -> Result<(), CodecError> {
+    transfer
+        .operations
+        .push(record(ctx, candidate.object, |_| Operation::Plane)?);
+    transfer
+        .reference_plane_records
+        .insert(candidate.owner_record.id.clone());
     Ok(())
 }
 
 fn transfer_sketch(
     ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    ir: &mut CadIr,
     transfer: &mut DesignFeatureTransfer,
     object: &CatiaDesignObject,
     owner_record: &CatiaObjectRecord,
-) -> Result<(), cadmpeg_core::CodecError> {
-    let sketch_id = match neutral_history_id(&object.id, &cadmpeg_ir::identity_component!("sketch"))
-    {
+) -> Result<(), CodecError> {
+    let id = match neutral_history_id(&object.id, &cadmpeg_ir::identity_component!("sketch")) {
         Ok(id) => SketchId::from(id),
         Err(CodecError::Malformed(_)) => return Ok(()),
         Err(error) => return Err(error),
     };
-    let feature_id = FeatureId::from(neutral_history_id(
-        &object.id,
-        &cadmpeg_ir::identity_component!("feature"),
-    )?);
     ctx.charge_entities(1, "admit CATIA design sketch")?;
-    let binding_sketch_id = sketch_id.clone();
-    let sketch_ref = object.id.clone();
-    ir.model.sketches.push(Sketch {
-        id: sketch_id,
-        name: None,
-        configuration: None,
-        visible: None,
-        placement: SketchPlacement::Unresolved {},
-        profiles: cadmpeg_ir::sketches::SketchProfiles::default(),
-        native_ref: Some(sketch_ref),
-    });
-    ctx.charge_entities(1, "admit CATIA design feature")?;
-    let map_feature_id = feature_id.clone();
-    let feature_ref = object.id.clone();
-    let source_tag = "Sketch".to_owned();
-    ir.model.features.push(Feature {
-        product_definition: None,
-        id: feature_id,
-        ordinal: object.first_field_byte_offset,
-        name: None,
-        suppressed: None,
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: Some(source_tag),
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(binding_sketch_id)),
-            }),
-        ),
-        native_ref: Some(feature_ref),
-    });
-    let map_key = object.id.clone();
-    transfer.feature_ids.insert(map_key, map_feature_id);
-    let record = owner_record.id.clone();
-    transfer.sketch_owner_records.insert(record);
+    transfer.operations.push(record(ctx, object, |feature| {
+        Operation::Sketch(Box::new(SketchRecord {
+            id,
+            feature: feature.clone(),
+            native_ref: object.id.clone(),
+            frame: None,
+        }))
+    })?);
+    transfer
+        .sketch_owner_records
+        .insert(owner_record.id.clone());
     Ok(())
 }
 
 struct ReferencePlaneCandidate<'a> {
     object: &'a CatiaDesignObject,
     owner_record: &'a CatiaObjectRecord,
-    kind: &'a str,
 }
 
 fn reference_plane_candidate<'a>(
@@ -471,7 +333,6 @@ fn reference_plane_candidate<'a>(
     .then_some(ReferencePlaneCandidate {
         object,
         owner_record,
-        kind: owner_class.name.as_str(),
     })
 }
 
@@ -483,7 +344,6 @@ struct PrincipalPlaneCandidate<'a> {
     object: &'a CatiaDesignObject,
     declarations: Vec<&'a CatiaObjectRecord>,
     plane: PrincipalPlane,
-    declaration_class: &'a str,
 }
 fn principal_plane_candidate<'a>(
     object: &'a CatiaDesignObject,
@@ -510,7 +370,6 @@ fn principal_plane_candidate<'a>(
             object,
             declarations,
             plane,
-            declaration_class: class_name,
         })
 }
 
@@ -530,9 +389,9 @@ fn sketch_candidate<'a>(
 
 fn principal_plane(class_name: &str) -> Option<PrincipalPlane> {
     match class_name {
-        "xy-plane" => Some(PrincipalPlane::Top),
-        "yz-plane" => Some(PrincipalPlane::Right),
-        "zx-plane" => Some(PrincipalPlane::Front),
+        "xy-plane" => Some(PrincipalPlane::Xy),
+        "yz-plane" => Some(PrincipalPlane::Yz),
+        "zx-plane" => Some(PrincipalPlane::Zx),
         _ => None,
     }
 }

@@ -6,16 +6,17 @@ use super::super::uniqueness::{
     exactly_one, unique_feature_definition_for_transform, unique_feature_section_transform,
 };
 use crate::container::ContainerScan;
+use crate::decode::feature_record::FeatureRecord;
+use crate::decode::section::{SectionGeometry, SectionUse};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
-use cadmpeg_ir::sketches::{SketchEntityUse, SketchGeometry, SketchGeometryDefinition};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(in super::super) fn link_feature_sketch_history(
     scan: &ContainerScan,
-    ir: &mut CadIr,
+    feature_ids: &BTreeSet<IrFeatureId>,
+    features: &mut [FeatureRecord],
 ) -> Result<(), CodecError> {
     for transform in &scan.features.section_transforms {
         if unique_feature_section_transform(
@@ -46,25 +47,16 @@ pub(in super::super) fn link_feature_sketch_history(
         else {
             continue;
         };
-        if exactly_one(
-            ir.model
-                .features
-                .iter()
-                .filter(|feature| feature.id == sketch_feature),
-        )
-        .is_none()
-        {
+        if !feature_ids.contains(&sketch_feature) {
             continue;
         }
-        let Some(feature) = exactly_one(
-            ir.model
-                .features
-                .iter_mut()
-                .filter(|feature| feature.id == owner),
-        ) else {
+        let Some(feature) = exactly_one(features.iter_mut().filter(|feature| feature.id == owner))
+        else {
             continue;
         };
-        feature.dependencies.insert(sketch_feature);
+        if !feature.dependencies.contains(&sketch_feature) {
+            feature.dependencies.push(sketch_feature);
+        }
     }
     Ok(())
 }
@@ -290,14 +282,14 @@ fn generated_profile_table_shape(table: &crate::feature::entity::FeatureEntityTa
 }
 
 pub(in super::super) fn section_generated_profile_surface_kinds(
-    geometry: &SketchGeometry,
+    geometry: &SectionGeometry,
 ) -> Option<&'static [crate::surface::SurfaceKind]> {
-    match geometry.definition() {
-        SketchGeometryDefinition::Line { .. } => Some(&[crate::surface::SurfaceKind::Plane]),
-        SketchGeometryDefinition::Arc { .. } | SketchGeometryDefinition::Circle { .. } => {
+    match geometry {
+        SectionGeometry::Line { .. } => Some(&[crate::surface::SurfaceKind::Plane]),
+        SectionGeometry::Arc { .. } | SectionGeometry::Circle { .. } => {
             Some(&[crate::surface::SurfaceKind::Cylinder])
         }
-        SketchGeometryDefinition::Nurbs { .. } => Some(&[
+        SectionGeometry::Nurbs { .. } => Some(&[
             crate::surface::SurfaceKind::Spline,
             crate::surface::SurfaceKind::Extrusion(crate::surface::ExtrusionVariant::Linear),
         ]),
@@ -364,7 +356,7 @@ pub(in super::super) fn ordered_family_surface_bindings_for_feature(
 pub(in super::super) fn profile_segment_ids(
     definition_id: u32,
     segments: &[&crate::feature::definitions::FeatureSegment],
-    profiles: &[Vec<SketchEntityUse>],
+    profiles: &[Vec<SectionUse>],
 ) -> BTreeSet<u32> {
     let mut ids = BTreeSet::new();
     for segment in segments {

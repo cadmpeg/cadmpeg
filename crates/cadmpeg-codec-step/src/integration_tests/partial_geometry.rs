@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -174,6 +173,8 @@ fn a_fitting_resource_limit_is_reported_by_the_encoder() {
                 context,
                 tail: None,
             },
+
+            fit_tolerance: None,
         },
     ));
     ir.geometry.curves[0].geometry = CurveGeometry::Procedural {
@@ -298,7 +299,6 @@ fn a_pcurve_recovers_a_missing_cube_edge_in_both_directions() {
             id: pcurve_id.clone(),
             geometry,
             metadata: PcurveMetadata::default(),
-            native_ref: None,
         });
         ir.geometry.coedges[coedge_index].pcurves.push(PcurveUse {
             pcurve: pcurve_id,

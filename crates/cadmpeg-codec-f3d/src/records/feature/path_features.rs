@@ -75,6 +75,15 @@ pub(crate) struct DesignRevolveConstruction {
     pub(crate) reversed: bool,
 }
 
+impl DesignRevolveConstruction {
+    /// Whether the revolution makes one full turn, which no side directs.
+    pub(crate) fn turns_full(&self) -> bool {
+        self.second_side.is_none()
+            && matches!(self.travel, DesignRevolveTravel::Angle(angle)
+                if angle == PositiveAngle::FULL_TURN)
+    }
+}
+
 /// Travel of a `Revolve` scope.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum DesignRevolveTravel {
@@ -299,7 +308,58 @@ pub(crate) struct DesignSweepConstruction {
     pub(crate) record_indexes: Vec<u32>,
     /// Byte offsets of the scalar values in lane order.
     pub(crate) value_offsets: Vec<u64>,
+    /// Section orientation word of the scope body, when the body stores it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_sweep_orientation"
+    )]
+    pub(crate) orientation: Option<DesignSweepOrientation>,
 }
+
+/// Section-orientation u32 of a `Sweep` and its offset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DesignSweepOrientation {
+    /// Stored orientation value.
+    pub(crate) value: u32,
+    /// Byte offset of the orientation u32.
+    pub(crate) offset: u64,
+}
+
+impl DesignSweepOrientation {
+    /// The orientation the stored value names.
+    pub(crate) const fn kind(self) -> Option<DesignSweepOrientationKind> {
+        DesignSweepOrientationKind::from_stored(self.value)
+    }
+}
+
+/// Orientation of the section along the path of a `Sweep`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DesignSweepOrientationKind {
+    /// Stored value `1`: the section keeps its start orientation.
+    Parallel,
+    /// Stored value `2`: the section stays perpendicular to the path tangent.
+    Perpendicular,
+}
+
+impl DesignSweepOrientationKind {
+    /// The orientation a stored u32 names.
+    pub(crate) const fn from_stored(value: u32) -> Option<Self> {
+        match value {
+            1 => Some(Self::Parallel),
+            2 => Some(Self::Perpendicular),
+            _ => None,
+        }
+    }
+}
+
+cadmpeg_core::named_optional_field!(
+    deserialize_sweep_orientation,
+    DesignSweepOrientation,
+    "orientation"
+);
 
 /// Native construction of a `Pipe` scope.
 ///

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared access to inherited `REPRESENTATION` attributes.
 
-use super::ValueExt;
-use crate::parse::{RawRecord, Value};
+use std::collections::{BTreeMap, BTreeSet};
+
+use super::{RecordExt, ValueExt};
+use crate::parse::{Exchange, RawRecord, Value};
 
 pub(super) fn parameters(record: &RawRecord) -> Option<&[Value]> {
     record.partials.iter().find_map(|partial| {
@@ -31,6 +33,50 @@ pub(super) fn is_representation_name(name: &str) -> bool {
         || name == "TESSELLATED_SHAPE_REPRESENTATION_WITH_ACCURACY_PARAMETERS"
 }
 
+/// The representations that a `SHAPE_REPRESENTATION_RELATIONSHIP` with no
+/// transformation relates to each, in either direction.
+pub(super) fn related(exchange: &Exchange) -> BTreeMap<u64, BTreeSet<u64>> {
+    let mut related = BTreeMap::<u64, BTreeSet<u64>>::new();
+    for record in exchange.records().values() {
+        if record
+            .partial("REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")
+            .is_some()
+        {
+            continue;
+        }
+        let Some(relationship) = record.partial("SHAPE_REPRESENTATION_RELATIONSHIP") else {
+            continue;
+        };
+        let base = record
+            .partial("REPRESENTATION_RELATIONSHIP")
+            .unwrap_or(relationship);
+        let mut ends = relationship
+            .parameters
+            .iter()
+            .chain(&base.parameters)
+            .filter_map(ValueExt::reference);
+        if let (Some(left), Some(right)) = (ends.next(), ends.next()) {
+            related.entry(left).or_default().insert(right);
+            related.entry(right).or_default().insert(left);
+        }
+    }
+    related
+}
+
+/// The representation and every one that `related` joins to it.
+pub(super) fn joined(representation: u64, related: &BTreeMap<u64, BTreeSet<u64>>) -> BTreeSet<u64> {
+    let mut joined = BTreeSet::from([representation]);
+    let mut pending = vec![representation];
+    while let Some(current) = pending.pop() {
+        for &next in related.get(&current).into_iter().flatten() {
+            if joined.insert(next) {
+                pending.push(next);
+            }
+        }
+    }
+    joined
+}
+
 #[cfg(test)]
 mod tests {
     use super::{items, parameters};
@@ -48,8 +94,8 @@ mod tests {
             parameters(record),
             Some(
                 [
-                    Value::String(b"datum target".to_vec()),
-                    Value::List(vec![Value::Reference(2), Value::Reference(3)]),
+                    Value::String(b"datum target".to_vec().into()),
+                    Value::List(vec![Value::Reference(2), Value::Reference(3)].into()),
                     Value::Reference(4),
                 ]
                 .as_slice()

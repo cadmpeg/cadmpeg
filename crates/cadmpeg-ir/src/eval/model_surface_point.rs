@@ -34,10 +34,10 @@ use super::EvaluationFailure;
 use super::ModelEvaluationDepthGuard;
 use super::ModelEvaluationIdentity;
 use super::UNREACHED_POINT;
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::geometry::procedural_surfaces::ProceduralSurfaceDefinition;
 use crate::geometry::{SolvedSurfaceGeometry, SurfaceGeometry};
 use crate::math::{Point3, Vector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 
 pub(super) fn model_surface_point_by_id_inner(
     admission: admission::EvaluationAdmission<'_, '_>,
@@ -677,13 +677,13 @@ pub(super) fn model_surface_point_by_id_inner(
             Some(ProceduralSurfaceDefinition::Offset(definition_payload)) => {
                 let support = definition_payload.support();
                 let distance = definition_payload.distance();
-                let linear_extension = definition_payload.linear_support_extension();
+                let linear_extension = definition_payload.linear_support_extension() == Some(true);
                 {
                     let support = linear_extension
                         .then(|| linear_nurbs_support_extension(admission, index, support, u, v))
                         .flatten()
                         .or_else(|| evaluate(admission, index, support, u, v, true))?;
-                    if support.refusal.is_some() {
+                    if distance.get() == 0.0 || support.refusal.is_some() {
                         return Some(support);
                     }
                     match support.oriented_normal {

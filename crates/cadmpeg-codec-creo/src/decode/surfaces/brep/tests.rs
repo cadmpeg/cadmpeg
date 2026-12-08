@@ -74,7 +74,6 @@ fn brep_edge_indexes_preserve_model_curve_multiplicity() {
         id: CurveId::compose(&crate::identity::VISIBGEOM_CURVE, 10),
         geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
         source_object: None,
-        native_ref: None,
     };
     let model_curves = |ir: &CadIr| {
         crate::decode::uniqueness::NumberedIdentityPositions::new(
@@ -198,7 +197,6 @@ fn typed_curve_id_fixture() -> CadIr {
             .expect("fixture circle"),
         )),
         source_object: None,
-        native_ref: None,
     };
     ir.geometry
         .curves
@@ -262,14 +260,6 @@ fn ordered_native_parameter_face_loops_service<'a>(
         )
     })
     .expect("order the native parameter face loops")
-}
-
-#[test]
-fn infinite_point_cannot_match_a_finite_point() {
-    assert!(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(f64::INFINITY, 0.0, 0.0))
-            .is_none()
-    );
 }
 
 #[test]
@@ -769,6 +759,10 @@ fn native_parameter_loops_order_non_planar_cylindrical_face() {
         NativeCurveEvidence {
             typed_nonlinear_curve_ids: &BTreeSet::new(),
             model_curves: &[],
+            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                std::iter::empty::<&str>(),
+                "creo:visibgeom:curve#",
+            ),
             source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
         },
     )
@@ -850,7 +844,6 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
             .expect("valid CircleCurve fixture"),
         )),
         source_object: None,
-        native_ref: None,
     };
     let model_curves = vec![
         circle(10, 2.0),
@@ -893,6 +886,10 @@ fn native_parameter_loops_admit_proven_two_edge_circles() {
         NativeCurveEvidence {
             typed_nonlinear_curve_ids: &typed_nonlinear_curve_ids,
             model_curves: &model_curves,
+            curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                model_curves.iter().map(|curve| curve.id.as_str()),
+                "creo:visibgeom:curve#",
+            ),
             source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
         },
     )
@@ -1041,7 +1038,6 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     for (id, origin, direction) in [
         (10, Point3::new(0.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
@@ -1063,7 +1059,6 @@ fn native_brep_rejects_ambiguous_model_carriers() {
                 .expect("valid LineCurve fixture"),
             )),
             source_object: None,
-            native_ref: None,
         };
         ir.geometry.curves.extend([curve.clone(), curve]);
     }
@@ -1147,7 +1142,6 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
     ir.geometry.surfaces.push(Surface {
         id: SurfaceId::mint("creo:visibgeom:surface#6".to_string()).expect("identity grammar"),
@@ -1160,7 +1154,6 @@ fn native_brep_rejects_ambiguous_model_carriers() {
             .expect("valid PlaneSurface fixture"),
         )),
         source_object: None,
-        native_ref: None,
     });
 
     let counts = crate::decode::with_service_context(|ctx| {
@@ -1256,7 +1249,6 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     )
                     .expect("line"),
                 )),
-                native_ref: None,
             });
         }
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
@@ -1273,7 +1265,6 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
                     )
                     .expect("circle"),
                 )),
-                native_ref: None,
             });
         }
         let polygons = [
@@ -1287,6 +1278,10 @@ fn compact_rotation_cylinder_caps_order_disjoint_circular_holes() {
             &surface,
             NativeCurveEvidence {
                 model_curves: &curves,
+                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
                 typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
@@ -1404,7 +1399,6 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     )
                     .expect("line"),
                 )),
-                native_ref: None,
             });
         }
         for (id, center) in [(5, -2.0), (6, -2.0), (7, second_center), (8, second_center)] {
@@ -1443,7 +1437,6 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
                     )
                     .expect("circle"),
                 )),
-                native_ref: None,
             });
         }
         let polygons = [
@@ -1457,6 +1450,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             &surface,
             NativeCurveEvidence {
                 model_curves: &curves,
+                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
                 typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &crate::decode::source_carriers::SourceUnitCarriers::default(),
             },
@@ -1482,6 +1479,10 @@ fn bounded_circle_arcs_prove_disjoint_cap_holes() {
             let carriers = crate::decode::source_carriers::SourceUnitCarriers::default();
             let evidence = NativeCurveEvidence {
                 model_curves: &curves,
+                curve_positions: &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
                 typed_nonlinear_curve_ids: &BTreeSet::from([5, 6, 7, 8]),
                 source_carriers: &carriers,
             };

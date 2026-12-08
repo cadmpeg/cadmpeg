@@ -2,11 +2,14 @@
 //! Resolve counted partial-curve member rings to atomic regions.
 
 use super::{sketch_profile_member_entity, ScopedExtrudeProfileResolution};
+use crate::design::extrude_travel::ExtrudeTravel;
+use crate::design::profiles::PlanarProfileRef;
+use crate::design::sketches::{Sketch, SketchEntity, SketchEntityUse};
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::topology::sketch_profile::DesignSketchProfileOperand;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::profiles::PlanarProfileRef;
-use cadmpeg_ir::sketches::{Sketch, SketchEntity, SketchEntityUse};
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::math::Point2;
 
 pub(super) fn resolve(
     stream: &str,
@@ -17,6 +20,27 @@ pub(super) fn resolve(
     resolution: ScopedExtrudeProfileResolution<'_>,
     allow_assumptions: bool,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
+    resolve_with_bridge(
+        stream,
+        profile,
+        sketch,
+        curves,
+        entities,
+        resolution,
+        (allow_assumptions, None),
+    )
+}
+
+fn resolve_with_bridge(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+    policy: (bool, Option<SketchEntityUse>),
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let (allow_assumptions, bridge) = policy;
     let Some(selection) = profile.planar_region_selection() else {
         return Ok(None);
     };
@@ -45,6 +69,12 @@ pub(super) fn resolve(
         }
         rings.push(members);
     }
+    if let Some(bridge) = bridge {
+        let [ring] = rings.as_mut_slice() else {
+            return Ok(None);
+        };
+        ring.push((bridge, [1, 1]));
+    }
     let Some(selected) = crate::design::geometry::arrangement_regions_matching_counted_rings(
         sketch,
         entities,
@@ -55,7 +85,16 @@ pub(super) fn resolve(
         resolution.ctx,
     )?
     else {
-        return Ok(None);
+        return Ok(crate::design::geometry::member_loop_union::resolve_rings(
+            sketch,
+            entities,
+            &rings,
+            resolution.linear_tolerance,
+            resolution.profile_work,
+            resolution.ctx,
+            allow_assumptions,
+        )?
+        .and_then(|regions| PlanarProfileRef::sketch_regions(sketch.id.clone(), regions).ok()));
     };
     let crossing_runs_assumed = selected.crossing_runs_assumed();
     if !allow_assumptions
@@ -89,7 +128,7 @@ fn unnamed_curves(
     curves: &[SketchCurveIdentity],
     sketch: &Sketch,
     entities: &[SketchEntity],
-) -> std::collections::HashSet<cadmpeg_ir::sketches::SketchEntityId> {
+) -> std::collections::HashSet<cadmpeg_ir::design::ids::SketchEntityId> {
     let marked = curves
         .iter()
         .filter(|curve| curve.tail_marker == Some(1))
@@ -125,7 +164,7 @@ pub(super) fn resolve_certified(
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: super::cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(selection) = &profile.region_selection else {
         return Ok(None);
@@ -177,7 +216,7 @@ pub(super) fn resolve_stale(
     curves: &[SketchCurveIdentity],
     resolution: ScopedExtrudeProfileResolution<'_>,
     states: (i64, i64),
-    sweep: super::cap_regions::compact::Sweep<'_>,
+    sweep: &ExtrudeTravel,
 ) -> Result<Option<PlanarProfileRef>, CodecError> {
     let Some(selection) = profile.planar_region_selection() else {
         return Ok(None);
@@ -242,13 +281,13 @@ pub(super) fn resolve_stale(
 
 fn assign_region(
     index: usize,
-    owned: &[Vec<cadmpeg_ir::sketches::SketchEntityId>],
-    regions: &[cadmpeg_ir::features::profiles::SketchProfileRegion],
+    owned: &[Vec<cadmpeg_ir::design::ids::SketchEntityId>],
+    regions: &[crate::design::profiles::SketchProfileRegion],
     assignments: &mut [Option<usize>],
     visited: &mut [bool],
 ) -> bool {
     for (target, region) in regions.iter().enumerate() {
-        let cadmpeg_ir::features::profiles::SketchProfileRegion::Trimmed {
+        let crate::design::profiles::SketchProfileRegion::Trimmed {
             outer_boundary,
             hole_boundaries,
         } = region
@@ -275,3 +314,119 @@ fn assign_region(
     }
     false
 }
+
+/// Close a counted member ring that lists every curve of a region except one
+/// arc, by adding that arc to the ring.
+///
+/// The arc is added only when the listed members close no region at all: a
+/// ring that closes a region once assumptions are allowed was refused by an
+/// assumption gate, not by a missing curve. The arc is the one unlisted
+/// non-construction curve whose two ends meet two different listed endpoints;
+/// a second such arc, or a line that fits, leaves the selection native. A
+/// unique line is not added: a stored selection omits a line as readily as it
+/// omits a curve of an unselected neighbour region, so the line does not
+/// identify the missing curve the way an arc closing a corner does. Curves
+/// that a counted ring never names (tail marker `1`) are not candidates.
+pub(super) fn resolve_arc_bridges(
+    stream: &str,
+    profile: &DesignSketchProfileOperand,
+    sketch: &Sketch,
+    curves: &[SketchCurveIdentity],
+    entities: &[SketchEntity],
+    resolution: ScopedExtrudeProfileResolution<'_>,
+) -> Result<Option<PlanarProfileRef>, CodecError> {
+    let Some(selection) = profile.planar_region_selection() else {
+        return Ok(None);
+    };
+    let Some(regions) = selection.resolution_regions() else {
+        return Ok(None);
+    };
+    let Ok(owner) = u32::try_from(profile.entity_id.suffix()) else {
+        return Ok(None);
+    };
+    let flags = resolution.profile_work.assumed_flags();
+    let inferred = resolution.profile_work.inferred_counts();
+    let closes_without_bridge = resolve_with_bridge(
+        stream,
+        profile,
+        sketch,
+        curves,
+        entities,
+        resolution,
+        (true, None),
+    )?
+    .is_some();
+    resolution.profile_work.set_assumed_flags(flags);
+    resolution.profile_work.set_inferred_counts(inferred);
+    if closes_without_bridge {
+        return Ok(None);
+    }
+    let mut excluded = unnamed_curves(curves, sketch, entities);
+    let named = regions
+        .iter()
+        .flat_map(|region| &region.members)
+        .filter_map(|member| {
+            sketch_profile_member_entity(stream, owner, member, sketch, curves, entities).cloned()
+        })
+        .collect::<std::collections::HashSet<_>>();
+    excluded.extend(named.iter().cloned());
+    let mut endpoints = Vec::new();
+    for entity in entities.iter().filter(|entity| named.contains(entity.id())) {
+        if let Some(ends) =
+            crate::design::geometry::sketch_entity_endpoints(entity, resolution.ctx)?
+        {
+            endpoints.extend(ends);
+        }
+    }
+    let meets = |end: &Point2| {
+        endpoints
+            .iter()
+            .any(|point| (end.u - point.u).hypot(end.v - point.v) <= resolution.linear_tolerance)
+    };
+    let mut candidates = Vec::new();
+    for entity in entities.iter().filter(|entity| {
+        entity.sketch == sketch.id && !entity.construction && !excluded.contains(entity.id())
+    }) {
+        let is_arc = match entity.geometry.curve() {
+            Some(PlanarCurve::Arc { .. }) => true,
+            Some(PlanarCurve::Line { .. }) => false,
+            _ => continue,
+        };
+        let Some([start, end]) =
+            crate::design::geometry::sketch_entity_endpoints(entity, resolution.ctx)?
+        else {
+            continue;
+        };
+        let apart = (start.u - end.u).hypot(start.v - end.v) > resolution.linear_tolerance;
+        if apart && meets(&start) && meets(&end) {
+            candidates.push((entity.id().clone(), is_arc));
+        }
+    }
+    let [(bridge, true)] = candidates.as_slice() else {
+        return Ok(None);
+    };
+    for reversed in [false, true] {
+        let selected = resolve_with_bridge(
+            stream,
+            profile,
+            sketch,
+            curves,
+            entities,
+            resolution,
+            (
+                true,
+                Some(SketchEntityUse {
+                    entity: bridge.clone(),
+                    reversed,
+                }),
+            ),
+        )?;
+        if selected.is_some() {
+            return Ok(selected);
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests;

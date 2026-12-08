@@ -1,0 +1,330 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The faces and edges that the topology signatures of each selection specimen
+//! pick, by their geometry.
+//!
+//! A face is given by its outward normal and a point it holds, in millimetres.
+//! Every specimen is a 20 x 30 x 10 box on the XY plane, centred on the Z
+//! axis.
+
+use cadmpeg_ir::design::construction::InputReference;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::names::{GenerationRole, NameKind, TopoName};
+use cadmpeg_ir::design::ops::sketch::SketchPlane;
+use cadmpeg_ir::design::refs::EntityRef;
+use cadmpeg_ir::design::selection::{PickTarget, Picks};
+use cadmpeg_ir::document::CadIr;
+use cadmpeg_ir::geometry::SolvedSurfaceGeometry;
+use cadmpeg_ir::ids::FaceId;
+use cadmpeg_ir::topology::Sense;
+
+use super::history::{face_of_name, has_loss, operation};
+use super::{decode, T01A, T02A, T03A, T03B, T04A, T04B, T05A, T05B, T05C};
+use crate::loss::AlibreLossCode;
+
+const TOLERANCE_MM: f64 = 1.0e-6;
+
+/// A face of the body: its outward normal and a point on it.
+type Expected = ([f64; 3], [f64; 3]);
+
+const PLUS_X: Expected = ([1.0, 0.0, 0.0], [10.0, 0.0, 5.0]);
+const MINUS_X: Expected = ([-1.0, 0.0, 0.0], [-10.0, 0.0, 5.0]);
+const PLUS_Y: Expected = ([0.0, 1.0, 0.0], [0.0, 15.0, 5.0]);
+const MINUS_Y: Expected = ([0.0, -1.0, 0.0], [0.0, -15.0, 5.0]);
+const TOP: Expected = ([0.0, 0.0, 1.0], [0.0, 0.0, 10.0]);
+
+/// The outward normal and the origin of a planar face.
+fn plane_of(ir: &CadIr, face: &FaceId) -> Option<Expected> {
+    let face = ir.geometry.faces.iter().find(|f| &f.id == face)?;
+    let surface = ir.geometry.surfaces.iter().find(|s| s.id == face.surface)?;
+    let SolvedSurfaceGeometry::Plane(plane) = surface.geometry.solved()? else {
+        return None;
+    };
+    let sign = match face.sense {
+        Sense::Forward => 1.0,
+        Sense::Reversed => -1.0,
+    };
+    let normal = plane.frame().axis().as_raw();
+    let origin = plane.origin().get();
+    Some((
+        [sign * normal.x, sign * normal.y, sign * normal.z],
+        [origin.x, origin.y, origin.z],
+    ))
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Whether the planar face `face` has the outward normal and holds the point
+/// of `expected`.
+fn is_face(ir: &CadIr, face: &FaceId, expected: Expected) -> bool {
+    let Some((normal, origin)) = plane_of(ir, face) else {
+        return false;
+    };
+    let (want, through) = expected;
+    let offset = [
+        through[0] - origin[0],
+        through[1] - origin[1],
+        through[2] - origin[2],
+    ];
+    (dot(normal, want) - 1.0).abs() <= TOLERANCE_MM && dot(offset, want).abs() <= TOLERANCE_MM
+}
+
+/// The faces of the body that have the outward normal and hold the point of
+/// `expected`.
+fn faces_at(ir: &CadIr, expected: Expected) -> Vec<&FaceId> {
+    ir.geometry
+        .faces
+        .iter()
+        .map(|face| &face.id)
+        .filter(|face| is_face(ir, face, expected))
+        .collect()
+}
+
+/// The name that the name table of the design gives to `face`.
+fn name_of_face<'a>(ir: &'a CadIr, face: &FaceId) -> Option<&'a TopoName> {
+    ir.design
+        .names
+        .entries()
+        .get(&EntityRef::Face(face.clone()))?
+        .name
+        .as_ref()
+}
+
+/// The role of the generated name of the one face at `expected`.
+fn role_at(ir: &CadIr, expected: Expected) -> Option<GenerationRole> {
+    let faces = faces_at(ir, expected);
+    let [face] = faces.as_slice() else {
+        panic!("one face at {expected:?}");
+    };
+    match name_of_face(ir, face)? {
+        TopoName::Generated { role, .. } => role.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The face that the pick of the sketch `feature` is the name of.
+fn sketch_face<'a>(ir: &'a CadIr, feature: &str) -> Option<&'a FaceId> {
+    let FeatureOperation::Sketch(id) = operation(ir, feature) else {
+        panic!("sketch feature");
+    };
+    let sketch = ir.design.sketches.iter().find(|s| &s.id == id).unwrap();
+    let SketchPlane::Placed(plane) = &sketch.plane else {
+        panic!("placed sketch");
+    };
+    let [input] = plane.inputs.as_slice() else {
+        panic!("one input");
+    };
+    let Some(InputReference::Picks(selection)) = &input.reference else {
+        panic!("picks");
+    };
+    let Picks::Named(members) = &selection.picks else {
+        return None;
+    };
+    let [pick] = members.as_slice() else {
+        panic!("one face");
+    };
+    let PickTarget::Entity(name) = &pick.target else {
+        panic!("a named face");
+    };
+    Some(face_of_name(ir, name).expect("the name table names the face"))
+}
+
+/// Asserts that the sketch `feature` lies on the face `expected`, and that
+/// the pick is the name of that face.
+fn assert_sketch_on(ir: &CadIr, feature: &str, expected: Expected) {
+    let face = sketch_face(ir, feature).unwrap_or_else(|| panic!("{feature} resolves"));
+    assert!(is_face(ir, face, expected), "{feature}: {expected:?}");
+}
+
+/// The faces that the edge picks of the fillet `feature` name, as the pair of
+/// faces beside each edge.
+fn fillet_edges<'a>(ir: &'a CadIr, feature: &str) -> Vec<Vec<&'a FaceId>> {
+    let FeatureOperation::Fillet(fillet) = operation(ir, feature) else {
+        panic!("fillet");
+    };
+    let [cadmpeg_ir::design::ops::dressup::FilletSet::Edges { edges, .. }] = fillet.sets.as_slice()
+    else {
+        panic!("one edge set");
+    };
+    let Picks::Named(members) = &edges.picks else {
+        panic!("named edges");
+    };
+    members
+        .as_slice()
+        .iter()
+        .map(|member| {
+            let PickTarget::Entity(TopoName::Bounded { faces, ends, .. }) = &member.target else {
+                panic!("an edge named by its faces");
+            };
+            assert!(ends.is_empty());
+            assert!(member.resolved.is_none());
+            faces
+                .iter()
+                .map(|name| face_of_name(ir, name).expect("the name table names the face"))
+                .collect()
+        })
+        .collect()
+}
+
+/// Asserts that the fillet `feature` rounds exactly the edges between the
+/// pairs of faces `expected`, in order.
+fn assert_fillet_edges(ir: &CadIr, feature: &str, expected: &[[Expected; 2]]) {
+    let edges = fillet_edges(ir, feature);
+    assert_eq!(edges.len(), expected.len(), "{feature}");
+    for (edge, pair) in edges.iter().zip(expected) {
+        let [first, second] = edge.as_slice() else {
+            panic!("two faces beside an edge");
+        };
+        let straight = is_face(ir, first, pair[0]) && is_face(ir, second, pair[1]);
+        let crossed = is_face(ir, first, pair[1]) && is_face(ir, second, pair[0]);
+        assert!(straight || crossed, "{feature}: {pair:?}");
+    }
+}
+
+fn no_unresolved_selection(result: &cadmpeg_ir::codec::DecodeResult) {
+    for code in [
+        AlibreLossCode::HistoryFaceSelectionUnresolved,
+        AlibreLossCode::HistoryEdgeSelectionUnresolved,
+    ] {
+        assert!(!has_loss(result, code));
+    }
+}
+
+#[test]
+fn two_fillet_features_pick_their_own_edges() {
+    let result = decode(T01A);
+    let ir = result.ir();
+    no_unresolved_selection(&result);
+    assert_fillet_edges(ir, "Fillet3", &[[PLUS_X, PLUS_Y]]);
+    assert_fillet_edges(ir, "Fillet4", &[[MINUS_X, MINUS_Y]]);
+}
+
+#[test]
+fn one_fillet_over_three_edges_picks_each_edge() {
+    let result = decode(T02A);
+    let ir = result.ir();
+    no_unresolved_selection(&result);
+    assert_fillet_edges(
+        ir,
+        "Fillet3",
+        &[[PLUS_X, PLUS_Y], [MINUS_X, PLUS_Y], [MINUS_X, MINUS_Y]],
+    );
+}
+
+#[test]
+fn a_sketch_on_the_end_face_and_one_on_a_lateral_face_pick_those_faces() {
+    for (bytes, lateral) in [(T03A, PLUS_X), (T03B, MINUS_Y)] {
+        let result = decode(bytes);
+        let ir = result.ir();
+        no_unresolved_selection(&result);
+        assert_sketch_on(ir, "Sketch3", TOP);
+        assert_sketch_on(ir, "Sketch5", lateral);
+    }
+}
+
+#[test]
+fn a_face_that_a_later_feature_trims_stays_one_face() {
+    let result = decode(T04A);
+    let ir = result.ir();
+    no_unresolved_selection(&result);
+    assert_fillet_edges(ir, "Fillet3", &[[PLUS_X, PLUS_Y]]);
+    // The cut takes the corner of the top face and leaves one face, which the
+    // signature of both sketches still names.
+    assert_eq!(faces_at(ir, TOP).len(), 1);
+    assert_sketch_on(ir, "Sketch4", TOP);
+    assert_sketch_on(ir, "Sketch6", TOP);
+}
+
+#[test]
+fn a_face_that_a_later_feature_splits_is_not_one_of_its_pieces() {
+    let result = decode(T04B);
+    let ir = result.ir();
+    assert_fillet_edges(ir, "Fillet3", &[[PLUS_X, PLUS_Y]]);
+    let pieces = faces_at(ir, TOP);
+    assert_eq!(pieces.len(), 2);
+    // Neither sketch lies on one piece: both are unread, and the decode says
+    // why.
+    for feature in ["Sketch4", "Sketch6"] {
+        assert!(sketch_face(ir, feature).is_none(), "{feature}");
+    }
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == AlibreLossCode::HistoryFaceSelectionUnresolved.kind())
+        .collect();
+    assert_eq!(losses.len(), 2);
+    for loss in losses {
+        assert!(loss.message.contains("split into 2 faces"), "{loss:?}");
+    }
+    // Each piece is named as a piece of the face the signature names, by the
+    // cut that made it, and the two names differ.
+    let mut names = Vec::new();
+    for piece in pieces {
+        let Some(TopoName::Split {
+            feature: Some(cut),
+            from,
+            piece: Some(wall),
+        }) = name_of_face(ir, piece)
+        else {
+            panic!("a piece of a split face");
+        };
+        let TopoName::Generated {
+            kind: NameKind::Face,
+            feature: base,
+            role: Some(GenerationRole::End),
+            ..
+        } = &**from
+        else {
+            panic!("the end face of the extrusion");
+        };
+        assert_ne!(cut, base);
+        names.push(*wall);
+    }
+    names.sort_unstable();
+    // The pieces lie against the walls of the cut, the first and the third
+    // lateral faces of its sketch.
+    assert_eq!(names, [1, 3]);
+}
+
+#[test]
+fn the_front_face_is_the_start_cap_and_the_back_face_the_end_cap() {
+    // Reversed extrusion, sketch on the end face: the end face lies on the
+    // negative side of the plane of the sketch.
+    let end_of_reversed = ([0.0, 0.0, -1.0], [0.0, 0.0, -10.0]);
+    let start_of_reversed = ([0.0, 0.0, 1.0], [0.0, 0.0, 0.0]);
+    let end_of_normal = ([0.0, 0.0, 1.0], [0.0, 0.0, 10.0]);
+    let start_of_normal = ([0.0, 0.0, -1.0], [0.0, 0.0, 0.0]);
+
+    let result = decode(T05A);
+    let ir = result.ir();
+    no_unresolved_selection(&result);
+    assert_sketch_on(ir, "Sketch3", end_of_reversed);
+    assert_eq!(role_at(ir, end_of_reversed), Some(GenerationRole::End));
+    assert_eq!(role_at(ir, start_of_reversed), Some(GenerationRole::Start));
+
+    let result = decode(T05B);
+    let ir = result.ir();
+    no_unresolved_selection(&result);
+    assert_sketch_on(ir, "Sketch3", end_of_normal);
+    assert_eq!(role_at(ir, end_of_normal), Some(GenerationRole::End));
+    assert_eq!(role_at(ir, start_of_normal), Some(GenerationRole::Start));
+
+    // A sketch on the start face of the reversed extrusion.
+    let result = decode(T05C);
+    let ir = result.ir();
+    no_unresolved_selection(&result);
+    assert_sketch_on(ir, "Sketch3", start_of_reversed);
+    assert_eq!(role_at(ir, start_of_reversed), Some(GenerationRole::Start));
+    assert_eq!(role_at(ir, end_of_reversed), Some(GenerationRole::End));
+}
+
+#[test]
+fn the_lateral_faces_of_an_extrusion_are_its_sides() {
+    let result = decode(T01A);
+    let ir = result.ir();
+    for face in [PLUS_X, MINUS_X, PLUS_Y, MINUS_Y] {
+        assert_eq!(role_at(ir, face), Some(GenerationRole::Side));
+    }
+}
