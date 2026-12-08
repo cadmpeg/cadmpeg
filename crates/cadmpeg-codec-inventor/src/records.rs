@@ -10,6 +10,7 @@ use cadmpeg_ir::unknown::part::{Cause, Part};
 use crate::layout::meta_body_prefix as meta_prefix;
 use crate::layout::meta_type_descriptor as type_desc;
 
+pub(crate) mod long_references;
 pub(crate) mod references;
 
 const SECTION_COUNT: usize = 11;
@@ -141,6 +142,7 @@ pub(crate) struct MetaTables<'a> {
     pub(crate) terminal_id: [u8; 16],
     pub(crate) block_table: PartOutcome<'a>,
     pub(crate) type_table: PartOutcome<'a>,
+    pub(crate) long_references: Vec<long_references::Entry>,
     pub(crate) references: [ReferenceTable<'a>; 3],
 }
 
@@ -151,17 +153,30 @@ pub(crate) struct RseRecordFrame<'a> {
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
+    /// The stored payload bytes when `payload` holds a derived grammar form.
+    stored_payload: Option<View<'a>>,
     trailing_length_written: bool,
     pub(crate) trailer: View<'a>,
 }
 
-impl RseRecordFrame<'_> {
+impl<'a> RseRecordFrame<'a> {
+    /// The payload bytes as the bulk stream stores them.
+    pub(crate) fn stored(&self) -> View<'a> {
+        self.stored_payload.unwrap_or(self.payload)
+    }
+
+    /// Replaces the grammar payload with `derived` and keeps the stored bytes.
+    pub(crate) fn derive_payload(&mut self, derived: View<'a>) {
+        self.stored_payload = Some(self.stored());
+        self.payload = derived;
+    }
+
     pub(crate) fn type_index(&self) -> Result<u8, CodecError> {
         u8::try_from(self.selector & 0xff)
             .map_err(|_| CodecError::Malformed("RSe selector low byte exceeds u8".into()))
     }
     pub(crate) fn payload_len(&self) -> Result<u32, CodecError> {
-        u32::try_from(self.payload.window().len())
+        u32::try_from(self.stored().window().len())
             .map_err(|_| CodecError::Malformed("RSe payload length exceeds u32".into()))
     }
     pub(crate) fn trailing_payload_len(&self) -> Result<u32, CodecError> {
@@ -175,8 +190,22 @@ impl RseRecordFrame<'_> {
 
 #[derive(Debug)]
 pub(crate) struct RseRecordTable<'a> {
+    /// The records that the record grammars read.
     pub(crate) records: Vec<RseRecordFrame<'a>>,
+    /// The `PmDc` records of a segment major version with class-offset words
+    /// that have no class-offset layout. They keep their stored bytes and their
+    /// identity, and no record grammar reads them.
+    pub(crate) unread: Vec<RseRecordFrame<'a>>,
     pub(crate) stream_trailer: View<'a>,
+}
+
+impl<'a> RseRecordTable<'a> {
+    /// Every framed record, read or unread, in ordinal order.
+    pub(crate) fn all_records(&self) -> Vec<&RseRecordFrame<'a>> {
+        let mut all = self.records.iter().chain(&self.unread).collect::<Vec<_>>();
+        all.sort_by_key(|record| record.ordinal);
+        all
+    }
 }
 
 // resource-cap: MAX_METADATA_SECTION_ENTRIES = 2
@@ -401,6 +430,7 @@ pub(crate) fn parse_meta_tables<'a>(
         block_table,
         type_table,
         references,
+        long_references: Vec::new(),
     })
 }
 
@@ -514,6 +544,7 @@ pub(crate) fn frame_bulk_records<'a>(
             type_id: descriptor.id,
             payload_offset,
             payload,
+            stored_payload: None,
             trailing_length_written: trailing_payload_len != 0,
             trailer,
         });
@@ -532,6 +563,7 @@ pub(crate) fn frame_bulk_records<'a>(
     Ok((
         RseRecordTable {
             records,
+            unread: Vec::new(),
             stream_trailer,
         },
         trailer,

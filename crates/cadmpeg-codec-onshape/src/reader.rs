@@ -19,6 +19,7 @@ mod refusal;
 mod regions;
 mod selection;
 pub(in crate::reader) mod sketch;
+mod snapshot;
 mod sweep;
 mod thin;
 pub(super) mod topology;
@@ -35,8 +36,6 @@ use cadmpeg_ir::unknown::part::{record_given_up, Cause, GivenUpPart};
 
 type Mapping<T> = Result<T, String>;
 pub(super) const ROWS: usize = 10_000;
-/// The refusal of a bundle whose manifest states `"consistent": false`.
-pub(super) const INCONSISTENT: &str = "Onshape bundle is marked inconsistent: its files do not reflect one microversion; fetch it again, or use a version link";
 /// Nesting limit of referenced Part Studios.
 // resource-cap: MAX_REFERENCE_DEPTH = 2
 pub(super) const MAX_REFERENCE_DEPTH: usize = 7;
@@ -424,7 +423,11 @@ pub(super) fn read(
     crate::dialect::validate(manifest)?;
     report.schema = manifest["schema"].as_str().map(str::to_owned);
     match manifest.get("consistent") {
-        Some(Value::Bool(false)) => return Err(Error::Refused(INCONSISTENT.into())),
+        Some(Value::Bool(false)) => report.push_coded(
+            "manifest.json",
+            OnshapeLossCode::RecordMalformed,
+            "bundle consistency is false; each response is admitted against the pin of its owning manifest",
+        ),
         Some(Value::Bool(true)) | None => {}
         Some(_) => {
             return Err(Error::Decode(
@@ -667,9 +670,10 @@ fn studio_in(
         }
     } else {
         if features.is_empty() {
-            return Err(Error::Refused(
-                "Onshape bundle has no history or final geometry".into(),
-            ));
+            return Err(Error::Refused {
+                message: "Onshape bundle has no history or final geometry".into(),
+                schema: report.schema.clone(),
+            });
         }
         if features.iter().any(|feature| {
             suppression(feature) != Ok(true)
