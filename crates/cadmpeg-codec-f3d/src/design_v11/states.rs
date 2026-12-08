@@ -68,6 +68,7 @@ use cadmpeg_ir::design::ids::EvaluationId;
 use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
+use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::native::native_record_id;
 use cadmpeg_ir::report::loss::LossNote;
@@ -84,7 +85,8 @@ use crate::loss::F3dLossCode;
 use crate::records::bodies::DesignBodyBinding;
 use crate::records::feature::scope::DesignScopeTailFlags;
 
-use super::Sources;
+use super::records::Records;
+use super::Walk as Inputs;
 use crate::ids::document_prefix;
 
 #[cfg(test)]
@@ -134,8 +136,9 @@ pub(super) struct Tail<'a> {
 /// The scope tails of the timeline items, keyed by stream and record index.
 pub(super) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
-/// Pushes to `ir` the evaluations of the stored states of `scope`, and to
-/// `losses` a note for each state it does not state. Returns the native
+/// Pushes to `ir` the evaluations of the stored states of `scope`, read from
+/// `records` and `walk`, and to `losses` a note for each state it does not
+/// state. Returns the native
 /// records that the evaluations reference and the document does not hold.
 /// The walk runs as a task of `ctx`: where it fails, or its charges reach a
 /// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
@@ -143,7 +146,8 @@ pub(super) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 pub(super) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
-    sources: &Sources<'_>,
+    records: &Records,
+    walk: &Inputs<'_>,
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
@@ -156,15 +160,15 @@ pub(super) fn project(
     let read = Reader {
         ctx: &local,
         ir,
-        fidelity: sources.fidelity,
+        fidelity: walk.fidelity,
         scope,
         tails,
-        pairs: sources.history_owners,
-        bindings: &sources.records.design_body_bindings,
-        body_states: &sources.records.body_states,
+        pairs: walk.history_owners,
+        bindings: &records.design_body_bindings,
+        body_states: &records.body_states,
         losses: &mut found,
     }
-    .read(sources.scan, &mut evaluations, &mut carried);
+    .read(walk.scan, &mut evaluations, &mut carried);
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
     let outcome = match read {
         _ if local.resource_refusal().is_some() => Err(unfit()),
@@ -1209,18 +1213,27 @@ fn held<'b>(
     (held, inherited)
 }
 
-/// The loss of the current bodies `inherited` of the scope `definition`,
-/// which lie in no history.
-fn inherited_bodies(
-    definition: &ProductDefinitionId,
-    inherited: &BTreeSet<&str>,
-) -> Option<LossNote> {
-    (!inherited.is_empty()).then(|| {
-        F3dLossCode::HistoryStateBodyInherited.note(format!(
+/// The losses of the current bodies `inherited` of the scope `definition`,
+/// which lie in no history of its document: those of the other documents of
+/// its archive, and the others.
+fn inherited_bodies(definition: &ProductDefinitionId, inherited: &BTreeSet<&str>) -> Vec<LossNote> {
+    let (members, own): (Vec<&str>, Vec<&str>) = inherited
+        .iter()
+        .partition(|body| !document_prefix(body).is_empty());
+    let mut out = Vec::new();
+    if !members.is_empty() {
+        out.push(F3dLossCode::HistoryStateMemberBodyInherited.note(format!(
+            "scope {definition}: the states after its timeline items hold the current bodies {} as the current geometry does, also before the item that places them: they lie in other documents of the archive.",
+            join(members)
+        )));
+    }
+    if !own.is_empty() {
+        out.push(F3dLossCode::HistoryStateBodyInherited.note(format!(
             "scope {definition}: the states after its timeline items hold the current bodies {} as the current geometry does, also before the item that makes them: they lie in no model blob with a history, and no timeline item is joined to them.",
-            join(inherited.iter().copied())
-        ))
-    })
+            join(own)
+        )));
+    }
+    out
 }
 
 /// `items`, separated by commas.
@@ -1897,7 +1910,9 @@ impl<'r> Reader<'r, '_> {
 
     /// Pushes the loss of each admission note of `sources` whose record
     /// `records` states from the state, where the current geometry holds
-    /// no equal record, keyed by the evaluation `evaluation` (§3.2).
+    /// no equal record, keyed by the evaluation `evaluation` (§3.2). Where
+    /// `records` states such a helix curve, pushes one loss for each source
+    /// whose decode states helix axes.
     fn notes(
         &mut self,
         records: &Topology,
@@ -1905,6 +1920,23 @@ impl<'r> Reader<'r, '_> {
         sources: &[&Source],
         evaluation: &EvaluationId,
     ) {
+        let helices = records
+            .procedural_curves
+            .iter()
+            .filter(|curve| matches!(curve.definition(), ProceduralCurveDefinition::Helix(_)))
+            .map(|curve| curve.id.as_str())
+            .collect::<HashSet<_>>();
+        if !helices.is_empty() && !stated(records, current, &helices).is_empty() {
+            for source in sources
+                .iter()
+                .filter(|source| source.helix_axes_assumed > 0)
+            {
+                self.losses.push(F3dLossCode::HelixAxisAssumed.note(format!(
+                    "{evaluation}: {} helix curve record(s) of the stored state store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                    source.helix_axes_assumed
+                )));
+            }
+        }
         let noted = sources
             .iter()
             .flat_map(|source| &source.notes)

@@ -207,7 +207,7 @@ Confirmed faces drop `reading`/`candidates`. Conflicting faces report `consisten
 
 ### Procedural carriers
 
-Curve-bounded constructions inherit their support chart. Simple NURBS-directrix extrusions evaluate directly (`directrix(u) + v * vec`). Exact constructions measure on their solved cache; other constructions measure on a solved cache carrying a fit tolerance (added to `model_uncertainty`). All other procedural carriers return `carrier.procedural-unevaluated`.
+Curve-bounded constructions inherit their support chart. Simple NURBS-directrix extrusions evaluate directly (`directrix(u) + v * vec`). Exact constructions measure on their solved cache; other constructions measure on a solved cache carrying a fit tolerance (added to `model_uncertainty`). Other procedural surfaces are sampled (Procedural carrier sampling, below); a carrier that has no chart after that returns `carrier.procedural-unevaluated`.
 
 ## Extents and boxes
 
@@ -279,7 +279,7 @@ Writer round-trip tests compare measured geometry via `cadmpeg_measure::test_sup
 
 ## Check findings
 
-`cadmpeg check` (and the check stage of `convert`) adds geometric findings as `warning` (or `info` for `measurement_incomplete`). These findings leave the exit status unchanged and never trigger decoder or export admission routes ([admissibility-routes.md](admissibility-routes.md)):
+`cadmpeg check` adds geometric findings as `warning` (or `info` for `measurement_incomplete`). These findings leave the exit status unchanged and never trigger decoder or export admission routes ([admissibility-routes.md](admissibility-routes.md)), so the check stage of `convert` runs them only under `--geometry-findings`; it always runs the declared-quantity comparisons below:
 
 | Check | Entity | Related | Defect |
 | --- | --- | --- | --- |
@@ -298,6 +298,21 @@ The findings pass resolves face boundaries/regions/witnesses, integrates areas a
 - `validation` (or absent `basis`) disagreement -> `declared_measure` error (fails check).
 - `cache` disagreement -> `declared_measure` warning.
 - Unresolved target, empty class, assembly target, or unavailable measurement (including wetted area on voided bodies) -> `declared_measure` warning.
+
+## Procedural carrier sampling
+
+A procedural surface without an admitted measurement chart uses the IR's
+parameter-preserving surface sampler. The STEP writer uses the same sampler.
+A successful fit supplies a NURBS chart. Its sampled residual limit enters
+the face's model uncertainty. An unsuccessful fit retains the carrier's
+unavailable reason. A session resource refusal ends the measurement. A
+curve-bounded construction whose own boundary is the outer boundary is not
+sampled: its stored pcurves bound only its holes, so they do not give the
+patch domain, and the carrier keeps `carrier.procedural-unevaluated`.
+
+Sampling has the IR sampler's shared evaluation, sample and pole limits.
+The reported measurement work covers chart integration and boundary work;
+it excludes sampler work. Existing charts retain their evaluation path.
 
 ## Pass allowance and reader duties
 

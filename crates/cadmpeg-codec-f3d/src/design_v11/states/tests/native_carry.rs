@@ -36,6 +36,7 @@ fn a_late_native_conflict_discards_its_staged_carriers_and_keeps_the_accepted_pr
             },
             unknowns,
             notes: Vec::new(),
+            helix_axes_assumed: 0,
             sequence: 0,
             dirty: None,
         }
