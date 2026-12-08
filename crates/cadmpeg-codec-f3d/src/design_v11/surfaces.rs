@@ -122,28 +122,35 @@ pub(super) fn unstitch(
     }))
 }
 
-/// The prologue separates the member faces of `group`: it names the group,
-/// one new body for each face member, at most one consumed body, and the
-/// consumed body that chain selection implies.
+/// The prologue separates the member faces of `group`: the ordered-reference
+/// table holds the group and its distinct face members alone, and the prologue
+/// names the group, one new body for each member, and at most one consumed
+/// body, which chain selection requires. No record plays two of these parts.
 fn separates_group(
     stored: &DesignUnstitchOperation,
     group: &DesignConstructionOperandGroup,
     source: &Source<'_>,
 ) -> bool {
-    let mut named: BTreeSet<u32> = group.members().iter().map(|member| member.value).collect();
-    named.insert(group.record_index);
-    named.extend(stored.consumed_bodies.iter().map(|body| body.value));
-    let new_bodies = stored
-        .separated_bodies
+    let members = group.members();
+    let tabled = source
+        .scope
+        .reference_members()
+        .values()
+        .eq(std::iter::once(&group.record_index).chain(members.iter().map(|member| &member.value)));
+    let mut named = BTreeSet::from([group.record_index]);
+    let distinct = members
         .iter()
-        .all(|body| named.insert(body.value));
-    let faces = group
-        .members()
+        .map(|member| member.value)
+        .chain(stored.consumed_bodies.iter().map(|body| body.value))
+        .chain(stored.separated_bodies.iter().map(|body| body.value))
+        .all(|record| named.insert(record));
+    let faces = members
         .iter()
         .all(|member| source.read.face(source.scope, member.value).is_some());
     stored.face_group.value == group.record_index
-        && stored.separated_bodies.len() == group.members().len()
-        && new_bodies
+        && stored.separated_bodies.len() == members.len()
+        && tabled
+        && distinct
         && faces
         && stored.consumed_bodies.len() <= 1
         && (!stored.chain_selection.value || !stored.consumed_bodies.is_empty())
