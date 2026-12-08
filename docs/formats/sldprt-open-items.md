@@ -1253,6 +1253,14 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Need.** Save one flipped distance mate and change only its dimension display, for example move the dimension text and reverse its arrows. Compare the word.
 
+### AS-09. Component mirror records
+
+**Question.** How does a component mirror record state a mirror with several seed components, an opposite-hand result and its relation to the seed, a second mirror feature, and the centre through which a copy is reversed?
+
+**Known.** `sldprt.md` §11.7 gives the declared record of a component mirror, its orientation codes for a copy, and the record of the component it makes. The seed array has a count. A class declaration occurs once in a stream; a later object of the class writes a class tag. The data object of an opposite-hand mirror holds the orientation code field and a document path or a configuration name. A u16 of unknown meaning precedes the orientation code. The plane reference has other bytes before and after the plane. Which stored value selects the bounding-box centre, the centre of mass, or the component origin as the centre of a copy is not known.
+
+**Need.** We must read these forms to state the operands of each mirror. Save an assembly with two Mirror Components features and one feature with two seed parts that have no symmetry, and compare the seed arrays and the made components. Save one part copy for each mirror type, with a part whose three centres differ, and compare the data objects. Save a copy of a turned seed across a plane that does not hold the assembly origin, and compare the plane reference. Save an opposite-hand mirror and compare the geometry of the new model with the seed model.
+
 ### EV-25. Turn sense of a partial revolution
 
 **Question.** Is the turn of a partial `moRevolution_c` or `moRevCut_c` whose reverse byte is `0` right-handed about the axis direction its record stores, or about another direction that agrees with it in the stored forms below, such as the drawn direction of the sketch line on the axis?
@@ -1675,7 +1683,7 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Question.** What do the words before the scalar record store in a revolution `moLineRef_w` record whose prefix the forms of `sldprt.md` §2 do not describe?
 
-**Known.** Each such record holds two `c7 cf ff ff` handle words, then a zero u32, a stream address, zero bytes, and the tail of `sldprt.md` §2 with its zero byte before a class declaration or an instance token. One prefix form has the source cell, the u32 values `0`, a nonzero variant, `1`, `0`, a nonzero stream address, a nonzero u32 eight bytes before the handles, and a zero stream address after the handles. Another has a source identifier and a nonzero identity with a null token and no `ff ff ff ff` word, in an interval that also declares an `moCompRefAxis_c` record. The decoder reads the axis from the tail of such a record and names the revolution under `feature.revolve-axis-record-prefix-unread`. Where the tails of several such records in one interval state different axes, the decoder takes no axis from them.
+**Known.** Each such record holds two `c7 cf ff ff` handle words, then a zero u32, a stream address, zero bytes, and the tail of `sldprt.md` §2 with its zero byte before a class declaration or an instance token. One prefix form has the source cell, the u32 values `0`, a nonzero variant, `1`, `0`, a nonzero stream address, a nonzero u32 eight bytes before the handles, and a zero stream address after the handles. Another has a source identifier and a nonzero identity with a null token and no `ff ff ff ff` word, in an interval that also declares an `moCompRefAxis_c` record. A three-handle addressed prefix (`sldprt.md` §2) also occurs in an interval that declares an `moCompRefAxis_c` reference before the handles; whether that reference names an axis feature independently of the profile source is not established. The decoder reads the axis from the tail of such a record and names the revolution under `feature.revolve-axis-record-prefix-unread`. Where the tails of several such records in one interval state different axes, the decoder takes no axis from them.
 
 **Need.** For each prefix form, the profile object its source cell names, compared with the profile the revolution consumes, and the record that the u32 before the handles addresses.
 
