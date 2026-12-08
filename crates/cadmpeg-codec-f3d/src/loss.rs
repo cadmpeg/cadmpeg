@@ -778,7 +778,6 @@ pub(crate) enum F3dLossCode {
     /// native options (DR-1250).
     FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
-    ReplaceFaceTangentChainAssumed,
     ReplaceFaceIdentityAssumed,
     ReplaceFaceFlaggedPrefixWordAssumed,
     SurfaceUntrimFrameAssumed,
@@ -1733,7 +1732,6 @@ impl F3dLossCode {
             }
             Self::FeatureRibWallFinishNative => "feature.rib-wall-finish-native",
             Self::ReplaceFaceFrameAssumed => "feature.replace-face-frame-assumed",
-            Self::ReplaceFaceTangentChainAssumed => "feature.replace-face-tangent-chain-assumed",
             Self::ReplaceFaceIdentityAssumed => "feature.replace-face-identity-assumed",
             Self::ReplaceFaceFlaggedPrefixWordAssumed => {
                 "feature.replace-face-flagged-prefix-word-assumed"
@@ -2421,7 +2419,6 @@ impl F3dLossCode {
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
-            | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
             | Self::SurfaceUntrimFrameAssumed
@@ -2955,7 +2952,6 @@ impl F3dLossCode {
             | Self::FeatureSilhouetteSplitPrefixUnparsed
             | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
-            | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
             | Self::SurfaceUntrimFrameAssumed
@@ -3623,7 +3619,6 @@ mod tests {
                 "feature.silhouette-split-prefix-unparsed",
                 "feature.rib-wall-finish-native",
                 "feature.replace-face-frame-assumed",
-                "feature.replace-face-tangent-chain-assumed",
                 "feature.replace-face-identity-assumed",
                 "feature.replace-face-flagged-prefix-word-assumed",
                 "feature.surface-untrim-frame-assumed",

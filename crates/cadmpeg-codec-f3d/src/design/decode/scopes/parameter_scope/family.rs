@@ -160,6 +160,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
         DesignFeatureKind::RemoveBody,
     ),
     (
+        "8BD31492-18F4-45C9-8512-D720CCFC2450",
+        DesignFeatureKind::ReplaceFace,
+    ),
+    (
         "693D6578-4BCE-44F8-B15A-2CE5162A23EE",
         DesignFeatureKind::ReverseNormal,
     ),
@@ -223,6 +227,10 @@ const FAMILIES: &[(&str, DesignFeatureKind)] = &[
     (
         "BF77AE1A-E8F6-43AB-A325-A2C984AF1C6B",
         DesignFeatureKind::SurfacePatch,
+    ),
+    (
+        "BB4EDD5D-0BE0-4E13-B667-365B7C99C972",
+        DesignFeatureKind::SurfaceRuled,
     ),
     (
         "16722593-7399-4963-9EB3-656FE1949577",
