@@ -89,7 +89,8 @@ fn a_right_hand_helix_runs_along_the_axis() {
             sweep.helix.shape
         );
     };
-    let (Dimension::Literal(pitch), Dimension::Literal(height)) = (pitch, height) else {
+    let (Some(Dimension::Literal(pitch)), Some(Dimension::Literal(height))) = (pitch, height)
+    else {
         panic!("expected literal values");
     };
     assert!((pitch.get() - 5.0).abs() <= EPS_VALUE);
@@ -255,8 +256,8 @@ fn radius_taper_converts_metres_to_millimetres() {
         taper:
             Some(cadmpeg_ir::design::ops::swept::HelixTaper::Radius(
                 cadmpeg_ir::design::ops::shared::Law::Linear {
-                    start: Dimension::Literal(start),
-                    end: Dimension::Literal(end),
+                    start: Some(Dimension::Literal(start)),
+                    end: Some(Dimension::Literal(end)),
                 },
             )),
         ..

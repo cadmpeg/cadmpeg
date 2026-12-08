@@ -20,11 +20,10 @@ use cadmpeg_ir::design::ops::swept::{
 };
 use cadmpeg_ir::design::options::{Hand, NativeOption, NativeOptions};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use cadmpeg_ir::design::names::CodecName;
 
@@ -202,8 +201,8 @@ fn helix(
             start: None,
             shape: HelixShape::Helix {
                 law: Some(HelixLaw::PitchHeight {
-                    pitch: positive_length(pitch, "pitch")?,
-                    height: positive_length(height, "height")?,
+                    pitch: Some(positive_length(pitch, "pitch")?),
+                    height: Some(positive_length(height, "height")?),
                 }),
                 taper,
             },
@@ -218,14 +217,14 @@ fn helix(
 fn taper(angle: f64, start_radius: f64, end_radius: f64) -> Result<Option<HelixTaper>, String> {
     let taper = if start_radius > 0.0 && end_radius > 0.0 {
         Some(HelixTaper::Radius(Law::Linear {
-            start: Dimension::Literal(
+            start: Some(Dimension::Literal(
                 Length::new(start_radius * MM_PER_M)
                     .ok_or_else(|| "the start radius is not finite".to_owned())?,
-            ),
-            end: Dimension::Literal(
+            )),
+            end: Some(Dimension::Literal(
                 Length::new(end_radius * MM_PER_M)
                     .ok_or_else(|| "the end radius is not finite".to_owned())?,
-            ),
+            )),
         }))
     } else if angle != 0.0 {
         Some(HelixTaper::Angle(Dimension::Literal(
