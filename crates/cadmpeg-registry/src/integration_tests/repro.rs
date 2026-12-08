@@ -136,6 +136,7 @@ fn repro_body_orientation_uses_the_composed_document_check() {
         &document,
         None,
         cadmpeg_measure::WorkProfile::Desktop,
+        crate::GeometryFindings::All,
     )
     .unwrap();
     let finding = report

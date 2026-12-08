@@ -362,7 +362,7 @@ Parsed by:
 
 Spec §3.1 · layout: byte offsets · size: 45 B
 
-Offsets are relative to the class-287 parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00.
+Offsets are relative to the parameter header through the compact expression length. The variable expression is followed by the exact five-byte trailer 00 00 00 00 00 or 00 00 00 01 00.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/decode/parameters.rs`
@@ -4721,6 +4721,26 @@ The block begins at primary indexed scope offset 77. Its final row is `(0, 0, 0,
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 128 | `matrix` | `f64[16]` | little | spec | stores a finite 16-value f64 matrix at offset 77 |
 
+## `typed_persistent_selection_prefix`
+
+Spec §Records of a sketch-driven Revolve · layout: byte offsets · size: 80 B
+
+Offsets are relative to the selection primary indexed header; the asset GUID payload follows the length field.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/operands/entity_selections.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+| 21 | 51 | `nested_reference` | `bytes[51]` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+| 72 | 4 | `asset_presence` | `u32` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+| 76 | 4 | `asset_uuid_length` | `u32` | little | spec | In a typed-reference stream the axis selection stores ten zero bytes, a 51-byte typed reference to record `A + 3` at offset 21, u32 `1` at offset 72, and the asset GUID at offset 76 |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed selection header occupies the first 11 bytes.
+
 ## `coil_compact_persistent_selection_prefix`
 
 Spec §3.1 · layout: byte offsets · size: 40 B
@@ -5330,6 +5350,41 @@ Parsed by:
 | 34 | 1 | `angle_reference_marker` | `u8` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 35 | 8 | `angle_record_index` | `u64` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
 | 43 | 2 | `trailing_zero` | `bytes[2]` | little | spec | The marked u64 reference at offset 34 has a two-byte zero trailing field |
+
+Unstated regions:
+
+- `0..11` (11 B): The indexed header is outside this field run.
+
+## `typed_unmarked_u32_one_revolve_scope_frame`
+
+Spec §3.1 · layout: byte offsets · size: 390 B
+
+Offsets are relative to the primary indexed header through the ordered-reference count. Every reference is the 51-byte typed local reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/path_feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `zero_run_10` | `bytes[10]` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 21 | 4 | `operation` | `u32` | little | spec | Offsets 11 through 20 are zero, offset 21 stores the result operation, offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 25 | 4 | `extent_kind` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 29 | 1 | `direction_kind` | `u8` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 30 | 4 | `u32_one` | `u32` | little | spec | offset 25 stores extent kind `2`, offset 29 stores direction kind `0`, and offset 30 stores u32 one |
+| 34 | 51 | `angle_reference` | `bytes[51]` | little | spec | A typed angle-owner reference at offset 34 |
+| 85 | 51 | `axis_group_reference` | `bytes[51]` | little | spec | A typed axis-group reference follows at offset 85 |
+| 136 | 1 | `start_null_slot` | `u8` | little | spec | a null slot at offset 136 |
+| 137 | 51 | `start_record_reference` | `bytes[51]` | little | spec | a typed start-record reference at offset 137 |
+| 188 | 1 | `profile_null_slot` | `u8` | little | spec | a null slot at offset 188 |
+| 189 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` at offset 189 |
+| 193 | 51 | `profile_group_reference` | `bytes[51]` | little | spec | a typed profile-group reference at offset 193 |
+| 244 | 4 | `result_node_count` | `u32` | little | spec | The result-body node count `1` is at offset 244 |
+| 248 | 51 | `result_node_reference` | `bytes[51]` | little | spec | a typed reference to the browser-node member of the result body follows at offset 248 |
+| 299 | 4 | `zero_u32` | `u32` | little | spec | A zero u32 at offset 299 |
+| 303 | 4 | `body_operand_group_count` | `u32` | little | spec | the body-operand group count `0` at offset 303 |
+| 307 | 76 | `zero_guid` | `bytes[76]` | little | spec | the LP-UTF16 zero GUID at offset 307 |
+| 383 | 3 | `zero_run_3` | `bytes[3]` | little | spec | Three zero bytes follow it, and the ordered-reference count `6` |
+| 386 | 4 | `ordered_reference_count` | `u32` | little | spec | the ordered-reference count `6` is at offset 386 |
 
 Unstated regions:
 
@@ -10710,7 +10765,7 @@ Parsed by:
 | 38 | 8 | `scalar` | `f64` | little | spec | The 76-byte tail |
 | 46 | 4 | `second_lane` | `u32` | little | spec | The 76-byte tail |
 | 50 | 11 | `second_reference` | `bytes[11]` | little | spec | The 76-byte tail |
-| 61 | 1 | `reference_prefix` | `u8` | little | spec | The 76-byte tail · value `0` |
+| 61 | 1 | `reference_prefix` | `u8` | little | spec | The 76-byte tail |
 | 62 | 1 | `reference_prefix_payload` | `bytes[1]` | little | spec | The 76-byte tail |
 | 63 | 11 | `third_reference` | `bytes[11]` | little | spec | The 76-byte tail |
 | 74 | 2 | `zero_tail` | `bytes[2]` | little | spec | The 76-byte tail |
@@ -10742,7 +10797,7 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 77 B
 
-Offsets are relative to the kind end; the optional reference and field tag select the 77-byte closure independently.
+Offsets are relative to the kind end; the slot form and the field width select the 77-byte closure independently.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
@@ -10762,11 +10817,36 @@ Parsed by:
 | 64 | 11 | `third_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 75 | 2 | `zero_tail` | `bytes[2]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 
+## `ordinary_rigid_group_null_tail_77`
+
+Spec §Assembly operands · layout: byte offsets · size: 77 B
+
+Offsets are relative to the kind end; the optional reference slot stores a null reference and the field has two bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `ordinal` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 4 | 15 | `zero_run` | `bytes[15]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 19 | 11 | `first_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 30 | 1 | `null_reference` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 31 | 4 | `previous_history_state_id` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 35 | 4 | `first_lane` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 39 | 8 | `scalar` | `f64` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 47 | 4 | `second_lane` | `u32` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 51 | 11 | `second_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 62 | 1 | `reference_prefix` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 63 | 1 | `reference_prefix_payload` | `u8` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 64 | 11 | `third_reference` | `bytes[11]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+| 75 | 2 | `zero_tail` | `bytes[2]` | little | spec | null-slot 77-byte tail: the final reference is at offset 64 and the two zero |
+
 ## `ordinary_rigid_group_tail_87`
 
 Spec §Assembly operands · layout: byte offsets · size: 87 B
 
-Offsets are relative to the kind end; the optional reference and field tag select the 87-byte closure independently.
+Offsets are relative to the kind end; the slot form and the field width select the 87-byte closure independently.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
@@ -10782,7 +10862,7 @@ Parsed by:
 | 49 | 8 | `scalar` | `f64` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 57 | 4 | `second_lane` | `u32` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 61 | 11 | `second_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
-| 72 | 1 | `reference_prefix` | `u8` | little | derived | Apply the independent reference and field-width choices to the tail grammar. · value `0` |
+| 72 | 1 | `reference_prefix` | `u8` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 73 | 1 | `reference_prefix_payload` | `bytes[1]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 74 | 11 | `third_reference` | `bytes[11]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
 | 85 | 2 | `zero_tail` | `bytes[2]` | little | derived | Apply the independent reference and field-width choices to the tail grammar. |
@@ -16173,6 +16253,56 @@ Record 0. Values are stated where every design agrees; the view block and the sc
 | 482 | 1 | `marker` | `u8` | little | spec | `base_feature_asset_settings` · value `1` |
 | 483 | 11 | `record_2` | `bytes[11]` | little | spec | `base_feature_asset_settings` |
 
+## `asset_settings_v18`
+
+Spec §Records of a Base Feature design · layout: byte offsets · size: 515 B
+
+Record 0 in the 515-byte form: the long run lies between the named-view slot and the lighting slot.
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `header` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 11 | 4 | `zero_a` | `bytes[4]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0]` |
+| 15 | 17 | `key` | `bytes[17]` | little | spec | `asset_settings_v18` · value `[13, 0, 0, 0, 65, 115, 115, 101, 116, 83, 101, 116, 116, 105, 110, 103, 115]` |
+| 32 | 6 | `zero_b` | `bytes[6]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0, 0, 0]` |
+| 38 | 11 | `unit_system` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 49 | 4 | `word_a` | `u32` | little | spec | `asset_settings_v18` · value `2` |
+| 53 | 5 | `zero_c` | `bytes[5]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0, 0]` |
+| 58 | 8 | `view_a_extent_0` | `f64` | little | spec | `asset_settings_v18` |
+| 66 | 8 | `view_a_extent_1` | `f64` | little | spec | `asset_settings_v18` |
+| 74 | 24 | `view_a_eye` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 98 | 4 | `view_a_marker` | `u32` | little | spec | `asset_settings_v18` · value `1` |
+| 102 | 24 | `view_a_target` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 126 | 24 | `view_a_up` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 150 | 4 | `view_count` | `u32` | little | spec | `asset_settings_v18` · value `1` |
+| 154 | 8 | `view_b_extent_0` | `f64` | little | spec | `asset_settings_v18` |
+| 162 | 8 | `view_b_extent_1` | `f64` | little | spec | `asset_settings_v18` |
+| 170 | 24 | `view_b_eye` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 194 | 4 | `view_b_marker` | `u32` | little | spec | `asset_settings_v18` · value `1` |
+| 198 | 24 | `view_b_target` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 222 | 24 | `view_b_up` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 246 | 24 | `front_a` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 270 | 24 | `up_a` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 294 | 1 | `flag_a` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 295 | 1 | `flag_b` | `u8` | little | spec | `asset_settings_v18` · value `1` |
+| 296 | 8 | `grid` | `f64` | little | spec | `asset_settings_v18` · value `1.8` |
+| 304 | 37 | `zero_d` | `bytes[37]` | little | spec | `asset_settings_v18` · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 341 | 8 | `grid_scale` | `f64` | little | spec | `asset_settings_v18` · value `1.0` |
+| 349 | 1 | `null_slot` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 350 | 11 | `named_views` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 361 | 1 | `zero_e` | `u8` | little | spec | `asset_settings_v18` · value `0` |
+| 362 | 11 | `settings_reference` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 373 | 4 | `zero_f` | `u32` | little | spec | `asset_settings_v18` · value `0` |
+| 377 | 11 | `settings_reference_b` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 388 | 11 | `lighting` | `bytes[11]` | little | spec | `asset_settings_v18` |
+| 399 | 24 | `scene_centre` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 423 | 24 | `scene_scale` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 447 | 8 | `scene_radius` | `f64` | little | spec | `asset_settings_v18` |
+| 455 | 24 | `front_b` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 479 | 24 | `up_b` | `f64[3]` | little | spec | `asset_settings_v18` |
+| 503 | 1 | `marker` | `u8` | little | spec | `asset_settings_v18` · value `1` |
+| 504 | 11 | `record_2` | `bytes[11]` | little | spec | `asset_settings_v18` |
+
 ## `base_feature_browser_entry`
 
 Spec §Records of a Base Feature design · layout: byte offsets · size: 115 B
@@ -16454,6 +16584,54 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 0 | 51 | `reference` | `bytes[51]` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
+
+## `class_323_two_sided_through_all_extrude_prefix`
+
+Spec §3.1 · layout: byte offsets · size: 140 B
+
+Offsets are relative to the primary indexed header. The complete frame is 474 bytes; its nine-reference table count is at offset 262.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/compact_through_all.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 11 | 9 | `zero_run_9` | `bytes[9]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 4 | `prefix_constant` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `1` |
+| 24 | 3 | `zero_run_3` | `bytes[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0]` |
+| 27 | 4 | `operation` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `2` |
+| 31 | 4 | `direction` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `2` |
+| 35 | 4 | `face_extend` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `0` |
+| 39 | 1 | `direction_reversed` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `0` |
+| 40 | 1 | `geometry_kind` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `1` |
+| 41 | 1 | `start_support` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `0` |
+| 42 | 3 | `normal_padding` | `bytes[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0]` |
+| 45 | 24 | `profile_normal` | `f64[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 69 | 3 | `absent_slots` | `bytes[3]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0]` |
+| 72 | 11 | `trailing_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 83 | 11 | `second_body_group_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 94 | 11 | `first_taper_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 105 | 1 | `absent_first_body_group` | `u8` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+| 106 | 4 | `first_side_extent` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `4` |
+| 110 | 9 | `extent_separator` | `bytes[9]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 119 | 4 | `second_side_extent` | `u32` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `4` |
+| 123 | 6 | `second_taper_padding` | `bytes[6]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes · value `[0, 0, 0, 0, 0, 0]` |
+| 129 | 11 | `second_taper_reference` | `bytes[11]` | little | spec | The class-323/263 two-sided through-all Extrude prefix is 140 bytes |
+
+## `class_323_two_sided_through_all_extrude_frame`
+
+Spec §3.1 · layout: byte offsets · size: 474 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 262 | 4 | `reference_count` | `u32` | little | spec | The frame is 474 bytes, with nine ordered references counted at offset 262 · value `9` |
+| 266 | 99 | `reference_table` | `bytes[99]` | little | spec | The frame is 474 bytes, with nine ordered references counted at offset 262 |
+
+Unstated regions:
+
+- `0..262` (262 B): Operation prefix and scope envelope.
+- `365..474` (109 B): History state, feature kind, and scope tail.
 
 ## `coil_matrix_boolean_section`
 
