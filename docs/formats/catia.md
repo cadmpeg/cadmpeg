@@ -759,6 +759,10 @@ pcurve can instead use `08 06 <q:u8>` for counts from 64 through 255. This form
 repeats the same count as `06 <q:u8>` after the knot array and the repeated
 definition-point count. With a one-byte extrapolation control, the sheet-owned channel header after the knots can instead be `14 <K:u16le>`. This three-byte header repeats the definition-point count `K`.
 
+The sheet-owned form with a compact array marker can use `14 <K:u16le>`
+after the knot array. This header supplies the repeated site count and
+precedes the first UV channel.
+
 The compact tag is separate from a physical file offset, record ordinal, allocation reference, and framed header token. Numeric equality supplies a candidate for an admitted typed identity relation; uniqueness and that relation's chart and endpoint invariants must also hold. Tags in separate factories or documents do not define a common identity.
 
 The complete consolidated A-family width-1/2/3 class-`34` surface and B-family width-1/2/3 class-`27`, `28`, `29`, `2a`, `2b`, and `2d` carrier payloads store geometry without their own persistent surface tag. The class-`2d` profile reference names its profile. A unique construction or geometric witness can bind one of these carriers as neutral support geometry. Such a binding does not assign `op1` to the carrier record. An unresolved support retains its tag and pcurve; numeric proximity and equal geometric loci do not supply the missing identity relation.
@@ -1120,7 +1124,21 @@ its zero Z component. Layout `c4 30` stores U's Z component and V's X and
 Y components. Four binary64 limits follow the directions. The payload
 `08 00 18` followed by the origin and both complete direction vectors
 defines an unrestricted plane. `08 e8 1d` followed by the origin uses
-the positive X and Y directions. For each layout, `P(U,V)=origin+U·X+V·Y`.
+the positive X and Y directions. Selector `08 68 1d` stores origin XYZ
+followed by V's signed Y component; U is positive X. The stored component
+has magnitude one. Selector `d4 a0` stores origin XYZ, U's X and Z
+components, and the four increasing bounds. U's Y component is zero and
+V is positive Y. Selector `d4 20` adds V's signed Y component between U
+and the bounds. Mask bit `80` supplies V's positive unit component; a
+clear bit stores that component. Selector `a4 00` stores origin XYZ,
+U XYZ, and V XZ. Selector `b4 50` stores origin XYZ, U's signed Y
+component, and V's signed Z component. Selector `d4 68` stores origin
+XYZ and V's signed Y component, with U along positive X. Selector
+`b4 de` stores origin X with implicit zero Y and Z, with U along
+positive Y and V along positive Z. Four bounds follow the stored
+direction components in these bounded layouts. For each layout,
+`P(U,V)=origin+U·u_axis+V·v_axis`. The [CATIA record layouts](../layouts/catia.md)
+give the fixed payload layouts.
 
 A sheet class-`38` ruled surface has two allocation references, one to a
 class-`39` guide jet and one to a profile pcurve. The reference lane starts
@@ -1163,6 +1181,10 @@ An eight-reference B-family class-`37` construction payload is `88 <allocation_r
 | `+12` | `bytes[2]` | construction terminal `01 05` |
 
 Reference zero is backward distance one to the preceding class-`32` rolling-ball carrier in the same contiguous logical record source. Retain each of the other seven references with its addressing form. The construction grammar alone does not assign a standard face ordinal or a higher-level geometric role to those references. The complete payload length is `1 + Σ reference_width + 14`. A complete construction payload does not by itself admit an owner chart or convert a count-framed owner into a fixed-nine owner.
+
+The eight-reference spherical construction selects a `B:2a` carrier as its
+first reference. Its tail is
+`0d 09 <controls:u8[2]> <zero:bytes[8]> 05 09`. Each control is `03` or `05`.
 
 - An admitted owner-chart relation supplies the carrier context for the inline parameter rectangle and validates its four sides against the framed parameter-point records, independently of the fixed-nine identity dialect.
 
