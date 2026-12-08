@@ -206,6 +206,6 @@ fn custom_first_keeps_the_face_sketch_and_extrude() {
         && loss
             .detail
             .contains("custom FeatureScript feature Custom base")));
-    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir, Vec::new()).unwrap();
+    let validation = cadmpeg_ir::validate::validate_neutral(&model.ir).unwrap();
     assert!(validation.is_ok());
 }
