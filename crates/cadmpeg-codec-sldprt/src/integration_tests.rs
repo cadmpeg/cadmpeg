@@ -3,6 +3,7 @@
 
 mod scan;
 
+mod component_mirrors;
 mod encode_sets;
 mod extrude_direction;
 mod mesh_bodies;

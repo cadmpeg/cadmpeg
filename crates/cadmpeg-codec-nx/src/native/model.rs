@@ -89,7 +89,8 @@ use super::features::construction_records::{
     feature_projected_curve_construction_strings, feature_projected_curve_references,
     feature_studio_post_branch_references, feature_surface_construction_references,
     feature_surface_construction_scalar_pairs, feature_surface_construction_strings,
-    feature_swp104_leading_branches, feature_thru_curve_construction_envelopes,
+    feature_swp104_leading_branches, feature_swp104_parameter_classes,
+    feature_thru_curve_construction_envelopes,
 };
 use super::features::enlarge::{
     feature_enlarge_construction_envelopes, FeatureEnlargeConstructionEnvelope,
@@ -466,6 +467,9 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
+    /// The parameter-class name of each `SWP104` leading branch, by the
+    /// operation-label id of its operation.
+    pub(super) feature_swp104_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_thru_curve_construction_branch_groups:
         Vec<FeatureThruCurveConstructionBranchGroup>,
     pub(super) feature_thru_curve_construction_envelopes: Vec<FeatureThruCurveConstructionEnvelope>,
@@ -1263,6 +1267,7 @@ impl NativeModel {
             &feature_surface_construction_payloads,
         )?;
         let feature_swp104_leading_branches = feature_swp104_leading_branches(container)?;
+        let feature_swp104_parameter_classes = feature_swp104_parameter_classes(container)?;
         let feature_thru_curve_construction_branch_groups =
             feature_thru_curve_construction_branch_groups(container)?;
         let feature_thru_curve_construction_envelopes =
@@ -1672,6 +1677,7 @@ impl NativeModel {
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
                 feature_swp104_leading_branches,
+                feature_swp104_parameter_classes,
                 feature_thru_curve_construction_branch_groups,
                 feature_thru_curve_construction_envelopes,
                 feature_extrude_profile_references,
