@@ -20,8 +20,8 @@ use cadmpeg_ir::units::UnitVector3;
 use crate::feature::maps::ProfileRead;
 use crate::feature::operation::operands::{ChamferSize, HoleEnd};
 use crate::feature::operation::{
-    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PathRead, PlaneTarget, SplitTool,
-    Termination, TrimSide,
+    BodyBoolean, CombineOp, Extent, ExtrudeOrigin, Operation, PlaneTarget, SplitTool, Termination,
+    TrimSide,
 };
 
 use super::selections::SketchData;
@@ -35,11 +35,20 @@ const NEXT_EXIT: &str = "the body that terminates the next-material exit is not 
 
 /// The design operation this record states, the loss reason, and whether an
 /// absent operand is unknown rather than a default.
+#[cfg(test)]
 pub(super) fn stated(
     operation: &Operation,
     sketches: SketchData<'_>,
 ) -> (FeatureOperation, Option<String>, bool) {
-    let reason = match project(operation, sketches) {
+    stated_with_nodes(operation, sketches, crate::feature::node::Nodes::EMPTY)
+}
+
+pub(super) fn stated_with_nodes(
+    operation: &Operation,
+    sketches: SketchData<'_>,
+    nodes: crate::feature::node::Nodes<'_>,
+) -> (FeatureOperation, Option<String>, bool) {
+    let reason = match project(operation, sketches, nodes) {
         Ok((stated, mut reasons)) => {
             reasons.extend(missing(operation).map(str::to_owned));
             let partial = !reasons.is_empty() || operation.marks_unstated();
@@ -57,56 +66,13 @@ pub(super) fn stated(
             if neutral.take().is_none() {
                 return (unresolved(operation), Some(reason.to_owned()), false);
             }
-            if let Ok((stated, mut reasons)) = project(&retry, sketches) {
+            if let Ok((stated, mut reasons)) = project(&retry, sketches, nodes) {
                 reasons.push(reason.to_owned());
                 return (stated, Some(reasons.join("; ")), true);
             }
         }
     }
     (unresolved(operation), Some(reason.to_owned()), false)
-}
-
-pub(super) fn stated_with_nodes(
-    operation: &Operation,
-    nodes: crate::feature::node::Nodes<'_>,
-    sketches: SketchData<'_>,
-) -> (FeatureOperation, Option<&'static str>, bool) {
-    fn complete(
-        operation: &Operation,
-        nodes: crate::feature::node::Nodes<'_>,
-        sketches: SketchData<'_>,
-    ) -> bool {
-        let dependency = match operation {
-            Operation::Bend(bend) => Some((&bend.plate, true)),
-            Operation::Corner { bend } => Some((bend, false)),
-            _ => None,
-        };
-        if let Some((id, plate)) = dependency {
-            let Some((_, source)) = nodes.stated().find(|(node, _)| &node.id == id) else {
-                return false;
-            };
-            if !matches!(
-                (plate, source),
-                (true, Operation::AttachedPlate { .. }) | (false, Operation::Bend(_))
-            ) {
-                return false;
-            }
-            if !complete(source, nodes, sketches) {
-                return false;
-            }
-        }
-        project(operation, sketches).is_ok()
-    }
-    if matches!(operation, Operation::Bend(_) | Operation::Corner { .. })
-        && !complete(operation, nodes, sketches)
-    {
-        return (
-            unresolved(operation),
-            Some("the attached sheet-metal dependency is unresolved"),
-            false,
-        );
-    }
-    stated(operation, sketches)
 }
 
 fn unresolved(operation: &Operation) -> FeatureOperation {
@@ -144,6 +110,10 @@ fn stored(bodies: &[cadmpeg_ir::ids::BodyId]) -> FeatureOperation {
 /// The operand of the record that its typed operation leaves out.
 fn missing(operation: &Operation) -> Option<&'static str> {
     match operation {
+        Operation::AttachedPlate {
+            attachment: crate::feature::operation::operands::EdgeRead::Native(_),
+            ..
+        } => Some("the attached plate has an attachment edge outside the v11 wall contract"),
         Operation::Chamfer {
             size: ChamferSize::Unread { .. },
             ..
@@ -180,6 +150,7 @@ fn extrusion_termination_unread(extent: &Extent) -> bool {
 fn project(
     operation: &Operation,
     sketches: SketchData<'_>,
+    nodes: crate::feature::node::Nodes<'_>,
 ) -> Projected<(FeatureOperation, Vec<String>)> {
     let value = match operation {
         Operation::Combine {
@@ -319,12 +290,12 @@ fn project(
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
-        Operation::Sweep { profile, path } => FeatureOperation::Sweep(Box::new(new::Sweep {
+        Operation::Sweep { profile, path, op } => FeatureOperation::Sweep(Box::new(new::Sweep {
             section: new::SweepSection::Profile(selections::state_profile(
                 Some(profile),
                 sketches,
             )?),
-            path: path_selection(path)?,
+            path: selections::path_read(path)?,
             controls: new::SweepControls {
                 orientation: None,
                 twist: None,
@@ -338,7 +309,7 @@ fn project(
                 end: None,
             },
             transition: None,
-            output: swept::output(BodyBoolean::NewBody, Some(true)),
+            output: swept::output(*op, Some(true)),
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
@@ -427,7 +398,7 @@ fn project(
         | Operation::Corner { .. }
         | Operation::Unfold { .. }
         | Operation::Refold => FeatureOperation::SheetMetal(Box::new(SheetMetal {
-            kind: sheet_metal::kind(operation, sketches)?,
+            kind: sheet_metal::kind(operation, sketches, nodes)?,
             native_options: BTreeMap::default(),
             source_settings: BTreeMap::default(),
         })),
@@ -548,10 +519,6 @@ fn plane_of(
     cadmpeg_ir::design::construction::Construction<cadmpeg_ir::design::construction::kinds::Plane>,
 > {
     swept::plane(target.plane, target.native.as_str(), Some(target.source))
-}
-
-fn path_selection(path: &PathRead) -> Projected<cadmpeg_ir::design::selection::OrderedSelection> {
-    selections::path_read(path)
 }
 
 fn kept(side: TrimSide) -> Option<body_ops::Kept<Dimension<bool>>> {

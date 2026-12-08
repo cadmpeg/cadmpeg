@@ -694,6 +694,11 @@ pub(super) fn bind_historical_edge_operand<'a>(
             operand.resolved_edge_slot = Some(edge.slot);
             return Ok(edge.inferred);
         }
+        operand.resolved_edge_slot = super::reference_edge::fan_pair_common_edge(
+            operand.recipe_structure.as_ref(),
+            &operand.recipe_reference_contexts,
+            &operand.transition_deleted_edge_slots,
+        );
     }
     Ok(false)
 }

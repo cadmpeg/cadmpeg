@@ -533,6 +533,10 @@ impl AsmHistoricalTransition {
                     &old_topology.surface_planes,
                     &new.surface_planes,
                 )?,
+                surface_cones: AsmHistoricalRowDelta::between(
+                    &old_topology.surface_cones,
+                    &new.surface_cones,
+                )?,
                 surface_axes: AsmHistoricalRowDelta::between(
                     &old_topology.surface_axes,
                     &new.surface_axes,
@@ -724,6 +728,9 @@ impl AsmHistoricalTransition {
         self.rows
             .surface_planes
             .apply_inner(&mut topology.surface_planes, trusted_sorted)?;
+        self.rows
+            .surface_cones
+            .apply_inner(&mut topology.surface_cones, trusted_sorted)?;
         self.rows
             .surface_axes
             .apply_inner(&mut topology.surface_axes, trusted_sorted)?;
@@ -1054,6 +1061,7 @@ impl AsmHistoricalRowsDelta {
         self.edge_envelopes = AsmHistoricalEnvelopeCache::default();
         self.surface_radii = AsmHistoricalRowDelta::default();
         self.surface_axes = AsmHistoricalRowDelta::default();
+        self.surface_cones = AsmHistoricalRowDelta::default();
         self.persistent_subentity_tags = AsmHistoricalRowDelta::default();
         self.body_regions = AsmHistoricalRowDelta::default();
         self.region_shells = AsmHistoricalRowDelta::default();
@@ -1163,6 +1171,7 @@ fn reserve_topology_prefix(
     reserve_rows!(surface_cylinders);
     reserve_rows!(surface_planes);
     reserve_rows!(surface_axes);
+    reserve_rows!(surface_cones);
     reserve_rows!(curve_axes);
     reserve_rows!(body_regions);
     reserve_rows!(region_shells);
@@ -1591,8 +1600,7 @@ impl AsmHistory {
         result
     }
 
-    /// Revisions of topology slots for independent reconstruction tests.
-    #[cfg(test)]
+    /// Revisions of topology slots.
     pub(crate) fn entity_versions(&self, state: &AsmDeltaState) -> Vec<AsmEntityVersion> {
         let Some(topology) = self.topology(state) else {
             return Vec::new();

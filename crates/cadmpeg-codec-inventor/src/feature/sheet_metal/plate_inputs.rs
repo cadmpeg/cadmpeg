@@ -241,8 +241,8 @@ pub(in crate::feature) fn read(
 mod tests {
     use super::*;
     use crate::feature::edge_selection::geometry::EdgeGeometry;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::math::Point3;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::units::UnitVector3;
 
     fn edge(end: f64) -> SelectedEdge {

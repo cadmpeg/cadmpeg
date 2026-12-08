@@ -17,8 +17,6 @@ use crate::loss::InventorLossCode;
 mod body;
 mod recorded;
 mod selections;
-#[cfg(test)]
-mod sheet_metal;
 mod swept;
 
 pub(super) use selections::edge_witness;
@@ -86,12 +84,12 @@ pub(super) fn project(
         ctx.charge_entities(1, "project Inventor v11 operation")?;
         let (mut operation, reason, partial) = recorded::stated_with_nodes(
             recorded,
-            reads.nodes,
             selections::SketchData {
                 sketches: &reads.sketches.sketches,
                 entities: &reads.sketches.entities,
                 arrangements: Some(&arrangements),
             },
+            reads.nodes,
         );
         if withhold_planes(&mut operation, &tolerances) {
             losses.push(InventorLossCode::FeatureDesignOperationNative.note(format!(

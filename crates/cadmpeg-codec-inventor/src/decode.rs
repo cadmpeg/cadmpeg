@@ -74,7 +74,9 @@ fn decode_container<'a>(
     let mut assembly_inventory = crate::assembly::inventory(ctx, &container.rse)?;
     let mut presentation_inventory = crate::presentation::inventory(ctx, &container.rse)?;
     let design_inventory = crate::design::inventory(ctx, &container.rse)?;
-    let sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
+    let mut sketch_inventory = crate::sketch::inventory(ctx, &container.rse)?;
+    let spatial_inventory = crate::sketch::spatial::inventory(ctx, &container.rse)?;
+    sketch_inventory.issues.extend(spatial_inventory.issues);
     let feature_inventory = crate::feature::inventory(ctx, &container.rse)?;
     let mut ir = CadIr::empty();
     // Design projection derives only design-class records (features,
@@ -543,6 +545,9 @@ fn decode_container<'a>(
     namespace.set_arena(ctx, "pm_dc_model_roots", &design_inventory.model_roots)?;
     namespace.set_arena(ctx, "design_record_issues", &design_inventory.issues)?;
     namespace.set_arena(ctx, "pm_dc_sketches", &sketch_inventory.sketches)?;
+    if !spatial_inventory.records.is_empty() {
+        namespace.set_arena(ctx, "pm_dc_spatial_sketches", &spatial_inventory.records)?;
+    }
     namespace.set_arena(ctx, "pm_dc_sketch_entities", &sketch_inventory.entities)?;
     namespace.set_arena(ctx, "pm_dc_transforms", &sketch_inventory.transforms)?;
     namespace.set_arena(ctx, "pm_dc_directions", &sketch_inventory.directions)?;
@@ -1005,6 +1010,7 @@ fn decode_container<'a>(
                     &joined,
                     &feature_inventory,
                 );
+                losses.extend(state_helix_losses(&decoded_states));
             }
             losses.extend(crate::feature::body_selection::native_losses(
                 &results,
@@ -1151,14 +1157,7 @@ fn decode_container<'a>(
                 )?);
             }
         }
-        if kernel_stats.unknown_surface_faces() != 0 {
-            losses.push(
-                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                    "{} face(s) use procedural surfaces without a decoded carrier.",
-                    kernel_stats.unknown_surface_faces()
-                )),
-            );
-        }
+        losses.extend(kernel_stats_losses(&kernel_stats));
         for face in &kernel_unbounded_faces {
             losses.push(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!(
                 "ASM face record {} states no loop on a {}, which no face covers whole: face {} is stated partial.",
@@ -1270,6 +1269,9 @@ fn decode_container<'a>(
         ));
         losses.extend(composite_losses);
         losses.extend(crate::feature::unrecognized_class_losses(read));
+        if document_kind == DocumentKind::Part {
+            losses.extend(crate::feature::face_draft::assumed_family_losses(read));
+        }
         losses.extend(crate::feature::stitch::losses(
             projected_operations
                 .values()
@@ -1315,6 +1317,9 @@ fn decode_container<'a>(
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
             read,
             &unresolved.refused_surface_lofts,
+        ));
+        losses.extend(crate::feature::loft_sweep::native_path_losses(
+            projected_operations.values(),
         ));
         let partial_threads = projected_operations
             .values()
@@ -1381,9 +1386,6 @@ fn decode_container<'a>(
                 unresolved.sketch_construction
             )));
         }
-        losses.extend(crate::sketch::axis_distance_loss(
-            unresolved.sketch_axis_distances,
-        ));
         losses.extend(crate::sketch::carrier_conflict_loss(
             unresolved.sketch_carrier_conflicts,
         ));
@@ -1700,6 +1702,10 @@ fn decode_container<'a>(
             sketch_inventory.sketches.len(),
         ),
         (
+            crate::coverage::PM_DC_SPATIAL_SKETCHES,
+            spatial_inventory.records.len(),
+        ),
+        (
             crate::coverage::PM_DC_SKETCH_ENTITIES,
             sketch_inventory.entities.len(),
         ),
@@ -2005,7 +2011,6 @@ struct UnresolvedDesign {
     profile_bodies: usize,
     profile_losses: Vec<cadmpeg_ir::report::loss::LossNote>,
     sketch_construction: usize,
-    sketch_axis_distances: usize,
     sketch_carrier_conflicts: usize,
     sketch_degenerate_lines: usize,
     sketch_rounded_lines: usize,
@@ -2093,7 +2098,6 @@ fn project_design(
             profile_bodies: profile_bodies.undecoded,
             profile_losses: profile_bodies.bounded,
             sketch_construction: sketches.unresolved_construction,
-            sketch_axis_distances: sketches.native_axis_distances,
             sketch_carrier_conflicts: sketches.native_carrier_conflicts,
             sketch_degenerate_lines: sketches.native_degenerate_lines,
             sketch_rounded_lines: sketches.native_rounded_lines,
@@ -3392,6 +3396,41 @@ fn hex(bytes: &[u8]) -> String {
         push_hex(&mut output, *byte);
     }
     output
+}
+
+/// One loss for each decoded history state whose decode states helix axes.
+fn state_helix_losses(
+    states: &std::collections::BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
+) -> impl Iterator<Item = LossNote> + '_ {
+    states
+        .iter()
+        .filter(|(_, state)| state.helix_axes_assumed != 0)
+        .map(|(ordinal, state)| {
+            InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+                "history state {ordinal}: {} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                state.helix_axes_assumed
+            ))
+        })
+}
+
+/// The losses of the kernel transfer that its stats count.
+fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    if stats.unknown_surface_faces() != 0 {
+        losses.push(
+            InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                "{} face(s) use procedural surfaces without a decoded carrier.",
+                stats.unknown_surface_faces()
+            )),
+        );
+    }
+    if stats.helix_axes_assumed != 0 {
+        losses.push(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+            "{} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+            stats.helix_axes_assumed
+        )));
+    }
+    losses
 }
 
 #[cfg(test)]

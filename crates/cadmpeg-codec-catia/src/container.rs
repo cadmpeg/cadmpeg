@@ -120,6 +120,7 @@ pub(crate) struct ExternalReference {
 #[derive(Debug, Default)]
 struct OuterContainerInventory {
     has_declarations: bool,
+    declared_classes: Vec<String>,
     resolved: Vec<OuterContainerDeclaration>,
 }
 
@@ -886,6 +887,8 @@ pub(crate) struct ContainerScan<'a> {
     pub(crate) census: Census,
     /// Identified storage variant.
     pub(crate) variant: Variant,
+    /// Classified V5 container document kind.
+    pub(crate) document_kind: V5DocumentKind,
     /// Selected coherent E5 stream in the root image.
     pub(crate) e5_record_range: Option<Range<usize>>,
 }
@@ -996,6 +999,11 @@ pub(crate) fn logical_record_streams<'scan>(
     scan: &'scan ContainerScan<'_>,
 ) -> Result<Vec<Cow<'scan, [u8]>>, CodecError> {
     let mut streams = Vec::new();
+    let unpacked_inner_start = scan
+        .inner
+        .as_ref()
+        .filter(|inner| !inner.descriptors.is_empty())
+        .map(|inner| inner.inner);
     for directory in [scan.outer.as_ref(), scan.inner.as_ref()]
         .into_iter()
         .flatten()
@@ -1017,6 +1025,24 @@ pub(crate) fn logical_record_streams<'scan>(
                 .filter(|descriptor| descriptor.name == "SurfacicReps"),
         );
         for descriptor in &directory.descriptors {
+            if !shared_directory {
+                if let Some(inner_start) = unpacked_inner_start {
+                    let encloses_inner = descriptor.extents.iter().any(|extent| {
+                        directory
+                            .inner
+                            .checked_add(index_from_u32(extent.phys_off))
+                            .and_then(|start| {
+                                start
+                                    .checked_add(index_from_u32(extent.phys_len))
+                                    .map(|end| start <= inner_start && inner_start < end)
+                            })
+                            .unwrap_or(false)
+                    });
+                    if encloses_inner {
+                        continue;
+                    }
+                }
+            }
             let shared =
                 if shared_directory && main.is_some_and(|main| std::ptr::eq(main, descriptor)) {
                     scan.main_data_stream()
@@ -1088,8 +1114,320 @@ fn contiguous_descriptor_range(
     Some(start..end)
 }
 
-/// Whether a byte prefix is a `.CATPart`: the `V5_CFV2\0` outer magic is unique
-/// to Dassault's container and is a conclusive signal on its own.
+/// High-level CATIA V5 `V5_CFV2` container document classification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum V5DocumentKind {
+    /// Mechanical part document (`.CATPart`).
+    CatPart,
+    /// Assembly product document (`.CATProduct`).
+    CatProduct,
+    /// Standalone graphical representation cache (`.cgr`).
+    Cgr,
+    /// Shape document (`.CATShape`).
+    CatShape,
+    /// 2D drawing document (`.CATDrawing`).
+    CatDrawing,
+    /// Recognized `V5_CFV2` container without enough framed declaration,
+    /// directory, or part-stream evidence to distinguish its document kind.
+    UnknownV5,
+    /// Not a `V5_CFV2` container.
+    NotV5,
+}
+
+impl V5DocumentKind {
+    /// Canonical document-kind label for summaries and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CatPart => "CATPart",
+            Self::CatProduct => "CATProduct",
+            Self::Cgr => "CGR",
+            Self::CatShape => "CATShape",
+            Self::CatDrawing => "CATDrawing",
+            Self::UnknownV5 => "unknown",
+            Self::NotV5 => "not-V5",
+        }
+    }
+
+    pub(crate) const fn is_non_part(self) -> bool {
+        matches!(
+            self,
+            Self::CatProduct | Self::Cgr | Self::CatShape | Self::CatDrawing
+        )
+    }
+}
+
+/// Library-facing read-only view over outer `V5_CFV2` logical streams and
+/// container declarations (no in-tree decode caller).
+#[derive(Debug, Clone)]
+pub struct V5OuterStreamView<'a> {
+    data: &'a [u8],
+    outer: Option<InnerDir>,
+    declarations: Vec<OuterContainerDeclaration>,
+    kind: V5DocumentKind,
+}
+
+impl<'a> V5OuterStreamView<'a> {
+    /// Parse the outer `V5_CFV2` container directory and metadata of `data`.
+    ///
+    /// Returns `None` when `data` does not start with the `V5_CFV2\0` signature.
+    #[must_use]
+    pub fn parse(data: &'a [u8]) -> Option<Self> {
+        if !data.starts_with(OUTER_MAGIC) {
+            return None;
+        }
+        let outer = parse_outer_stream_directory(data);
+        let inventory = outer
+            .as_ref()
+            .map(|dir| outer_container_inventory(data, dir))
+            .unwrap_or_default();
+        let kind = if outer.is_some() {
+            classify_v5_with_outer(data, outer.as_ref(), &inventory.declared_classes)
+        } else {
+            let classes = parse_framed_declaration_classes(data);
+            classify_v5_with_outer(data, None, &classes)
+        };
+        Some(Self {
+            data,
+            outer,
+            declarations: inventory.resolved,
+            kind,
+        })
+    }
+
+    /// Classified CATIA V5 document kind.
+    #[must_use]
+    pub fn document_kind(&self) -> V5DocumentKind {
+        self.kind
+    }
+
+    /// Ordered names of all catalogued outer logical streams.
+    #[must_use]
+    pub fn stream_names(&self) -> Vec<&str> {
+        self.outer
+            .as_ref()
+            .map(|dir| {
+                dir.descriptors
+                    .iter()
+                    .map(|descriptor| descriptor.name.as_str())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Reconstruct the raw logical bytes of an outer stream by descriptor name.
+    ///
+    /// When multiple descriptors share the same name, selects the uniquely
+    /// largest descriptor.
+    #[must_use]
+    pub fn stream_bytes(&self, name: &str) -> Option<Cow<'a, [u8]>> {
+        let outer = self.outer.as_ref()?;
+        stream_bytes_from_outer(self.data, outer, name)
+    }
+
+    /// Read-only access to the outer `Data` logical stream, when catalogued.
+    #[must_use]
+    pub fn data_stream(&self) -> Option<Cow<'a, [u8]>> {
+        self.stream_bytes("Data")
+    }
+
+    /// Read-only access to the outer `CATDocumentProperty` stream, when present.
+    #[must_use]
+    pub fn document_property_stream(&self) -> Option<Cow<'a, [u8]>> {
+        self.stream_bytes("CATDocumentProperty")
+    }
+
+    /// Read-only access to the declared `CATSeeBodyCont` stream, when uniquely present.
+    #[must_use]
+    pub fn see_body_stream(&self) -> Option<Cow<'a, [u8]>> {
+        self.declared_class_stream("CATSeeBodyCont")
+    }
+
+    /// Read-only access to the outer stream resolved for a uniquely declared
+    /// container class (such as `CATPrtCont`, `CATProdCont`, `CATSeeBodyCont`, or `CGMGeom`).
+    #[must_use]
+    pub fn declared_class_stream(&self, class_name: &str) -> Option<Cow<'a, [u8]>> {
+        let mut matching = self
+            .declarations
+            .iter()
+            .filter(|declaration| declaration.class_name == class_name);
+        let declaration = matching.next()?;
+        if matching.next().is_some() {
+            return None;
+        }
+        self.stream_bytes(&declaration.stream_name)
+    }
+
+    /// Read-only access to all outer streams resolved for a declared container class.
+    #[must_use]
+    pub fn declared_class_streams(&self, class_name: &str) -> Vec<Cow<'a, [u8]>> {
+        self.declarations
+            .iter()
+            .filter(|declaration| declaration.class_name == class_name)
+            .filter_map(|declaration| self.stream_bytes(&declaration.stream_name))
+            .collect()
+    }
+
+    /// Declared `(class_name, base_class, stream_name)` outer container entries.
+    #[must_use]
+    pub fn declared_containers(&self) -> Vec<(&str, &str, &str)> {
+        self.declarations
+            .iter()
+            .map(|declaration| {
+                (
+                    declaration.class_name.as_str(),
+                    declaration.base_class.as_str(),
+                    declaration.stream_name.as_str(),
+                )
+            })
+            .collect()
+    }
+
+    /// Decoded `LastSaveVersion` summary string (e.g. `V5R27 SP2 HF0`), when unique
+    /// inside the declared outer body `[P, D)`.
+    #[must_use]
+    pub fn last_save_version(&self) -> Option<String> {
+        let body = outer_body_range(self.data)?;
+        let segments = finjpl_segments(&body);
+        let version = last_save_version_in_segments(self.data, &segments)?;
+        Some(format!(
+            "V{}R{} SP{} HF{}",
+            version.version, version.release, version.service_pack, version.hot_fix
+        ))
+    }
+}
+
+fn stream_bytes_from_outer<'a>(
+    data: &'a [u8],
+    outer: &InnerDir,
+    name: &str,
+) -> Option<Cow<'a, [u8]>> {
+    let descriptor =
+        unique_largest_descriptor(outer.descriptors.iter().filter(|d| d.name == name))?;
+    if let Some(range) = contiguous_descriptor_range(descriptor, outer.inner, data.len()) {
+        return Some(Cow::Borrowed(&data[range]));
+    }
+    let bytes = reconstruct_logical_stream(data, descriptor, outer.inner);
+    (!bytes.is_empty()).then_some(Cow::Owned(bytes))
+}
+
+/// Library-facing classification of a byte slice or prefix into a [`V5DocumentKind`]
+/// (no in-tree caller; detection admits every `V5_CFV2` container).
+#[must_use]
+pub fn classify_v5_document(data: &[u8]) -> V5DocumentKind {
+    if !data.starts_with(OUTER_MAGIC) {
+        return V5DocumentKind::NotV5;
+    }
+    let outer = parse_outer_stream_directory(data);
+    if let Some(dir) = outer.as_ref() {
+        let inventory = outer_container_inventory(data, dir);
+        classify_v5_with_outer(data, Some(dir), &inventory.declared_classes)
+    } else {
+        let classes = parse_framed_declaration_classes(data);
+        classify_v5_with_outer(data, None, &classes)
+    }
+}
+
+fn contains_unprefixed_marker(data: &[u8], marker: &[u8], forbidden_prefix: u8) -> bool {
+    let mut search = 0;
+    while let Some(pos) = find_from(data, marker, search) {
+        let preceded = pos > 0 && data[pos - 1] == forbidden_prefix;
+        if !preceded {
+            return true;
+        }
+        search = pos + 1;
+    }
+    false
+}
+
+fn classify_v5_with_outer<S: AsRef<str>>(
+    data: &[u8],
+    outer: Option<&InnerDir>,
+    declared_classes: &[S],
+) -> V5DocumentKind {
+    const UTF16_MAIN_DATA: &[u8] = b"M\0a\0i\0n\0D\0a\0t\0a\0S\0t\0r\0e\0a\0m\0";
+    const UTF16_SURFACIC_REPS: &[u8] = b"S\0u\0r\0f\0a\0c\0i\0c\0R\0e\0p\0s\0";
+
+    // 1. Authoritative framed container declarations from the outer `Data` stream.
+    let has_decl = |class: &str| declared_classes.iter().any(|c| c.as_ref() == class);
+    if has_decl("CATPrtCont") || has_decl("CGMGeom") || has_decl("CATSeeBodyCont") {
+        return V5DocumentKind::CatPart;
+    }
+    if has_decl("CATProdCont") {
+        return V5DocumentKind::CatProduct;
+    }
+    if has_decl("CATShapeCont") || has_decl("CATSmaCont") {
+        return V5DocumentKind::CatShape;
+    }
+    if has_decl("CATDrwCont") {
+        return V5DocumentKind::CatDrawing;
+    }
+
+    // 2. Authoritative parsed directory evidence before raw prefix scans.
+    let dir_has_part_stream = |dir: &InnerDir| {
+        dir.descriptors
+            .iter()
+            .any(|desc| matches!(desc.name.as_str(), "MainDataStream" | "SurfacicReps"))
+    };
+    if outer.is_some_and(dir_has_part_stream)
+        || parse_stream_directory(data)
+            .as_ref()
+            .is_some_and(dir_has_part_stream)
+    {
+        return V5DocumentKind::CatPart;
+    }
+
+    // 3. Outer directory structural signatures (standalone `.cgr` has
+    //    `SceneGraph` without `Data` or `MainDataStream`).
+    if let Some(dir) = outer {
+        let has_stream = |name: &str| dir.descriptors.iter().any(|desc| desc.name == name);
+        if has_stream("SceneGraph") && !has_stream("Data") && !has_stream("MainDataStream") {
+            return V5DocumentKind::Cgr;
+        }
+        // 4. Unframed class markers scoped strictly to the outer `Data` stream
+        //    so external storage-property references never drive classification.
+        if let Some(data_stream) = stream_bytes_from_outer(data, dir, "Data") {
+            let ds = data_stream.as_ref();
+            if find(ds, b"CATPrtCont").is_some()
+                || find(ds, b"CGMGeom").is_some()
+                || find(ds, b"CATSeeBodyCont").is_some()
+            {
+                return V5DocumentKind::CatPart;
+            }
+            if find(ds, b"CATProdCont").is_some()
+                || find(ds, b"ASMPRODUCT").is_some()
+                || contains_unprefixed_marker(ds, b"CATProduct\0", b'.')
+            {
+                return V5DocumentKind::CatProduct;
+            }
+            if find(ds, b"CATShapeCont").is_some()
+                || find(ds, b"CATSmaCont").is_some()
+                || contains_unprefixed_marker(ds, b"CATShape\0", b'.')
+            {
+                return V5DocumentKind::CatShape;
+            }
+            if find(ds, b"CATDrwCont").is_some()
+                || contains_unprefixed_marker(ds, b"CATDrawing\0", b'.')
+            {
+                return V5DocumentKind::CatDrawing;
+            }
+        }
+        return V5DocumentKind::UnknownV5;
+    }
+
+    // 5. Prefix-only fallback when no outer directory is present in the slice.
+    if find(data, b"MainDataStream").is_some()
+        || find(data, b"SurfacicReps").is_some()
+        || find(data, UTF16_MAIN_DATA).is_some()
+        || find(data, UTF16_SURFACIC_REPS).is_some()
+    {
+        return V5DocumentKind::CatPart;
+    }
+
+    V5DocumentKind::UnknownV5
+}
+
+/// Whether a byte prefix starts with the `V5_CFV2\0` container magic.
 pub(crate) fn looks_like_catia(prefix: &[u8]) -> bool {
     prefix.starts_with(OUTER_MAGIC)
 }
@@ -1581,6 +1919,7 @@ fn parse_outer_container_declarations(
             continue;
         };
         inventory.has_declarations = true;
+        inventory.declared_classes.push(class_name.to_owned());
         let canonical_stream_name = format!("{word0:x}_{first:x}_{middle:08x}_{last:x}");
         let Some(stream_name) = resolve(&canonical_stream_name) else {
             continue;
@@ -1630,6 +1969,10 @@ fn declaration_class_pair(data: &[u8]) -> Option<(&str, &str)> {
         std::str::from_utf8(first).ok()?,
         std::str::from_utf8(second).ok()?,
     ))
+}
+
+fn parse_framed_declaration_classes(data: &[u8]) -> Vec<String> {
+    parse_outer_container_declarations(data, |_| None).declared_classes
 }
 
 /// Reconstruct the logical BREP buffer: the uniquely largest canonical
@@ -1773,6 +2116,15 @@ fn identify_fbb_variant(
     if crate::families::standard::fbb::fbb_only_edge_count(brep).is_some() {
         return Ok(Variant::FbbOnly);
     }
+    let layouts = crate::families::standard::fbb::fbb_population_layouts(brep);
+    if !layouts.is_empty() {
+        if layouts.iter().any(|layout| {
+            layout.edge_table_form == crate::families::standard::fbb::EdgeTableForm::Standard
+        }) {
+            return Ok(Variant::StandardNested);
+        }
+        return Ok(Variant::FbbOnly);
+    }
     if census.edge_delimiters == 0 && census.vertex_markers > 0 {
         Ok(Variant::FbbOnly)
     } else {
@@ -1853,6 +2205,11 @@ pub(crate) fn scan_bytes<'a>(
         Some(body) => e5_record_stream_in_segments(&data, body.range(), &finjpl_segments),
         None => None,
     };
+    let document_kind = classify_v5_with_outer(
+        &data,
+        outer.as_ref(),
+        &outer_container_inventory.declared_classes,
+    );
     let variant = identify_variant(
         ctx,
         inner.as_ref(),
@@ -1878,6 +2235,7 @@ pub(crate) fn scan_bytes<'a>(
         has_outer_container_declarations: outer_container_inventory.has_declarations,
         census,
         variant,
+        document_kind,
         e5_record_range,
     })
 }
@@ -2018,6 +2376,14 @@ pub(crate) fn summarize(scan: &ContainerScan) -> Result<ContainerSummary, CodecE
 
     let matched = crate::dialect::classify(scan)?;
     let mut losses = Vec::new();
+    if scan.document_kind.is_non_part() {
+        losses.push(
+            crate::loss::CatiaLossCode::SourceNonPartDocumentKind.note(format!(
+                "document kind is {}; the container is not a CATPart",
+                scan.document_kind.as_str()
+            )),
+        );
+    }
     if let Some(loss) = crate::dialect::dialect_loss(&matched) {
         losses.push(loss);
     }
@@ -2034,11 +2400,12 @@ pub(crate) fn summarize(scan: &ContainerScan) -> Result<ContainerSummary, CodecE
 pub(crate) fn notes(scan: &ContainerScan) -> Vec<String> {
     let mut notes = Vec::new();
     let outer = format!(
-        "outer V5_CFV2 container: directory offset {} + length {} = {} (file size {}); variant: {}",
+        "outer V5_CFV2 container: directory offset {} + length {} = {} (file size {}); document kind: {}; variant: {}",
         scan.outer_dir_offset,
         scan.outer_dir_length,
         u64::from(scan.outer_dir_offset) + u64::from(scan.outer_dir_length),
         scan.data.len(),
+        scan.document_kind.as_str(),
         scan.variant.description(),
     );
     notes.push(outer);
