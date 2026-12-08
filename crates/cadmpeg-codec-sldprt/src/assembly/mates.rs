@@ -329,7 +329,7 @@ pub(super) fn read_list(
             _ => {}
         }
         if dimension_flip.is_some() {
-            mates.flips_assumed.push(label);
+            mates.flips_assumed.push(label.clone());
         }
 
         let listed = operand_count.and_then(|count| usize::try_from(count).ok());
