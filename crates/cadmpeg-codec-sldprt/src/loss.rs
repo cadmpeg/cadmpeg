@@ -27,6 +27,30 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum SldprtLossCode {
     /// Part root scalar prefix has no supported class-specific reading.
     MetadataPartRootUnsupported,
+    /// CAM member fields have no supported semantic reader.
+    CamMemberUnsupported,
+    /// Class declarations select records without a complete object walk.
+    CamClassAnchorAssumed,
+    /// A stock length exceeds the model range.
+    CamStockValueUnsupported,
+    /// A declared setup's workpiece-offset record is absent or unreadable.
+    CamStockRecordUnread,
+    /// Setup frame references and evaluated placement are unread.
+    CamSetupFrameNative,
+    /// Post selection references and selector fields are unread.
+    CamPostNative,
+    /// Toolpath classes have unread record counts and extents.
+    CamToolpathsNative,
+    /// Operation classes have unread order and tool references.
+    CamOperationsNative,
+    /// Tool classes have unread membership and cutter bodies.
+    CamToolsNative,
+    /// Crib identity has no typed tool-library record.
+    CamCribNative,
+    /// The side-face offset order uses the axis-pair reading.
+    CamStockSideOrderAssumed,
+    /// Machine selection uses the first machine declaration or configuration label.
+    CamMachineSelectionAssumed,
     /// Configuration-manager class has no proven scalar roles or serializer.
     MetadataConfigurationManagerOpaque,
     /// Default-property carrier stores its properties in a form the decoder
@@ -543,6 +567,19 @@ pub(crate) enum SldprtLossCode {
     DesignFeatureUnresolved,
     /// A native operation value cannot be stated in the design layer.
     DesignNativeValueOmitted,
+    /// The flat-pattern fixed face is not resolved.
+    DesignFlatPatternFixedUnread,
+    /// The allowance form or its parameter is unresolved.
+    DesignSheetAllowanceUnread,
+    /// A sheet-metal base flange stays native.
+    DesignSheetWallUnread,
+    /// A sheet-metal base flange is typed from its side word alone: its first
+    /// tail flag word is unread (EV-23).
+    DesignSheetWallFirstFlagUnread,
+    /// A sheet-metal edge flange stays native.
+    DesignSheetFlangeUnread,
+    /// A display folder spans the folded and flat histories.
+    DesignFlatPatternFolderSplit,
     /// User datums state neither what they follow nor their geometry: the
     /// decoder reads neither from their records.
     DesignDatumUnresolved,
@@ -703,6 +740,18 @@ impl SldprtLossCode {
     #[must_use]
     const fn code(self) -> &'static str {
         match self {
+            Self::CamMemberUnsupported => "cam.member-unsupported",
+            Self::CamClassAnchorAssumed => "cam.class-anchor-assumed",
+            Self::CamStockValueUnsupported => "cam.stock-value-unsupported",
+            Self::CamStockRecordUnread => "cam.stock-record-unread",
+            Self::CamSetupFrameNative => "cam.setup-frame-native",
+            Self::CamPostNative => "cam.post-native",
+            Self::CamToolpathsNative => "cam.toolpaths-native",
+            Self::CamOperationsNative => "cam.operations-native",
+            Self::CamToolsNative => "cam.tools-native",
+            Self::CamCribNative => "cam.crib-native",
+            Self::CamStockSideOrderAssumed => "cam.stock-side-order-assumed",
+            Self::CamMachineSelectionAssumed => "cam.machine-selection-assumed",
             Self::ConfigActiveIdentityUnresolved => "config.active-identity-unresolved",
             Self::ConfigActivePartitionMismatch => "config.active-partition-mismatch",
             Self::ConfigActivePartitionUnread => "config.active-partition-unread",
@@ -940,6 +989,12 @@ impl SldprtLossCode {
             Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
             Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
+            Self::DesignFlatPatternFolderSplit => "design.flat-pattern-folder-split",
+            Self::DesignFlatPatternFixedUnread => "design.flat-pattern-fixed-unread",
+            Self::DesignSheetAllowanceUnread => "design.sheet-allowance-unread",
+            Self::DesignSheetWallUnread => "design.sheet-wall-unread",
+            Self::DesignSheetWallFirstFlagUnread => "design.sheet-wall-first-flag-unread",
+            Self::DesignSheetFlangeUnread => "design.sheet-flange-unread",
             Self::DesignNativeValueOmitted => "design.native-value-omitted",
             Self::DesignDatumUnresolved => "design.datum-unresolved",
             Self::DesignFolderDropped => "design.folder-dropped",
@@ -996,6 +1051,18 @@ impl SldprtLossCode {
     #[must_use]
     const fn severity(self) -> Severity {
         match self {
+            Self::CamMemberUnsupported => Severity::Warning,
+            Self::CamClassAnchorAssumed => Severity::Warning,
+            Self::CamStockValueUnsupported => Severity::Warning,
+            Self::CamStockRecordUnread => Severity::Warning,
+            Self::CamSetupFrameNative => Severity::Warning,
+            Self::CamPostNative => Severity::Warning,
+            Self::CamToolpathsNative => Severity::Warning,
+            Self::CamOperationsNative => Severity::Warning,
+            Self::CamToolsNative => Severity::Warning,
+            Self::CamCribNative => Severity::Warning,
+            Self::CamStockSideOrderAssumed => Severity::Warning,
+            Self::CamMachineSelectionAssumed => Severity::Warning,
             Self::WriterTessellationMetadataOmitted => Severity::Warning,
             Self::BodyResolutionInvalid | Self::BodyResolutionUnread => Severity::Warning,
             Self::WriterNativeEnvelopeAuxiliaryOmitted => Severity::Warning,
@@ -1240,6 +1307,12 @@ impl SldprtLossCode {
             Self::AssemblyComponentsExternal
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetFlangeUnread
             | Self::SketchSecondReading
             | Self::SketchDimensionRepeated
             | Self::DesignExtrudeProfileUnchecked
@@ -1253,6 +1326,18 @@ impl SldprtLossCode {
 
     const fn shared_taxonomy(self) -> LossTaxonomy {
         match self {
+            Self::CamMemberUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamClassAnchorAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamStockValueUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockRecordUnread => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamSetupFrameNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamPostNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamToolpathsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamOperationsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamToolsNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamCribNative => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockSideOrderAssumed => LossTaxonomy::DecodeDiagnostic,
+            Self::CamMachineSelectionAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::WriterTessellationMetadataOmitted => LossTaxonomy::AttributesNotTransferred,
             Self::BodyResolutionInvalid => LossTaxonomy::SourceTopologyInvalid,
             Self::BodyResolutionUnread => LossTaxonomy::DecodeDiagnostic,
@@ -1338,6 +1423,12 @@ impl SldprtLossCode {
             | Self::DesignBodyModifierUnstated
             | Self::DesignConfigurationParameterUnread
             | Self::DesignFeatureOutsideTimeline
+            | Self::DesignFlatPatternFolderSplit
+            | Self::DesignFlatPatternFixedUnread
+            | Self::DesignSheetAllowanceUnread
+            | Self::DesignSheetWallUnread
+            | Self::DesignSheetWallFirstFlagUnread
+            | Self::DesignSheetFlangeUnread
             | Self::DesignNativeValueOmitted
             | Self::DesignParameterReferenceUnbound => LossTaxonomy::ParametricRecordOmitted,
             Self::DesignConfigurationBodyUnplaced
@@ -1689,6 +1780,18 @@ mod tests {
             codes,
             [
                 "metadata.part-root-unsupported",
+                "cam.member-unsupported",
+                "cam.class-anchor-assumed",
+                "cam.stock-value-unsupported",
+                "cam.stock-record-unread",
+                "cam.setup-frame-native",
+                "cam.post-native",
+                "cam.toolpaths-native",
+                "cam.operations-native",
+                "cam.tools-native",
+                "cam.crib-native",
+                "cam.stock-side-order-assumed",
+                "cam.machine-selection-assumed",
                 "metadata.configuration-manager-opaque",
                 "metadata.default-carrier-unsupported",
                 "metadata.default-owner-ambiguous",
@@ -1894,6 +1997,12 @@ mod tests {
                 "assembly.document-link-unread",
                 "design.feature-unresolved",
                 "design.native-value-omitted",
+                "design.flat-pattern-fixed-unread",
+                "design.sheet-allowance-unread",
+                "design.sheet-wall-unread",
+                "design.sheet-wall-first-flag-unread",
+                "design.sheet-flange-unread",
+                "design.flat-pattern-folder-split",
                 "design.datum-unresolved",
                 "design.folder-dropped",
                 "design.state-name-native",

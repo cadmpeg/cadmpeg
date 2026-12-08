@@ -69,6 +69,8 @@ pub(crate) mod assembly;
 
 pub(crate) mod axes;
 
+pub(crate) mod base_flanges;
+
 pub(crate) mod bindings;
 
 pub(crate) mod classes;
@@ -89,6 +91,8 @@ pub(crate) mod direct_edits;
 pub(crate) mod wrap;
 
 pub(crate) mod drafts;
+
+pub(crate) mod edge_flanges;
 
 mod endpoints;
 
@@ -149,6 +153,8 @@ pub(crate) mod side_generators;
 pub(crate) mod stream_readings;
 
 pub(crate) mod sketch_write;
+
+pub(crate) mod template_dimensions;
 
 pub(crate) mod terminations;
 

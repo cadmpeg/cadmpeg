@@ -4947,80 +4947,72 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
-## `split_surface_prefix`
+## `cam_box_geometry`
 
-Spec §Split surface-reference prefix · layout: byte offsets · size: 64 B
-
-Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count.
+Spec §13 · layout: byte offsets · size: 48 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 60 | 2 | `count` | `u16` | little | spec | word-60 position |
-| 62 | 2 | `first_reference_token` | `u16` | little | derived | The first reference follows the u16 count. |
+| 0 | 8 | `x_min` | `f64` | little | spec | six little-endian f64 bounds |
+| 8 | 8 | `x_max` | `f64` | little | spec | six little-endian f64 bounds |
+| 16 | 8 | `y_min` | `f64` | little | spec | six little-endian f64 bounds |
+| 24 | 8 | `y_max` | `f64` | little | spec | six little-endian f64 bounds |
+| 32 | 8 | `z_min` | `f64` | little | spec | six little-endian f64 bounds |
+| 40 | 8 | `z_max` | `f64` | little | spec | six little-endian f64 bounds |
 
-Unstated regions:
+## `cam_workpiece_offset`
 
-- `0..60` (60 B): Common feature-block tail fields.
+Spec §13 · layout: byte offsets · size: 50 B
 
-## `split_surface_wide_prefix`
-
-Spec §Split surface-reference prefix · layout: byte offsets · size: 68 B
-
-Offsets start at the common tail marker.
+The fixed prefix of the offset object.
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 60 | 4 | `padding` | `u32` | little | spec | four zero bytes before the count · value `0` |
-| 64 | 2 | `count` | `u16` | little | derived | The narrow count position plus the four-byte zero word. |
-| 66 | 2 | `first_reference_token` | `u16` | little | derived | The first reference follows the u16 count. |
+| 0 | 2 | `reference` | `u16` | little | spec | archive reference word |
+| 2 | 48 | `offsets` | `f64[6]` | little | spec | six little-endian f64 face offsets |
 
-Unstated regions:
+## `cam_class_declaration`
 
-- `0..60` (60 B): Common feature-block tail fields.
-
-## `split_first_surface_identity_short`
-
-Spec §Split surface-reference prefix · layout: byte offsets · size: 26 B
-
-The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short.
+Spec §13 · layout: byte offsets · size: 6 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `word` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 2 | 2 | `fr_class_token` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 4 | 2 | `producer_token` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 6 | 4 | `feature_id` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 10 | 4 | `stamp` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 14 | 4 | `own_word_0` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 18 | 4 | `own_word_1` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 22 | 4 | `own_word_2` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
+| 0 | 2 | `tag` | `u16` | little | spec | 6-byte declaration prefix |
+| 2 | 2 | `schema` | `u16` | little | spec | 6-byte declaration prefix |
+| 4 | 2 | `name_length` | `u16` | little | spec | 6-byte declaration prefix |
 
-## `split_first_simple_surface_identity_short`
+## `cam_tool_crib_prefix`
 
-Spec §Split surface-reference prefix · layout: byte offsets · size: 18 B
-
-The short moFR and producer-reference form, with one own identity word.
+Spec §13 · layout: byte offsets · size: 4 B
 
 Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `word` | `u16` | little | derived | The shared short frame precedes the one identity word. |
-| 2 | 2 | `fr_class_token` | `u16` | little | derived | The shared short frame precedes the one identity word. |
-| 4 | 2 | `producer_token` | `u16` | little | derived | The shared short frame precedes the one identity word. |
-| 6 | 4 | `feature_id` | `u32` | little | derived | The shared short frame precedes the one identity word. |
-| 10 | 4 | `stamp` | `u32` | little | derived | The shared short frame precedes the one identity word. |
-| 14 | 4 | `own_word_0` | `u32` | little | derived | The shared short frame precedes the one identity word. |
+| 0 | 4 | `identity` | `u32` | little | spec | counted name follows that prefix |
+
+## `cam_machine_label`
+
+Spec §13 · layout: byte offsets · size: 32 B
+
+The window of a machine declaration body that holds its label.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/cam/records.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 32 | `label_window` | `bytes[32]` | little | spec | first 32 bytes of the declared body |
 
 ## `wrap_scalar_compact`
 
@@ -5675,6 +5667,107 @@ Parsed by:
 Unstated regions:
 
 - `0..48` (48 B): Sketch-marker prefix and header.
+
+## `sheet_metal_allowance_form`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 5 B
+
+Complete allowance form after the bend-table Unicode CString.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 5 | `form` | `bytes[5]` | n/a | spec | K-factor form; other forms retain the native allowance. |
+
+## `sheet_metal_template_thickness_cells`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 202 B
+
+The value cells of a sheet-metal template's thickness dimension object, from the first cell.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/template_dimensions.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `cell_first` | `f64` | little | spec | Thickness in metres. |
+| 24 | 8 | `cell_second` | `f64` | little | spec | Thickness in metres. |
+| 170 | 8 | `cell_third` | `f64` | little | spec | Thickness in metres. |
+| 194 | 8 | `cell_fourth` | `f64` | little | spec | Thickness in metres. |
+
+Unstated regions:
+
+- `8..24` (16 B): The specification states no field between the first and second cell.
+- `32..170` (138 B): The specification states no field between the second and third cell.
+- `178..194` (16 B): The specification states no field between the third and fourth cell.
+
+## `sheet_metal_base_flange_closing_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 55 B
+
+The last block of a sheet-metal base flange object; the next object follows it.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/base_flanges.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_flag` | `u32` | little | spec | Equals the second flag, except that it is 0 where the second flag is 1. |
+| 4 | 4 | `side_flag` | `u32` | little | spec | 1 places the thickness along the profile's oriented normal; 0 places it against the normal. |
+| 8 | 4 | `one_first` | `u32` | little | spec | The other two words are · value `1` |
+| 12 | 4 | `one_second` | `u32` | little | spec | The other two words are · value `1` |
+| 16 | 5 | `zero_run` | `bytes[5]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0]` |
+| 21 | 8 | `first_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
+| 29 | 2 | `gap_separator` | `bytes[2]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0]` |
+| 31 | 8 | `second_gap` | `f64` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes |
+| 39 | 16 | `closing_zeros` | `bytes[16]` | little | spec | words, five zero bytes, an f64, a u16 `0`, an f64 and sixteen zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+
+## `sheet_metal_edge_flange_bend_block`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 68 B
+
+The bend block of a sheet-metal edge flange, from its f64 angle to its height-datum word.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `angle` | `f64` | little | spec | Radians. |
+| 8 | 8 | `constant` | `f64` | little | spec | The f64 0.5. |
+| 16 | 8 | `length` | `f64` | little | spec | an f64 length in metres that equals the child's `D8` and `D9` |
+| 24 | 8 | `length_repeat` | `f64` | little | spec | the same f64 again |
+| 32 | 4 | `first_flag` | `u32` | little | spec | The word at +32 is `0` or `1` |
+| 36 | 4 | `zero_word` | `u32` | little | spec | the word at +36 is `0` · value `0` |
+| 40 | 4 | `bend_position` | `u32` | little | spec | 1 is material inside the plane of the edge, 2 is material outside it. |
+| 64 | 4 | `height_datum` | `u32` | little | spec | 1 measures from the intersection of the outer faces, 0 from the intersection of the inner faces. |
+
+Unstated regions:
+
+- `44..64` (20 B): Five u32 words that the specification does not state.
+
+## `sheet_metal_edge_flange_pick_points`
+
+Spec §Extrusion feature objects · layout: byte offsets · size: 72 B
+
+The three points of the edge record of a sheet-metal edge flange, from +76 of the class declaration of its linear edge geometry.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/edge_flanges.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `first_face_x` | `f64` | little | spec | Metres. |
+| 8 | 8 | `first_face_y` | `f64` | little | spec | Metres. |
+| 16 | 8 | `first_face_z` | `f64` | little | spec | Metres. |
+| 24 | 8 | `second_face_x` | `f64` | little | spec | Metres. |
+| 32 | 8 | `second_face_y` | `f64` | little | spec | Metres. |
+| 40 | 8 | `second_face_z` | `f64` | little | spec | Metres. |
+| 48 | 8 | `edge_x` | `f64` | little | spec | Metres. |
+| 56 | 8 | `edge_y` | `f64` | little | spec | Metres. |
+| 64 | 8 | `edge_z` | `f64` | little | spec | Metres. |
 
 ## Not tabulated
 
