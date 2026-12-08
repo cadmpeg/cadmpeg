@@ -728,6 +728,8 @@ pub(crate) enum F3dLossCode {
     FeatureThreadSuppressionConflict,
     /// A reciprocal Hole stores a Thread suppression flag for a record that has no decoded Thread scope.
     FeatureThreadSuppressionUnbound,
+    /// A Thread companion tail stores `01 00 00` and no single reciprocal Hole form names it. Read the first form.
+    FeatureThreadFlagFormAssumed,
     /// Extrude profile selections skipped the sketch arrangement search at a local cap.
     FeatureProfileArrangementCapped,
     FeatureProfileJoinEnvelopeCapped,
@@ -1702,6 +1704,7 @@ impl F3dLossCode {
             Self::FeatureHoleSuppressionConflict => "feature.hole-suppression-conflict",
             Self::FeatureThreadSuppressionConflict => "feature.thread-suppression-conflict",
             Self::FeatureThreadSuppressionUnbound => "feature.thread-suppression-unbound",
+            Self::FeatureThreadFlagFormAssumed => "feature.thread-flag-form-assumed",
             Self::FeatureExtrudeProfileGroupNative => "feature.extrude-profile-group-native",
             Self::FeatureExtrudeSketchTextSkipped => "feature.extrude-sketch-text-skipped",
             Self::FeatureExtrudeProfileGroupUnionAssumed => {
@@ -2532,6 +2535,7 @@ impl F3dLossCode {
             | Self::FeatureHoleSuppressionConflict
             | Self::FeatureThreadSuppressionConflict
             | Self::FeatureThreadSuppressionUnbound
+            | Self::FeatureThreadFlagFormAssumed
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -3102,6 +3106,7 @@ impl F3dLossCode {
             | Self::FeatureHoleSuppressionConflict
             | Self::FeatureThreadSuppressionConflict
             | Self::FeatureThreadSuppressionUnbound
+            | Self::FeatureThreadFlagFormAssumed
             | Self::FeatureProfileArrangementCapped
             | Self::FeatureProfileJoinEnvelopeCapped
             | Self::FeatureProfileCrossingRunsCapped
@@ -3816,6 +3821,7 @@ mod tests {
                 "feature.hole-suppression-conflict",
                 "feature.thread-suppression-conflict",
                 "feature.thread-suppression-unbound",
+                "feature.thread-flag-form-assumed",
                 "feature.profile-arrangement-capped",
                 "feature.profile-join-envelope-capped",
                 "feature.profile-crossing-runs-capped",

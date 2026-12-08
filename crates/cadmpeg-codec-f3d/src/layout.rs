@@ -5974,6 +5974,22 @@ pub(crate) mod thread_compact_hole_owners_prefix {
     pub(crate) const FORM_TOKEN: usize = 38;
 }
 
+/// Byte offsets for the `marked_thread_hole_companion_flags` record.
+///
+/// Spec §3.1. Record length 3 B.
+///
+/// ```text
+/// Offsets are relative to the flags field of the 88-byte Thread companion tail, at tail offset 62.
+/// ```
+pub(crate) mod marked_thread_hole_companion_flags {
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `suppression_flag` (`u8`). Spec §3.1.
+    pub(crate) const SUPPRESSION_FLAG: usize = 1;
+    /// Stated value of `zero` (`u8`). Spec §3.1.
+    pub(crate) const ZERO_VALUE: u8 = 0;
+}
+
 /// Byte offsets for the `thread_hole_companion_tail` record.
 ///
 /// Spec §3.1. Record length 88 B.

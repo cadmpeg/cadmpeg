@@ -2761,7 +2761,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         if let Some(companion) = thread_companion {
             scope.companion_suppressed = Some(crate::records::identity::Located {
                 value: companion.suppressed,
-                offset: u64_from_index(kind_end.checked_add(thread_companion_tail::FLAGS)?),
+                offset: u64_from_index(kind_end.checked_add(companion.flag)?),
             });
         } else if reciprocal_hole_history.is_some() {
             let [(first_at, first), (second_at, second)] = reciprocal_hole_flags(bytes, &scope)?;
@@ -2977,15 +2977,42 @@ fn bind_reciprocal_hole_thread_suppression(
                 usize::try_from(hole.reciprocal_hole_thread_reference_offset()?).ok()?;
             let thread = super::shared_frames::marked_record_reference(bytes, reference_at)?;
             let [_, (flag_at, flag)] = reciprocal_hole_flags(bytes, hole)?;
-            Some((hole.id.clone(), thread, flag_at, flag == 1))
+            Some((
+                hole.id.clone(),
+                thread,
+                flag_at,
+                flag == 1,
+                (hole.record_index, hole.reciprocal_hole_marked()),
+            ))
         })
         .collect::<Vec<_>>();
-    for (hole, thread, flag_at, suppressed) in members {
+    // The form of each Thread member, when every Hole that names it agrees.
+    let mut forms = std::collections::HashMap::<u32, Option<(u32, bool)>>::new();
+    for (_, thread, _, _, form) in &members {
+        forms
+            .entry(*thread)
+            .and_modify(|agreed| {
+                if *agreed != Some(*form) {
+                    *agreed = None;
+                }
+            })
+            .or_insert(Some(*form));
+    }
+    for (hole, thread, flag_at, suppressed, _) in members {
         let mut bound = false;
         for scope in scopes.iter_mut().filter(|scope| {
             scope.kind() == scope::DesignFeatureKind::Thread && scope.record_index == thread
         }) {
             bound = true;
+            if let Some(Some((hole, true))) = forms.get(&thread) {
+                if ambiguous_thread_flag_hole(bytes, scope) == Some(*hole) {
+                    scope.companion_suppressed = Some(crate::records::identity::Located {
+                        value: false,
+                        offset: scope.feature_ordinal_offset()
+                            + u64_from_index(super::thread::MARKED_ACTIVE_FLAG),
+                    });
+                }
+            }
             match scope.stored_suppression() {
                 None => {
                     scope.companion_suppressed = Some(crate::records::identity::Located {
@@ -3011,6 +3038,32 @@ fn bind_reciprocal_hole_thread_suppression(
             )));
         }
     }
+    for scope in scopes.iter() {
+        let Some(named) = ambiguous_thread_flag_hole(bytes, scope) else {
+            continue;
+        };
+        if !matches!(forms.get(&scope.record_index), Some(Some((hole, _))) if *hole == named) {
+            let flag_at = scope.feature_ordinal_offset()
+                + u64_from_index(crate::layout::thread_hole_companion_tail::FLAGS);
+            losses.push(crate::loss::F3dLossCode::FeatureThreadFlagFormAssumed.note(format!(
+                "Thread scope {} stores flag bytes 01 00 00 at byte {flag_at} and names Hole record {named}, but no single reciprocal Hole form names the Thread. Read the Thread as suppressed by its first-form flag.",
+                scope.id,
+            )));
+        }
+    }
+}
+
+/// The Hole that a Thread scope's companion tail names when the tail stores
+/// `01 00 00` and the scope keeps the first-form flag.
+fn ambiguous_thread_flag_hole(bytes: &[u8], scope: &DesignParameterScope) -> Option<u32> {
+    let start = usize::try_from(scope.feature_ordinal_offset()).ok()?;
+    let end = usize::try_from(scope.paired_byte_offset()).ok()?;
+    let first_form =
+        u64_from_index(start.checked_add(crate::layout::thread_hole_companion_tail::FLAGS)?);
+    (scope.kind() == scope::DesignFeatureKind::Thread
+        && scope.companion_suppressed.as_ref().map(|flag| flag.offset) == Some(first_form))
+    .then(|| super::thread::ambiguous_companion_hole(bytes.get(start..end)?, scope.record_index))
+    .flatten()
 }
 
 fn exact_typed_canvas_scope_tail(tail: &[u8]) -> bool {
