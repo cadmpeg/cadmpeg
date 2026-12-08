@@ -2591,7 +2591,7 @@ pub(crate) fn slothandle(r: &mut Reader<'_>) -> Res<V> {
     let sel = r.u16()?;
     let idx = r.u16()?;
     r.expect_bytes(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0], "slot handle cell")?;
-    Ok(V::List(vec![V::from(slot), V::from(sel), V::from(idx)]))
+    Ok(V::List(vec![slot, V::from(sel), V::from(idx)]))
 }
 
 /// `moCompProfile_c`, `moCompReferenceCurve_c` (`compprofile`).
