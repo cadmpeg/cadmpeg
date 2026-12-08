@@ -749,91 +749,40 @@ pub(crate) mod sheet_long_name_prefix {
     pub(crate) const NAME_COUNT: usize = 75;
 }
 
-/// Byte offsets for the `drawing_view_623_prefix` record.
+/// Byte offsets for the `drawing_view_header` record.
 ///
-/// Spec §14.4. Record length 291 B.
-pub(crate) mod drawing_view_623_prefix {
-    /// Offset of `diagonal_x` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_X: usize = 50;
-    /// Offset of `diagonal_y` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_Y: usize = 82;
-    /// Offset of `diagonal_z` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_Z: usize = 114;
-    /// Offset of `x` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const X: usize = 122;
-    /// Offset of `y` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const Y: usize = 130;
-    /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const SCALE: usize = 146;
-}
-
-/// Byte offsets for the `drawing_view_detail_prefix` record.
-///
-/// Spec §14.4. Record length 168 B.
-pub(crate) mod drawing_view_detail_prefix {
+/// Spec §14.4. Record length 34 B.
+pub(crate) mod drawing_view_header {
+    /// Record length in bytes. Spec §14.4.
+    pub(crate) const LEN: usize = 34;
     /// Offset of `kind` (`u8`). Spec §14.4.
     pub(crate) const KIND: usize = 1;
-    /// Stated value of `kind` (`u8`). Spec §14.4.
-    pub(crate) const KIND_VALUE: u8 = 5;
     /// Offset of `related_kind` (`u32`, little-endian). Spec §14.4.
     pub(crate) const RELATED_KIND: usize = 9;
-    /// Stated value of `related_kind` (`u32`). Spec §14.4.
-    pub(crate) const RELATED_KIND_VALUE: u32 = 7;
     /// Offset of `label_bytes` (`u32`, little-endian). Spec §14.4.
     pub(crate) const LABEL_BYTES: usize = 30;
-    /// Stated value of `label_bytes` (`u32`). Spec §14.4.
-    pub(crate) const LABEL_BYTES_VALUE: u32 = 14;
-    /// Offset of `label` (`bytes[14]`). Spec §14.4.
-    pub(crate) const LABEL: usize = 34;
-    /// Stated value of `label` (`bytes[14]`). Spec §14.4.
-    pub(crate) const LABEL_VALUE: [u8; 14] = [
-        0x44, 0x00, 0x45, 0x00, 0x54, 0x00, 0x41, 0x00, 0x49, 0x00, 0x4c, 0x00, 0x00, 0x00,
-    ];
-    /// Offset of `scale_text_bytes` (`u32`, little-endian). Spec §14.4.
-    pub(crate) const SCALE_TEXT_BYTES: usize = 48;
-    /// Stated value of `scale_text_bytes` (`u32`). Spec §14.4.
-    pub(crate) const SCALE_TEXT_BYTES_VALUE: u32 = 8;
-    /// Offset of `diagonal_x` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_X: usize = 64;
-    /// Offset of `diagonal_y` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_Y: usize = 96;
-    /// Offset of `diagonal_z` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_Z: usize = 128;
-    /// Offset of `x` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const X: usize = 136;
-    /// Offset of `y` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const Y: usize = 144;
-    /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const SCALE: usize = 160;
 }
 
-/// Byte offsets for the `drawing_view_section_prefix` record.
+/// Byte offsets for the `drawing_view_numeric` record.
 ///
-/// Spec §14.4. Record length 170 B.
-pub(crate) mod drawing_view_section_prefix {
-    /// Stated value of `kind` (`u8`). Spec §14.4.
-    pub(crate) const KIND_VALUE: u8 = 4;
-    /// Stated value of `related_kind` (`u32`). Spec §14.4.
-    pub(crate) const RELATED_KIND_VALUE: u32 = 6;
-    /// Stated value of `label_bytes` (`u32`). Spec §14.4.
-    pub(crate) const LABEL_BYTES_VALUE: u32 = 16;
-    /// Stated value of `label` (`bytes[16]`). Spec §14.4.
-    pub(crate) const LABEL_VALUE: [u8; 16] = [
-        0x53, 0x00, 0x45, 0x00, 0x43, 0x00, 0x54, 0x00, 0x49, 0x00, 0x4f, 0x00, 0x4e, 0x00, 0x00,
-        0x00,
-    ];
-    /// Offset of `scale_text_bytes` (`u32`, little-endian). Spec §14.4.
-    pub(crate) const SCALE_TEXT_BYTES: usize = 50;
+/// Spec §14.4. Record length 104 B.
+///
+/// ```text
+/// Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes.
+/// ```
+pub(crate) mod drawing_view_numeric {
+    /// Record length in bytes. Spec §14.4.
+    pub(crate) const LEN: usize = 104;
     /// Offset of `diagonal_x` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_X: usize = 66;
+    pub(crate) const DIAGONAL_X: usize = 0;
     /// Offset of `diagonal_y` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_Y: usize = 98;
+    pub(crate) const DIAGONAL_Y: usize = 32;
     /// Offset of `diagonal_z` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const DIAGONAL_Z: usize = 130;
+    pub(crate) const DIAGONAL_Z: usize = 64;
     /// Offset of `x` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const X: usize = 138;
+    pub(crate) const X: usize = 72;
     /// Offset of `y` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const Y: usize = 146;
+    pub(crate) const Y: usize = 80;
     /// Offset of `scale` (`f64`, little-endian). Spec §14.4.
-    pub(crate) const SCALE: usize = 162;
+    pub(crate) const SCALE: usize = 96;
 }

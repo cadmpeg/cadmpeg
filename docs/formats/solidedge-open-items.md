@@ -175,12 +175,13 @@ has body lengths 442, 690 and 960. The projection-angle pair has four
 relation records and four table records; the relation bodies stay equal
 while table bytes change. These changes do not select a projection-angle
 flag or a model-axis frame. Cross-cluster candidates do not establish a
-unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings. The detail label adds
-14 bytes and the section label adds 16 bytes before the matrix. Both labels
-occur with body lengths 639 and 675. The scale-text byte count is 8.
-The detail and section forms store scale and sheet position at the shifted
-offsets. Their kind pairs are 5/7 and 4/6. Direction, derivation and model
-reference remain unresolved.
+unique view-to-model relation. The prefix contains two byte-counted UTF-16LE strings: the label and
+scale text. The unshifted label byte count is zero. The numeric base is
+42 plus both byte counts. Identity diagonal values at relative offsets
+0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
+and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
+derivations. Parent references, detail circles and section planes remain
+unresolved. Direction and model reference remain unresolved.
 
 **Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
 only the projection angle. Read numeric fields in all object classes,

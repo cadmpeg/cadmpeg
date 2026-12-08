@@ -10,11 +10,11 @@ use crate::layout::{
 use crate::loss::SolidEdgeLossCode as Loss;
 use crate::psm::{Cluster, SpaceMap, TypeTable, SPACE_MAP_STREAM, TYPE_TABLE_STREAM};
 use cadmpeg_container::compound::CompoundSnapshot;
-use cadmpeg_core::decode::{DecodeContext, View};
+use cadmpeg_core::decode::{bounded_len, DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
     Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, SetSheet, Sheet, SheetSize,
-    View as DrawingView,
+    View as DrawingView, ViewDerivation,
 };
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
@@ -150,57 +150,62 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
 }
 
-use crate::layout::{
-    drawing_view_623_prefix as fixed_view, drawing_view_detail_prefix as detail_view,
-    drawing_view_section_prefix as section_view,
-};
+use crate::layout::{drawing_view_header as header, drawing_view_numeric as numeric};
 
-fn shifted_view(body: &[u8]) -> Option<[usize; 6]> {
-    for (kind, related, count, label, text_count, diagonal, x, y, scale) in [
-        (
-            detail_view::KIND_VALUE,
-            detail_view::RELATED_KIND_VALUE,
-            detail_view::LABEL_BYTES_VALUE,
-            detail_view::LABEL_VALUE.as_slice(),
-            detail_view::SCALE_TEXT_BYTES,
-            [
-                detail_view::DIAGONAL_X,
-                detail_view::DIAGONAL_Y,
-                detail_view::DIAGONAL_Z,
-            ],
-            detail_view::X,
-            detail_view::Y,
-            detail_view::SCALE,
-        ),
-        (
-            section_view::KIND_VALUE,
-            section_view::RELATED_KIND_VALUE,
-            section_view::LABEL_BYTES_VALUE,
-            section_view::LABEL_VALUE.as_slice(),
-            section_view::SCALE_TEXT_BYTES,
-            [
-                section_view::DIAGONAL_X,
-                section_view::DIAGONAL_Y,
-                section_view::DIAGONAL_Z,
-            ],
-            section_view::X,
-            section_view::Y,
-            section_view::SCALE,
-        ),
-    ] {
-        if body.get(detail_view::KIND).copied() == Some(kind)
-            && View::u32_le_at(body, detail_view::RELATED_KIND) == Some(related)
-            && View::u32_le_at(body, detail_view::LABEL_BYTES) == Some(count)
-            && body.get(detail_view::LABEL..text_count) == Some(label)
-            && View::u32_le_at(body, text_count) == Some(detail_view::SCALE_TEXT_BYTES_VALUE)
-            && diagonal
-                .into_iter()
-                .all(|at| View::f64_le_at(body, at) == Some(1.0))
-        {
-            return Some([diagonal[0], diagonal[1], diagonal[2], x, y, scale]);
-        }
+fn view_prefix(body: &[u8]) -> Option<[usize; 6]> {
+    let label_count = View::u32_le_at(body, header::LABEL_BYTES)?;
+    if label_count % 2 != 0 {
+        return None;
     }
-    None
+    let label_bytes = bounded_len(u64::from(label_count), 1, body.get(header::LEN..)?.len())?;
+    let scale_count_at = header::LEN.checked_add(label_bytes)?;
+    let scale_count = View::u32_le_at(body, scale_count_at)?;
+    if scale_count % 2 != 0 {
+        return None;
+    }
+    let scale_start = scale_count_at.checked_add(4)?;
+    let scale_bytes = bounded_len(u64::from(scale_count), 1, body.get(scale_start..)?.len())?;
+    let base = scale_start.checked_add(scale_bytes)?.checked_add(4)?;
+    let prefix = body.get(base..base.checked_add(numeric::LEN)?)?;
+    if ![
+        numeric::DIAGONAL_X,
+        numeric::DIAGONAL_Y,
+        numeric::DIAGONAL_Z,
+    ]
+    .into_iter()
+    .all(|at| View::f64_le_at(prefix, at) == Some(1.0))
+    {
+        return None;
+    }
+    Some([
+        base.checked_add(numeric::DIAGONAL_X)?,
+        base.checked_add(numeric::DIAGONAL_Y)?,
+        base.checked_add(numeric::DIAGONAL_Z)?,
+        base.checked_add(numeric::X)?,
+        base.checked_add(numeric::Y)?,
+        base.checked_add(numeric::SCALE)?,
+    ])
+}
+
+fn view_derivation(body: &[u8]) -> Option<ViewDerivation> {
+    match (
+        body.get(header::KIND).copied()?,
+        View::u32_le_at(body, header::RELATED_KIND)?,
+    ) {
+        (5, 7) => Some(ViewDerivation::Detail {
+            of: None,
+            mark: None,
+            center: None,
+            radius: None,
+        }),
+        (4, 6) => Some(ViewDerivation::Section {
+            of: None,
+            mark: None,
+            origin: None,
+            normal: None,
+        }),
+        _ => None,
+    }
 }
 
 fn views(
@@ -217,7 +222,6 @@ fn views(
         for code in [
             Loss::DrawingViewDirectionUnread,
             Loss::DrawingViewXDirectionUnread,
-            Loss::DrawingViewDerivationUnread,
             Loss::DrawingViewProjectionUnread,
             Loss::DrawingViewModelUnread,
         ] {
@@ -226,25 +230,11 @@ fn views(
         let body = &object.bytes[crate::layout::object_frame::LEN..];
         let mut view = DrawingView::default();
         let mut position = None;
-        let unshifted = [
-            fixed_view::DIAGONAL_X,
-            fixed_view::DIAGONAL_Y,
-            fixed_view::DIAGONAL_Z,
-        ]
-        .into_iter()
-        .all(|at| View::f64_le_at(body, at) == Some(1.0));
-        let offsets = if unshifted {
-            Some([
-                fixed_view::DIAGONAL_X,
-                fixed_view::DIAGONAL_Y,
-                fixed_view::DIAGONAL_Z,
-                fixed_view::X,
-                fixed_view::Y,
-                fixed_view::SCALE,
-            ])
-        } else {
-            shifted_view(body)
-        };
+        view.derivation = view_derivation(body);
+        if view.derivation.is_none() {
+            losses.push(Loss::DrawingViewDerivationUnread.note("view derivation is unread"));
+        }
+        let offsets = view_prefix(body);
         if let Some([_, _, _, x, y, scale]) = offsets {
             losses.push(
                 Loss::DrawingViewPrefixAssumed

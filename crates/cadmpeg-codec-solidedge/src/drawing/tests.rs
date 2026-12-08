@@ -140,6 +140,7 @@ fn transfer_view_form(
     shift: usize,
 ) -> (CadIr, Vec<LossNote>) {
     let mut body = vec![0; length];
+    body[34..38].copy_from_slice(&8_u32.to_le_bytes());
     if ![593, 595, 619, 639, 675].contains(&length) {
         for at in [50, 82, 114] {
             body[at..at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
@@ -149,19 +150,13 @@ fn transfer_view_form(
         }
     }
     if [639, 675].contains(&length) {
-        let (kind, related, label) = if shift == 14 {
-            (5, 7_u32, "DETAIL")
-        } else {
-            (4, 6_u32, "SECTION")
-        };
+        let (kind, related) = if shift == 14 { (5, 7_u32) } else { (4, 6_u32) };
         body[1] = kind;
         body[9..13].copy_from_slice(&related.to_le_bytes());
-        body[30..34].copy_from_slice(&(shift as u32).to_le_bytes());
-        let label: Vec<_> = (label.to_owned() + "\0")
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        body[34..34 + shift].copy_from_slice(&label);
+        body[30..34].copy_from_slice(&u32::try_from(shift).expect("label size").to_le_bytes());
+        for at in (34..34 + shift - 2).step_by(2) {
+            body[at..at + 2].copy_from_slice(&u16::from(b'Q').to_le_bytes());
+        }
         body[34 + shift..38 + shift].copy_from_slice(&8_u32.to_le_bytes());
         for (at, value) in [
             (50, 1.0_f64),
@@ -288,13 +283,25 @@ fn two_sheets_keep_view_without_an_assumed_owner() {
 
 #[test]
 fn shifted_views_preserve_scale_and_position() {
-    for (length, shift) in [(639, 14), (639, 16), (675, 14), (675, 16)] {
+    for (length, shift) in [
+        (639, 14),
+        (639, 16),
+        (675, 14),
+        (675, 16),
+        (639, 6),
+        (675, 22),
+    ] {
         for scale in [0.2, 0.5, 1.0, 2.0] {
             let (ir, losses) = transfer_view_form(length, &[1], scale, shift);
             let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
                 panic!("view")
             };
             assert_eq!(view.scale, PositiveReal::new(scale));
+            assert!(matches!(
+                (&view.derivation, shift),
+                (Some(ViewDerivation::Detail { .. }), 14)
+                    | (Some(ViewDerivation::Section { .. }), 6 | 16 | 22)
+            ));
             let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
                 panic!("sheet")
             };
@@ -305,24 +312,26 @@ fn shifted_views_preserve_scale_and_position() {
 }
 
 #[test]
-fn shifted_selector_rejects_unknown_and_truncated_labels() {
-    for (kind, related, label, shift) in [(5, 7_u32, "DETAIL", 14), (4, 6, "SECTION", 16)] {
-        let mut body = vec![0; 180];
-        body[1] = kind;
-        body[9..13].copy_from_slice(&related.to_le_bytes());
-        body[30..34].copy_from_slice(&(shift as u32).to_le_bytes());
-        let label: Vec<_> = (label.to_owned() + "\0")
-            .encode_utf16()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        body[34..34 + shift].copy_from_slice(&label);
-        body[34 + shift..38 + shift].copy_from_slice(&8_u32.to_le_bytes());
-        for at in [50, 82, 114] {
-            body[at + shift..at + shift + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+fn counted_prefix_rejects_invalid_counts_and_truncation() {
+    for label_count in [0_u32, 6, 14, 16, 22] {
+        for scale_count in [0_u32, 8, 12] {
+            let base = 42 + usize::try_from(label_count + scale_count).expect("counts");
+            let mut body = vec![0; base + 104];
+            body[30..34].copy_from_slice(&label_count.to_le_bytes());
+            let scale_at = 34 + usize::try_from(label_count).expect("label count");
+            body[scale_at..scale_at + 4].copy_from_slice(&scale_count.to_le_bytes());
+            for at in [0, 32, 64] {
+                body[base + at..base + at + 8].copy_from_slice(&1.0_f64.to_le_bytes());
+            }
+            assert_eq!(
+                view_prefix(&body).expect("prefix")[3..],
+                [base + 72, base + 80, base + 96]
+            );
+            assert!(view_prefix(&body[..body.len() - 1]).is_none());
+            body[scale_at..scale_at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(view_prefix(&body).is_none());
+            body[30..34].copy_from_slice(&u32::MAX.to_le_bytes());
+            assert!(view_prefix(&body).is_none());
         }
-        assert!(shifted_view(&body).is_some());
-        assert!(shifted_view(&body[..34 + shift]).is_none());
-        body[30..34].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(shifted_view(&body).is_none());
     }
 }

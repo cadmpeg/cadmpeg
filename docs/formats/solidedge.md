@@ -1183,15 +1183,15 @@ Detail views use kind 5 and word 7; section views use kind 4 and word 6.
 The byte at offset 29 varies with the view and does not select the shift.
 A little-endian u32 at offset 30 counts label bytes, including the UTF-16LE
 terminator. The label starts at offset 34. Its byte count is 0 for the
-unshifted prefix, 14 for `DETAIL` and 16 for `SECTION`. A second u32 follows
-the label and counts the scale-text bytes, including the terminator. The
-scale text has 8 bytes. Four bytes separate its end from the matrix.
-Thus the matrix starts at 42 plus the two string byte counts. The shift
-comes from the label length; the kind fields describe the view kind.
+unshifted prefix. The label is a counted UTF-16LE string. A second u32 follows
+the label and counts the scale-text bytes, including the terminator.
+Both byte counts are even. The scale text is a counted UTF-16LE string.
+The numeric base follows the scale text and four unresolved bytes.
+It is at 42 plus the label byte count plus the scale-text byte count.
+Relative to this base, the identity diagonal is at 0, 32 and 64, sheet x
+and y are at 72 and 80, and scale is at 96. The identity diagonal confirms
+the assumed numeric reading. The unshifted form has a scale-text byte count
+of 8. The kind fields describe the view kind independently of string lengths.
 
-The detail prefix stores identity diagonal values at offsets 64, 96 and 128,
-sheet x and y at offsets 136 and 144, and scale at offset 160.
-The section prefix stores identity diagonal values at offsets 66, 98 and 130,
-sheet x and y at offsets 138 and 146, and scale at offset 162.
 The shifted numeric fields have the same units as the unshifted fields.
 The prefix body length does not select the label or the numeric offsets.

@@ -994,66 +994,45 @@ Unstated regions:
 - `138..146` (8 B): Unresolved coordinate.
 - `154..267` (113 B): Unresolved view properties.
 
-## `drawing_view_detail_prefix`
+## `drawing_view_header`
 
-Spec §14.4 · layout: byte offsets · size: 168 B
-
-Parsed by:
-- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 1 | 1 | `kind` | `u8` | n/a | spec | The detail prefix stores |
-| 9 | 4 | `related_kind` | `u32` | little | spec | The detail prefix stores |
-| 30 | 4 | `label_bytes` | `u32` | little | spec | The detail prefix stores |
-| 34 | 14 | `label` | `bytes[14]` | n/a | spec | The detail prefix stores |
-| 48 | 4 | `scale_text_bytes` | `u32` | little | spec | The detail prefix stores |
-| 52 | 8 | `scale_text` | `bytes[8]` | n/a | spec | The detail prefix stores |
-| 64 | 8 | `diagonal_x` | `f64` | little | spec | The detail prefix stores |
-| 96 | 8 | `diagonal_y` | `f64` | little | spec | The detail prefix stores |
-| 128 | 8 | `diagonal_z` | `f64` | little | spec | The detail prefix stores |
-| 136 | 8 | `x` | `f64` | little | spec | The detail prefix stores |
-| 144 | 8 | `y` | `f64` | little | spec | The detail prefix stores |
-| 160 | 8 | `scale` | `f64` | little | spec | The detail prefix stores |
-
-Unstated regions:
-
-- `0..1` (1 B): Unresolved view properties.
-- `2..9` (7 B): Unresolved view properties.
-- `13..30` (17 B): Unresolved view properties.
-- `60..64` (4 B): Unresolved view properties.
-- `72..96` (24 B): Unresolved view properties.
-- `104..128` (24 B): Unresolved view properties.
-- `152..160` (8 B): Unresolved view properties.
-
-## `drawing_view_section_prefix`
-
-Spec §14.4 · layout: byte offsets · size: 170 B
+Spec §14.4 · layout: byte offsets · size: 34 B
 
 Parsed by:
 - `crates/cadmpeg-codec-solidedge/src/drawing.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 1 | 1 | `kind` | `u8` | n/a | spec | The section prefix stores |
-| 9 | 4 | `related_kind` | `u32` | little | spec | The section prefix stores |
-| 30 | 4 | `label_bytes` | `u32` | little | spec | The section prefix stores |
-| 34 | 16 | `label` | `bytes[16]` | n/a | spec | The section prefix stores |
-| 50 | 4 | `scale_text_bytes` | `u32` | little | spec | The section prefix stores |
-| 54 | 8 | `scale_text` | `bytes[8]` | n/a | spec | The section prefix stores |
-| 66 | 8 | `diagonal_x` | `f64` | little | spec | The section prefix stores |
-| 98 | 8 | `diagonal_y` | `f64` | little | spec | The section prefix stores |
-| 130 | 8 | `diagonal_z` | `f64` | little | spec | The section prefix stores |
-| 138 | 8 | `x` | `f64` | little | spec | The section prefix stores |
-| 146 | 8 | `y` | `f64` | little | spec | The section prefix stores |
-| 162 | 8 | `scale` | `f64` | little | spec | The section prefix stores |
+| 1 | 1 | `kind` | `u8` | little | spec | The view header stores |
+| 9 | 4 | `related_kind` | `u32` | little | spec | The view header stores |
+| 30 | 4 | `label_bytes` | `u32` | little | spec | The view header stores |
 
 Unstated regions:
 
 - `0..1` (1 B): Unresolved view properties.
 - `2..9` (7 B): Unresolved view properties.
 - `13..30` (17 B): Unresolved view properties.
-- `62..66` (4 B): Unresolved view properties.
-- `74..98` (24 B): Unresolved view properties.
-- `106..130` (24 B): Unresolved view properties.
-- `154..162` (8 B): Unresolved view properties.
+
+## `drawing_view_numeric`
+
+Spec §14.4 · layout: byte offsets · size: 104 B
+
+Offsets are relative to the numeric base after the two counted UTF-16LE strings and four unresolved bytes.
+
+Parsed by:
+- `crates/cadmpeg-codec-solidedge/src/drawing.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 8 | `diagonal_x` | `f64` | little | spec | The numeric base follows |
+| 32 | 8 | `diagonal_y` | `f64` | little | spec | The numeric base follows |
+| 64 | 8 | `diagonal_z` | `f64` | little | spec | The numeric base follows |
+| 72 | 8 | `x` | `f64` | little | spec | The numeric base follows |
+| 80 | 8 | `y` | `f64` | little | spec | The numeric base follows |
+| 96 | 8 | `scale` | `f64` | little | spec | The numeric base follows |
+
+Unstated regions:
+
+- `8..32` (24 B): Unresolved numeric fields.
+- `40..64` (24 B): Unresolved numeric fields.
+- `88..96` (8 B): Unresolved numeric fields.
