@@ -294,11 +294,11 @@ use crate::layout::{
     drawing_dimension_value as dv,
 };
 use cadmpeg_ir::design::{dimension::Dimension, names::CodecName, options::NativeOption};
+use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::{
     Placement, PmiAnnotation, PmiDefinition, PmiDimension, PmiDimensionKind, PmiQuantity, PmiValue,
     Presentation,
 };
-use cadmpeg_ir::PmiId;
 
 fn dimension(body: &[u8]) -> Option<(PmiDimensionKind, PmiValue, usize)> {
     let selector = View::u16_le_at(body, dh::KIND)?;
