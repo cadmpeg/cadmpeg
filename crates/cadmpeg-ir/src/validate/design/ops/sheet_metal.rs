@@ -260,6 +260,7 @@ pub(super) fn check_sheet_metal(
                     let message = "a ContourFlange.extent end is other than AtOrigin, a positive Amount, ToPoint, ToPlane, or ToGeometry";
                     match &**limit {
                         Limit::AtOrigin
+                        | Limit::Unread
                         | Limit::ToPoint(_)
                         | Limit::ToPlane(_)
                         | Limit::ToGeometry { .. } => {}
@@ -311,7 +312,8 @@ pub(super) fn check_sheet_metal(
                         ),
                     );
                 }
-                if bend.radius.as_ref() == Some(&vertex_bend.radius)
+                if vertex_bend.radius.is_some()
+                    && bend.radius == vertex_bend.radius
                     && bend.radius_side == vertex_bend.radius_side
                 {
                     warning(

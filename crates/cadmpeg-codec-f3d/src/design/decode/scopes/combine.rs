@@ -345,9 +345,9 @@ fn combine_operation_with(
         let operation = match View::u32_le_at(bytes, operation_offset)
             .and_then(|code| code.checked_sub(first_operation_code))
         {
-            Some(0) => Some(cadmpeg_ir::features::operation_settings::BooleanKind::Join),
-            Some(1) => Some(cadmpeg_ir::features::operation_settings::BooleanKind::Cut),
-            Some(2) => Some(cadmpeg_ir::features::operation_settings::BooleanKind::Intersect),
+            Some(0) => Some(crate::records::feature::combine::BooleanKind::Join),
+            Some(1) => Some(crate::records::feature::combine::BooleanKind::Cut),
+            Some(2) => Some(crate::records::feature::combine::BooleanKind::Intersect),
             _ => None,
         };
         let keep_tools = match bytes.get(keep_tools_offset) {
@@ -851,7 +851,8 @@ fn selection_body_node(
     }
     cursor = fixed_guid_end(bytes, cursor.checked_add(4)?)?;
     cursor = fixed_guid_end(bytes, cursor)?;
-    if View::u32_le_at(bytes, cursor)? != 2 || View::u32_le_at(bytes, cursor.checked_add(4)?)? != 0
+    if View::u32_le_at(bytes, cursor)? != 2
+        || !matches!(View::u32_le_at(bytes, cursor.checked_add(4)?)?, 0 | 1)
     {
         return None;
     }

@@ -26,22 +26,22 @@ fn decoded_unknown_limit_error(
         vec![1],
         Vec::new(),
     );
-    let body = cadmpeg_ir::codec::DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses: Vec::new(),
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-    };
+    let body = cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+        cadmpeg_core::decode::DecodeDepth::Design,
+        false,
+    ));
 
     crate::test_support::with_decode_context_over(&[], adjust, |ctx| {
         match super::super::decoded(
             ctx,
             cadmpeg_ir::hash::digest::Sha256Digest::digest(&[]),
-            ir,
-            body,
-            cadmpeg_ir::Annotations::default(),
-            vec![unknown],
+            super::super::Read {
+                ir,
+                body,
+                annotations: cadmpeg_ir::Annotations::default(),
+                unknowns: vec![unknown],
+                history: crate::native::operation::History::default(),
+            },
             &mut 0,
         ) {
             Err(error) => error,
@@ -84,13 +84,10 @@ fn bounded_indexed_section_search_gives_up_its_entry_as_a_part() {
     };
     let mut decoded = cadmpeg_ir::codec::Decoded {
         ir: cadmpeg_ir::CadIr::empty(),
-        body: cadmpeg_ir::codec::DecodeBody {
-            transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
-            coverage: cadmpeg_ir::report::decode::Coverage::default(),
-            losses: Vec::new(),
-            notes: Vec::new(),
-            transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
-        },
+        body: cadmpeg_ir::codec::DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        )),
         source_fidelity: cadmpeg_ir::SourceFidelity::new(
             cadmpeg_ir::hash::digest::Sha256Digest::digest(file.as_slice()),
         ),

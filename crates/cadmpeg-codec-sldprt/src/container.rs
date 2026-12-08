@@ -326,6 +326,20 @@ impl<'a> Section<'a> {
         Some(self.payload())
     }
 
+    /// Whether this is the feature history that earlier cadmpeg releases wrote
+    /// into a part: `Contents/Keywords` or `Contents/Keywords-<n>`.
+    pub(crate) fn holds_generated_summary(self) -> bool {
+        self.source_stream()
+            .as_str()
+            .strip_prefix("Contents/Keywords")
+            .is_some_and(|rest| {
+                rest.is_empty()
+                    || rest.strip_prefix('-').is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())
+                    })
+            })
+    }
+
     pub(crate) fn ps_streams(self) -> &'a [crate::parasolid::ExtractedStream] {
         match self {
             Self::Block(block) => &block.ps_streams,
@@ -360,6 +374,30 @@ pub(crate) fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> b
         .any(|window| window.eq_ignore_ascii_case(needle.as_bytes()))
 }
 
+/// Test whether the directory paths of a compound document name a part
+/// file. The `ISolidWorksInformation` stream identifies one. A document without
+/// that stream is identified by the root `Header2` stream together with a
+/// `Contents/*-ResolvedFeatures` stream.
+pub(crate) fn compound_paths_are_sldprt<'a>(paths: impl IntoIterator<Item = &'a str>) -> bool {
+    let mut header = false;
+    let mut resolved_features = false;
+    for path in paths {
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if name.eq_ignore_ascii_case("ISolidWorksInformation") {
+            return true;
+        }
+        header |= parent.is_empty() && name.eq_ignore_ascii_case("Header2");
+        resolved_features |= parent.eq_ignore_ascii_case("Contents")
+            && name.len() > RESOLVED_FEATURES_SUFFIX.len()
+            && name
+                .get(name.len() - RESOLVED_FEATURES_SUFFIX.len()..)
+                .is_some_and(|tail| tail.eq_ignore_ascii_case(RESOLVED_FEATURES_SUFFIX));
+    }
+    header && resolved_features
+}
+
+const RESOLVED_FEATURES_SUFFIX: &str = "-ResolvedFeatures";
+
 /// Test whether a prefix contains the container marker after its outer header.
 ///
 /// This structural check does not validate block framing or CRC-32.
@@ -369,18 +407,9 @@ pub(crate) fn looks_like_sldprt(
 ) -> Result<bool, CodecError> {
     if prefix.starts_with(&COMPOUND_FILE_MAGIC) {
         let probe = CompoundPrefixProbe::inspect(ctx, View::over_retained(prefix))?;
-        if let Some(paths) = probe.paths() {
-            for path in paths {
-                if path
-                    .rsplit('/')
-                    .next()
-                    .is_some_and(|name| name.eq_ignore_ascii_case("ISolidWorksInformation"))
-                {
-                    return Ok(true);
-                }
-            }
-        }
-        return Ok(false);
+        return Ok(probe
+            .paths()
+            .is_some_and(|paths| compound_paths_are_sldprt(paths.iter().map(String::as_str))));
     }
     if prefix.len() < outer_hdr::LEN + MARKER.len() {
         return Ok(false);
@@ -428,11 +457,13 @@ fn completed_scan<'a>(
         noncanonical,
     };
     let solidworks = scan_solidworks_envelopes(
-        scan.sections().filter_map(|section| {
-            section
-                .xml_payload()
-                .map(|payload| (section.name(), payload))
-        }),
+        scan.sections()
+            .filter(|section| !section.holds_generated_summary())
+            .filter_map(|section| {
+                section
+                    .xml_payload()
+                    .map(|payload| (section.name(), payload))
+            }),
         ctx,
         "SLDPRT envelope XML tree",
     )?;
@@ -1692,6 +1723,40 @@ pub(crate) fn solidworks_envelope<'a>(
 /// Returns the first envelope's `swVersion` declaration verbatim.
 pub(crate) fn declared_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
     solidworks_envelope(scan).and_then(|envelope| envelope.sw_version.as_deref())
+}
+
+/// Prefix of the storage name that carries the writer's version number.
+const VERSION_STORAGE_PREFIX: &str = "_MO_VERSION_";
+
+/// Read decimal version tokens from read and given-up section names.
+pub(crate) fn storage_sw_versions<'a>(scan: &'a ContainerScan<'_>) -> Vec<(&'a str, &'a str)> {
+    scan.sections()
+        .filter_map(Section::name)
+        .chain(
+            scan.given_up
+                .iter()
+                .filter(|part| matches!(part.kind(), COMPOUND_STREAM_PART | NATIVE_BLOCK_PART))
+                .filter_map(|part| part.name()),
+        )
+        .filter_map(|name| {
+            let rest = name.strip_prefix(VERSION_STORAGE_PREFIX)?;
+            let version = rest.split_once('/').map_or(rest, |(version, _)| version);
+            (!version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit()))
+                .then_some((name, version))
+        })
+        .collect()
+}
+
+/// Select the first storage version when all tokens select one usable row.
+pub(crate) fn storage_sw_version<'a>(scan: &'a ContainerScan<'_>) -> Option<&'a str> {
+    let versions = storage_sw_versions(scan);
+    let first = versions.first()?.1;
+    let row = crate::dialect::SldprtDialect::from_declaration(Some(first));
+    (row != crate::dialect::SldprtDialect::Unknown
+        && versions.iter().all(|(_, version)| {
+            crate::dialect::SldprtDialect::from_declaration(Some(version)) == row
+        }))
+    .then_some(first)
 }
 
 #[cfg(test)]

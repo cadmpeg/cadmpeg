@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use std::collections::BTreeMap;
+
+use cadmpeg_core::text::NonBlankString;
+
+use super::super::fixture::{
+    arrangement, assert_no_design_finding, design_findings, document, id, parameter,
+};
+use crate::appearance::AppearancePrecedence;
+use crate::design::configuration::{
+    ArrangementAppearance, ArrangementKind, FeatureStateOverride, InstanceAppearance,
+    MaterialOverride, MaterialRef, Publication,
+};
+use crate::design::container::Container;
+use crate::design::feature::{Driver, FeatureOperation};
+use crate::design::ops::surface::{MeshFeature, MeshKind};
+use crate::design::parameter::{ParameterDefinition, ParameterOwner};
+use crate::design::refs::Member;
+use crate::design::selection::{Anchor, OccurrencePath, Picks, Selection};
+use crate::design::units::ValueKind;
+use crate::document::CadIr;
+use crate::report::Severity;
+
+/// Asserts that one Error of `record` names the missing `target`.
+#[track_caller]
+fn assert_dangling(change: impl FnOnce(&mut CadIr), record: &str, target: &str) {
+    let mut ir = document();
+    change(&mut ir);
+    let found: Vec<_> = design_findings(&ir)
+        .into_iter()
+        .filter(|finding| {
+            finding.severity == Severity::Error
+                && finding.entity.as_deref() == Some(record)
+                && finding.message.contains(target)
+        })
+        .collect();
+    assert_eq!(found.len(), 1, "{found:#?}");
+}
+
+#[test]
+fn a_record_that_names_a_missing_record_is_an_error() {
+    assert_no_design_finding(&document());
+
+    let extrude = "test:design:feature#extrude";
+    assert_dangling(
+        |ir| ir.design.features[0].component = Some(id("definition", "missing")),
+        extrude,
+        "test:design:definition#missing",
+    );
+    assert_dangling(
+        |ir| ir.design.features[0].driven_by = Some(Driver::Feature(id("feature", "missing"))),
+        extrude,
+        "test:design:feature#missing",
+    );
+    assert_dangling(
+        |ir| {
+            ir.design.features[0].definition.operation =
+                FeatureOperation::Mesh(Box::new(MeshFeature {
+                    source: Selection {
+                        at: Anchor::Input,
+                        picks: Picks::Unread,
+                        native: None,
+                    },
+                    kind: MeshKind::Section {
+                        sketch: id("sketch", "missing"),
+                    },
+                    native_options: BTreeMap::new(),
+                    source_settings: BTreeMap::new(),
+                }));
+        },
+        extrude,
+        "test:design:sketch#missing",
+    );
+    assert_dangling(
+        |ir| {
+            let Container::Ordered { members, .. } = &mut ir.design.containers[0] else {
+                unreachable!()
+            };
+            members.push(Member::Feature(id("feature", "missing")));
+        },
+        "test:design:container#timeline",
+        "test:design:feature#missing",
+    );
+    assert_dangling(
+        |ir| ir.design.scopes[0].definition = id("definition", "missing"),
+        "test:design:definition#missing",
+        "names product definition test:design:definition#missing",
+    );
+    assert_dangling(
+        |ir| {
+            ir.design.scopes[0].active_configuration = Some(id("configuration", "missing"));
+        },
+        "test:design:definition#part",
+        "test:design:configuration#missing",
+    );
+}
+
+#[test]
+fn a_parameter_names_records_of_the_document() {
+    let owned = |owner| {
+        let mut parameter = parameter("size", ValueKind::Integer);
+        parameter.owner = Some(owner);
+        parameter
+    };
+    let size = "test:design:parameter#size";
+    assert_dangling(
+        |ir| {
+            ir.design
+                .parameters
+                .push(owned(ParameterOwner::Feature(id("feature", "missing"))));
+        },
+        size,
+        "test:design:feature#missing",
+    );
+    assert_dangling(
+        |ir| {
+            ir.design
+                .parameters
+                .push(owned(ParameterOwner::Container(id("container", "missing"))));
+        },
+        size,
+        "test:design:container#missing",
+    );
+    assert_dangling(
+        |ir| {
+            let mut parameter = parameter("size", ValueKind::Integer);
+            parameter.definition = ParameterDefinition::Assigned(id("program", "missing"));
+            ir.design.parameters.push(parameter);
+        },
+        size,
+        "test:design:program#missing",
+    );
+    assert_dangling(
+        |ir| {
+            let mut parameter = parameter("size", ValueKind::Integer);
+            parameter.scope = id("definition", "missing");
+            ir.design.parameters.push(parameter);
+        },
+        size,
+        "test:design:definition#missing",
+    );
+}
+
+#[test]
+fn a_configuration_and_an_arrangement_name_records_of_the_document() {
+    let base = "test:design:configuration#base";
+    assert_dangling(
+        |ir| {
+            ir.design.configurations[0].overrides.features.insert(
+                id("feature", "missing"),
+                FeatureStateOverride {
+                    suppressed: Some(true),
+                    definition: None,
+                },
+            );
+        },
+        base,
+        "test:design:feature#missing",
+    );
+    assert_dangling(
+        |ir| {
+            ir.design.configurations[0]
+                .materials
+                .push(MaterialOverride {
+                    target: None,
+                    material: MaterialRef::Material(id("material", "missing")),
+                });
+        },
+        base,
+        "test:design:material#missing",
+    );
+    assert_dangling(
+        |ir| {
+            let mut display = arrangement("shown", ArrangementKind::Display);
+            display.appearances.push(ArrangementAppearance {
+                path: OccurrencePath(Vec::new()),
+                appearance: Some(InstanceAppearance {
+                    appearance: id("appearance", "missing"),
+                    precedence: AppearancePrecedence::Outer,
+                }),
+                transparency: None,
+            });
+            ir.design.arrangements.push(display);
+        },
+        "test:design:arrangement#shown",
+        "test:design:appearance#missing",
+    );
+}
+
+#[test]
+fn a_publication_names_a_design_scope() {
+    assert_dangling(
+        |ir| {
+            ir.design.publications.push(Publication {
+                id: id("publication", "face"),
+                scope: id("definition", "missing"),
+                name: NonBlankString::new("face").unwrap(),
+                target: None,
+            });
+        },
+        "test:design:publication#face",
+        "test:design:definition#missing",
+    );
+}

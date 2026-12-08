@@ -36,8 +36,7 @@ fn source_records() -> Vec<crate::UnknownRecord> {
 fn sourced_point(id: &str) -> crate::topology::Point {
     let mut point = crate::topology::Point::new(
         id.try_into().unwrap(),
-        crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(0.0, 0.0, 0.0))
-            .unwrap(),
+        crate::units::FinitePoint3::new(crate::math::Point3::new(0.0, 0.0, 0.0)).unwrap(),
         None,
     );
     point.source_object = Some(crate::provenance::SourceObjectAssociation {
@@ -80,7 +79,6 @@ fn shared_references_and_rejected_identities_keep_combined_admission_guarantees(
             id: id.try_into().unwrap(),
             point: target.try_into().unwrap(),
             tolerance: None,
-            native_ref: None,
         });
         let suffix = if target == point_id {
             "accepted"
@@ -116,7 +114,6 @@ fn shared_references_and_rejected_identities_keep_combined_admission_guarantees(
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
         });
         let before = session.document().clone();
         let result = session
@@ -206,7 +203,7 @@ fn native_annotation_field_paths_use_complete_source_records() {
         .unwrap();
     for index in 0..2 {
         let mut candidate = asset_candidate(index);
-        candidate.model.assets[0].native_ref = Some(String::from(source));
+        candidate.model.assets[0].native_ref = Some(crate::ids::Identity::new(source).unwrap());
         let mut changes = annotations.sparse_transaction();
         changes
             .field_exactness(source, "links.0", crate::Exactness::Derived)

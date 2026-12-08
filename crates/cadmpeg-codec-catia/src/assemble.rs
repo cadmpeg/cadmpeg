@@ -54,14 +54,21 @@ pub(crate) fn cgm_source_key(
     })
 }
 
+/// Note `key`'s exactness and, unless the decoder derived it, its provenance.
+/// The decode keeps only provenance it can place in a stream of the file.
 pub(crate) fn annotate(
     annotations: &mut AnnotationBuilder<impl cadmpeg_ir::annotations::AnnotationStorage>,
     key: impl Into<cadmpeg_ir::annotations::AnnotationKey>,
     stream_name: &str,
-    offset: u64,
+    offset: impl Into<Option<u64>>,
     tag: impl std::fmt::Display,
     exactness: Exactness,
 ) -> Result<(), cadmpeg_core::CodecError> {
+    let key = key.into();
+    if exactness == Exactness::Derived {
+        annotations.exactness(key, exactness);
+        return Ok(());
+    }
     let tag = tag.to_string();
     annotations.annotate(
         key,
@@ -88,7 +95,6 @@ pub(crate) fn neutral_model_is_admissible(
         ir,
         pending_unknowns.iter().map(|record| record.id().as_str()),
         cadmpeg_ir::CATIA_ADMISSION,
-        Vec::new(),
     )?
     .is_ok())
 }
@@ -164,7 +170,7 @@ fn curve_construction_reads(definition: &ProceduralCurveDefinition) -> Option<Ve
                     .map(|surface| Carrier::Surface(surface.as_str()))
             })
             .collect(),
-        ProceduralCurveDefinition::SurfaceCurve { family } => {
+        ProceduralCurveDefinition::SurfaceCurve { family, .. } => {
             let reads = family
                 .context()
                 .sides()
@@ -725,12 +731,13 @@ pub(crate) fn build_geometry_report(
         ),
     );
 
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(true),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            true,
+        ));
+        body.losses = losses;
+        body
     }
 }
 
@@ -868,12 +875,13 @@ pub(crate) fn build_container_report(scan: &ContainerScan) -> DecodeBody {
         ),
     );
 
-    DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::full(false),
-        coverage: cadmpeg_ir::report::decode::Coverage::default(),
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: cadmpeg_ir::report::decode::TransferLedger::default(),
+    {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            cadmpeg_core::decode::DecodeDepth::Design,
+            false,
+        ));
+        body.losses = losses;
+        body
     }
 }
 
@@ -1315,13 +1323,11 @@ mod route_tests {
                     .expect("valid LineCurve fixture"),
                 )),
                 source_object: None,
-                native_ref: None,
             });
         }
         let unsorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(unsorted
@@ -1347,7 +1353,6 @@ mod route_tests {
         let sorted = cadmpeg_ir::validate::validate_neutral_with_additional_native_identities(
             &ir,
             std::iter::empty(),
-            Vec::new(),
         )
         .expect("validate the neutral model");
         assert!(!sorted
@@ -1358,7 +1363,6 @@ mod route_tests {
 
     #[test]
     // These checked constructors must accept the explicit test fixtures.
-    #[allow(clippy::unwrap_used)]
     fn neutral_model_admissibility_includes_pending_unknown_records() {
         let record_id = UnknownId::mint("catia:test:unknown#0").expect("identity grammar");
         let mut ir = CadIr::empty();
@@ -1370,7 +1374,6 @@ mod route_tests {
                 record: Some(record_id.clone()),
             }),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry
             .add_procedural_curve(
@@ -1411,7 +1414,6 @@ mod route_tests {
             id: curve_id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let surface_id =
             SurfaceId::mint("catia:test:surface#surface-0".to_string()).expect("identity grammar");
@@ -1419,7 +1421,6 @@ mod route_tests {
             id: surface_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let offset_id =
             SurfaceId::mint("catia:test:surface#surface-1".to_string()).expect("identity grammar");
@@ -1427,7 +1428,6 @@ mod route_tests {
             id: offset_id.clone(),
             geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         assert_eq!(unresolved_carrier_counts(&ir), (1, 2));
 
@@ -1475,10 +1475,9 @@ mod route_tests {
                 cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                     surface_id,
                     2.0,
-                    Some(1),
-                    Some(1),
-                    false,
-                    cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                    cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                        u_sense: 1,
+                        v_sense: 1,
                         flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                         cache: None,
                     },
@@ -1503,11 +1502,8 @@ mod route_tests {
         ir.geometry.procedural_surfaces[0].edit_definition(|definition| {
             *definition = ProceduralSurfaceDefinition::Exact(
                 cadmpeg_ir::geometry::surface_payloads::ExactSurfacePayload::try_new(
-                    cadmpeg_ir::geometry::procedural_surfaces::ExactSpline::Legacy {
-                        ranges: [[0.0, 1.0], [0.0, 1.0]],
-                        extension: 0,
-                        cache: None,
-                    },
+                    Some([[0.0, 1.0], [0.0, 1.0]]),
+                    None,
                 )
                 .expect("finite ordered exact-spline fixture ranges"),
             );
@@ -1530,24 +1526,21 @@ mod route_tests {
                         record: None,
                     }),
                     source_object: None,
-                    native_ref: None,
                 });
             }
             ir.geometry.surfaces.push(Surface {
                 id: surface_id(CHAIN),
                 geometry: terminal,
                 source_object: None,
-                native_ref: None,
             });
             for index in 0..CHAIN {
                 let construction =
                     cadmpeg_ir::geometry::surface_payloads::OffsetSurfaceConstruction::try_new(
                         surface_id(index + 1),
                         2.0,
-                        Some(1),
-                        Some(1),
-                        false,
-                        cadmpeg_ir::geometry::OffsetExtension::Legacy {
+                        cadmpeg_ir::geometry::OffsetAsm::Legacy {
+                            u_sense: 1,
+                            v_sense: 1,
                             flags: cadmpeg_ir::geometry::LegacyExtensionFlags::Absent {},
                             cache: None,
                         },
@@ -1592,14 +1585,14 @@ mod route_tests {
                 "CATPart",
                 17,
                 format_args!("record:{:08x}", 7),
-                cadmpeg_ir::Exactness::Derived,
+                cadmpeg_ir::Exactness::ByteExact,
             )
             .expect("annotate the entity");
             builder.build()
         };
         let note = &annotations.provenance["catia:test:curve#0"];
         assert_eq!(note.stream(), "catia:CATPart");
-        assert_eq!(note.offset, 17);
+        assert_eq!(note.offset, Some(17));
         assert_eq!(note.tag.as_deref(), Some("record:00000007"));
     }
 
@@ -1629,7 +1622,6 @@ mod route_tests {
             id: id.clone(),
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let run = |_: &cadmpeg_core::decode::DecodeContext<'_>| {
             let mut payload = UnknownRecord::retained(
@@ -1659,7 +1651,6 @@ mod route_tests {
             id,
             geometry: CurveGeometry::Solved(SolvedCurveGeometry::Unknown { record: None }),
             source_object: None,
-            native_ref: None,
         });
         let mut losses = Vec::new();
         super::insert_unresolved_carrier_loss(&ir, &mut losses);

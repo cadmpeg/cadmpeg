@@ -96,13 +96,13 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** We keep the two slots without a change. To write them from a neutral model, we must know what they hold. To write a type-zero member into a save-format-23200 stream, or into a stream with a save format version between 22600 and 23200, we must know if that stream keeps the ASM integer. **Settling specimen:** a document whose type-zero member carries a non-null spline slot separates the slot types by the count of scalars per control point, and a save-format-23200 stream holding a revision-gated loft settles the gate.
 
-### GC-23. Cache-first intcurve leading enum values other than `0` and `2`
+### GC-23. Cache-first intcurve leading enum values other than `0`, `1`, and `2`
 
-**Question.** What layouts do the cache-first intcurve leading enum values other than `0` and `2` select?
+**Question.** What layouts do the cache-first intcurve leading enum values other than `0`, `1`, and `2` select? What do the two integers of the summary form (`1`) count?
 
-**Known.** `asm.md` §6.3 "**Cache-first subtype selection**" gives the layouts of `0` and `2`. The decoder reads both and retains a record with any other value verbatim. Value `2` paired with the complete value-zero cache payload is refused on read; the valid value-two layout replaces that cache rather than retaining it. A `par_int_cur` whose leading enum carries the spelling `summary`, `historical`, or `optimal` over an otherwise untouched cache-first payload is also refused. Each refusal rejects only the complete submitted value-and-layout pair and does not narrow other layouts or spellings.
+**Known.** `asm.md` §6.3 "**Cache-first subtype selection**" gives the layouts of `0`, `1`, and `2`. The decoder reads all three and retains a record with any other value verbatim. The two integers of the summary form store the values `3` and `2`. Value `2` paired with the complete value-zero cache payload is refused on read; the valid value-two layout replaces that cache rather than retaining it. A `par_int_cur` whose leading enum carries the spelling `summary`, `historical`, or `optimal` over an otherwise untouched cache-first payload is also refused. Each refusal rejects only the complete submitted value-and-layout pair and does not narrow other layouts or spellings.
 
-**Need.** We cannot read a record with a value other than `0` or `2`. **Settling specimen:** a document whose cache-first intcurve leading enum carries a value other than `0` or `2` gives that value's layout. GC-27 gives the separate limit that value `2` reaches.
+**Need.** We cannot read a record with a value other than `0`, `1`, or `2`, and cannot name the fields of the two summary-form integers. **Settling specimen:** a document whose cache-first intcurve leading enum carries a value other than `0`, `1`, or `2` gives that value's layout; a summary-form intcurve whose approximating curve has a changed degree and knot count shows what the two integers count. GC-27 gives the separate limit that value `2` reaches.
 
 ### GC-25. Payload after a true shared revision-gated surface tail logical
 
@@ -303,6 +303,14 @@ the record grammar does not identify one construction.
 
 **Note.** QA sweep location: `crates/cadmpeg-asm/src/brep/stats.rs:15-35`.
 
+### GC-49. Zero axis vector of a `helix_int_cur`
+
+**Question.** What does the zero axis vector of a `helix_int_cur` state, and which direction is the axis of that curve?
+
+**Known.** `asm.md` §6.3 `helix_int_cur` gives the payload and the curve `C(t)`. A current-form record stores the interval `[0, t1]` with `t1` below `π/2`, a major and a minor vector of equal magnitude, a pitch vector whose magnitude is between `1e-9` and `1e-8` of that magnitude, apex factor `0`, and the zero vector as the axis. Two `null_surface` tokens and two `nullbs` tokens follow the axis, and the record stores no cache. The pitch vector is antiparallel to `major × minor`. The record is the curve of an edge between a circular cylinder face and a plane face of a sheet-metal bend, and `C(t)` at the two ends of the interval lies on the two vertices of that edge. The decoder states the axis of each `helix_int_cur` that stores the zero vector as its axis, in both forms and with or without a cache, as the unit vector of the stored `major × minor`. It keeps the stored center, major, minor, and pitch vectors, apex factor, and interval, and F3D, SAT, Inventor, Alibre, and IronCAD report `geometry.helix-axis-assumed` with the count of these records. F3D also reports it for each stored state whose evaluation states such a curve, and Inventor for each history state whose decode states one. A patch whose helix axis is the stated vector for the sense of the record keeps the stored zero vector. For a record whose major and minor vectors are parallel, the decoder keeps the edge with its vertices and parameter range. F3D reports that edge as `geometry.procedural-curve-undecoded`; the SAT, Inventor, Alibre, and IronCAD reports are silent on it.
+
+**Need.** Save a sheet-metal body with one bend, and a solid of the same shape whose arc edges between the cylinder faces and the plane faces are `ellipse` records. Compare the normal of each `ellipse` record with `major × minor` and with the pitch vector of the `helix_int_cur` record of the same edge. A save of a helical edge with a pitch of visible magnitude and a zero axis vector gives the sign of the axis against the pitch vector.
+
 ## 2. Topology
 
 ### TG-01. Missing partner coedge substitution
@@ -487,3 +495,11 @@ projection.
 **Known.** The first tail boolean is `TRUE` with two positions in each tail of some streams, and `FALSE` with no positions in each tail of other streams. The two positions are the low and high corners of the axis-aligned box of the record's geometry in model units: a face on a cone and a full-circle edge store boxes wider than their vertices. The second `face` boolean is `FALSE`, or `TRUE` with four doubles that are the parameter extents of the face on its surface: `-5`, `5`, `-2.5`, `2.5` on the top face of a 10 × 5 × 2 cm block, `-2.5`, `2.5`, `-2.5`, `2.5` on the cap of a cylinder of radius 2.5 cm, and `0`, `2`, `-π`, `π` on the side face of that cylinder. The `loop` enumeration value takes `0`, `1`, and `4`. The decoder reads the tails and projects none.
 
 **Need.** Save one body with the box option of the save toggled, a face with two loops, and a stream after a move without a recompute. Compare the tail booleans, boxes, face doubles, and loop enumeration values and references.
+
+### BE-04. Identifier encoding of the construction-history partition
+
+**Question.** Does the construction-history partition of an interned ACIS binary stream store its identifiers through the same name table as the solved record sequence (`asm.md` §2.4 "Each `0x0D` and `0x0E` payload")?
+
+**Known.** An interned identifier holds the text, the byte `%`, and a little-endian `u32` name id, and the 1-byte length counts all three parts. The `delta_state` marker of `asm.md` §3.2 "Each history node is a linked construction state" is therefore longer than its 11-byte class name in such a stream. A BREP stream takes the interned form when its kernel header declares a save format in `1100..10000` (`f3d.md` §2 "The BREP header selects the identifier encoding"). The solved record sequence of that stream frames through the header's selection, and the construction-history partition of the same stream frames with no name table. A partition that holds interned identifiers therefore gives no `delta_state` marker, and the stream decodes no construction history. No committed f3d BREP stream declares a save format in `1100..10000`, so no committed stream shows the encoding of the partition.
+
+**Need.** A BREP stream whose kernel header declares a save format in `1100..10000` and whose construction-history partition holds interned identifiers gives the encoding of that partition. Until one arrives, a stream whose header selects the intern table decodes its solved model and no history.

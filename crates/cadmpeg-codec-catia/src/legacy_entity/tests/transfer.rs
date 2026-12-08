@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Legacy-entity dump tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use cadmpeg_test_support::wire;
 
 use std::io::Cursor;
 
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
+use cadmpeg_ir::design::units::{Quantity, ValueKind};
 
+use crate::formula::record::Value;
 use crate::test_support::test_container::zero_entity_catpart;
+use crate::test_support::test_parameters::{name, stored, text};
 use crate::CatiaCodec;
 
 #[test]
@@ -375,21 +378,21 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_parameter() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode typed legacy parameter");
 
-    let [parameter] = decoded.ir().model.parameters.as_slice() else {
+    let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy parameter")
     };
-    assert_eq!(parameter.name, "Width");
+    assert_eq!(name(parameter), "Width");
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
+        stored(parameter),
+        Some(Value::Length(
             cadmpeg_ir::scalar::Length::new(12.5).unwrap()
         ))
     );
-    assert_eq!(parameter.expression, "12.5 mm");
+    assert_eq!(text(parameter), "12.5[mm]");
     assert!(parameter
         .native_ref
-        .as_deref()
-        .is_some_and(|id| id.starts_with("catia:legacy:entity-run#")));
+        .as_ref()
+        .is_some_and(|id| id.as_str().starts_with("catia:legacy:entity-run#")));
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -397,11 +400,9 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_parameter() {
         ),
         1
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -428,17 +429,15 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_string() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode typed legacy string");
 
-    let [parameter] = decoded.ir().model.parameters.as_slice() else {
+    let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy string")
     };
-    assert_eq!(parameter.name, "Responsible");
+    assert_eq!(name(parameter), "Responsible");
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::String(
-            "Cilas Evans".to_string()
-        ))
+        stored(parameter),
+        Some(Value::String("Cilas Evans".to_string()))
     );
-    assert_eq!(parameter.expression, "\"Cilas Evans\"");
+    assert_eq!(text(parameter), "\"Cilas Evans\"");
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -505,38 +504,48 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
     named_string(&mut bytes, 4, "Result", "left-right");
     bytes.extend(b"\xde\x04\xfe\xfe\x12CATCatalogManager");
 
+    let native = crate::native::CatiaNative::decode(&bytes);
+    let transfer = crate::test_support::with_service_context(|ctx| {
+        crate::formula::transfer_parameters(
+            ctx,
+            &native,
+            &crate::decode::ModelingGraphScope::Unscoped,
+        )
+    })
+    .expect("transfer parameters");
+    let stored_result = transfer
+        .parameters
+        .iter()
+        .find(|parameter| parameter.name == "Result")
+        .expect("admitted legacy formula");
+    let [first, second] = stored_result.dependencies.as_slice() else {
+        panic!("two dependencies");
+    };
     let decoded = CatiaCodec
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode input-bound legacy string formula");
     let result = decoded
         .ir()
-        .model
+        .design
         .parameters
         .iter()
-        .find(|parameter| parameter.name == "Result")
+        .find(|parameter| name(parameter) == "Result")
         .expect("legacy formula result parameter");
     assert_eq!(
-        result.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::String(
-            "left-right".to_string()
-        ))
+        stored(result),
+        Some(Value::String("left-right".to_string()))
     );
-    assert_eq!(result.expression, "#1_ + \"-\" + #2_");
-    let dependency_names = result
-        .dependencies
-        .iter()
-        .map(|dependency| {
-            decoded
-                .ir()
-                .model
-                .parameters
-                .iter()
-                .find(|parameter| parameter.id == *dependency)
-                .expect("legacy formula dependency")
-                .name
-                .as_str()
-        })
-        .collect::<Vec<_>>();
+    assert_eq!(stored_result.expression, "#1_ + \"-\" + #2_");
+    let dependency_names = [first, second].map(|dependency| {
+        let dependency = decoded
+            .ir()
+            .design
+            .parameters
+            .iter()
+            .find(|parameter| parameter.id == *dependency)
+            .expect("legacy formula dependency");
+        name(dependency)
+    });
     assert_eq!(dependency_names, ["#1_", "#2_"]);
     assert_eq!(
         wire::coverage_count(
@@ -545,21 +554,15 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
         ),
         1
     );
-    let projected = decoded
-        .ir()
-        .design
-        .parameters
-        .iter()
-        .find(|parameter| parameter.id == result.id)
-        .expect("legacy formula in the design");
     assert_eq!(
-        projected.definition,
+        result.definition,
         cadmpeg_ir::design::parameter::ParameterDefinition::Expression(
             cadmpeg_ir::design::expr::Expression::Source {
                 dialect: cadmpeg_ir::design::expr::ExpressionDialect::Catia,
                 tokens: vec![cadmpeg_ir::design::expr::ExpressionToken::Text(
                     "#1_ + \"-\" + #2_".into()
                 )],
+                unplaced: Vec::new(),
             }
         )
     );
@@ -574,20 +577,15 @@ fn decode_transfers_an_input_bound_legacy_string_formula() {
     let [note] = notes.as_slice() else {
         panic!("one note: {notes:?}");
     };
-    let [first, second] = result.dependencies.iter().collect::<Vec<_>>()[..] else {
-        panic!("two dependencies");
-    };
     assert!(
         note.message
             .ends_with(&format!("{} ({first}, {second})", result.id)),
         "{}",
         note.message
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -609,17 +607,12 @@ fn decode_transfers_a_uniquely_named_literal_typed_legacy_integer() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode typed legacy integer");
 
-    let [parameter] = decoded.ir().model.parameters.as_slice() else {
+    let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy integer")
     };
-    assert_eq!(parameter.name, "Count");
-    assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(
-            11
-        ))
-    );
-    assert_eq!(parameter.expression, "11");
+    assert_eq!(name(parameter), "Count");
+    assert_eq!(stored(parameter), Some(Value::Integer(11)));
+    assert_eq!(text(parameter), "11");
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -655,13 +648,13 @@ fn decode_transfers_an_unset_typed_legacy_parameter() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode unset typed legacy parameter");
 
-    let [parameter] = decoded.ir().model.parameters.as_slice() else {
+    let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one transferred legacy parameter")
     };
-    assert_eq!(parameter.name, "Width");
-    assert_eq!(parameter.value, None);
-    assert!(parameter.expression.is_empty());
-    assert_eq!(parameter.properties["value_type"], "LENGTH");
+    assert_eq!(name(parameter), "Width");
+    assert_eq!(stored(parameter), None);
+    assert!(text(parameter).is_empty());
+    assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::LENGTH)));
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -669,16 +662,14 @@ fn decode_transfers_an_unset_typed_legacy_parameter() {
         ),
         1
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
 fn decode_transfers_unset_non_numeric_legacy_parameters() {
-    for parameter_type in ["Boolean", "String"] {
+    for (parameter_type, kind) in [("Boolean", ValueKind::Boolean), ("String", ValueKind::Text)] {
         let mut bytes = zero_entity_catpart();
         bytes.push(0xea);
         bytes.extend(1_u32.to_le_bytes());
@@ -697,19 +688,17 @@ fn decode_transfers_unset_non_numeric_legacy_parameters() {
         let decoded = CatiaCodec
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode unset non-numeric legacy parameter");
-        let [parameter] = decoded.ir().model.parameters.as_slice() else {
+        let [parameter] = decoded.ir().design.parameters.as_slice() else {
             panic!("one transferred legacy parameter")
         };
 
-        assert_eq!(parameter.name, "Value");
-        assert_eq!(parameter.value, None);
-        assert!(parameter.expression.is_empty());
-        assert_eq!(parameter.properties["value_type"], parameter_type);
-        assert!(
-            cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-                .expect("validate the neutral model")
-                .is_ok()
-        );
+        assert_eq!(name(parameter), "Value");
+        assert_eq!(stored(parameter), None);
+        assert!(text(parameter).is_empty());
+        assert_eq!(parameter.kind, Some(kind));
+        assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+            .expect("validate the neutral model")
+            .is_ok());
     }
 }
 
@@ -741,26 +730,19 @@ fn decode_transfers_intrinsically_typed_evaluated_string_and_integer_parameters(
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode intrinsically typed evaluated parameters");
 
-    let [string, integer] = decoded.ir().model.parameters.as_slice() else {
+    let [string, integer] = decoded.ir().design.parameters.as_slice() else {
         panic!("two transferred evaluated parameters")
     };
-    assert_eq!(string.name, "Revision");
+    assert_eq!(name(string), "Revision");
     assert_eq!(
-        string.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::String(
-            "Revision-1".to_string()
-        ))
+        stored(string),
+        Some(Value::String("Revision-1".to_string()))
     );
-    assert_eq!(string.expression, "\"Revision-1\"");
-    assert_eq!(string.properties["value_type"], "String");
-    assert_eq!(integer.name, "Search");
-    assert_eq!(
-        integer.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Integer(
-            -7
-        ))
-    );
-    assert_eq!(integer.properties["value_type"], "Integer");
+    assert_eq!(text(string), "\"Revision-1\"");
+    assert_eq!(string.kind, Some(ValueKind::Text));
+    assert_eq!(name(integer), "Search");
+    assert_eq!(stored(integer), Some(Value::Integer(-7)));
+    assert_eq!(integer.kind, Some(ValueKind::Integer));
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -768,11 +750,9 @@ fn decode_transfers_intrinsically_typed_evaluated_string_and_integer_parameters(
         ),
         2
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 }
 
 #[test]
@@ -798,7 +778,7 @@ fn decode_does_not_override_a_string_value_type_descriptor() {
             .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
             .expect("decode string with an incompatible or unresolved descriptor");
 
-        assert!(decoded.ir().model.parameters.is_empty());
+        assert!(decoded.ir().design.parameters.is_empty());
         assert_eq!(
             wire::coverage_count(
                 decoded.report(),
@@ -833,7 +813,7 @@ fn decode_rejects_a_legacy_parameter_with_multiple_type_descriptors() {
         .decode(&mut Cursor::new(bytes), &DecodeOptions::default())
         .expect("decode ambiguous legacy parameter");
 
-    assert!(decoded.ir().model.parameters.is_empty());
+    assert!(decoded.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -880,10 +860,8 @@ fn decode_resolves_only_an_acyclic_unique_legacy_type_selector_chain() {
         )
         .expect("decode selected legacy type");
     assert_eq!(
-        decoded.ir().model.parameters[0].value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Length(
-            cadmpeg_ir::scalar::Length::new(8.0).unwrap()
-        ))
+        stored(&decoded.ir().design.parameters[0]),
+        Some(Value::Length(cadmpeg_ir::scalar::Length::new(8.0).unwrap()))
     );
     assert_eq!(
         wire::coverage_count(
@@ -899,7 +877,7 @@ fn decode_resolves_only_an_acyclic_unique_legacy_type_selector_chain() {
             &DecodeOptions::default(),
         )
         .expect("decode cyclic legacy type");
-    assert!(cyclic.ir().model.parameters.is_empty());
+    assert!(cyclic.ir().design.parameters.is_empty());
     assert_eq!(
         wire::coverage_count(
             cyclic.report(),
@@ -964,10 +942,10 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode closed legacy formula");
-    let [parameter] = decoded.ir().model.parameters.as_slice() else {
+    let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one legacy formula parameter")
     };
-    assert_eq!(parameter.expression, "2+3");
+    assert_eq!(text(parameter), "2 + 3");
     assert_eq!(
         wire::coverage_count(
             decoded.report(),
@@ -975,8 +953,8 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
         ),
         1
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:?}", validation.findings);
 
     let mismatched = CatiaCodec
@@ -985,7 +963,7 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode mismatched legacy formula");
-    assert_eq!(mismatched.ir().model.parameters[0].expression, "6");
+    assert_eq!(text(&mismatched.ir().design.parameters[0]), "6");
     assert_eq!(
         wire::coverage_count(
             mismatched.report(),
@@ -1000,11 +978,11 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode unset closed legacy formula");
-    let [parameter] = unset.ir().model.parameters.as_slice() else {
+    let [parameter] = unset.ir().design.parameters.as_slice() else {
         panic!("one unset legacy formula parameter")
     };
-    assert_eq!(parameter.expression, "2+3");
-    assert_eq!(parameter.value, None);
+    assert_eq!(text(parameter), "2 + 3");
+    assert_eq!(stored(parameter), None);
     assert_eq!(
         wire::coverage_count(
             unset.report(),
@@ -1019,11 +997,11 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode type-mismatched unset legacy formula");
-    let [parameter] = mismatched_unset.ir().model.parameters.as_slice() else {
+    let [parameter] = mismatched_unset.ir().design.parameters.as_slice() else {
         panic!("one unset legacy parameter")
     };
-    assert!(parameter.expression.is_empty());
-    assert_eq!(parameter.value, None);
+    assert!(text(parameter).is_empty());
+    assert_eq!(stored(parameter), None);
     assert_eq!(
         wire::coverage_count(
             mismatched_unset.report(),
@@ -1038,15 +1016,12 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode Boolean negation formula");
-    let [parameter] = boolean.ir().model.parameters.as_slice() else {
+    let [parameter] = boolean.ir().design.parameters.as_slice() else {
         panic!("one Boolean formula parameter")
     };
-    assert_eq!(parameter.expression, "not false");
-    assert_eq!(parameter.value, None);
-    assert_eq!(
-        parameter.properties.get("value_type").map(String::as_str),
-        Some("Boolean")
-    );
+    assert_eq!(text(parameter), "not false");
+    assert_eq!(stored(parameter), None);
+    assert_eq!(parameter.kind, Some(ValueKind::Boolean));
     assert_eq!(
         wire::coverage_count(
             boolean.report(),
@@ -1066,13 +1041,13 @@ fn decode_transfers_only_an_agreeing_closed_legacy_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode lazy conditional formula");
-    let [parameter] = conditional.ir().model.parameters.as_slice() else {
+    let [parameter] = conditional.ir().design.parameters.as_slice() else {
         panic!("one conditional formula parameter")
     };
-    assert_eq!(parameter.expression, "true ? 5 ; 1 / 0");
+    assert_eq!(text(parameter), "true ? 5 ; 1 / 0");
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::Real(
+        stored(parameter),
+        Some(Value::Real(
             cadmpeg_ir::scalar::FiniteReal::new(5.0).unwrap()
         ))
     );
@@ -1145,10 +1120,10 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
             &DecodeOptions::default(),
         )
         .expect("decode output assignment");
-    let [parameter] = transferred.ir().model.parameters.as_slice() else {
+    let [parameter] = transferred.ir().design.parameters.as_slice() else {
         panic!("one legacy output parameter")
     };
-    assert_eq!(parameter.expression, "2+3");
+    assert_eq!(text(parameter), "2 + 3");
     assert_eq!(
         wire::coverage_count(
             transferred.report(),
@@ -1163,8 +1138,8 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
             &DecodeOptions::default(),
         )
         .expect("decode unset output assignment");
-    assert_eq!(unset.ir().model.parameters[0].expression, "2+3");
-    assert_eq!(unset.ir().model.parameters[0].value, None);
+    assert_eq!(text(&unset.ir().design.parameters[0]), "2 + 3");
+    assert_eq!(stored(&unset.ir().design.parameters[0]), None);
 
     let mismatched_value = CatiaCodec
         .decode(
@@ -1177,7 +1152,7 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
             &DecodeOptions::default(),
         )
         .expect("decode mismatched output assignment");
-    assert_eq!(mismatched_value.ir().model.parameters[0].expression, "6");
+    assert_eq!(text(&mismatched_value.ir().design.parameters[0]), "6");
     assert_eq!(
         wire::coverage_count(
             mismatched_value.report(),
@@ -1197,9 +1172,7 @@ fn decode_transfers_a_zero_input_legacy_output_assignment() {
             &DecodeOptions::default(),
         )
         .expect("decode type-mismatched output assignment");
-    assert!(mismatched_type.ir().model.parameters[0]
-        .expression
-        .is_empty());
+    assert!(text(&mismatched_type.ir().design.parameters[0]).is_empty());
     assert_eq!(
         wire::coverage_count(
             mismatched_type.report(),
@@ -1254,18 +1227,16 @@ fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode closed legacy string formula");
-    let [parameter] = decoded.ir().model.parameters.as_slice() else {
+    let [parameter] = decoded.ir().design.parameters.as_slice() else {
         panic!("one legacy string formula parameter")
     };
     assert_eq!(
-        parameter.expression,
+        text(parameter),
         "ReplaceSubText(\"Cilas Evans\",\"Cilas\",\"Easy\")"
     );
     assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::String(
-            "Easy Evans".to_string()
-        ))
+        stored(parameter),
+        Some(Value::String("Easy Evans".to_string()))
     );
     assert_eq!(
         wire::coverage_count(
@@ -1274,11 +1245,9 @@ fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
         ),
         1
     );
-    assert!(
-        cadmpeg_ir::validate::validate_neutral(decoded.ir(), Vec::new())
-            .expect("validate the neutral model")
-            .is_ok()
-    );
+    assert!(cadmpeg_ir::validate::validate_neutral(decoded.ir())
+        .expect("validate the neutral model")
+        .is_ok());
 
     let mismatched = CatiaCodec
         .decode(
@@ -1290,7 +1259,7 @@ fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
         )
         .expect("decode mismatched legacy string formula");
     assert_eq!(
-        mismatched.ir().model.parameters[0].expression,
+        text(&mismatched.ir().design.parameters[0]),
         "\"Cilas Evans\""
     );
     assert_eq!(
@@ -1310,19 +1279,11 @@ fn decode_transfers_an_agreeing_closed_legacy_string_formula() {
             &DecodeOptions::default(),
         )
         .expect("decode closed legacy string-method formula");
-    let [parameter] = methods.ir().model.parameters.as_slice() else {
+    let [parameter] = methods.ir().design.parameters.as_slice() else {
         panic!("one legacy string-method formula parameter")
     };
-    assert_eq!(
-        parameter.expression,
-        "ToLower(\"MIXED\").Extract(1,4) - \"x\""
-    );
-    assert_eq!(
-        parameter.value,
-        Some(cadmpeg_ir::features::parameters::ParameterValue::String(
-            "ied".to_string()
-        ))
-    );
+    assert_eq!(text(parameter), "ToLower(\"MIXED\").Extract(1,4) - \"x\"");
+    assert_eq!(stored(parameter), Some(Value::String("ied".to_string())));
     assert_eq!(
         wire::coverage_count(
             methods.report(),

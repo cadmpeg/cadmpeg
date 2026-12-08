@@ -61,7 +61,7 @@ fn cube_with_spline_edge(poles: impl FnOnce(Point3, Point3) -> Vec<Point3>) -> C
 }
 
 fn against_curve_findings(ir: &CadIr) -> usize {
-    let report = validate_neutral(ir, Vec::new()).expect("validate the neutral model");
+    let report = validate_neutral(ir).expect("validate the neutral model");
     report
         .findings
         .iter()
