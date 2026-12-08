@@ -549,3 +549,24 @@ fn resolved_feature_options_are_stated_on_the_design_feature() {
             .code
     );
 }
+
+#[test]
+fn the_face_draft_form_states_an_unresolved_draft_and_other_forms_stay_native() {
+    let node = |family: String| {
+        let mut node = feature("draft", 1);
+        node.kind = NodeKind::Feature(family);
+        node
+    };
+    let operation = |node: &Node| {
+        node_operation(node, Nodes::EMPTY, &root_part_ir().tolerances).expect("operation")
+    };
+    assert_eq!(
+        operation(&node(crate::feature::face_draft::KIND.to_owned())),
+        FeatureOperation::unresolved(OperationFamily::Draft)
+    );
+    let other_form = format!("InventorClass:{}", crate::feature::face_draft::CLASS_ID);
+    assert!(matches!(
+        operation(&node(other_form.clone())),
+        FeatureOperation::Native { kind, .. } if kind.as_str() == format!("inventor:{other_form}")
+    ));
+}

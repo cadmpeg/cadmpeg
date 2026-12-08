@@ -125,7 +125,12 @@ fn unresolved(family: OperationFamily) -> FeatureOperation {
 
 /// The native operation of `feature`, written `sldprt:<type>`.
 fn native(feature: &Feature) -> FeatureOperation {
-    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), &feature.kind)
+    let native_kind = if feature.input_class.as_deref() == Some("moSplitBody_c") {
+        "moSplitBody_c"
+    } else {
+        &feature.kind
+    };
+    let kind = CodecName::new(&cadmpeg_ir::codec_id!("sldprt"), native_kind)
         .unwrap_or_else(|| cadmpeg_ir::codec_name!("sldprt:feature"));
     FeatureOperation::Native {
         kind,

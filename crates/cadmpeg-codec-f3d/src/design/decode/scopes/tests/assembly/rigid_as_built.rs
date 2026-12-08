@@ -283,6 +283,7 @@ fn assert_compact_slider(
     }
     let motion = DesignJointMotion {
         id: "f3d:Design/BulkStream.dat:design-joint-motion#4000".into(),
+        activation: None,
         joint_record_index: 9,
         joint_byte_offset: 2900,
         motion_record_index: 200,

@@ -925,6 +925,8 @@ pub(super) struct LabelSources<'a> {
     pub(super) mode: Option<PrimitiveMode>,
     pub(super) wave_source: Option<WaveSource>,
     pub(super) native_parameters: BTreeMap<NonBlankString, String>,
+    /// The parameter-class name of the operation's `SWP104` leading branch.
+    pub(super) sweep_class: Option<&'a str>,
 }
 
 pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definition {
@@ -938,11 +940,19 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
         "POINT" => Definition::Datum(DatumKind::Point),
         "DATUM_CSYS" => Definition::Datum(DatumKind::CoordinateSystem),
         "BRIDGE_CURVE" => Definition::BridgeCurve,
+        "LINE" => Definition::AssociativeLine,
         "EXTRACT_BODY" => Definition::ExtractBody {
             source: BodyOperand::Unread,
         },
         "MASTER SNAPSHOT BODY" => Definition::Snapshot,
         "SKIN" | "THRU_CURVE" => Definition::Loft,
+        "SWP104" => match sources.sweep_class {
+            Some("UGS::SWEEP_revolved_parms_mbf") => Definition::Revolve,
+            Some("UGS::SWEEP_swept_parms") => Definition::Sweep,
+            _ => Definition::Native {
+                parameters: sources.native_parameters,
+            },
+        },
         "THRU_CURVE_MESH" => Definition::CurveMesh,
         "Studio Surface" => Definition::FreeformSurface,
         "DRAFT" => Definition::Draft,
@@ -991,6 +1001,7 @@ pub(super) fn label_definition(kind: &str, sources: LabelSources<'_>) -> Definit
             parameters: sources.native_parameters,
         },
         "ASSOCIATIVE_INTERSECTION" | "Intersection Curve" => Definition::IntersectionCurve,
+        "Mirror Feature" => Definition::MirrorFeature,
         "TEXT" => text_curve(sources),
         _ => Definition::Native {
             parameters: sources.native_parameters,
