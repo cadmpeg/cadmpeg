@@ -64,6 +64,7 @@ use crate::parasolid::StreamHeader;
 mod grouping;
 mod prune;
 mod sampled_minima;
+mod wrapper_range;
 
 use grouping::{
     body_records_of, chain_cut_note, classify_native_shells, first_lost_face, mark_derived_shells,
@@ -71,6 +72,7 @@ use grouping::{
     unclassified_body_kind, withheld_counts,
 };
 use prune::{prune_rejected_topology, RingLoss};
+use wrapper_range::wrapper_contained_range;
 
 const EPS_NORMAL_NONZERO: f64 = 1.0e-12;
 const EPS_PLANAR_DISTANCE: f64 = 1.0e-6;
@@ -567,6 +569,10 @@ pub(crate) struct Stats {
     /// contradicts the ring order or an unwalked boundary-dummy canonical
     /// lacks partner corroboration.
     pub(crate) withheld_fin_partners: usize,
+    /// Edges on a bounded-curve wrapper whose range ends match the edge
+    /// vertices in neither order, ranged on the part of the curve between
+    /// their vertices that the wrapper range holds.
+    pub(crate) wrapper_contained_ranges: usize,
     /// Canonical faces that no explicit body record claims.
     pub(crate) unclaimed_faces: usize,
     /// Faces on a support surface this codec does not type; emitted with an
@@ -4077,6 +4083,7 @@ fn decode_graph_inner(
             out.stats.marker_conflict_edges += 1;
         }
         let mut chart_vertex_gap: f64 = 0.0;
+        let mut wrapper_contained = false;
         let parameter_range = match carriers.curve(curve_attr) {
             Some(IndexedCurve::Derived(chart)) if chart.carrier.parameter_range.is_none() => {
                 match edge_endpoint_positions.get(&e) {
@@ -4107,14 +4114,33 @@ fn decode_graph_inner(
                 }
             }
             Some(_) if marker_conflict => None,
-            Some(carrier) => edge_parameter_range(
-                ctx,
-                carrier.carrier(),
-                edge_endpoint_positions.get(&e).copied(),
-                [start_v, end_v].map(vertex_tolerance),
-                start_v == end_v,
-                forward_linked,
-            )?,
+            Some(carrier) => {
+                let endpoints = edge_endpoint_positions.get(&e).copied();
+                let vertex_tolerances = [start_v, end_v].map(vertex_tolerance);
+                match edge_parameter_range(
+                    ctx,
+                    carrier.carrier(),
+                    endpoints,
+                    vertex_tolerances,
+                    start_v == end_v,
+                    forward_linked,
+                )? {
+                    Some(range) => Some(range),
+                    None if start_v == end_v => None,
+                    None => {
+                        let contained = wrapper_contained_range(
+                            carrier.carrier(),
+                            endpoints,
+                            vertex_tolerances,
+                        );
+                        if contained.is_some() {
+                            out.stats.wrapper_contained_ranges += 1;
+                            wrapper_contained = true;
+                        }
+                        contained
+                    }
+                }
+            }
             None => None,
         };
         if let Some((start, _)) = closed_point {
@@ -4260,7 +4286,7 @@ fn decode_graph_inner(
         let stored_range = carriers
             .curve(curve_attr)
             .is_some_and(|carrier| carrier.carrier().parameter_range.is_some());
-        if (parameter_range.is_some() && !stored_range)
+        if (parameter_range.is_some() && (!stored_range || wrapper_contained))
             || (closed_point.is_some() && !marker_conflict)
         {
             annotations

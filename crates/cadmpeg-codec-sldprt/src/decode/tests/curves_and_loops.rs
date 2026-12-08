@@ -87,6 +87,57 @@ fn edge_uses_decoded_line_curve() {
 }
 
 #[test]
+fn a_line_edge_inside_a_wider_wrapper_range_takes_its_vertex_range() {
+    let mut body = triangle_body();
+    let edge = body
+        .windows(2)
+        .position(|window| window == [0x00, 0x10])
+        .expect("edge-use");
+    body[edge + 24..edge + 26].copy_from_slice(&192u16.to_be_bytes());
+    body.extend(line_carrier(190, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    body.extend(crate::test_support::parasolid::bounded_curve_wrapper(
+        192,
+        190,
+        [-0.5, 0.0, 0.0],
+        [1.5, 0.0, 0.0],
+        -0.5,
+        1.5,
+    ));
+    let result = SldprtCodec
+        .decode(
+            &mut Cursor::new(sldprt_with_body(&body)),
+            &DecodeOptions::default(),
+        )
+        .unwrap();
+
+    let edge = result
+        .ir()
+        .geometry
+        .edges
+        .iter()
+        .find(|edge| edge.curve().is_some_and(|id| id.as_str().ends_with("#192")))
+        .expect("wrapper edge");
+    assert_eq!(
+        edge.param_range().map(cadmpeg_ir::units::FiniteVector::get),
+        Some([0.0, 1000.0])
+    );
+    let charges = result
+        .report()
+        .losses
+        .iter()
+        .filter(|loss| loss.code == SldprtLossCode::GeometryWrapperRangeContainedAssumed.kind())
+        .collect::<Vec<_>>();
+    let [charge] = charges[..] else {
+        panic!("one loss states the assumption: {charges:#?}");
+    };
+    assert!(
+        charge.message.starts_with("1 edge(s) "),
+        "{}",
+        charge.message
+    );
+}
+
+#[test]
 fn edge_uses_decode_nurbs_curve() {
     use cadmpeg_ir::geometry::{CurveGeometry, SolvedCurveGeometry};
 

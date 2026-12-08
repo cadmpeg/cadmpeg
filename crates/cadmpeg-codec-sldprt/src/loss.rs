@@ -295,6 +295,10 @@ pub(crate) enum SldprtLossCode {
     /// Compact curve records of one attribute disagree on orientation, so an
     /// edge on that curve has no range.
     GeometryCurveMarkerConflict,
+    /// Edges on a bounded-curve wrapper whose range ends match the edge
+    /// vertices in neither order take the range and direction of the part of
+    /// the curve between their vertices that the wrapper range holds.
+    GeometryWrapperRangeContainedAssumed,
     /// A derived pcurve parameter has multiple geometric candidates.
     GeometryPcurveAmbiguous,
     /// A NURBS surface solver exhausted its local work cap; the derived pcurve is skipped.
@@ -783,6 +787,9 @@ impl SldprtLossCode {
             Self::GeometryTolerantEdgeCurveUnread => "geometry.tolerant-edge-curve-unread",
             Self::GeometryPointRecordAmbiguous => "geometry.point-record-ambiguous",
             Self::GeometryCurveMarkerConflict => "geometry.curve-marker-conflict",
+            Self::GeometryWrapperRangeContainedAssumed => {
+                "geometry.wrapper-range-contained-assumed"
+            }
             Self::GeometryPcurveAmbiguous => "geometry.pcurve-ambiguous",
             Self::GeometrySurfaceSolverWorkCapped => "geometry.surface-solver-work-capped",
             Self::GeometrySplineLanesUnpaired => "geometry.spline-lanes-unpaired",
@@ -1179,6 +1186,7 @@ impl SldprtLossCode {
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
+            | Self::GeometryWrapperRangeContainedAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled => Severity::Warning,
@@ -1314,6 +1322,7 @@ impl SldprtLossCode {
             | Self::DesignRevolveAxisDerived
             | Self::DesignRevolveProfileDiffers
             | Self::DesignRevolveProfileUnchecked
+            | Self::GeometryWrapperRangeContainedAssumed
             | Self::DesignRevolveSenseAssumed
             | Self::DesignDatumPlaneAxisConstructed
             | Self::DesignDatumPlaneAxisAngled => LossTaxonomy::DecodeDiagnostic,
@@ -1727,6 +1736,7 @@ mod tests {
                 "geometry.tolerant-edge-curve-unread",
                 "geometry.point-record-ambiguous",
                 "geometry.curve-marker-conflict",
+                "geometry.wrapper-range-contained-assumed",
                 "geometry.pcurve-ambiguous",
                 "geometry.surface-solver-work-capped",
                 "geometry.spline-lanes-unpaired",
