@@ -214,6 +214,8 @@ pub(crate) enum SldprtLossCode {
     FeatureCoincidentNativeRetained,
     /// The imported-surface feature has no complete design operation.
     FeatureImportedSurfaceNativeRetained,
+    FeatureWrapScalarRetained,
+    FeatureWrapInputsUnread,
 
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
@@ -772,6 +774,8 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
+            Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
             Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
@@ -1100,6 +1104,8 @@ impl SldprtLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1480,6 +1486,8 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
             | Self::FeatureAttributeNativeRetained
             | Self::FeatureSketchPictureNativeRetained
@@ -1772,6 +1780,8 @@ mod tests {
                 "feature.weldment-native-retained",
                 "feature.coincident-native-retained",
                 "feature.imported-surface-native-retained",
+                "feature.wrap-scalar-retained",
+                "feature.wrap-inputs-unread",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
