@@ -50,6 +50,7 @@ mod face_group_members;
 mod face_operand;
 mod fillet_group;
 mod history_transitions;
+mod joint_activation;
 mod move_transform;
 mod operand_group_carrier;
 mod parameter_owner;
@@ -941,6 +942,7 @@ fn validation_checks_generic_sweep_group_carriers() {
                 values: crate::test_support::reals([0.0; 6]).to_vec(),
                 record_indexes: vec![11, 12, 13, 14, 15, 16],
                 value_offsets: vec![0; 6],
+                orientation: None,
             },
         ));
         scope

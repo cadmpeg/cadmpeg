@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::reader::id;
 use crate::test_support::fixture;
+use crate::test_support::projection::changed_fixture;
 use crate::test_support::review::{
     cadir_round_trip, decode, design_operation, omitted, validate, wire,
 };
@@ -600,5 +601,158 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
         .losses
         .iter()
         .all(|loss| !crate::loss::OnshapeLossCode::VariableEvaluated.matches(loss)));
+    validate(result);
+}
+
+#[test]
+fn linear_and_circular_pattern_seed_kinds() {
+    use crate::test_support::review::edit;
+    for (kind, seed, expected) in [
+        ("linearPattern", "PART", "bodies"),
+        ("linearPattern", "FEATURE", "features"),
+        ("linearPattern", "FACE", "faces"),
+        ("circularPattern", "PART", "bodies"),
+        ("circularPattern", "FEATURE", "features"),
+        ("circularPattern", "FACE", "faces"),
+    ] {
+        let bundle = crate::test_support::review::members(&fixture("revolve"), |members| {
+            let state = members["partstudios/studio/bodydetails/1.json"].clone();
+            members.insert("partstudios/studio/bodydetails/2.json".into(), state);
+        });
+        let bytes = edit(&bundle, |path, value| {
+            if path.ends_with("bodydetails/index.json") {
+                value.as_array_mut().unwrap().push(json!(2));
+            }
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMFeature-134", "featureId":"Pattern", "name":"Pattern",
+            "featureType":kind, "parameters":[
+                {"parameterId":"patternType","value":seed},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"entities","queries":[{"deterministicIds":["body"]}]},
+                {"parameterId":"faces","queries":[{"deterministicIds":["face"]}]},
+                {"parameterId":"instanceFunction","featureIds":["Ring"]},
+                {"parameterId":"axis","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"direction","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"distance","expression":"8 mm"},
+                {"parameterId":"angle","expression":"360 deg"},
+                {"parameterId":"equalSpace","value":true},
+                {"parameterId":"instanceCount","expression":"3"}
+            ]}));
+            value["rollbackIndex"] = json!(3);
+        });
+        let result = decode(&bytes);
+        let op = design_operation(result.ir(), "Pattern");
+        assert_eq!(
+            op["kind"],
+            "pattern",
+            "{kind} {seed}: {:?}",
+            result.report().losses
+        );
+        assert_eq!(op["value"]["seeds"]["kind"], expected);
+        if kind == "circularPattern" {
+            assert_eq!(
+                op["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
+                "fit"
+            );
+        }
+        validate(result);
+    }
+}
+
+#[test]
+fn horizontal_and_vertical_between_points_state_two_points_and_never_invalidate_the_model() {
+    let bytes = changed_fixture(&fixture("plate-fillet"), |response| {
+        response["features"][0]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"btType":"BTMSketchPoint-158","entityId":"mid","x":0.010,"y":0.004}),
+                json!({"btType":"BTMSketchPoint-158","entityId":"peer","x":0.010,"y":0.020}),
+            ]);
+        let origin =
+            json!([{"btType":"BTMIndividualQuery-138","queryString":"","deterministicIds":["IB"]}]);
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"HORIZONTAL","entityId":"mid.snap-origin","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"externalSecond","queries":origin}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-peer","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-lone","parameters":[
+                {"parameterId":"localFirst","value":"mid"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-and-point","parameters":[
+                {"parameterId":"localFirst","value":"line0"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-only","parameters":[
+                {"parameterId":"localFirst","value":"line0"}]}
+        ]);
+    });
+    let result = decode(&bytes);
+    let wire = wire(&result);
+    let relation = |native: &str| {
+        wire["design"]["sketch_constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id("constraint", &format!("Base sketch/{native}")))
+            .unwrap()["relation"]
+            .clone()
+    };
+    let mid = id("entity", "Base sketch/mid");
+    let peer = id("entity", "Base sketch/peer");
+    assert_eq!(
+        relation("mid.snap-origin"),
+        json!({"kind":"horizontal","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"frame","value":"origin"}}})
+    );
+    assert_eq!(
+        relation("mid.snap-peer"),
+        json!({"kind":"vertical","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"entity","value":peer}}})
+    );
+    assert_eq!(relation("mid.snap-lone")["kind"], "native");
+    assert_eq!(relation("line-and-point")["kind"], "native");
+    assert_eq!(relation("line-only")["kind"], "horizontal");
+    validate(result);
+}
+
+#[test]
+fn a_variable_value_no_parameter_drives_is_a_named_loss() {
+    let bytes = crate::test_support::projection::with_variables(
+        &fixture("plate-fillet"),
+        &[crate::test_support::projection::variable(
+            "round-variable",
+            "round",
+            "LENGTH",
+            "lengthValue",
+            "1 mm",
+        )],
+        |response| {
+            let parameters = response["features"][2]["parameters"]
+                .as_array_mut()
+                .unwrap();
+            for p in parameters.iter_mut() {
+                if p["parameterId"] == "radius" {
+                    p["expression"] = json!("#round");
+                }
+            }
+            // No parameter of the fillet is owned for this key.
+            parameters.push(json!({"parameterId":"spacing","expression":"#round","value":1.0}));
+        },
+    );
+    let result = decode(&bytes);
+    let losses: Vec<_> = result
+        .report()
+        .losses
+        .iter()
+        .filter(|l| crate::loss::OnshapeLossCode::VariableEvaluated.matches(l))
+        .collect();
+    assert_eq!(losses.len(), 1, "{:?}", result.report().losses);
+    assert!(losses[0]
+        .message
+        .starts_with("spacing uses Part Studio variables"));
     validate(result);
 }

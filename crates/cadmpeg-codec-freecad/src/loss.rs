@@ -28,6 +28,10 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum FreecadLossCode {
     /// Template geometry or positioned text remains in its SVG asset.
     TemplateNotTransferred,
+    /// A synthesized document omits a record or a record field.
+    WriterRecordOmitted,
+    /// A closed conic edge has no stated parameter interval.
+    WriterIntervalAssumed,
     /// The stored horizontal view axis has no nonzero neutral direction.
     DrawingViewAxisNotTransferred,
     /// Projected model-view edges have no persisted curve collection.
@@ -164,6 +168,10 @@ pub(crate) enum FreecadLossCode {
     TopologyLocationIdentityBounded,
     /// Non-boundary edge geometry transfers with its face incidence retained natively.
     TopologyNonBoundaryIncidenceRetained,
+    /// An edge endpoint keeps its additional free use in the native shape record.
+    TopologyFreeVertexIncidenceRetained,
+    /// Additional shell wire incidence retains its native ownership.
+    TopologyWireOwnershipRetained,
     /// A face with no boundary wire on a plane, cylinder, or cone is stated partial.
     TopologyFaceBoundaryUnstated,
     /// A shape listed twice at one location restates its topology records, and the later ones are not stated.
@@ -208,6 +216,8 @@ impl FreecadLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::DrawingViewAxisNotTransferred => "drawing.view-axis-not-transferred",
+            Self::WriterRecordOmitted => "writer.record-omitted",
+            Self::WriterIntervalAssumed => "writer.interval-assumed",
             Self::TemplateNotTransferred => "drawing.template-not-transferred",
             Self::ViewGeometryNotStored => "drawing.view-geometry-not-stored",
             Self::ViewGeometryNotTransferred => "drawing.view-geometry-not-transferred",
@@ -273,9 +283,11 @@ impl FreecadLossCode {
             Self::PcurveNotTransferred => "pcurve.not-transferred",
             Self::PcurveLocationAmbiguous => "pcurve.location-ambiguous",
             Self::TopologyLocationIdentityBounded => "topology.location-identity-bounded",
+            Self::TopologyWireOwnershipRetained => "topology.wire-ownership-retained",
             Self::TopologyNonBoundaryIncidenceRetained => {
                 "topology.non-boundary-incidence-retained"
             }
+            Self::TopologyFreeVertexIncidenceRetained => "topology.free-vertex-incidence-retained",
             Self::TopologyFaceBoundaryUnstated => "topology.face-boundary-unstated",
             Self::TopologyRecordRepeated => "topology.record-repeated",
             Self::ProgramVersionNoncanonical => "metadata.program-version-noncanonical",
@@ -310,7 +322,9 @@ impl FreecadLossCode {
             | Self::SketchConstraintBindingConflict
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded => Severity::Blocking,
-            Self::DrawingViewAxisNotTransferred
+            Self::WriterRecordOmitted
+            | Self::WriterIntervalAssumed
+            | Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
             | Self::ViewGeometryNotTransferred
@@ -355,7 +369,9 @@ impl FreecadLossCode {
             | Self::ElementMapMetadataUnresolved
             | Self::ElementMapStringReferenceDangling
             | Self::PcurveNotTransferred
+            | Self::TopologyWireOwnershipRetained
             | Self::TopologyNonBoundaryIncidenceRetained
+            | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyFaceBoundaryUnstated
             | Self::TopologyRecordRepeated
             | Self::ProgramVersionNoncanonical
@@ -378,6 +394,7 @@ impl FreecadLossCode {
             Self::MeshPlacementNotTransferred | Self::MeshPlacementBounded => {
                 LossTaxonomy::GeometryNotTransferred
             }
+            Self::WriterRecordOmitted | Self::WriterIntervalAssumed => LossTaxonomy::RecordNotTyped,
             Self::DrawingViewAxisNotTransferred
             | Self::TemplateNotTransferred
             | Self::ViewGeometryNotStored
@@ -426,7 +443,9 @@ impl FreecadLossCode {
             | Self::PcurveNotTransferred
             | Self::PcurveLocationAmbiguous
             | Self::TopologyLocationIdentityBounded
+            | Self::TopologyWireOwnershipRetained
             | Self::TopologyNonBoundaryIncidenceRetained
+            | Self::TopologyFreeVertexIncidenceRetained
             | Self::TopologyRecordRepeated => LossTaxonomy::RecordNotTyped,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
             Self::AppearanceTopologyColorCountMismatch
@@ -499,6 +518,8 @@ mod tests {
             codes,
             [
                 "drawing.template-not-transferred",
+                "writer.record-omitted",
+                "writer.interval-assumed",
                 "drawing.view-axis-not-transferred",
                 "drawing.view-geometry-not-stored",
                 "drawing.view-geometry-not-transferred",
@@ -557,6 +578,8 @@ mod tests {
                 "pcurve.location-ambiguous",
                 "topology.location-identity-bounded",
                 "topology.non-boundary-incidence-retained",
+                "topology.free-vertex-incidence-retained",
+                "topology.wire-ownership-retained",
                 "topology.face-boundary-unstated",
                 "topology.record-repeated",
                 "metadata.program-version-noncanonical",

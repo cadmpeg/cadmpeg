@@ -1,7 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Absence spellings of the flattened scope-record readers.
+//! Absence spellings of the flattened scope-record readers, and the
+//! suppression a scope tail states.
 
 use cadmpeg_core::serde_erase::json;
+
+#[test]
+fn clear_state_bytes_of_an_assemble_scope_state_no_suppression() {
+    use super::{DesignFeatureKind, DesignParameterScope, DesignScopeTailFlags};
+
+    let stated = |kind, suppression| {
+        let mut scope = DesignParameterScope::empty("f3d:test:design-parameter-scope#11", kind, 11);
+        scope.tail_flags = Some(DesignScopeTailFlags {
+            suppression,
+            unevaluated: false,
+            wide_state: None,
+            state_offset: 0,
+            no_result: false,
+            rolled_back: false,
+            no_result_offset: 3,
+            envelope_offset: None,
+        });
+        scope.stated_suppression()
+    };
+    assert_eq!(stated(DesignFeatureKind::Assemble, [false, false]), None);
+    assert_eq!(
+        stated(DesignFeatureKind::Assemble, [true, false]),
+        Some(true)
+    );
+    assert_eq!(
+        stated(DesignFeatureKind::Assemble, [false, true]),
+        Some(true)
+    );
+    assert_eq!(
+        stated(DesignFeatureKind::Extrude, [false, false]),
+        Some(false)
+    );
+}
 
 #[test]
 fn named_scope_reference_fields_use_omission_for_absence() {
@@ -603,40 +637,46 @@ fn emboss_scope_wire_refuses_a_typed_reference_table() {
 
 #[test]
 fn rigid_group_history_offsets_follow_both_tail_choices() {
-    for (frame, tail, previous) in [
-        (257, 76, 30),
-        (258, 77, 30),
-        (268, 87, 41),
-        (269, 88, 41),
-        (261, 76, 30),
-        (262, 77, 30),
-        (272, 87, 41),
-        (273, 88, 41),
+    for (frame, tail, admitted) in [
+        (257, 76, &[30][..]),
+        (258, 77, &[30, 31]),
+        (259, 78, &[31]),
+        (268, 87, &[41]),
+        (269, 88, &[41]),
+        (261, 76, &[30]),
+        (262, 77, &[30, 31]),
+        (263, 78, &[31]),
+        (272, 87, &[41]),
+        (273, 88, &[41]),
     ] {
         let mut scope = super::DesignParameterScope::empty(
             "f3d:Design/BulkStream.dat:design-parameter-scope#3",
             super::DesignFeatureKind::AsBuilt,
             3,
         );
-        scope
-            .try_edit(|draft| {
-                crate::design::test_support::lengthen_scope_frame(draft, frame);
-                draft.reference_count_offset = draft.byte_offset + frame - tail - 28;
-                draft.reference_members =
-                    crate::records::identity::ReferenceRun::unlocated(Vec::new());
-                draft.layout_fixture_references();
-                draft.feature_ordinal_offset = draft.paired_byte_offset - tail;
-                draft.previous_history_state_id = Some(1);
-                draft.previous_history_state_id_offset =
-                    Some(draft.feature_ordinal_offset + previous);
-            })
-            .unwrap();
-        assert!(scope
-            .try_edit(|draft| {
-                draft.previous_history_state_id_offset =
-                    Some(draft.feature_ordinal_offset + previous + 1);
-            })
-            .is_err());
+        for previous in admitted {
+            scope
+                .try_edit(|draft| {
+                    crate::design::test_support::lengthen_scope_frame(draft, frame);
+                    draft.reference_count_offset = draft.byte_offset + frame - tail - 28;
+                    draft.reference_members =
+                        crate::records::identity::ReferenceRun::unlocated(Vec::new());
+                    draft.layout_fixture_references();
+                    draft.feature_ordinal_offset = draft.paired_byte_offset - tail;
+                    draft.previous_history_state_id = Some(1);
+                    draft.previous_history_state_id_offset =
+                        Some(draft.feature_ordinal_offset + previous);
+                })
+                .unwrap();
+        }
+        for refused in [admitted[0] - 1, admitted[admitted.len() - 1] + 1] {
+            assert!(scope
+                .try_edit(|draft| {
+                    draft.previous_history_state_id_offset =
+                        Some(draft.feature_ordinal_offset + refused);
+                })
+                .is_err());
+        }
     }
 }
 

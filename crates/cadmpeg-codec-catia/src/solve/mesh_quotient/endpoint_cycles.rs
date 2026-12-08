@@ -3,7 +3,7 @@
 
 use super::root_domains::MeshEndpointCandidates;
 #[cfg(test)]
-use super::root_domains::{MeshImplicitEdgeCandidateSource, MeshImplicitEdgeCandidates};
+use super::root_domains::{MeshImplicitEdgeCandidateSource, MeshImplicitEdgeCandidates, OneOrMany};
 #[cfg(test)]
 use crate::solve::missing_edge::MeshBoundaryEdgeCandidate;
 use crate::solve::missing_edge::{same_unordered_pair, MeshFaceBoundaryAssignment};
@@ -363,7 +363,10 @@ fn endpoint_cycle_adjacency_charges_implicit_candidate_enumeration() {
                 Some(MeshEndpointCandidates::Implicit(
                     MeshImplicitEdgeCandidates {
                         source: MeshImplicitEdgeCandidateSource::Cartesian {
-                            domains: Arc::new(vec![vec![0, 1], vec![2, 3]]),
+                            domains: Arc::new(vec![
+                                OneOrMany::Many(vec![0, 1]),
+                                OneOrMany::Many(vec![2, 3]),
+                            ]),
                             left_root: 0,
                             right_root: 1,
                             left_index: 0,

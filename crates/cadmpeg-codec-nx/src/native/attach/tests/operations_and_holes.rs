@@ -816,6 +816,11 @@ fn nx_container_record_is_not_a_modeling_feature() {
 }
 
 #[test]
+fn nx_line_label_is_an_associative_line() {
+    assert_eq!(labeled("LINE"), Definition::AssociativeLine);
+}
+
+#[test]
 fn nx_block_placement_requires_native_dimensions_and_unique_axes() {
     ({
         let mut ir = cadmpeg_ir::examples::unit_cube().expect("unit cube fixture is admitted");
