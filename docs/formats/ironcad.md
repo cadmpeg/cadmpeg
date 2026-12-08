@@ -102,7 +102,10 @@ schema token has the form `SCH_<modeller>_<schema>_<base>`, for example
 The kernel bytes are one interned ACIS binary save stream
 ([`asm.md`](asm.md) §2.4). It starts with the magic `ACIS BinaryFile` and ends
 with the `End-of-ACIS-data` identifier. The save-format word is `3200`, and the
-header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4).
+header product string names `IronCAD`. Lengths are centimetres (`asm.md` §4). For a
+`helix_int_cur` record that stores the zero vector as its axis, the decoder
+states the axis of [`asm-open-items.md`](asm-open-items.md) GC-49 and reports
+`ironcad/geometry.helix-axis-assumed` with the count.
 
 ## 4. Units
 
