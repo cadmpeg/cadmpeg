@@ -705,6 +705,12 @@ pub(crate) fn project<'a>(
     };
     losses.extend(notes);
     if features.is_empty() {
+        if !listed.is_empty() {
+            losses.push(
+                SolidEdgeLossCode::FeatureStorageUnread
+                    .note("the navigator lists items, but the listed items state no feature"),
+            );
+        }
         return Ok(());
     }
     losses.push(SolidEdgeLossCode::FeatureOperandsPending.note(

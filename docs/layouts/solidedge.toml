@@ -374,8 +374,15 @@ size = 28
 
 [[record.gap]]
 offset = 0
-size = 12
-note = "The object frame and flag word."
+size = 8
+note = "The object frame."
+
+[[record.field]]
+name = "flags"
+offset = 8
+type = "u32"
+source = "spec"
+anchor = "a `u32` flag word"
 
 [[record.field]]
 name = "guid"
@@ -388,7 +395,7 @@ anchor = "object offset 12."
 area = "Navigator entry grammar"
 section = "4.1"
 anchor = "The rest of the object has this sequence."
-reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed; their object offsets are variable."
+reason = "Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar."
 
 [[record]]
 name = "group_feature_object"

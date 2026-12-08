@@ -266,20 +266,7 @@ little-endian `u32` values.
 | entries | `M` pairs of `0` and an object identifier |
 | final word | |
 
-The final word does not depend on the kind of any feature. Let `n` be the
-number of feature-tree items that are not feature-tree folders. A mirror copy
-and a pattern each count once, as do a swept, lofted, revolved or sheet-metal
-feature. A feature-tree folder adds an entry and does not change `n`. In a
-document with no suppressed feature, no failed feature and no earlier
-unsuppression, the word is `n` + 1. Each suppressed feature adds the number of
-non-folder items that follow it in the feature-tree order, including a mirror
-copy that failed because its source is suppressed. Each feature whose recompute
-failed subtracts one. Unsuppressing a feature adds the number of non-folder items that follow it,
-plus one, and does not restore the word: the word of a document with no
-suppressed feature stays above `n` + 1 after an unsuppression. Suppressing the
-same feature again adds the number of following non-folder items again. A SaveAs
-sequence and a save in place after the same actions store the same word.
-The word is not a feature count, and the reader does not use it.
+The final word is a `u32` state value. Its relation to saved feature state is unresolved (DR-1015). The reader does not use it.
 
 One more `u32` can follow the final word. The object then ends. The first
 three entries are the three base reference planes, of class
@@ -492,7 +479,7 @@ are little-endian.
 | 20 | `u32` body identifier |
 | 24 | `u32` entry ordinal |
 | 28 | `u32` name count `n` |
-| 32 | feature name: `n` UTF-16LE code units, ending with one NUL code unit |
+| 32 | name: `n` UTF-16LE code units, ending with one NUL code unit |
 
 The entry kind agrees with the role number of §7.1: kind 1 for role number
 86 and kind 2 for role number 96. The body identifier equals the first value
@@ -538,3 +525,9 @@ identifier hold the same state.
 The root streams `Versions`, `DocVersion2`, and `BuildVersions` carry document
 version declarations. These declarations and the kernel schema token occupy
 separate streams. The kernel token declares the embedded node grammar.
+
+A navigator that lists items but states no feature charges
+`feature.storage-unread`. Unknown body role numbers retain design geometry
+and charge `body.role-assumed` with the number. A present empty or unreadable
+`PartsLiteData` stream charges `body.display-unread`. Each decoded entry name
+charges `body.name-unassigned` with its value until its owner is settled.

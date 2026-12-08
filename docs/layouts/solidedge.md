@@ -157,11 +157,12 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 8 | 4 | `flags` | `u32` | little | spec | a `u32` flag word |
 | 12 | 16 | `guid` | `bytes[16]` | little | spec | object offset 12. |
 
 Unstated regions:
 
-- `0..12` (12 B): The object frame and flag word.
+- `0..8` (8 B): The object frame.
 
 ## `group_feature_object`
 
@@ -216,4 +217,4 @@ Parsed by:
 
 | Area | Spec | Reason |
 | ---- | ---- | ------ |
-| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed; their object offsets are variable. |
+| Navigator entry grammar | §4.1 | Counted identifier lists and the counted name set the positions of the constant blocks and words. Their lengths are fixed (147 bytes before the name, 68 after it, and 24 before the entry count); their object offsets are variable. The first three entries are base planes, a fixed count in this variable grammar. |

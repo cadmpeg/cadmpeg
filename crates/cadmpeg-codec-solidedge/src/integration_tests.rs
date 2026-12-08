@@ -1731,6 +1731,53 @@ fn full_decode_reports_each_unreadable_feature_when_none_decode() {
             .iter()
             .filter(|code| *code == "feature.storage-unread")
             .count(),
-        2
+        3
     );
+}
+
+#[test]
+fn only_folder_navigator_reports_no_feature() {
+    let result = decode(test_support::feature_document(&[
+        test_support::Feature::Other("CLSID_JMFeatureGroup"),
+    ]));
+    assert!(result.ir().design.features.is_empty());
+    assert!(result
+        .report()
+        .losses
+        .iter()
+        .any(|loss| loss.code.local_code() == "feature.storage-unread"
+            && loss.message.contains("state no feature")));
+}
+
+#[test]
+fn unknown_body_roles_keep_design_geometry_and_name_the_assumption() {
+    for number in [5, 87, 106] {
+        let result = decode_partition(test_support::role_partition(
+            "MONIKER/BODY_ID_ATTRIB",
+            &format!("SE 7.0.0.1 Type{number}"),
+        ));
+        assert_eq!(result.ir().geometry.bodies.len(), 1);
+        assert!(charged(
+            &result,
+            crate::loss::SolidEdgeLossCode::BodyRoleAssumed
+        ));
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.local_code() == "body.role-assumed"
+                && loss.message.contains(&number.to_string())));
+    }
+}
+
+#[test]
+fn empty_display_stream_reports_unread_state() {
+    let result = decode(test_support::document(&[
+        ("PARASOLID/STREAM0.P_B", test_support::sphere_partition()),
+        ("PartsLiteData", Vec::new()),
+    ]));
+    assert!(charged(
+        &result,
+        crate::loss::SolidEdgeLossCode::BodyDisplayUnread
+    ));
 }

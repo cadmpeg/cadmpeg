@@ -589,7 +589,14 @@ pub(crate) fn project(
         }
         // CADIR states no construction role for a body. The role stays in the
         // loss so that a consumer does not read the body as design geometry.
-        if body_role(&nodes, body.index()) == Some(ROLE_CONSTRUCTION) {
+        let role = body_role(&nodes, body.index());
+        if let Some(number) = role.filter(|number| *number != 86 && *number != ROLE_CONSTRUCTION) {
+            losses.push(
+                SolidEdgeLossCode::BodyRoleAssumed
+                    .note(format!("body role {number} is read as design geometry")),
+            );
+        }
+        if role == Some(ROLE_CONSTRUCTION) {
             losses.push(SolidEdgeLossCode::BodyConstruction.note(format!(
                 "the body of node {} is a construction body, not design geometry",
                 body.index()

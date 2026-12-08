@@ -49,3 +49,19 @@
 **Need.** A part with a design sheet body and a part with a design wire body, and parts with a body in each state that changes bits of the flag word other than `0x0800`.
 
 **Note.** A design sheet body and a design wire body cannot be created through the producer's automation interface: converting an open construction surface to a design body produces no model.
+
+### DR-1015. Navigator final state word
+
+**Question.** How does the final word encode saved feature state?
+
+**Known.** The final word follows the counted navigator entry pairs. The proposed reading uses a baseline of non-folder item count plus one, adds following items for suppression, subtracts recompute failures, and retains increments after unsuppression. Its relation to rollback and repeated saves needs confirmation.
+
+**Need.** Save a document with one feature suppressed, move the rollback position, then save each without an edit. Compare the final words before and after unsuppression, repeated suppression, SaveAs and save in place.
+
+### DR-1098. PartsLiteData name owner
+
+**Question.** Does the counted name belong to the feature or the body?
+
+**Known.** A body entry stores a body identifier and a counted NUL-terminated UTF-16LE name after its 32-byte prefix. The identifier links to the body role attribute. The name has no decoded feature reference.
+
+**Need.** Rename the feature and body separately and compare the entry name and feature-name records.
