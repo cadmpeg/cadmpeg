@@ -1206,21 +1206,69 @@ fn an_assembly_document_type_without_instances_is_a_local_definition() {
 }
 
 #[test]
-fn a_bill_of_materials_exclusion_and_visibility_are_reported() {
-    let references = format!(
-        r#"<swReference id="4" swName="Pin" swReferenceNumber="1" swModelRef="8" swHidden="NO" swExcludeFromBOM="YES" swTransform="{IDENTITY}"/>"#
-    );
+fn an_instance_keeps_its_bill_of_materials_exclusion_and_visibility() {
+    let stated = |id: &str, exclusion: &str| {
+        format!(
+            r#"<swReference id="{id}" swName="Pin" swReferenceNumber="{id}" swModelRef="8" swHidden="NO"{exclusion} swTransform="{IDENTITY}"/>"#
+        )
+    };
+    let references = [
+        stated("4", r#" swExcludeFromBOM="YES""#),
+        stated("5", r#" swExcludeFromBOM="NO""#),
+        stated("7", ""),
+    ]
+    .concat();
     let projection = project(&ctx(), &tree_with(&references, "")).expect("project");
-    assert_eq!(
-        occurrence(&projection, "sldprt:assembly:occurrence#4").visible,
-        Some(true)
+    for (id, excluded) in [("4", Some(true)), ("5", Some(false)), ("7", None)] {
+        let placed = occurrence(&projection, &format!("sldprt:assembly:occurrence#{id}"));
+        assert_eq!(placed.excluded_from_bom, excluded, "instance {id}");
+        assert_eq!(placed.visible, Some(true), "instance {id}");
+    }
+}
+
+#[test]
+fn each_flexible_occurrence_is_reported_with_its_sub_assembly_placements_kept() {
+    let sub_assembly = format!(
+        r#"<swModel id="5" swFileRef="6"><swReference id="14" swName="Pin" swReferenceNumber="1" swModelRef="8" swTransform="{SHIFTED_X}"/></swModel>"#
     );
-    assert!(codes(&projection).contains(
-        &SldprtLossCode::AssemblyBomExclusionNotTransferred
-            .kind()
-            .local_code()
-            .to_string()
-    ));
+    let placed = |id: &str, flexible: &str| {
+        format!(
+            r#"<swReference id="{id}" swName="Sub" swReferenceNumber="{id}" swModelRef="5"{flexible} swTransform="{IDENTITY}"/>"#
+        )
+    };
+    let flexible = SldprtLossCode::AssemblyFlexiblePlacementsNotTransferred
+        .kind()
+        .local_code()
+        .to_string();
+
+    let references = [
+        placed("4", r#" swFlexible="YES""#),
+        placed("7", r#" swFlexible="NO""#),
+        placed("10", ""),
+        placed("11", r#" swFlexible="YES""#),
+    ]
+    .concat();
+    let projection = project(&ctx(), &tree_with(&references, &sub_assembly)).expect("project");
+    let messages = projection
+        .losses()
+        .iter()
+        .filter(|loss| loss.code.local_code() == flexible)
+        .map(|loss| loss.message.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].starts_with("2 occurrence(s) are flexible."));
+    assert!(messages[0].contains("Sub-4"));
+    assert!(messages[0].contains("Sub-11"));
+    assert!(!messages[0].contains("Sub-7"));
+    assert!(!messages[0].contains("Sub-10"));
+    assert_eq!(
+        occurrence(&projection, "sldprt:assembly:occurrence#14").transform,
+        placement(SHIFTED_X)
+    );
+
+    let rigid = [placed("7", r#" swFlexible="NO""#), placed("10", "")].concat();
+    let projection = project(&ctx(), &tree_with(&rigid, &sub_assembly)).expect("project");
+    assert!(!codes(&projection).contains(&flexible));
 }
 
 #[test]

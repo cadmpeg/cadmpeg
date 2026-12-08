@@ -13,6 +13,8 @@ use cadmpeg_ir::{Native, NativeRecord};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+mod hidden;
+
 use super::archive::ClassifiedMember;
 use super::{F3zDecodedMember, F3zSession};
 use crate::container::ContainerScan;
@@ -519,6 +521,7 @@ impl MergeSession<'_, '_> {
                         child_table
                     },
                 };
+                crate::cam::project::merge_native(&mut parent_ir.native, &mut component_ir.native);
                 extend_native(
                     self.ctx,
                     &mut parent_ir.native,
@@ -570,8 +573,14 @@ impl MergeSession<'_, '_> {
                     .insert(reference.relative_path.as_str().to_owned(), member.clone());
                 member
             };
-            let (instance, joints) =
+            let (mut instance, joints) =
                 member.instantiate(self.ctx, &occurrence, &placement.parent)?;
+            hidden::hide_contained(
+                self.ctx,
+                &parent_ir.native,
+                reference,
+                &mut instance.occurrences,
+            )?;
             self.joints.extend(joints);
             let child_placements = member_placements(&instance, &member.table, Some(&occurrence));
             // Each instance's occurrences sit in the definitions that hold

@@ -42,6 +42,7 @@ pub(super) struct NativeAssembly {
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+    root_instances: Vec<super::mirror::RootInstance>,
 }
 
 /// The document and configuration of a sub-assembly definition, which
@@ -103,6 +104,10 @@ impl NativeAssembly {
 
     pub(super) fn push_placement(&mut self, placement: NativePlacement) {
         self.placements.push(placement);
+    }
+
+    pub(super) fn push_root_instance(&mut self, instance: super::mirror::RootInstance) {
+        self.root_instances.push(instance);
     }
 
     pub(super) fn push_loss(&mut self, loss: LossNote) {
@@ -197,6 +202,7 @@ impl NativeAssembly {
                 Occurrence::new(placement.id, prototype, Some(placement.transform));
             occurrence.name = placement.name;
             occurrence.visible = placement.visible;
+            occurrence.excluded_from_bom = placement.excluded_from_bom;
             occurrence.suppressed = placement.suppressed;
             occurrences.push(occurrence);
         }
@@ -209,6 +215,8 @@ impl NativeAssembly {
             mates: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
+            root_instances: self.root_instances,
+            mirrors: Vec::new(),
         }
     }
 
@@ -331,6 +339,7 @@ pub(super) struct NativePlacement {
     transform: Transform,
     name: Option<String>,
     visible: Option<bool>,
+    excluded_from_bom: Option<bool>,
     suppressed: Option<bool>,
 }
 
@@ -360,6 +369,7 @@ impl NativePlacement {
             transform: Transform::identity(),
             name: None,
             visible: None,
+            excluded_from_bom: None,
             suppressed: None,
         }
     }
@@ -376,6 +386,13 @@ impl NativePlacement {
         self.transform = transform;
         self.name = Some(name);
         self.visible = visible;
+        self
+    }
+
+    /// Set whether the source leaves the occurrence out of the bill of
+    /// materials.
+    pub(super) fn with_bom_exclusion(mut self, excluded_from_bom: Option<bool>) -> Self {
+        self.excluded_from_bom = excluded_from_bom;
         self
     }
 

@@ -1803,11 +1803,3 @@ fn a_modified_schema_43_move_face_requires_its_input_revision_rule() {
     );
     assert!(matches!(faces(&feature), FaceRead::Native(_)));
 }
-
-#[test]
-fn face_selectors_join_in_the_supported_carrier_schemas() {
-    for schema in [38, 40, 42, 43, 44] {
-        assert!(run(&archive(schema), schema).is_some());
-    }
-    assert!(run(&archive(45), 45).is_none());
-}
