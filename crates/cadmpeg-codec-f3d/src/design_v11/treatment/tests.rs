@@ -176,6 +176,15 @@ fn a_fillet_group_whose_every_member_is_a_lost_edge_reference_reports_it_by_ordi
             assert!(message.contains(fragment), "{message}");
         }
     }
+
+    document.records.design_construction_operand_groups[1].selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 7,
+        member_slots: vec![Some(3), Some(4)],
+        slots: vec![3, 4],
+        inferred: false,
+    });
+    assert_eq!(note(&document.stated()), None, "a historical selection");
 }
 
 #[test]

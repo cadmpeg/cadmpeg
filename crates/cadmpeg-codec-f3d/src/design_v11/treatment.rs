@@ -183,8 +183,8 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
     }))
 }
 
-/// Reports each group whose every member is a lost edge reference: no edge of
-/// the group resolves, so the group selects nothing.
+/// Reports each group whose every member is a lost edge reference and whose
+/// selection states no edge, so the group selects nothing.
 fn lost_groups(source: &mut Source<'_>) {
     let lost = source
         .read
@@ -192,7 +192,11 @@ fn lost_groups(source: &mut Source<'_>) {
         .iter()
         .enumerate()
         .filter(|(_, group)| {
-            !group.members().is_empty() && group.lost_edge_references.len() == group.members().len()
+            !group.members().is_empty()
+                && group.lost_edge_references.len() == group.members().len()
+                && group.selected.as_ref().is_none_or(|selected| {
+                    selected.slots.is_empty() && selected.member_slots.iter().all(Option::is_none)
+                })
         })
         .map(|(ordinal, _)| ordinal)
         .collect::<Vec<_>>();
