@@ -2401,6 +2401,7 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    crate::resolved_features::split::enrich(&mut histories, &lanes, &mut pmi_losses);
     let active_history_configuration = container::active_configuration_index(scan).or_else(|| {
         if container::has_manifest_configuration_rows(scan) {
             return None;
