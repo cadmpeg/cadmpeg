@@ -122,6 +122,54 @@ fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
     }
 }
 
+/// A one-sided thicken whose parameter holds `value` and owns the thickness.
+fn bound_thicken(signed: f64, value: f64) -> Stated {
+    use crate::design_v11::body::tests::{SCOPE, STREAM};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    let mut document = thicken(Some(stored_thickness(signed, false))).parameter(
+        "Thickness",
+        ValueKind::Quantity(Quantity::LENGTH),
+        ParameterValue::Number(crate::test_support::real(value)),
+    );
+    let native = format!("{STREAM}:design-parameter#19");
+    document.parameters[0].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), SCOPE),
+            ordinal: 0,
+            owner_index: 120,
+            evaluated: crate::test_support::real(signed),
+        },
+    );
+    document.stated()
+}
+
+#[test]
+fn a_one_sided_thicken_binds_its_parameter_on_the_side_of_its_sign() {
+    let stated = bound_thicken(0.2, 2.0);
+    assert!(stated.complete());
+    assert!(matches!(
+        thickened(&stated).thickness,
+        Some(Thickness::OneSide {
+            value: Some(Dimension::Parameter(_)),
+            side: Some(WallSide::Outside),
+        })
+    ));
+
+    let stated = bound_thicken(-0.2, -2.0);
+    assert!(stated.complete());
+    let Some(Thickness::Offsets {
+        outside: Some(Dimension::Literal(outside)),
+        inside: Some(Dimension::Negated(_)),
+    }) = &thickened(&stated).thickness
+    else {
+        panic!("expected the inside offset to bind the parameter negated")
+    };
+    assert_eq!(outside.get(), 0.0);
+}
+
 /// The stored set of `selection`, whose tangent chain states no seed.
 fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
     let Picks::Rule {

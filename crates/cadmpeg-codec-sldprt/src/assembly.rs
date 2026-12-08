@@ -613,7 +613,7 @@ struct Tally {
     /// Instances whose identity an earlier instance holds.
     repeated: Vec<String>,
     mirrored: Vec<String>,
-    excluded_from_bom: Vec<String>,
+    flexible: Vec<String>,
 }
 
 impl Tally {
@@ -674,13 +674,14 @@ impl Tally {
                 named(&self.mirrored)
             )));
         }
-        if !self.excluded_from_bom.is_empty() {
+        if !self.flexible.is_empty() {
             native.push_loss(
-                SldprtLossCode::AssemblyBomExclusionNotTransferred.note(format!(
-                    "{} occurrence(s) are excluded from the bill of materials; the exclusion is \
-                     not transferred: {}.",
-                    self.excluded_from_bom.len(),
-                    named(&self.excluded_from_bom)
+                SldprtLossCode::AssemblyFlexiblePlacementsNotTransferred.note(format!(
+                    "{} occurrence(s) are flexible. The placements that the assembly solves \
+                     inside them are not transferred; their components keep the placements of \
+                     the sub-assembly model and can be misplaced: {}.",
+                    self.flexible.len(),
+                    named(&self.flexible)
                 )),
             );
         }
@@ -1093,9 +1094,10 @@ impl<'a> Walk<'_, 'a> {
                 .charge_entities(1, "project SolidWorks component occurrence")?;
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| CodecError::malformed("SolidWorks component ordinal exceeds u32"))?;
-            if reference.attribute("swExcludeFromBOM") == Some("YES") {
-                self.tally.excluded_from_bom.push(name.clone());
+            if reference.attribute("swFlexible") == Some("YES") {
+                self.tally.flexible.push(name.clone());
             }
+            let excluded_from_bom = flag(reference, "swExcludeFromBOM");
             let visible = flag(reference, "swHidden").map(|hidden| !hidden);
             let suppressed = flag(reference, "swSuppressed");
             self.occurrences.insert(instance.1.clone());
@@ -1106,6 +1108,7 @@ impl<'a> Walk<'_, 'a> {
             self.native.push_placement(
                 NativePlacement::tree_child(instance, prototype, owner.clone())
                     .placed(ordinal, transform, name, visible)
+                    .with_bom_exclusion(excluded_from_bom)
                     .with_suppression(suppressed),
             );
             if let (true, Some(child_definition)) = (expands, child_definition) {
