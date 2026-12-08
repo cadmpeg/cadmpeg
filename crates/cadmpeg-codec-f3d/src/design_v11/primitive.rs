@@ -65,16 +65,14 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
         (None, Some(_)) => None,
         (None, None) => Some(source.unread("the placement")),
     };
-    let placement = match (reference, resolved) {
-        (None, Some(frame)) if is_identity(&frame) => None,
-        (reference, resolved) => Some(construction(
-            reference
-                .map(|reference| input(reference, None))
-                .into_iter()
-                .collect(),
-            resolved,
-        )),
-    };
+    let inputs: Vec<_> = reference
+        .map(|reference| input(reference, None))
+        .into_iter()
+        .collect();
+    // A frame stored as the identity with no placement record binds nothing:
+    // the primitive has no placement (§6.3).
+    let placement = (!inputs.is_empty() || !resolved.as_ref().is_some_and(is_identity))
+        .then(|| construction(inputs, resolved));
     Some(FeatureOperation::Primitive(Box::new(Primitive {
         shape,
         placement,
@@ -88,8 +86,6 @@ pub(super) fn primitive(source: &mut Source<'_>) -> Option<FeatureOperation> {
     })))
 }
 
-/// Whether `frame` is the model frame, which a primitive with no stored
-/// placement record states by leaving its placement absent.
 fn is_identity(frame: &FrameValue) -> bool {
     let origin = frame.origin.get();
     origin.x == 0.0

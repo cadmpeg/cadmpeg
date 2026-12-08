@@ -57,16 +57,35 @@ pub struct DecodeSidecar {
 
 impl Serialize for DecodeSidecar {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
         let fidelity = self
             .fidelity
             .as_ref()
             .ok_or_else(|| serde::ser::Error::custom("unread fidelity cannot be written"))?;
+        BoundSidecar {
+            ir_sha256: &self.ir_sha256,
+            report: &self.report,
+            fidelity: FidelityWrite::of(fidelity),
+        }
+        .serialize(serializer)
+    }
+}
+
+/// The sidecar that binds `report` and `fidelity` to the CADIR bytes whose
+/// SHA-256 is `ir_sha256`, as a [`DecodeSidecar`] that holds them writes it.
+struct BoundSidecar<'a, R: ?Sized> {
+    ir_sha256: &'a Sha256Digest,
+    report: &'a R,
+    fidelity: FidelityWrite<'a>,
+}
+
+impl<R: Serialize + ?Sized> Serialize for BoundSidecar<'_, R> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
         let mut sidecar = serializer.serialize_struct("DecodeSidecar", 4)?;
-        sidecar.serialize_field("ir_version", &self.ir_version)?;
-        sidecar.serialize_field("ir_sha256", &self.ir_sha256)?;
-        sidecar.serialize_field("report", &self.report)?;
-        sidecar.serialize_field("fidelity", fidelity)?;
+        sidecar.serialize_field("ir_version", &IrVersion)?;
+        sidecar.serialize_field("ir_sha256", self.ir_sha256)?;
+        sidecar.serialize_field("report", self.report)?;
+        sidecar.serialize_field("fidelity", &self.fidelity)?;
         sidecar.end()
     }
 }
@@ -143,6 +162,38 @@ impl DecodeSidecar {
             report: report.into(),
             fidelity: Some(fidelity),
         }
+    }
+
+    /// Writes as canonical JSON the sidecar that [`Self::bind_sha256`] binds
+    /// of `report` and of `fidelity`, with `annotations` in place of the
+    /// annotations of `fidelity` and without the records `fidelity` retains
+    /// only for a CADIR read. `fidelity` is not copied.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a non-finite float, as [`Self::to_canonical_json`] does, and
+    /// fails where `writer` fails.
+    pub fn write_bound<R: Serialize + ?Sized>(
+        writer: &mut dyn std::io::Write,
+        ir_sha256: &Sha256Digest,
+        report: &R,
+        fidelity: &SourceFidelity,
+        annotations: &Annotations,
+    ) -> Result<(), crate::hash::finite_json::CanonicalJsonError> {
+        let sidecar = BoundSidecar {
+            ir_sha256,
+            report,
+            fidelity: FidelityWrite {
+                fidelity,
+                annotations,
+                left_out: Some(&fidelity.cadir_stubs),
+            },
+        };
+        crate::hash::finite_json::write_canonical_json_erased(
+            crate::hash::finite_json::admission::CanonicalAdmission::unlimited(),
+            writer,
+            &|serializer| sidecar.serialize(serializer),
+        )
     }
 
     /// Returns whether this sidecar is bound to the supplied CADIR bytes.
@@ -632,32 +683,105 @@ struct SourceFidelityWriteWire<'a> {
     #[serde(serialize_with = "cadmpeg_core::distinct_keys::set::serialize")]
     unrepresented: BTreeSet<ArenaClass>,
     annotations: &'a Annotations,
-    retained_records: &'a BTreeMap<UnknownId, RetainedSourceRecord>,
+    retained_records: RetainedWrite<'a>,
 }
 
-impl SourceFidelity {
+/// What a write of a source fidelity states: its fields, with `annotations`
+/// and with the retained records other than those of `left_out`.
+#[derive(Clone, Copy)]
+struct FidelityWrite<'a> {
+    fidelity: &'a SourceFidelity,
+    annotations: &'a Annotations,
+    left_out: Option<&'a BTreeSet<String>>,
+}
+
+impl<'a> FidelityWrite<'a> {
+    /// The write of `fidelity` as it stands.
+    fn of(fidelity: &'a SourceFidelity) -> Self {
+        Self {
+            fidelity,
+            annotations: &fidelity.annotations,
+            left_out: None,
+        }
+    }
+
+    fn retained_records(self) -> RetainedWrite<'a> {
+        RetainedWrite {
+            records: &self.fidelity.retained_records,
+            left_out: self.left_out.filter(|left_out| !left_out.is_empty()),
+        }
+    }
+
     fn serialize_erased(
-        &self,
+        self,
         serializer: cadmpeg_core::serde_erase::SerAdapter<'_>,
     ) -> Result<(), cadmpeg_core::serde_erase::SerError> {
+        let fidelity = self.fidelity;
+        let retained_records = self.retained_records();
         SourceFidelityWriteWire {
-            decode_digest: &self.decode_digest,
-            file_digests: &self.file_digests,
-            content_digest: self.content_digest.as_ref(),
-            codec_digests: &self.codec_digests,
-            unrepresented: self.unrepresented(),
-            annotations: &self.annotations,
-            retained_records: &self.retained_records,
+            decode_digest: &fidelity.decode_digest,
+            file_digests: &fidelity.file_digests,
+            content_digest: fidelity.content_digest.as_ref(),
+            codec_digests: &fidelity.codec_digests,
+            unrepresented: unrepresented(retained_records.kept().map(|(_, record)| record)),
+            annotations: self.annotations,
+            retained_records,
         }
         .serialize(serializer)
     }
 }
 
-impl Serialize for SourceFidelity {
+impl Serialize for FidelityWrite<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         cadmpeg_core::serde_erase::serialize_with(serializer, |adapter| {
             self.serialize_erased(adapter)
         })
+    }
+}
+
+/// The retained records a write states: each of `records` other than those
+/// of `left_out`.
+#[derive(Clone, Copy)]
+struct RetainedWrite<'a> {
+    records: &'a BTreeMap<UnknownId, RetainedSourceRecord>,
+    left_out: Option<&'a BTreeSet<String>>,
+}
+
+impl<'a> RetainedWrite<'a> {
+    fn kept(self) -> impl Iterator<Item = (&'a UnknownId, &'a RetainedSourceRecord)> {
+        self.records.iter().filter(move |(id, _)| {
+            self.left_out
+                .is_none_or(|left_out| !left_out.contains(id.as_str()))
+        })
+    }
+}
+
+impl Serialize for RetainedWrite<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        if self.left_out.is_none() {
+            return self.records.serialize(serializer);
+        }
+        let mut map = serializer.serialize_map(Some(self.kept().count()))?;
+        for (id, record) in self.kept() {
+            map.serialize_entry(id, record)?;
+        }
+        map.end()
+    }
+}
+
+/// The union of the untyped classes of `records`.
+fn unrepresented<'a>(
+    records: impl Iterator<Item = &'a RetainedSourceRecord>,
+) -> BTreeSet<ArenaClass> {
+    records
+        .flat_map(|record| record.untyped.iter().copied())
+        .collect()
+}
+
+impl Serialize for SourceFidelity {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        FidelityWrite::of(self).serialize(serializer)
     }
 }
 
@@ -702,15 +826,6 @@ impl SourceFidelity {
         !self.cadir_parts.is_empty() || !self.cadir_dropped.is_empty()
     }
 
-    /// Removes the records retained only for this CADIR read before saving its sidecar.
-    pub fn discard_cadir_read_records(&mut self) {
-        self.retained_records
-            .retain(|id, _| !self.cadir_stubs.contains(id.as_str()));
-        self.cadir_stubs.clear();
-        self.cadir_dropped.clear();
-        self.cadir_parts.clear();
-    }
-
     /// Consume the source metadata without copying its retained bytes.
     pub fn into_parts(self) -> (Annotations, BTreeMap<UnknownId, RetainedSourceRecord>) {
         (self.annotations, self.retained_records)
@@ -720,10 +835,7 @@ impl SourceFidelity {
     /// record: the union of the retained records' untyped classes.
     #[must_use]
     pub fn unrepresented(&self) -> BTreeSet<ArenaClass> {
-        self.retained_records
-            .values()
-            .flat_map(|record| record.untyped.iter().copied())
-            .collect()
+        unrepresented(self.retained_records.values())
     }
 
     /// Marks a retained record as kept without decoding, with the content
@@ -965,6 +1077,7 @@ fn duplicate_record(id: &UnknownId) -> NativeConvertError {
 #[cfg(test)]
 mod tests {
     mod admission;
+    mod bound_writes;
     mod digests;
     mod sidecar_reads;
     mod unknown_keys;

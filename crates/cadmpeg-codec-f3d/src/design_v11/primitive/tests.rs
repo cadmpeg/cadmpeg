@@ -140,7 +140,7 @@ fn a_cylinder_without_a_frame_names_its_placement_record_or_loses_it() {
 }
 
 #[test]
-fn a_cylinder_in_the_model_frame_with_no_placement_record_has_no_placement() {
+fn a_cylinder_at_the_origin_without_a_placement_record_has_no_placement() {
     let identity = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],

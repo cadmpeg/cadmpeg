@@ -46,7 +46,8 @@ use crate::container::configuration_index;
 use crate::container::contains_ascii_case_insensitive;
 
 use crate::brep::feature_source::FeatureSourceId;
-use crate::brep::graph::{decode_bodies, Brep};
+use crate::brep::graph::{decode_bodies, decode_bodies_with_solves, Brep};
+use crate::brep::replay_solves::ReplaySolves;
 use crate::container::{self, ActiveParasolidSite, ContainerScan};
 use crate::parasolid::StreamHeader;
 use crate::records::ObjectId;
@@ -62,6 +63,9 @@ struct DecodedBrep {
     configuration_bodies: Vec<(usize, Vec<cadmpeg_ir::ids::BodyId>)>,
     /// The configurations whose partition the decode gave up.
     given_up_partitions: BTreeSet<usize>,
+    /// The solves of the active site's decode, which the replay of the saved
+    /// states continues.
+    solves: ReplaySolves,
 }
 
 /// Decode one seekable `.sldprt` or `.sldasm` stream into IR and diagnostics.
@@ -167,11 +171,7 @@ fn decode_scanned(
     // The root is stated once, after the assembly projection has added its
     // definitions, so an assembly states its own root and no bare part root.
     // A scoped root lists only the bodies of its current states and its
-    // unproduced bodies. In a part with a timeline, a body of a configuration
-    // that is not active and whose state the design does not state stays in
-    // the geometry unlisted, as a scoped CATIA or Rhino root leaves its own
-    // (interim, errata A1). A part whose tree holds no feature lists such a
-    // body with its scope's unproduced bodies (interim).
+    // unproduced bodies.
     // Local digests are stamped after the root is complete.
     let current = if ctx.depth() == DecodeDepth::Geometry && part {
         decoded
@@ -1368,9 +1368,15 @@ fn try_decode_brep(
         sites.entry(stream.site_key()).or_default().push(index);
     }
     let active_site = container::select_active_parasolid_site(scan).map(|site| site.site_key());
+    let solves = ReplaySolves::default();
     let mut decoded_sites = Vec::new();
     for (site, indices) in &sites {
         let first = indices[0];
+        let replayed = ctx.depth() != DecodeDepth::Geometry
+            && active_site.as_ref() == Some(site)
+            && indices.iter().any(|&index| {
+                contains_ascii_case_insensitive(&streams[index].header.description, "deltas")
+            });
         let decode = || {
             if let ScannedPart::Retained(source) = scan {
                 if active_site.as_ref() == Some(site) {
@@ -1385,7 +1391,12 @@ fn try_decode_brep(
                 .iter()
                 .map(|index| (streams[*index].payload, streams[*index].header))
                 .collect::<Vec<_>>();
-            decode_bodies(ctx, &bodies, streams[first].source_stream())
+            decode_bodies_with_solves(
+                ctx,
+                &bodies,
+                streams[first].source_stream(),
+                replayed.then_some(&solves),
+            )
         };
         match ctx.run_part(decode)? {
             Ok(decoded) => decoded_sites.push((site.clone(), first, decoded)),
@@ -1416,6 +1427,7 @@ fn try_decode_brep(
                 brep: decoded,
                 configuration_bodies: Vec::new(),
                 given_up_partitions,
+                solves,
             },
             report,
         )));
@@ -1557,6 +1569,7 @@ fn try_decode_brep(
             brep: decoded,
             configuration_bodies,
             given_up_partitions,
+            solves,
         },
         report,
     )))
@@ -2305,6 +2318,7 @@ fn build_ir(
         mut brep,
         configuration_bodies,
         given_up_partitions,
+        solves,
     } = decoded.unwrap_or_else(|| DecodedBrep {
         given_up_partitions: partitions_given_up(given_up),
         ..DecodedBrep::default()
@@ -2378,6 +2392,7 @@ fn build_ir(
         &lanes,
         &walked_patterns,
     )?;
+    crate::resolved_features::walked_profiles::bind(&mut histories, &lanes, &exact_profiles.inputs);
     let linear = ir.tolerances.linear;
     pmi_losses.extend(crate::resolved_features::bindings::bind_scalar_operands(
         ctx, &histories, &mut lanes, linear,
@@ -2761,6 +2776,18 @@ fn build_ir(
         ctx,
         ir.native.namespace_mut(cadmpeg_ir::codec_id!("sldprt")),
     )?;
+    let mut appearance_ids = ir
+        .model
+        .appearances
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
+    let mut binding_ids = ir
+        .model
+        .appearance_bindings
+        .iter()
+        .map(|row| row.id.clone())
+        .collect::<HashSet<_>>();
     for owned_face_color in brep.face_colors {
         let annotation_source = &owned_face_color.source_stream;
         let site = owned_face_color.site_key.as_deref().or_else(|| {
@@ -2791,12 +2818,7 @@ fn build_ir(
             "00_53_color",
             Exactness::ByteExact,
         )?;
-        if !ir
-            .model
-            .appearances
-            .iter()
-            .any(|appearance| appearance.id == id)
-        {
+        if appearance_ids.insert(id.clone()) {
             ir.model.appearances.push(Appearance {
                 id: id.clone(),
                 name: None,
@@ -2824,12 +2846,7 @@ fn build_ir(
                     "SLDPRT colour target is not an identity: {error}"
                 ))
             })?;
-            if !ir
-                .model
-                .appearance_bindings
-                .iter()
-                .any(|binding| binding.id == binding_id)
-            {
+            if binding_ids.insert(binding_id.clone()) {
                 ir.model.appearance_bindings.push(AppearanceBinding {
                     id: binding_id,
                     target: AppearanceTarget::Face(target).into(),
@@ -3085,19 +3102,22 @@ fn build_ir(
                 given_up_configurations: &given_up_configurations,
                 scan: Some(&*scan),
                 marks: &stored_marks,
+                solves: &solves,
             },
             &mut pmi_losses,
         )?
     } else if geometry_only && part {
+        let current = crate::design_v11::state_current_model(
+            ctx,
+            &mut ir,
+            &read,
+            &native.feature_histories,
+            length_unit,
+            current_bodies,
+        )?;
+        pmi_losses.extend(current.losses);
         crate::design_v11::Projection {
-            retired: crate::design_v11::state_current_model(
-                ctx,
-                &mut ir,
-                &read,
-                &native.feature_histories,
-                length_unit,
-                current_bodies,
-            )?,
+            retired: current.retired,
             ..Default::default()
         }
     } else {

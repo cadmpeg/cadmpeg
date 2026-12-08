@@ -6,15 +6,16 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::design::ops::swept::{
-    Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep, SweepControls,
-    SweepSection,
+    Guide, Loft, LoftShape, Rib, Section, SectionForm, SectionShape, SpineLimits, Sweep,
+    SweepControls, SweepSection,
 };
 use cadmpeg_ir::design::options::{
-    BodyForm, Boolean, BooleanOp, NativeOptions, SolidOutput, Targets, Thickness,
+    BodyForm, Boolean, BooleanOp, NativeOptions, ProfileRef, SolidOutput, Targets, Thickness,
 };
 use cadmpeg_ir::design::selection::{
     Anchor, MemberOrder, NativeOwner, OrderedSelection, PickTarget, Selection,
 };
+use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::PositiveLength;
 
 use super::super::profile_check::{Difference, Unchecked};
@@ -23,6 +24,8 @@ use super::picks::{named, text};
 use super::sizes::LENGTH;
 use super::{Out, Reader};
 use crate::history::classify::matches_alnum_ascii;
+use crate::loss::SldprtLossCode;
+use crate::resolved_features::lofts::MIN_SECTIONS;
 
 /// A Boolean explicitly named by the feature's history record.
 pub(super) enum SourceBoolean {
@@ -289,6 +292,9 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
         })
         .unwrap_or_else(|| reader.unread_picks("the path of a sweep"));
     reader.unread("the orientation and the twist of a sweep");
+    if reader.record.input_class.is_some() {
+        reader.out.sweep_options.push(reader.feature.id.clone());
+    }
     let joined = objects.joined_sweeps.contains(&reader.record.id);
     let generated = matches!(section, SweepSection::Generated { .. });
     let class = reader.record.input_class.as_deref().unwrap_or_default();
@@ -324,22 +330,119 @@ pub(super) fn sweep(mut reader: Reader<'_>) -> FeatureOperation {
     }))
 }
 
-pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
-    let unread = [(); 2].map(|()| Section {
-        form: SectionForm::Profile(reader.unread_picks("the sections of a loft")),
+/// What the loft readers state besides the lofts.
+#[derive(Default)]
+pub(super) struct LoftLosses {
+    /// The lofts that keep sections unread, and which and why.
+    sections: Vec<(FeatureId, String)>,
+    /// The lofts of three or more sections, with their count.
+    order: Vec<(FeatureId, usize)>,
+    /// The lofts that keep no guide curves, and why.
+    guides: Vec<(FeatureId, String)>,
+}
+
+impl LoftLosses {
+    pub(super) fn notes(&self) -> Vec<LossNote> {
+        let sections = self.sections.iter().map(|(feature, clause)| {
+            SldprtLossCode::FeatureLoftSectionsUnresolved.note(format!("{feature} {clause}."))
+        });
+        let order = self.order.iter().map(|(feature, count)| {
+            SldprtLossCode::FeatureLoftSectionOrderAssumed.note(format!(
+                "{feature} takes its {count} sections in stored order."
+            ))
+        });
+        let guides = self.guides.iter().map(|(feature, reason)| {
+            SldprtLossCode::FeatureLoftGuidesUnresolved
+                .note(format!("{feature} keeps no guide curves: {reason}."))
+        });
+        sections.chain(order).chain(guides).collect()
+    }
+}
+
+fn section(profile: ProfileRef) -> Section {
+    Section {
+        form: SectionForm::Profile(profile),
         flip: None,
         seam: None,
         condition: None,
         trim_support: None,
         spine_point: None,
+    }
+}
+
+/// The sections and guides that the lanes of the loft store. A section that
+/// names no sketch of the design stays unread.
+fn stored_loft(reader: &mut Reader<'_>) -> Option<(Vec<Section>, Vec<Guide>)> {
+    let context = reader.context;
+    let stored = context.read.objects.lofts.get(&reader.record.id)?;
+    let feature = reader.feature.id.clone();
+    let records = match &stored.sections {
+        Ok(records) => records,
+        Err(reason) => {
+            let clause = format!("keeps no sections: {reason}");
+            reader.out.lofts.sections.push((feature.clone(), clause));
+            reader.out.lofts.guides.push((feature, reason.clone()));
+            return None;
+        }
+    };
+    let mut sections = Vec::with_capacity(records.len());
+    let mut unread = Vec::new();
+    for (index, record) in records.iter().enumerate() {
+        let profile = match record {
+            Ok(record) => reader
+                .sketch(record)
+                .ok_or_else(|| format!("section record {record} names no sketch of the design")),
+            Err(reason) => Err(reason.clone()),
+        };
+        sections.push(section(profile.unwrap_or_else(|reason| {
+            unread.push(format!("section {}: {reason}", index + 1));
+            reader.unread_picks("the sections of a loft")
+        })));
+    }
+    if !unread.is_empty() {
+        let clause = format!(
+            "keeps {} of its {} sections unread: {}",
+            unread.len(),
+            records.len(),
+            unread.join("; ")
+        );
+        reader.out.lofts.sections.push((feature.clone(), clause));
+    }
+    if sections.len() > usize::from(MIN_SECTIONS) {
+        reader
+            .out
+            .lofts
+            .order
+            .push((feature.clone(), sections.len()));
+    }
+    let guides = match stored.guides {
+        Ok(count) => (0..count)
+            .map(|_| Guide {
+                path: reader.unread_picks("the guide curves of a loft"),
+                tangency: None,
+                influence: None,
+            })
+            .collect(),
+        Err(reason) => {
+            reader.out.lofts.guides.push((feature, reason.to_owned()));
+            Vec::new()
+        }
+    };
+    Some((sections, guides))
+}
+
+pub(super) fn loft(mut reader: Reader<'_>) -> FeatureOperation {
+    let (sections, guides) = stored_loft(&mut reader).unwrap_or_else(|| {
+        let unread = section(reader.unread_picks("the sections of a loft"));
+        (vec![unread.clone(), unread], Vec::new())
     });
     FeatureOperation::Loft(Box::new(Loft {
         start: None,
-        sections: unread.to_vec(),
+        sections,
         end: None,
         cross: Vec::new(),
         spine: None,
-        guides: Vec::new(),
+        guides,
         correspondence: None,
         shape: LoftShape {
             style: None,
