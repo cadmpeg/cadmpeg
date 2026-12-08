@@ -245,7 +245,10 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedSurfaceNativeRetained,
     FeatureWrapScalarRetained,
     FeatureWrapInputsUnread,
-
+    /// Net blend references and controls retain their native roles.
+    FeatureNetBlendInputsUnresolved,
+    /// A classless native feature has no resolved tree role.
+    FeatureClasslessRoleUnresolved,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -848,7 +851,8 @@ impl SldprtLossCode {
             Self::FeatureImportedSurfaceNativeRetained => {
                 "feature.imported-surface-native-retained"
             }
-
+            Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
@@ -1198,6 +1202,8 @@ impl SldprtLossCode {
             | Self::FeatureWeldmentNativeRetained
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1612,6 +1618,8 @@ impl SldprtLossCode {
             | Self::FeatureWeldmentNativeRetained
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1913,6 +1921,8 @@ mod tests {
                 "feature.imported-surface-native-retained",
                 "feature.wrap-scalar-retained",
                 "feature.wrap-inputs-unread",
+                "feature.net-blend-inputs-unresolved",
+                "feature.classless-role-unresolved",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
