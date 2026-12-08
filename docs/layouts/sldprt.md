@@ -4794,6 +4794,35 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
+## `draft_addressed_face_reference`
+
+Spec §2 · layout: byte offsets · size: 128 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 63 | `common_prefix` | `bytes[63]` | little | spec | Bytes +0 through +62 match the plane-reference prefix |
+| 63 | 20 | `zero` | `bytes[20]` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 83 | 4 | `address` | `u32` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 87 | 1 | `zero_tail` | `u8` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 88 | 2 | `instance_token` | `u16` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 90 | 20 | `selection_header` | `bytes[20]` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
+| 110 | 16 | `component_marker` | `bytes[16]` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 126 | 2 | `marker_tail` | `u16` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
+
+## `draft_addressed_normal_frame`
+
+Spec §2 · layout: byte offsets · size: 128 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `common_prefix` | `bytes[24]` | little | spec | Its fields through +23 match the 120-byte declared neutral frame |
+| 24 | 4 | `zero` | `u32` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 28 | 4 | `sentinel` | `u32` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 32 | 32 | `bounds` | `f64[4]` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 64 | 24 | `origin` | `f64[3]` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 88 | 24 | `normal` | `f64[3]` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+| 112 | 16 | `zero_tail` | `bytes[16]` | little | spec | An addressed neutral-plane Draft uses a 128-byte face-reference prefix |
+
 ## Not tabulated
 
 | Area | Spec | Reason |
