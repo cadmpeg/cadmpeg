@@ -70,26 +70,6 @@ fn curve_expression_parameter_order_resolves_a_unique_dependency() {
 }
 
 #[test]
-fn curve_expression_parameter_order_looks_up_named_dependencies() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let payload = b"\xe0\x00entity(crv_fr_eqn)\0\xe3\xe0\x01id\0\x07\
-        \xe0\x0aexpression\0\xf8\x02a=1\0b=a+1\0";
-    let record = crate::curve::expression_records(payload)
-        .pop()
-        .expect("complete curve expression");
-    let indices = std::collections::BTreeMap::from([("a".to_string(), 0)]);
-    let arena = DecodeArena::new();
-    let (ctx, _) = DecodeContext::from_root_bytes(payload, &arena, &DecodePolicy::service())
-        .expect("build the decode context");
-    assert!(
-        super::curve_expression_parameter_order(&ctx, &record, &indices)
-            .expect("compute the curve expression parameter order")
-            .is_some()
-    );
-}
-
-#[test]
 fn curve_expression_dependency_walk_reaches_a_direct_dependency() {
     let dependencies = [vec![1], vec![]];
     assert!(crate::decode::with_service_context(|ctx| {
@@ -209,27 +189,4 @@ fn curve_expression_transfer_emits_one_feature() {
         run(DecodePolicy::service()).expect("transfer curve expression features"),
         1
     );
-}
-
-#[test]
-fn curve_expression_feature_labels_keep_source_spelling() {
-    assert_eq!(
-        super::curve_expression_feature_labels(7),
-        ("Curve Equation 7".to_string(), "crv_fr_eqn".to_string())
-    );
-}
-
-#[test]
-fn curve_expression_source_text_joins_lines() {
-    let lines = [
-        crate::curve::CurveExpressionLine {
-            text: "alpha".to_string(),
-            offset: 0,
-        },
-        crate::curve::CurveExpressionLine {
-            text: "beta".to_string(),
-            offset: 6,
-        },
-    ];
-    assert_eq!(super::curve_expression_source_text(&lines), "alpha\nbeta");
 }

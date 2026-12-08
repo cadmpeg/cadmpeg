@@ -26,6 +26,16 @@ pub(super) fn bind_counted_owner_surfaces(
     budget: &WorkBudget,
     carriers: &[crate::families::a5a8::records::FreeformSurface],
 ) -> Result<usize, CodecError> {
+    if carriers.is_empty()
+        || !ir.geometry.surfaces.iter().any(|surface| {
+            matches!(
+                surface.geometry,
+                SurfaceGeometry::Solved(SolvedSurfaceGeometry::Unknown { .. })
+            )
+        })
+    {
+        return Ok(0);
+    }
     let charts =
         crate::families::consolidated::a5_chart::a5_chart_boundaries(source.data, source.records)
             .into_iter()
@@ -265,10 +275,10 @@ fn face_vertices(ir: &CadIr) -> Vec<Option<Vec<Point3>>> {
 mod tests {
     use super::face_vertices;
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::{FaceId, LoopId, PointId, ShellId, SurfaceId, VertexId};
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::{Face, FaceLoops, Loop, LoopBoundary, Point, Sense, Vertex};
+    use cadmpeg_ir::units::FinitePoint3;
 
     #[test]
     fn face_vertex_witness_includes_vertex_only_loops() {

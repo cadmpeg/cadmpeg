@@ -10,29 +10,29 @@ use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
 use cadmpeg_ir::design::ids::ContainerId;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{
+    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
+};
 use cadmpeg_ir::design::names::NativeNameValue;
 use cadmpeg_ir::design::ops::sketch::{
-    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, RadialMeasure,
-    SketchPlane, SketchRelation,
+    DefiningRole, DistanceAxis, EntityDefinition, EntityForm, EntityRole, Operand, Planar,
+    RadialMeasure, SketchConstraint as Stated, SketchOffset, SketchPlane, SketchRelation,
 };
 use cadmpeg_ir::design::parameter::{ParameterDefinition, ParameterOwner, ParameterValue};
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::selection::Anchor;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::math::{Point2, Point3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::{
-    SketchConstraintId, SketchEntityId, SketchId, SpatialSketchEntityId, SpatialSketchId,
-};
 
 use crate::design::features::Feature as Stored;
 use crate::design::parameters::Parameter;
 use crate::design::sketches::{
-    NativeOperandField, Sketch, SketchAxis, SketchConstraint, SketchConstraintDefinition,
-    SketchEntity, SketchGeometry, SketchLocus, SketchNativeOperand, Sketches, SpatialSketch,
-    SpatialSketchConstraint, SpatialSketchConstraintDefinition, SpatialSketchEntity,
-    SpatialSketchGeometry,
+    NativeOperandField, OffsetParameter, Sketch, SketchAxis, SketchConstraint,
+    SketchConstraintDefinition, SketchEntity, SketchGeometry, SketchLocus, SketchNativeOperand,
+    SketchOffsetPair, Sketches, SpatialSketch, SpatialSketchConstraint,
+    SpatialSketchConstraintDefinition, SpatialSketchEntity, SpatialSketchGeometry,
 };
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
@@ -384,9 +384,9 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
         into.containers
             .iter()
             .find_map(|container| match container {
-                Container::Unordered { id, kind, members } if id.as_str() == GROUP => {
-                    Some((*kind, members.clone()))
-                }
+                Container::Unordered {
+                    id, kind, members, ..
+                } if id.as_str() == GROUP => Some((*kind, members.clone())),
                 _ => None,
             })
     };
@@ -402,6 +402,7 @@ fn a_group_beside_a_timeline_and_a_group_alone_are_roots_that_hold_their_members
 
     let mut beside = super::timeline::Projected::default();
     beside.containers.push(Container::Ordered {
+        name: None,
         id: ContainerId::mint("f3d:design:container#timeline").unwrap(),
         kind: OrderedKind::Timeline,
         members: Vec::new(),
@@ -592,6 +593,127 @@ fn in_scope(keys: &[&str]) -> Vec<cadmpeg_ir::design::parameter::DesignParameter
     .collect()
 }
 
+/// The relations that [`model`] with the offsets `offsets` of the lines
+/// `a` and `b` to the lines `c` and `d` states, and its losses, where
+/// `width` is a design parameter of the scope.
+fn offsets(offsets: Vec<(&str, [bool; 2], Option<bool>)>) -> (Vec<Stated<Planar>>, Vec<LossNote>) {
+    let mut model = model();
+    for (key, v) in [("a", 0.0), ("b", 4.0), ("c", 2.0), ("d", 6.0)] {
+        model.entities.push(drawn(
+            key,
+            SketchGeometry::line(Point2::new(0.0, v), Point2::new(10.0, v)),
+        ));
+    }
+    for (key, reversed, negated) in offsets {
+        let pair = |source: &str, result: &str, source_reversed| SketchOffsetPair {
+            source: eid(source),
+            result: eid(result),
+            source_reversed,
+        };
+        model.constraints.push(related(
+            key,
+            SketchConstraintDefinition::Offset {
+                pairs: vec![pair("a", "c", reversed[0]), pair("b", "d", reversed[1])],
+                distance: Length::new(2.0).unwrap(),
+                parameter: negated.map(|negated| OffsetParameter {
+                    id: bind("width"),
+                    negated,
+                }),
+            },
+        ));
+    }
+    let parameters = in_scope(&["width"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = super::Sketches::default();
+    let mut losses = Vec::new();
+    super::project(
+        &scope(&model, &BTreeSet::new(), &parameters),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    (out.constraints, losses)
+}
+
+fn offset_relation(constraints: &[Stated<Planar>], key: &str) -> SketchRelation<Planar> {
+    constraints
+        .iter()
+        .find(|candidate| candidate.id.as_str() == constraint(key))
+        .unwrap()
+        .relation
+        .clone()
+}
+
+fn offset_of(distance: Dimension<Length>) -> SketchRelation<Planar> {
+    SketchRelation::Offset(SketchOffset {
+        pairs: vec![[eid("a"), eid("c")], [eid("b"), eid("d")]],
+        distance,
+    })
+}
+
+#[test]
+fn an_offset_binds_its_parameter_with_the_sign_of_its_source_orientation() {
+    let width = bind("width");
+    let cases = [
+        ("forward", false, false, Dimension::Parameter(width.clone())),
+        ("against", false, true, Dimension::Negated(width.clone())),
+        ("reversed", true, false, Dimension::Negated(width.clone())),
+        ("both", true, true, Dimension::Parameter(width.clone())),
+    ];
+    let (constraints, losses) = offsets(
+        cases
+            .iter()
+            .map(|(key, reversed, negated, _)| (*key, [*reversed; 2], Some(*negated)))
+            .collect(),
+    );
+    for (key, _, _, distance) in cases {
+        assert_eq!(offset_relation(&constraints, key), offset_of(distance));
+        for code in [
+            F3dLossCode::DesignSketchRelationNative,
+            F3dLossCode::DesignSketchDimensionUnbound,
+        ] {
+            assert!(!names(&losses, code, &constraint(key)), "{losses:#?}");
+        }
+    }
+}
+
+#[test]
+fn an_offset_without_a_parameter_states_its_signed_distance() {
+    let (constraints, _) = offsets(vec![
+        ("forward", [false; 2], None),
+        ("reversed", [true; 2], None),
+    ]);
+    for (key, distance) in [("forward", 2.0), ("reversed", -2.0)] {
+        assert_eq!(
+            offset_relation(&constraints, key),
+            offset_of(Dimension::Literal(Length::new(distance).unwrap()))
+        );
+    }
+}
+
+#[test]
+fn an_offset_that_reverses_its_sources_unequally_states_its_native_pairs() {
+    let (constraints, losses) = offsets(vec![("mixed", [false, true], Some(false))]);
+    let SketchRelation::Native { kind, operands, .. } = offset_relation(&constraints, "mixed")
+    else {
+        panic!("a native relation: {constraints:#?}");
+    };
+    assert_eq!(kind.as_str(), "f3d:offset");
+    assert_eq!(
+        operands,
+        ["a", "c", "b", "d"]
+            .map(|key| Operand::Entity(eid(key)))
+            .to_vec()
+    );
+    assert!(names(
+        &losses,
+        F3dLossCode::DesignSketchRelationNative,
+        &constraint("mixed")
+    ));
+}
+
 #[test]
 fn a_native_dimension_binds_its_parameter_and_a_reference_dimension_binds_a_driven_one() {
     let mut model = model();
@@ -729,7 +851,7 @@ fn a_relation_on_a_line_end_names_a_point_minted_there() {
     assert_eq!(
         point.roles,
         vec![EntityRole {
-            of: cadmpeg_ir::sketches::SketchEntityId::mint(entity("line")).unwrap(),
+            of: cadmpeg_ir::design::ids::SketchEntityId::mint(entity("line")).unwrap(),
             role: DefiningRole::End,
         }]
     );
@@ -1167,7 +1289,7 @@ fn the_stored_sketch_origin_is_the_frame_origin_and_no_entity() {
             .relation
     };
     let origin = Operand::Frame(cadmpeg_ir::design::selection::PrincipalEntity::Origin);
-    let p1 = Operand::Entity(cadmpeg_ir::sketches::SketchEntityId::mint(entity("p1")).unwrap());
+    let p1 = Operand::Entity(cadmpeg_ir::design::ids::SketchEntityId::mint(entity("p1")).unwrap());
     assert!(
         matches!(relation("on_origin"), SketchRelation::Coincident { a, b } if *a == p1 && *b == origin),
         "{:#?}",

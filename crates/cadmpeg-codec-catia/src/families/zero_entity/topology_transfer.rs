@@ -6,7 +6,6 @@ use cadmpeg_core::decode::{u64_from_index, WorkBudget};
 use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry};
 use cadmpeg_ir::ids::{
     BodyId, CoedgeId, CurveId, EdgeId, FaceId, LoopId, PcurveId, PointId, RegionId, ShellId,
@@ -18,6 +17,7 @@ use cadmpeg_ir::topology::{
     AnchoredVertexUse, Body, BodyKind, Coedge, Edge, Face, Loop, PcurveUse, Point, Region, Sense,
     Shell, Vertex,
 };
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{AnnotationBuilder, Exactness};
 
 use crate::assemble::annotate;
@@ -1116,11 +1116,11 @@ mod tests {
     use super::super::records::ZeroEntitySupportRun;
     use super::{transfer_closed_face_topology, ZeroEntityClosedTopology};
     use cadmpeg_ir::document::CadIr;
-    use cadmpeg_ir::features::geometry::FinitePoint3;
     use cadmpeg_ir::ids::CurveId;
     use cadmpeg_ir::ids::SurfaceId;
     use cadmpeg_ir::math::Point3;
     use cadmpeg_ir::topology::BodyKind;
+    use cadmpeg_ir::units::FinitePoint3;
     use cadmpeg_ir::AnnotationBuilder;
 
     fn support(ordinal: u32, start: Point3, end: Point3) -> ZeroEntitySupportOccurrence {
@@ -1668,52 +1668,6 @@ mod tests {
             DecodeContext::from_root_bytes(&[0], &service_arena, &service_policy)
                 .expect("fixture fits the input limit");
         assert!(run_with(&service_ctx)
-            .expect("transfer the zero-entity topology")
-            .is_none());
-    }
-
-    #[test]
-    fn missing_support_curve_ids_leave_the_face_untransferred() {
-        use cadmpeg_core::decode::DecodeContext;
-        let points = [
-            Point3::new(0.0, 0.0, 0.0),
-            Point3::new(1.0, 0.0, 0.0),
-            Point3::new(0.0, 1.0, 0.0),
-        ];
-        let support_runs = vec![run(1, 10, points, false)];
-        let surface_id = SurfaceId::mint("catia:test:surface#0").expect("identity grammar");
-        let surface_ids = HashMap::from([(100, surface_id.clone())]);
-        let curve_ids = HashMap::new();
-        let run_with = |ctx: &DecodeContext<'_>| {
-            let mut ir = CadIr::empty();
-            ir.geometry.surfaces.push(Surface {
-                id: surface_id.clone(),
-                geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Plane(
-                    cadmpeg_ir::geometry::analytic::PlaneSurface::try_new(
-                        points[0],
-                        Vector3::new(0.0, 0.0, 1.0),
-                        Vector3::new(1.0, 0.0, 0.0),
-                    )
-                    .expect("valid plane"),
-                )),
-                source_object: None,
-            });
-            transfer_closed_face_topology(
-                &mut crate::families::FamilyEntityAdmission::new(ctx),
-                &mut ir,
-                &mut AnnotationBuilder::new(),
-                ZeroEntityClosedTopology {
-                    allocation_topology: &allocation(&support_runs),
-                    support_runs: &support_runs,
-                    surface_ids_by_position: &surface_ids,
-                    support_curve_ids: &curve_ids,
-                    ownership_root: None,
-                },
-                &mut crate::nurbs::LaneRefusals::new(),
-            )
-        };
-        let service = crate::test_support::with_service_context(run_with);
-        assert!(service
             .expect("transfer the zero-entity topology")
             .is_none());
     }

@@ -109,11 +109,20 @@ fn feature_scope_keeps_distinct_four_word_owners_and_requires_unique_history_obj
             values: vec![36, 47, 0x6523_4178, 0],
         })
         .collect();
-    let mut ir = cadmpeg_ir::CadIr::empty();
-    ir.model.features.push(json::from_value(cadmpeg_core::json!({
-        "id":"sldprt:model:feature#47", "ordinal":0, "name":"Corner", "suppressed":false,
-        "definition":{"kind": "operation", "value": {"kind": "stored_geometry", "value": {}}}, "outputs":[], "native_ref":"history:corner", "dependencies": [], "source_properties": {}, "source_content": []})).unwrap());
-    let read = crate::test_support::design_read::read_of(&ir);
+    let ir = cadmpeg_ir::CadIr::empty();
+    let read = crate::design_read::DesignRead {
+        nodes: vec![crate::design_read::nodes::Node {
+            id: cadmpeg_ir::design::ids::FeatureId::mint("sldprt:model:feature#47").unwrap(),
+            name: Some("Corner".into()),
+            suppressed: false,
+            native_ref: "history:corner".into(),
+            role: crate::design_read::nodes::Role::Other,
+            component: None,
+            references: Vec::new(),
+            repeats: None,
+        }],
+        ..Default::default()
+    };
     let run = |histories: &[FeatureHistory], lanes: &[FeatureInputLane], timestamp| {
         super::feature_faces(
             &super::Inputs {
@@ -143,17 +152,29 @@ fn configuration(
     id: u32,
     name: &str,
     active: bool,
-) -> cadmpeg_ir::features::parameters::DesignConfiguration {
-    json::from_value(
-        cadmpeg_core::json!({"id":format!("sldprt:model:configuration#{id}"),
-        "ordinal":id,"active":active,"name":name,"bodies":[format!("sldprt:brep:body#{id}")],
-        "feature_states":{},"parameter_overrides":{},"parameter_values":{},"properties":{}}),
-    )
-    .unwrap()
+) -> crate::design_read::configurations::Configuration {
+    crate::design_read::configurations::Configuration {
+        id: cadmpeg_ir::design::ids::ConfigurationId::mint(format!(
+            "sldprt:model:configuration#{id}"
+        ))
+        .unwrap(),
+        ordinal: id,
+        active,
+        source_index: None,
+        name: Some(name.into()),
+        material: None,
+        properties: BTreeMap::new(),
+        bodies: Some(
+            vec![cadmpeg_ir::ids::BodyId::mint(format!("sldprt:brep:body#{id}")).unwrap()]
+                .try_into()
+                .unwrap(),
+        ),
+        native_ref: None,
+    }
 }
 
 fn state_bodies(
-    model: &cadmpeg_ir::document::Model,
+    configurations: &[crate::design_read::configurations::Configuration],
     keys: &[&str],
 ) -> Option<std::collections::BTreeSet<cadmpeg_ir::ids::BodyId>> {
     let class = b"visStateKeyData_c";
@@ -172,23 +193,19 @@ fn state_bodies(
         &cadmpeg_core::decode::DecodePolicy::service(),
     )
     .unwrap();
-    super::selected_bodies(
-        &ctx,
-        &bytes,
-        &crate::test_support::design_read::configurations(model),
-    )
-    .unwrap()
+    super::selected_bodies(&ctx, &bytes, configurations).unwrap()
 }
 
 #[test]
 fn display_key_requires_one_active_configuration_and_nonempty_display_state() {
-    let mut model = cadmpeg_ir::document::Model::default();
-    model.configurations = vec![
+    let mut configurations = vec![
         configuration(3, "Variant_A", true),
         configuration(5, "Variant_B", false),
     ];
     assert_eq!(
-        state_bodies(&model, &["<Variant_A>_Bright"]).unwrap().len(),
+        state_bodies(&configurations, &["<Variant_A>_Bright"])
+            .unwrap()
+            .len(),
         1
     );
     for key in [
@@ -197,10 +214,10 @@ fn display_key_requires_one_active_configuration_and_nonempty_display_state() {
         "<Variant_A>_",
         "missing-separator",
     ] {
-        assert!(state_bodies(&model, &[key]).is_none());
+        assert!(state_bodies(&configurations, &[key]).is_none());
     }
-    assert!(state_bodies(&model, &["<Variant_A>_Bright", "<Variant_A>_Dim"]).is_none());
-    model.configurations.truncate(1);
-    assert!(state_bodies(&model, &["<Localized>_Bright"]).is_none());
-    assert!(state_bodies(&model, &["missing-separator"]).is_none());
+    assert!(state_bodies(&configurations, &["<Variant_A>_Bright", "<Variant_A>_Dim"]).is_none());
+    configurations.truncate(1);
+    assert!(state_bodies(&configurations, &["<Localized>_Bright"]).is_none());
+    assert!(state_bodies(&configurations, &["missing-separator"]).is_none());
 }

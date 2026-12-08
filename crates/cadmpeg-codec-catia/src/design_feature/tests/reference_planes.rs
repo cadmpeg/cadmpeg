@@ -57,7 +57,6 @@ fn transfers_exact_reference_plane_owners_as_planes() {
         .unwrap();
 
         assert_eq!(transfer.operations.len(), 1);
-        assert_eq!(transfer.operations[0].class, class_name);
         assert_eq!(transfer.operations[0].operation, Operation::Plane);
         assert_eq!(
             transfer.operations[0].native_ref,

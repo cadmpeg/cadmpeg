@@ -4,6 +4,7 @@ use super::*;
 use crate::design_v11::body::tests::{
     entity, group, names, occurrence, reference, scope_at, Document,
 };
+use crate::loss::F3dLossCode;
 use crate::records::feature::patterns::{
     DesignRectangularPatternConstruction, DesignRectangularPatternConstructionWire,
     DesignRectangularPatternDirection,
@@ -11,8 +12,8 @@ use crate::records::feature::patterns::{
 use crate::records::feature::scope::{DesignFeatureKind, DesignScopePayloadMut};
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::PatternInstances;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::math::Vector3;
 
 fn scope(
@@ -20,6 +21,17 @@ fn scope(
     distances: [f64; 2],
     distance_type: u32,
     symmetric: bool,
+) -> DesignParameterScope {
+    scope_with(counts, distances, distance_type, symmetric, |_, _| {})
+}
+
+/// `scope`, with `edit` applied to the direction record of each active axis.
+fn scope_with(
+    counts: [u32; 2],
+    distances: [f64; 2],
+    distance_type: u32,
+    symmetric: bool,
+    edit: impl Fn(usize, &mut DesignRectangularPatternDirection),
 ) -> DesignParameterScope {
     let directions = counts
         .into_iter()
@@ -39,6 +51,12 @@ fn scope(
                 [0.0, 1.0, 0.0]
             }),
             displacement_offset: 49,
+            selection_identity: None,
+        })
+        .enumerate()
+        .map(|(axis, mut direction)| {
+            edit(axis, &mut direction);
+            direction
         })
         .collect();
     let construction =
@@ -185,7 +203,7 @@ fn pattern_runs_bind_their_native_owners_and_type_counts_as_integers() {
     // Two parameters of one owner record bind neither.
     let mut duplicate = parameters[0].clone();
     duplicate.id =
-        cadmpeg_ir::features::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
+        cadmpeg_ir::design::ids::ParameterId::mint("f3d:model:parameter#duplicate").unwrap();
     document.parameters.push(duplicate);
     let stated = document.stated();
     let (first, _) = linear(&stated.operation);
@@ -214,7 +232,9 @@ fn pattern_feature(id: FeatureId) -> Feature {
         placement: None,
         component: None,
         driven_by: None,
-        native_ref: Some("f3d:Design/BulkStream.dat:design-parameter-scope#10".to_owned()),
+        native_ref: cadmpeg_ir::native::native_record_id(
+            "f3d:Design/BulkStream.dat:design-parameter-scope#10",
+        ),
     }
 }
 
@@ -318,10 +338,104 @@ fn two_directions_keep_their_source_spans_and_resolved_axes() {
     assert_eq!(names(reference(&second.direction.inputs[0])), [33]);
 }
 
+/// The direction pick targets of a pattern whose two direction records have
+/// selection kind `kind` and name `identities`, in a stream whose origin axes
+/// are the identities 40, 41, and 42, with the operands `entities`; whether
+/// the layout is native, and whether a direction record disagrees.
+fn direction_targets(
+    identities: [Option<u64>; 2],
+    kind: u32,
+    entities: Vec<crate::records::topology::entity_selection::DesignEntitySelectionOperand>,
+) -> ([PickTarget; 2], bool, bool) {
+    use crate::design_v11::body::tests::picks;
+    use crate::records::identity::Located;
+    use crate::test_support::origin_types::{component_row, origin_design_types};
+    let scope = scope_with([3, 2], [1.5, -1.0], 8, false, |axis, direction| {
+        direction.selection_kind = kind;
+        direction.selection_identity = identities[axis].map(|value| Located { value, offset: 0 });
+    });
+    let mut document = document(scope).entities(entities);
+    document.records.design_types = origin_design_types("f3d:Design/MetaStream.dat", 40);
+    document
+        .records
+        .design_types
+        .push(component_row("f3d:Design/MetaStream.dat", [1]));
+    let stated = document.stated();
+    let (first, second) = linear(&stated.operation);
+    let target = |run: &LinearRun| picks(reference(&run.direction.inputs[0]))[0].target.clone();
+    (
+        [target(first), target(second)],
+        stated.native("layout"),
+        stated.noted(F3dLossCode::FeatureRectangularPatternDirectionRecordDisagrees),
+    )
+}
+
+#[test]
+fn a_direction_selection_that_names_an_origin_axis_picks_that_axis() {
+    let axis = |entity| PickTarget::Principal {
+        entity,
+        container: None,
+    };
+    let native = || PickTarget::Native { within: None };
+    let targets = |identities, kind| direction_targets(identities, kind, Vec::new());
+    assert_eq!(
+        targets([Some(40), Some(41)], 8),
+        (
+            [axis(PrincipalEntity::XAxis), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
+    );
+    assert_eq!(
+        targets([None, None], 8),
+        ([native(), native()], true, false)
+    );
+    // The Z axis does not lie along the X direction.
+    assert_eq!(
+        targets([Some(42), Some(41)], 8),
+        ([native(), axis(PrincipalEntity::YAxis)], true, true)
+    );
+    // The XY plane is no axis, and identity 39 is no origin entity.
+    assert_eq!(
+        targets([Some(43), Some(39)], 8),
+        ([native(), native()], true, false)
+    );
+    // What selection kind 16 selects is open (DR-95).
+    assert_eq!(
+        targets([Some(40), Some(41)], 16),
+        ([native(), native()], true, false)
+    );
+    // A pick that its operand names keeps its target, and no axis of the
+    // selection identity is weighed against it.
+    let named = |identities| {
+        direction_targets(
+            identities,
+            8,
+            vec![crate::design_v11::body::tests::entity(23, 43, None)],
+        )
+    };
+    assert_eq!(
+        named([Some(40), Some(41)]),
+        (
+            [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
+    );
+    assert_eq!(
+        named([Some(42), Some(41)]),
+        (
+            [axis(PrincipalEntity::XyPlane), axis(PrincipalEntity::YAxis)],
+            false,
+            false
+        )
+    );
+}
+
 #[test]
 fn an_inactive_u_direction_keeps_its_run_before_v() {
     let stated = document(scope([1, 3], [1.0, 2.0], 7, false)).stated();
-    assert!(!stated.marked && stated.lost("a direction"));
+    assert!(!stated.marked && !stated.lost("a direction"));
     let (first, second) = linear(&stated.operation);
     assert_eq!(first.direction.resolved, None);
     assert!(matches!(
@@ -397,6 +511,7 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     stored(&mut scope).set_distribution(None);
     let stated = document(scope).stated();
+    assert!(!stated.noted(F3dLossCode::FeatureRectangularPatternDistanceFormAssumed));
     assert!(stated.marked && stated.lost("the sides of the runs"));
     let FeatureOperation::Pattern(pattern) = &stated.operation else {
         panic!("typed pattern");
@@ -415,6 +530,28 @@ fn an_unread_distribution_keeps_the_known_run_under_the_mark() {
 }
 
 #[test]
+fn type_ten_without_distribution_is_charged_once_for_both_runs() {
+    let mut scope = scope([3, 3], [1.0, 1.0], 10, false);
+    stored(&mut scope).set_distribution(None);
+    let stated = document(scope).stated();
+    assert_eq!(
+        stated
+            .losses
+            .iter()
+            .filter(|loss| loss.code
+                == F3dLossCode::FeatureRectangularPatternDistanceFormAssumed.kind())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_inactive_direction_without_a_record_is_not_reported_unread() {
+    let stated = document(scope([3, 1], [1.0, 0.0], 8, false)).stated();
+    assert!(!stated.lost("a direction"));
+}
+
+#[test]
 fn an_unread_direction_keeps_its_run() {
     let mut scope = scope([3, 1], [1.0, 0.0], 8, false);
     stored(&mut scope).try_set_directions(Vec::new()).unwrap();
@@ -427,7 +564,7 @@ fn an_unread_direction_keeps_its_run() {
 #[test]
 fn a_coincident_run_keeps_its_count_at_distance_zero() {
     let stated = document(scope([3, 2], [1.0, 0.0], 8, false)).stated();
-    assert!(!stated.marked && stated.lost("a direction"));
+    assert!(!stated.marked && !stated.lost("a direction"));
     let (_, second) = linear(&stated.operation);
     assert_eq!(second.direction.resolved, None);
     assert_eq!(
@@ -477,6 +614,7 @@ fn face_and_body_seed_groups_name_their_operand_records() {
         let stated = Document::new([scope([3, 1], [1.0, 0.0], 8, false)])
             .groups([group(0, 100, &[101, 102], role)])
             .stated();
+        assert!(stated.noted(F3dLossCode::FeaturePatternPayloadSeedUnconfirmed));
         assert!(!stated.marked);
         let FeatureOperation::Pattern(pattern) = stated.operation else {
             panic!("typed pattern");
@@ -589,7 +727,7 @@ fn a_component_pattern_names_its_seed_and_the_occurrences_of_its_instances() {
             .occurrences(&["seed", "a", "b"])
             .stated();
         // The second direction has count one and stores no record.
-        assert!(!stated.marked && stated.lost("not state a direction."));
+        assert!(!stated.marked && !stated.lost("a direction"));
         let FeatureOperation::ComponentPattern(pattern) = stated.operation else {
             panic!("component pattern");
         };

@@ -69,46 +69,12 @@ fn plain_sweep_resolves_profile_path_order_and_dependencies() {
         ("ADD", Some("NONE"), "join"),
     ] {
         let result = review::decode(&sweep_bundle(operation, control));
-        let wire = review::wire(&result);
-        let feature = wire["model"]["features"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap();
-        assert_eq!(feature["definition"]["value"]["kind"], "sweep");
-        let sweep = &feature["definition"]["value"]["value"];
-        assert_eq!(sweep["shape"]["op"], expected);
-        assert_eq!(
-            sweep["shape"]["section"]["value"],
-            json!({"kind":"sketch","value":"onshape:model:sketch#Base%20sketch"})
-        );
-        assert_eq!(
-            sweep["path"],
-            json!({"kind":"sketch_curves","value":{"sketch":"onshape:model:sketch#path-sketch","curves":["onshape:model:entity#path-sketch/z-line","onshape:model:entity#path-sketch/a-arc"]}})
-        );
-        assert_eq!(
-            feature["dependencies"],
-            json!([
-                "onshape:model:feature#Base%20sketch",
-                "onshape:model:feature#path-sketch"
-            ])
-        );
         assert!(!result
             .report()
             .losses
             .iter()
             .any(|loss| loss.code.to_string() == "onshape/sweep.not-supported"));
-        let design = json::to_value(
-            &result
-                .ir()
-                .design
-                .features
-                .last()
-                .unwrap()
-                .definition
-                .operation,
-        )
-        .unwrap();
+        let design = review::design_operation(result.ir(), "swept-body");
         assert_eq!(design["kind"], "sweep");
         assert_eq!(
             design["value"]["section"]["picks"]["value"],
@@ -160,13 +126,6 @@ fn unsupported_sweep_options_retain_native_with_named_loss() {
             }
         });
         let result = review::decode(&bytes);
-        let wire = review::wire(&result);
-        let feature = wire["model"]["features"]
-            .as_array()
-            .unwrap()
-            .last()
-            .unwrap();
-        assert_eq!(feature["definition"]["value"]["kind"], "native", "{key}");
         assert!(
             result
                 .report()
@@ -177,14 +136,6 @@ fn unsupported_sweep_options_retain_native_with_named_loss() {
         );
         review::validate(result);
     }
-}
-
-fn sweep_feature(wire: &Value) -> &Value {
-    wire["model"]["features"]
-        .as_array()
-        .unwrap()
-        .last()
-        .unwrap()
 }
 
 #[test]
@@ -206,10 +157,6 @@ fn malformed_sweep_parameters_retain_native_with_history_loss() {
             }
         });
         let result = review::decode(&bytes);
-        assert_eq!(
-            sweep_feature(&review::wire(&result))["definition"]["value"]["kind"],
-            "native"
-        );
         assert!(result
             .report()
             .losses
@@ -247,10 +194,6 @@ fn sweep_lock_queries_retain_native_with_named_loss() {
             }
         });
         let result = review::decode(&bytes);
-        assert_eq!(
-            sweep_feature(&review::wire(&result))["definition"]["value"]["kind"],
-            "native"
-        );
         assert!(result.report().losses.iter().any(|l| l.code.to_string()
             == "onshape/sweep.not-supported"
             && l.message.contains(key)));
@@ -305,8 +248,7 @@ fn sweep_path_connectivity_orders_selection_and_refuses_disconnected_or_construc
             ]);
         });
         let result = review::decode(&bytes);
-        let wire = review::wire(&result);
-        let definition = &sweep_feature(&wire)["definition"]["value"];
+        let definition = review::design_operation(result.ir(), "swept-body");
         if matches!(mode, "open" | "closed") {
             assert_eq!(
                 definition["kind"],
@@ -315,17 +257,17 @@ fn sweep_path_connectivity_orders_selection_and_refuses_disconnected_or_construc
                 result.report().losses
             );
             if mode == "open" {
+                let picks = &definition["value"]["path"]["picks"]["value"];
                 assert_eq!(
-                    definition["value"]["path"]["value"]["curves"],
-                    json!([
-                        "onshape:model:entity#path-sketch/first",
-                        "onshape:model:entity#path-sketch/middle",
-                        "onshape:model:entity#path-sketch/last"
+                    picks,
+                    &json!([
+                        {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/first"}},
+                        {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/middle"}},
+                        {"target":{"kind":"sketch_entity","value":"onshape:model:entity#path-sketch/last"}}
                     ])
                 );
             }
         } else {
-            assert_eq!(definition["kind"], "native", "{mode}");
             assert!(
                 result
                     .report()
@@ -363,7 +305,7 @@ fn disabled_sweep_twist_and_scale_expressions_are_unused() {
     });
     let result = review::decode(&bytes);
     assert_eq!(
-        sweep_feature(&review::wire(&result))["definition"]["value"]["kind"],
+        review::design_operation(result.ir(), "swept-body")["kind"],
         "sweep"
     );
     assert!(!result

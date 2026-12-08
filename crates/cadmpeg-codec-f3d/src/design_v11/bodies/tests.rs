@@ -14,11 +14,12 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Continuity, MemberOrder, Picks, Propagation, Selection, SelectionRule,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 
-use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
+use crate::design_v11::body::tests::{group, names, reference, referring, scope, Document, Stated};
+use crate::loss::F3dLossCode;
 use crate::records::feature::body_ops::{DesignScaleFactors, DesignScaleOperation};
 use crate::records::feature::direct_face::{
     DesignModifyOperation, DesignMoveOperation, DesignOffsetFacesOperation, DesignThickenBoolean,
@@ -121,6 +122,54 @@ fn a_one_sided_thicken_states_the_side_of_its_signed_thickness() {
     }
 }
 
+/// A one-sided thicken whose parameter holds `value` and owns the thickness.
+fn bound_thicken(signed: f64, value: f64) -> Stated {
+    use crate::design_v11::body::tests::{SCOPE, STREAM};
+    use cadmpeg_ir::design::parameter::ParameterValue;
+    use cadmpeg_ir::design::units::{Quantity, ValueKind};
+    let mut document = thicken(Some(stored_thickness(signed, false))).parameter(
+        "Thickness",
+        ValueKind::Quantity(Quantity::LENGTH),
+        ParameterValue::Number(crate::test_support::real(value)),
+    );
+    let native = format!("{STREAM}:design-parameter#19");
+    document.parameters[0].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), SCOPE),
+            ordinal: 0,
+            owner_index: 120,
+            evaluated: crate::test_support::real(signed),
+        },
+    );
+    document.stated()
+}
+
+#[test]
+fn a_one_sided_thicken_binds_its_parameter_on_the_side_of_its_sign() {
+    let stated = bound_thicken(0.2, 2.0);
+    assert!(stated.complete());
+    assert!(matches!(
+        thickened(&stated).thickness,
+        Some(Thickness::OneSide {
+            value: Some(Dimension::Parameter(_)),
+            side: Some(WallSide::Outside),
+        })
+    ));
+
+    let stated = bound_thicken(-0.2, -2.0);
+    assert!(stated.complete());
+    let Some(Thickness::Offsets {
+        outside: Some(Dimension::Literal(outside)),
+        inside: Some(Dimension::Negated(_)),
+    }) = &thickened(&stated).thickness
+    else {
+        panic!("expected the inside offset to bind the parameter negated")
+    };
+    assert_eq!(outside.get(), 0.0);
+}
+
 /// The stored set of `selection`, whose tangent chain states no seed.
 fn expanded<O: MemberOrder + Clone>(selection: &Selection<O>, options: &NativeOptions) -> Vec<i64> {
     let Picks::Rule {
@@ -217,6 +266,7 @@ fn a_thicken_that_cuts_states_its_target_bodies() {
 #[test]
 fn a_thicken_without_a_thickness_states_its_faces_and_is_marked() {
     let stated = thicken(None).stated();
+    assert!(stated.noted(F3dLossCode::ThickenFrameAssumed));
     assert!(stated.marked);
     assert!(stated.lost("the thickness"));
     let thicken = thickened(&stated);
@@ -291,6 +341,7 @@ fn a_move_states_its_bodies_and_its_stored_matrix() {
     let stated = Document::new([move_scope(motion())])
         .groups([group(0, 100, &[101, 102], BODIES)])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureMoveScopeReferencesAssumed));
     assert!(stated.complete());
     let transform = transformed(&stated);
     assert_eq!(names(&transform.bodies), [101, 102]);
@@ -355,15 +406,18 @@ fn a_face_move_states_the_faces_of_the_group_that_it_names() {
             });
         }
     });
+    let scope = referring(scope, &[100, 101, 102, 0]);
     let stated = Document::new([scope])
         .groups([group(0, 100, &[101, 102], FACES)])
         .stated();
+    assert!(stated.noted(F3dLossCode::FeatureMoveFaceMatrixAssumed));
+    assert!(!stated.noted(F3dLossCode::FeatureMoveFaceScopeReferencesAssumed));
     assert!(stated.complete());
     let FeatureOperation::MoveFaces(moved) = &stated.operation else {
         panic!("expected moved faces")
     };
     assert_eq!(names(&moved.faces), [101, 102]);
-    assert_eq!(fixed_rows(&moved.transformation.steps[0]), MOVED);
+    assert_eq!(moved.transformation.resolved.unwrap().affine_rows(), MOVED);
 }
 
 fn scaled(factors: DesignScaleFactors) -> Stated {
@@ -444,6 +498,20 @@ fn a_removal_states_the_bodies_of_its_group() {
     };
     assert_eq!(names(&deleted.bodies), [101]);
     assert_eq!(deleted.retain, Some(Retention::DeleteSelected));
+}
+
+#[test]
+fn a_removal_states_no_bodies_from_an_empty_group_or_another_role() {
+    for (members, role) in [(&[][..], BODIES), (&[101][..], SHEETS)] {
+        let stated = Document::new([scope(DesignFeatureKind::RemoveBody)])
+            .groups([group(0, 100, members, role)])
+            .stated();
+        assert!(!stated.complete(), "{role:?}");
+        assert!(
+            stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+            "{role:?}"
+        );
+    }
 }
 
 fn offset(stated: &Stated) -> (&Offset, &OffsetSet) {
@@ -572,6 +640,10 @@ fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
 #[test]
 fn a_replacement_states_its_listed_groups_and_its_chain() {
     let stated = replace(Some(replacement(false)));
+    assert_eq!(
+        crate::test_support::loss_codes(&stated.losses),
+        [F3dLossCode::FeatureDesignOperandNative.kind()]
+    );
     assert!(stated.complete());
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
         panic!("expected replaced faces")
@@ -583,6 +655,7 @@ fn a_replacement_states_its_listed_groups_and_its_chain() {
 #[test]
 fn a_replacement_without_its_lists_states_the_groups_of_its_roles() {
     let stated = replace(None);
+    assert!(stated.noted(F3dLossCode::ReplaceFaceFrameAssumed));
     assert!(stated.marked);
     assert!(stated.lost("the tangent chain"));
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {

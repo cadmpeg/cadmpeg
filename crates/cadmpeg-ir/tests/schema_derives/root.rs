@@ -9,14 +9,8 @@ use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::annotations::{FieldName, NonEmptyMap};
 use cadmpeg_ir::assets::AssetData;
 use cadmpeg_ir::container::ContainerSummary;
-use cadmpeg_ir::document::{Model, SourceMeta, Topology};
+use cadmpeg_ir::document::{SourceMeta, Topology};
 use cadmpeg_ir::examples::unit_cube;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::tree::{FeatureTreeNodeRole, TreeChildren};
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation,
-};
 use cadmpeg_ir::hash::digest::Sha256Digest;
 use cadmpeg_ir::ids::{BodyId, HistoricalBodyId, Identity};
 use cadmpeg_ir::report::decode::DecodeReport;
@@ -204,54 +198,4 @@ fn schema_generation_produces_definitions() {
         .and_then(serde_json::Value::as_object)
         .expect("schema has a $defs object");
     assert!(!defs.is_empty());
-}
-
-#[test]
-fn model_wire_and_schema_leave_out_features_and_their_regeneration_parents() {
-    let parent = FeatureId::mint("test:model:feature#1-parent").unwrap();
-    let child = FeatureId::mint("test:model:feature#2-child").unwrap();
-    let mut model = Model::default();
-    model.features.push(Feature {
-        product_definition: None,
-        id: parent.clone(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: DistinctMembers::default(),
-        source_properties: BTreeMap::default(),
-        source_tag: None,
-        source_text: None,
-        source_content: FeatureContent::default(),
-        evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-            FeatureOperation::TreeNode {
-                role: FeatureTreeNodeRole::SolidBodies,
-                children: TreeChildren::default(),
-            },
-        )),
-        native_ref: None,
-    });
-    let mut child_feature = model.features[0].clone();
-    child_feature.id = child.clone();
-    child_feature.ordinal = 1;
-    child_feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::StoredGeometry {},
-        ));
-    model.features.push(child_feature);
-    model
-        .set_feature_regeneration_parent(&child, &parent)
-        .unwrap();
-    let wire = json::to_value(&model).unwrap();
-    assert!(wire.get("features").is_none());
-    let held = model.omitted_arenas_value().unwrap();
-    assert_eq!(held["features"][1]["regeneration_parent"], parent.as_str());
-
-    let schema = json::to_value(cadir_json_schema()).unwrap();
-    assert!(schema.pointer("/$defs/Model/properties/features").is_none());
-
-    let standalone = json::to_value(schemars::schema_for!(Feature)).unwrap();
-    assert!(standalone
-        .pointer("/properties/regeneration_parent")
-        .is_none());
 }

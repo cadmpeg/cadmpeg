@@ -4,16 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use cadmpeg_core::json;
-use cadmpeg_ir::ids::FeatureInputTopologyId;
 use serde_json::Value;
 
 mod next;
 
 use super::refusal::{Cause, Reading, Refusal};
 use super::selection::{Axis, Picked};
-use super::{
-    archive::Bundle, coordinate, features::queries, id, optional_rows, rows, text, Mapping,
-};
+use super::{archive::Bundle, coordinate, features::queries, optional_rows, rows, text, Mapping};
 
 pub(crate) fn vector(row: &Value, factor: f64) -> Mapping<[f64; 3]> {
     if !row.is_object() {
@@ -74,19 +71,13 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) start: [f64; 3],
     pub(in crate::reader) end: [f64; 3],
     pub(in crate::reader) tangent: [f64; 3],
-    pub(in crate::reader) faces: Vec<String>,
 }
 
 /// The stored state before one feature.
 #[derive(Debug, Clone)]
 pub(in crate::reader) struct InputState {
-    pub(in crate::reader) id: FeatureInputTopologyId,
-    pub(in crate::reader) feature: String,
     pub(in crate::reader) bodies: Vec<String>,
-    pub(in crate::reader) faces: Vec<String>,
-    pub(in crate::reader) edges: Vec<String>,
     pub(in crate::reader) samples: Vec<EdgeSample>,
-    pub(in crate::reader) record: String,
 }
 
 pub(crate) struct State {
@@ -96,6 +87,7 @@ pub(crate) struct State {
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
     complete_vertices: bool,
+    vertices: BTreeSet<String>,
 }
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
@@ -355,6 +347,26 @@ impl<'a> Inputs<'a> {
             "featureId",
         )?
         .to_owned())
+    }
+
+    /// The body-producing feature `creator` comes strictly before the feature `later`,
+    /// and each id names exactly one feature.
+    pub(crate) fn created_before(&self, creator: &str, later: &str) -> bool {
+        let position = |native: &str| {
+            let mut at = self.features.iter().enumerate().filter(|(_, feature)| {
+                feature.get("featureId").and_then(Value::as_str) == Some(native)
+            });
+            match (at.next(), at.next()) {
+                (Some((index, _)), None) => Some(index),
+                _ => None,
+            }
+        };
+        match (position(creator), position(later)) {
+            (Some(creator), Some(later)) => {
+                creator < later && self.body_features.binary_search(&creator).is_ok()
+            }
+            _ => false,
+        }
     }
 
     /// The feature id names exactly one feature before `ordinal`.
@@ -711,10 +723,7 @@ fn load(
     }
     for (edge_id, edge) in &edges {
         match sample(edge) {
-            Ok(sample) => samples.push(EdgeSample {
-                faces: adjacency.get(edge_id).cloned().unwrap_or_default(),
-                ..sample
-            }),
+            Ok(sample) => samples.push(sample),
             Err(reason) => report.push_coded(
                 edge_id,
                 crate::loss::OnshapeLossCode::EdgeGeometryUnsampled,
@@ -722,22 +731,17 @@ fn load(
             ),
         }
     }
-    let native = text(feature, "featureId")?;
+    text(feature, "featureId")?;
     Ok(State {
         input: InputState {
-            id: FeatureInputTopologyId::mint(id("input", native))
-                .map_err(|_| "the input state id is not an id")?,
-            feature: id("feature", native),
             bodies: bodies.into_iter().collect(),
-            faces: faces.keys().cloned().collect(),
-            edges: edges.keys().cloned().collect(),
             samples,
-            record: format!("{prefix}/bodydetails/{ordinal}.json"),
         },
         faces,
         live_faces,
         edges,
         complete_vertices,
+        vertices,
     })
 }
 
@@ -787,7 +791,6 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         start,
         end,
         tangent,
-        faces: Vec::new(),
     })
 }
 
@@ -857,12 +860,10 @@ impl State {
             }
         }
         Ok(Picked {
-            state: self.input.id.clone(),
-            native: format!("Onshape {key}"),
             ids: selected.into_iter().map(str::to_owned).collect(),
         })
     }
-    pub(in crate::reader) fn tangent_chain(&self, selection: Picked) -> Mapping<Picked> {
+    pub(in crate::reader) fn tangent_chain(&self, selection: &Picked) -> Mapping<Picked> {
         let reason = "tangent propagation needs complete input vertices and endpoint tangents; this edge set is not supported yet";
         if !self.complete_vertices {
             return Err(reason.into());
@@ -918,7 +919,6 @@ impl State {
         }
         Ok(Picked {
             ids: selected.into_iter().collect(),
-            ..selection
         })
     }
 
@@ -960,6 +960,22 @@ impl State {
         }
         Ok(())
     }
+    pub(in crate::reader) fn plane_operand(&self, id: &str) -> Option<&'static str> {
+        if self.faces.contains_key(id) {
+            return self.face_frame(id).ok().map(|_| "plane");
+        }
+        if let Some(edge) = self.edges.get(id) {
+            return Some(
+                if edge.pointer("/curve/type").and_then(Value::as_str) == Some("LINE") {
+                    "line"
+                } else {
+                    "curve"
+                },
+            );
+        }
+        self.vertices.contains(id).then_some("point")
+    }
+
     pub(crate) fn face_frame(&self, face_id: &str) -> Mapping<Value> {
         let face = self
             .faces
@@ -1003,17 +1019,13 @@ impl State {
     pub(crate) fn testing(edges: Vec<Value>) -> Self {
         Self {
             input: InputState {
-                id: FeatureInputTopologyId::mint(id("input", "testing")).unwrap(),
-                feature: String::new(),
                 bodies: Vec::new(),
-                faces: Vec::new(),
-                edges: Vec::new(),
                 samples: Vec::new(),
-                record: String::new(),
             },
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
             complete_vertices: true,
+            vertices: BTreeSet::new(),
             edges: edges
                 .into_iter()
                 .filter_map(|edge| Some((edge.get("id")?.as_str()?.to_owned(), edge)))

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::scalars::FeatureObjectNames;
@@ -296,16 +296,4 @@ fn walked_properties(
             angle.clone(),
         ),
     ])
-}
-
-mod selections;
-
-/// Bind complete archive rosters within their assigned configurations.
-pub(crate) fn bind_seeds(
-    ir: &mut cadmpeg_ir::CadIr,
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-    walked: &WalkedPatterns,
-) {
-    selections::bind_walked(ir, histories, lanes, walked);
 }

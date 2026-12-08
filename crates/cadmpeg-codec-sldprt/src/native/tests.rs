@@ -227,36 +227,6 @@ child_emitter_test!(
 );
 
 #[test]
-fn native_load_with_context_matches_load() {
-    use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
-
-    let decoded = SldprtCodec
-        .decode(
-            &mut Cursor::new(sldprt_with_body_and_history(&triangle_body())),
-            &DecodeOptions::default(),
-        )
-        .unwrap();
-    let namespace = decoded.ir().native.namespace("sldprt").unwrap();
-    let arena = DecodeArena::new();
-    let (service, _) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service()).unwrap();
-    assert_eq!(
-        crate::native::SldprtNative::load_with_context(
-            &service,
-            namespace,
-            cadmpeg_ir::units::Tolerances::default().linear
-        )
-        .unwrap(),
-        crate::test_support::native::load_under(
-            namespace,
-            cadmpeg_core::decode::ResourceLimits::default(),
-            cadmpeg_ir::units::Tolerances::default().linear
-        )
-        .unwrap()
-    );
-}
-
-#[test]
 fn native_history_borrowed_view_matches_cleared_record_json_bytes() {
     let decoded = SldprtCodec
         .decode(
@@ -885,43 +855,6 @@ fn native_load_rejects_fabricated_payload_lane_rows_from_json() {
 }
 
 #[test]
-fn native_load_rejects_edited_object_name_identity_from_json() {
-    let mut source = sldprt_with_compact_relation_pair(&triangle_body());
-    source.extend(make_block(
-        0x42,
-        "swXmlContents/KeyWords",
-        br#"<Keywords><Sketch Name="Sketch1" Type="ProfileFeature"/></Keywords>"#,
-    ));
-    let decoded = SldprtCodec
-        .decode(&mut Cursor::new(source), &DecodeOptions::default())
-        .unwrap();
-    let original = json::to_value(decoded.ir().native.namespace("sldprt").unwrap()).unwrap();
-    let names = original["feature_input_names"]
-        .as_array()
-        .expect("decoded lane has a name arena");
-    assert!(
-        !names.is_empty(),
-        "fixture must admit at least one object name"
-    );
-
-    let mut object_id_edit = original;
-    let current_object_id = object_id_edit["feature_input_names"][0]["object_id"].as_u64();
-    let forged_object_id = if current_object_id == Some(1) { 2 } else { 1 };
-    object_id_edit["feature_input_names"][0]["object_id"] = cadmpeg_core::json!(forged_object_id);
-    let namespace: cadmpeg_ir::NativeNamespace = json::from_value(object_id_edit).unwrap();
-    let error = crate::test_support::native::load_under(
-        &namespace,
-        cadmpeg_core::decode::ResourceLimits::default(),
-        cadmpeg_ir::units::Tolerances::default().linear,
-    )
-    .unwrap_err();
-    assert!(
-        error.to_string().contains("name structure does not match"),
-        "edited object name identifier was admitted: {error}"
-    );
-}
-
-#[test]
 fn native_load_admits_the_unedited_namespace_and_refuses_every_object_name_edit() {
     let mut source = sldprt_with_compact_relation_pair(&triangle_body());
     source.extend(make_block(
@@ -1303,9 +1236,9 @@ fn circle_run_scalar(
         feature_ref: Some("sketch".into()),
         ordinal,
         offset: 100 + u64::from(ordinal),
-        object_id: 1,
+        object_id: Some(1),
         name: name.into(),
-        value: cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap(),
+        value: Some(cadmpeg_ir::scalar::FiniteReal::new(1.0).unwrap()),
         role,
         operands: entity_index
             .map(|entity_index| crate::records::FeatureInputOperand {

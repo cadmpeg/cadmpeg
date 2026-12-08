@@ -9,7 +9,7 @@ use super::{
 };
 
 rewrite_scalar!(ExternalDocument);
-rewrite_record!(Occurrence, []; {id, prototype, transform, suppressed, visible, representation, overrides, name, native_ref});
+rewrite_record!(Occurrence, []; {id, prototype, transform, suppressed, visible, excluded_from_bom, representation, overrides, name, native_ref});
 rewrite_record!(NestedOverride, []; {path, transform, suppressed, visible, representation});
 rewrite_record!(GeneratedFrom, []; {definition, configuration});
 rewrite_record!(Representation, []; {name, content});
@@ -33,16 +33,22 @@ rewrite_enum!(MemberAction, []; {
     Detail(field0),
     Native(field0),
 });
-rewrite_scalar!(RepresentationDetail);
+rewrite_enum!(RepresentationDetail, []; {Geometry, Graphics, LightGraphics, Symbol, BoundingBox, Envelope});
 rewrite_record!(InstanceBodies, []; {occurrence, bodies});
-rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, sketches, units, general_tolerance, unstated, active, native_ref});
-rewrite_scalar!(ProductDefinitionKind);
+rewrite_record!(ProductDefinition, []; {id, kind, source_name, label, description, part_number, title, bom_properties, generated_from, storage, bodies, occurrences, instance_bodies, representations, default_representation, units, general_tolerance, unstated, active, native_ref});
+rewrite_enum!(ProductDefinitionKind, []; {Part, Assembly, Group, LinkGroup, Object});
 rewrite_scalar!(GeneralTolerance);
 rewrite_scalar!(LinearGeneral);
 rewrite_scalar!(AngularGeneral);
-rewrite_scalar!(LinearGeneralClass);
+rewrite_enum!(LinearGeneralClass, []; {Fine, Medium, Coarse, VeryCoarse});
 rewrite_enum!(Storage, []; {
     Embedded,
     File {document, source},
     External(field0),
 });
+
+one_zero_record!(GeneralTolerance; {linear, angular});
+one_zero_enum!(LinearGeneral; {Iso2768(value), ByDecimals(value), Uniform(value)});
+one_zero_enum!(AngularGeneral; {ByDecimals(value), Uniform(value)});
+
+one_zero_record!(ExternalDocument; {path, document_id, version, stamp, object});

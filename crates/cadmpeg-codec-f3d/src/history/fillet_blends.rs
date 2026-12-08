@@ -598,7 +598,7 @@ pub(super) fn replaceable<'a>(
 /// covering reading.
 pub(super) fn bind_fillet_groups(
     sets: &mut [TreatmentSet<'_>],
-    feature_id: &cadmpeg_ir::features::FeatureId,
+    feature_id: &cadmpeg_ir::design::ids::FeatureId,
     previous_state_id: i64,
     states: (
         &AsmHistoricalTransition,
@@ -928,7 +928,7 @@ pub(crate) fn bind_treatment_edges(
 /// The transition, input topology and output topology of a fillet state.
 pub(super) fn fillet_states<'a>(
     histories: &'a [AsmHistory],
-    state: &super::face_selections::FaceSelectionState<'_>,
+    state: &super::face_selections::FaceSelectionState,
 ) -> Option<(
     &'a AsmHistoricalTransition,
     &'a AsmHistoricalTopology,

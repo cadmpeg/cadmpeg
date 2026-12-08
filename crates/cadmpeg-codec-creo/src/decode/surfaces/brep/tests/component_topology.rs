@@ -173,7 +173,13 @@ fn unresolved_boundary_excludes_its_faces_and_keeps_other_faces() {
         super::super::retain_complete_compact_frame_boundary_components(
             &scan,
             &mut faces,
-            &ir,
+            (
+                &ir,
+                &crate::decode::uniqueness::NumberedIdentityPositions::new(
+                    ir.geometry.curves.iter().map(|curve| curve.id.as_str()),
+                    "creo:visibgeom:curve#",
+                ),
+            ),
             &crate::decode::source_carriers::SourceUnitCarriers::default(),
             &mut losses,
         );

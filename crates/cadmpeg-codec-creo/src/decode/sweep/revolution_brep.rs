@@ -307,10 +307,9 @@ pub(in super::super) fn transfer_resolved_revolution_breps(
                     source_object: None,
                 },
             )?;
-            let finite_position =
-                cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::from(position))
-                    .ok_or(Point::NON_FINITE_POSITION)
-                    .map_err(cadmpeg_core::CodecError::malformed)?;
+            let finite_position = cadmpeg_ir::units::FinitePoint3::new(Point3::from(position))
+                .ok_or(Point::NON_FINITE_POSITION)
+                .map_err(cadmpeg_core::CodecError::malformed)?;
             ctx.charge_entities(1, "admit Creo model points")?;
             source_carriers.admit_point(ir, Point::new(point_id.clone(), finite_position, None))?;
             ctx.charge_entities(1, "admit Creo model vertices")?;
