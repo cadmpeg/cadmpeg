@@ -202,7 +202,7 @@ oblique view with known model axes if all candidate matrices remain identity.
 
 **Need.** Save paired drawings that change only the angular sector, aligned direction or display override. Compare the dimension selector, reference region and secondary value. For view ownership, keep two views on one sheet and move one dimension between them. Read the dimension references and the sheet and view member lists across all clusters; resolve each reference with its cluster scope and target class. For text position, keep the dimension and geometry fixed and move only the text along each sheet axis by a known distance. Repeat with only the owning view position changed, then with only its scale changed. Compare both candidate coordinate pairs against the decoded view position and scale. For graphic members, change only one picked line, arc or circle. Read each counted entry and its target class across all clusters, then compare the target with the selected graphic member. Retain the reference scope and entry boundaries in each read.
 
-### DR-XXXX. Stored drawing curve bodies and view membership
+### DR-1255. Stored drawing curve bodies and view membership
 
 **Question.** Which object body fields store view curves, and which references
 select each curve's owning view and coordinate frame?
