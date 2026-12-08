@@ -3725,6 +3725,12 @@ fn decode_graph_inner(
             "Multiple surface carrier categories claim one node index; conflicting typed surfaces remain untransferred.",
         ));
     }
+    let duplicates = carriers.duplicate_identity_count();
+    if duplicates > 0 {
+        out.losses.push(crate::loss::SldprtLossCode::GeometryCarrierDuplicateAssumed.note(format!(
+            "{duplicates} curve or surface identity(ies) have records of differing geometry in one stream; a B-spline record, else the record at the largest byte offset, supplies each carrier.",
+        )));
+    }
     let mut annotations = AnnotationBuilder::new();
     let source_stream = StreamHandle::new(stream.clone());
     if t.bridges().is_empty() {

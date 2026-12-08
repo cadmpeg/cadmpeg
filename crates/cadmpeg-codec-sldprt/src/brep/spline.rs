@@ -963,7 +963,9 @@ pub(crate) fn patch_nurbs_surface(
     Ok(patch_f64_span(bytes, v_knot_span, &new_v))
 }
 
-/// Every compact NURBS curve carrier in `bytes`, keyed by attribute id.
+/// Every compact NURBS curve carrier in `bytes`, keyed by attribute id. Of
+/// the records of one attribute, the record at the largest byte offset is
+/// kept.
 ///
 /// A candidate offset whose bytes are not a spline record is not a refusal: the
 /// scan sweeps every offset. A record whose poles, knots and weights do parse
@@ -974,6 +976,18 @@ pub(crate) fn scan_curve_carriers(
     bytes: &[u8],
     refusals: &mut Vec<LossNote>,
 ) -> HashMap<u32, CurveCarrier> {
+    scan_curve_carrier_records(bytes, refusals)
+        .into_iter()
+        .map(|carrier| (carrier.attr, carrier))
+        .collect()
+}
+
+/// Every compact NURBS curve carrier record in `bytes`, in byte order.
+/// `refusals` carries the same meaning as in [`scan_curve_carriers`].
+pub(crate) fn scan_curve_carrier_records(
+    bytes: &[u8],
+    refusals: &mut Vec<LossNote>,
+) -> Vec<CurveCarrier> {
     let descriptors = scan_curve_descriptors(bytes, CurveDescriptor::spatial);
     let referenced_attrs = descriptors
         .values()
@@ -986,7 +1000,7 @@ pub(crate) fn scan_curve_carriers(
         })
         .collect::<HashSet<_>>();
     let arrays = scan_arrays(bytes, Some(&referenced_attrs), None);
-    let mut out = HashMap::new();
+    let mut out = Vec::new();
     for off in 0..bytes.len().checked_sub(6).map_or(0, |end| end) {
         if bytes.get(off..off + 2) != Some(&[0x00, 0x86]) {
             continue;
@@ -1001,7 +1015,7 @@ pub(crate) fn scan_curve_carriers(
             continue;
         };
         if let Some(carrier) = assemble_curve(&arrays, attr, off, descriptor, refusals) {
-            out.entry(attr).or_insert(carrier);
+            out.push(carrier);
         }
     }
     out
@@ -1243,16 +1257,30 @@ fn surface_knot_values(
     resolved
 }
 
-/// Every compact NURBS surface carrier in `bytes`, keyed by attribute id.
+/// Every compact NURBS surface carrier in `bytes`, keyed by attribute id. Of
+/// the records of one attribute, the record at the largest byte offset is
+/// kept.
 ///
 /// `refusals` carries the same meaning as in [`scan_curve_carriers`].
 pub(crate) fn scan_surface_carriers(
     bytes: &[u8],
     refusals: &mut Vec<LossNote>,
 ) -> HashMap<u32, SurfaceCarrier> {
+    scan_surface_carrier_records(bytes, refusals)
+        .into_iter()
+        .map(|carrier| (carrier.attr, carrier))
+        .collect()
+}
+
+/// Every compact NURBS surface carrier record in `bytes`, in byte order.
+/// `refusals` carries the same meaning as in [`scan_curve_carriers`].
+pub(crate) fn scan_surface_carrier_records(
+    bytes: &[u8],
+    refusals: &mut Vec<LossNote>,
+) -> Vec<SurfaceCarrier> {
     let descriptors = scan_surface_descriptors(bytes);
     let arrays = surface_arrays(bytes, &descriptors);
-    let mut out = HashMap::new();
+    let mut out = Vec::new();
     for off in 0..bytes.len().checked_sub(1).map_or(0, |end| end) {
         if bytes.get(off..off + 2) != Some(&[0x00, 0x7c]) {
             continue;
@@ -1285,7 +1313,7 @@ pub(crate) fn scan_surface_carriers(
             normal_reversed,
             refusals,
         ) {
-            out.entry(attr).or_insert(carrier);
+            out.push(carrier);
         }
     }
     out
