@@ -40,7 +40,6 @@ fn procedural_surface_points_read_the_callers_index() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     let mut cacheless =
         |surface: &SurfaceId, construction: &str, definition: ProceduralSurfaceDefinition| {
@@ -52,7 +51,6 @@ fn procedural_surface_points_read_the_callers_index() {
                     cache: None,
                 },
                 source_object: None,
-                native_ref: None,
             });
             ir.geometry
                 .add_procedural_surface(
@@ -89,7 +87,7 @@ fn procedural_surface_points_read_the_callers_index() {
     for index in 0..POINTS {
         ir.geometry.points.push(crate::topology::Point::new(
             crate::ids::PointId::mint(format!("test:model:point#{index}")).unwrap(),
-            crate::features::geometry::FinitePoint3::ZERO,
+            crate::units::FinitePoint3::ZERO,
             None,
         ));
     }

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::test_support::test_curves_and_surfaces::conic_arc_file;
 use crate::IgesCodec;
@@ -54,8 +53,8 @@ fn encode_emits_the_typed_ellipse_form_for_v5_0() {
         round_trip.report().dialects().unwrap().primary().declared()["effective_version"],
         "5.0"
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

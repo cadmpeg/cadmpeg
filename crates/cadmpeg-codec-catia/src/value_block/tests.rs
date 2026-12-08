@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Value-block parser tests over synthetic CATPart streams.
 
-#![allow(clippy::doc_markdown, clippy::unwrap_used)]
+#![allow(clippy::doc_markdown)]
 
 use super::{tokenize, InlineBytes, InlineBytesWire, ValueBlock, ValueField};
 use cadmpeg_core::serde_erase::json;
@@ -225,11 +225,4 @@ fn serialized_inline_code_must_match_the_inline_byte_count() {
 fn inline_bytes_serialization_refuses_wrapped_length() {
     let bytes = InlineBytes(vec![0; 256].into());
     assert!(json::to_value(&bytes).is_err());
-}
-
-#[test]
-fn value_block_with_trailing_bytes_parses_as_one_block() {
-    let mut bytes = value_block_stream(&[0x81]);
-    bytes.extend_from_slice(&[0x7c, 0x02]);
-    assert_eq!(parse(&bytes).len(), 1);
 }

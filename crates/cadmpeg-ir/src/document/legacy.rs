@@ -8,7 +8,26 @@ const WIRE_10_CHANGES: &str = "wire 11 writes each enum value's variant under `k
      under `value`, omits a `None` option and refuses `null`, writes every list, map, and set and every \
      default value, writes `units` with `length`, `angle`, `mass`, and `time`, always writes `fragment`, \
      holds the topology arenas under `geometry` instead of `model`, records `scope` instead of \
-     `decode_depth`, and writes `design` and `process`";
+     `decode_depth`, and writes `design`";
+
+/// The `model` members that earlier builds of wire 11 wrote and the current
+/// wire does not state: the arenas of the design model before `design`.
+const EARLIER_DESIGN_ARENAS: [&str; 14] = [
+    "assembly_joints",
+    "configurations",
+    "feature_input_topologies",
+    "feature_result_topologies",
+    "features",
+    "history_bodies",
+    "parameters",
+    "sketch_constraints",
+    "sketch_entities",
+    "sketches",
+    "spatial_sketch_constraints",
+    "spatial_sketch_entities",
+    "spatial_sketches",
+    "spreadsheets",
+];
 
 /// The refusal of a `model` member that names an arena the wire omits,
 /// given the reader's refusal `message`. Earlier builds of wire 11 wrote these
@@ -16,29 +35,24 @@ const WIRE_10_CHANGES: &str = "wire 11 writes each enum value's variant under `k
 pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
     // The model reader lists its members from `assets`, the first arena of the
     // `model` home; a record nested in the model lists its own.
-    let arena = super::ArenaName::WIRE_OMITTED.iter().find(|arena| {
+    let arena = EARLIER_DESIGN_ARENAS.iter().find(|arena| {
         message.contains(&format!(
-            "unknown field `{}`, expected one of `assets`",
-            arena.key()
+            "unknown field `{arena}`, expected one of `assets`"
         ))
     })?;
     Some(format!(
-        "{message}; `model.{}` is a design arena that an earlier build of wire {IR_VERSION} \
-         wrote and the current wire omits; decode the source file again",
-        arena.key()
+        "{message}; `model.{arena}` is a design arena in a document that an earlier build of wire {IR_VERSION} \
+         wrote; its records are now under `design`; decode the source file again"
     ))
 }
 
 /// The hint a read reports with an ignored `model` member that names an
-/// arena the wire omits.
+/// arena of an earlier wire 11 document.
 pub(super) fn omitted_arena_hint(key: &str) -> String {
-    if super::ArenaName::WIRE_OMITTED
-        .iter()
-        .any(|arena| arena.key() == key)
-    {
+    if EARLIER_DESIGN_ARENAS.contains(&key) {
         format!(
-            "; `model.{key}` is a design arena that an earlier build of wire {IR_VERSION} \
-             wrote and the current wire omits; decode the source file again"
+            "; `model.{key}` is a design arena in a document that an earlier build of wire {IR_VERSION} \
+             wrote; its records are now under `design`; decode the source file again"
         )
     } else {
         String::new()
@@ -70,7 +84,6 @@ pub(super) fn unsupported_version(version: Option<&serde_json::Value>) -> String
 
 #[cfg(test)]
 mod tests {
-    #![allow(clippy::unwrap_used)]
 
     use super::super::CadIr;
 
@@ -255,7 +268,7 @@ mod tests {
             "`fragment`",
             "`geometry`",
             "`scope`",
-            "`design` and `process`",
+            "`design`",
         ] {
             assert!(error.contains(change), "{error}");
         }
@@ -306,20 +319,23 @@ mod tests {
 
     #[test]
     fn omitted_arena_refusal_names_the_arena() {
-        let mut document: serde_json::Value = serde_json::from_str(
+        let document: serde_json::Value = serde_json::from_str(
             &crate::examples::unit_cube()
                 .unwrap()
                 .to_canonical_json()
                 .unwrap(),
         )
         .unwrap();
-        document["model"]["parameters"] = cadmpeg_core::json!([]);
-        let error = CadIr::from_json(&document.to_string())
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("`model.parameters` is a design arena"),
-            "{error}"
-        );
+        for arena in ["parameters", "spreadsheets"] {
+            let mut document = document.clone();
+            document["model"][arena] = cadmpeg_core::json!([]);
+            let error = CadIr::from_json(&document.to_string())
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains(&format!("`model.{arena}` is a design arena")),
+                "{error}"
+            );
+        }
     }
 }

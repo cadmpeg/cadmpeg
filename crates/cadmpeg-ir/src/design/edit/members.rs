@@ -164,7 +164,7 @@ impl CadIr {
         &self,
         history: &History,
         member: &Member,
-    ) -> Result<BTreeSet<crate::features::FeatureId>, EditError> {
+    ) -> Result<BTreeSet<crate::design::ids::FeatureId>, EditError> {
         let graph = Graph::new(&self.design, history)?;
         let seeds = history.features_from(member).into_iter().map(Node::Feature);
         Ok(graph
@@ -212,6 +212,9 @@ impl CadIr {
             }
             Container::Unordered { members, .. } => {
                 members.insert(member.clone());
+            }
+            Container::Unstated { .. } => {
+                return Err(EditError::Unstated(container.as_str().to_owned()));
             }
         }
         let design = &mut self.design;

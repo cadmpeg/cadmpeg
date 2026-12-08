@@ -89,7 +89,8 @@ use super::features::construction_records::{
     feature_projected_curve_construction_strings, feature_projected_curve_references,
     feature_studio_post_branch_references, feature_surface_construction_references,
     feature_surface_construction_scalar_pairs, feature_surface_construction_strings,
-    feature_swp104_leading_branches, feature_thru_curve_construction_envelopes,
+    feature_swp104_leading_branches, feature_swp104_parameter_classes,
+    feature_thru_curve_construction_envelopes,
 };
 use super::features::enlarge::{
     feature_enlarge_construction_envelopes, FeatureEnlargeConstructionEnvelope,
@@ -466,6 +467,9 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_surface_construction_strings: Vec<FeatureSurfaceConstructionString>,
     pub(super) feature_surface_construction_branches: Vec<FeatureSurfaceConstructionBranch>,
     pub(super) feature_swp104_leading_branches: Vec<FeatureSwp104LeadingBranch>,
+    /// The parameter-class name of each `SWP104` leading branch, by the
+    /// operation-label id of its operation.
+    pub(super) feature_swp104_parameter_classes: BTreeMap<String, String>,
     pub(super) feature_thru_curve_construction_branch_groups:
         Vec<FeatureThruCurveConstructionBranchGroup>,
     pub(super) feature_thru_curve_construction_envelopes: Vec<FeatureThruCurveConstructionEnvelope>,
@@ -512,6 +516,103 @@ pub(in crate::native) struct FeatureRecords {
     pub(super) feature_parameter_bindings: Vec<FeatureParameterBinding>,
     pub(super) feature_parameter_uses: Vec<FeatureParameterUse>,
     pub(super) feature_block_dimensions: Vec<FeatureBlockDimensions>,
+}
+
+impl FeatureRecords {
+    pub(super) fn visit_operation_records<'a>(
+        &'a self,
+        mut visit: impl FnMut(&'a str, &'static str, &'a str),
+    ) {
+        macro_rules! named_by {
+            ($($field:ident)*) => {
+                $(for record in &self.$field {
+                    visit(record.operation_label.as_str(), stringify!($field), record.id.as_str());
+                })*
+            };
+        }
+        named_by!(
+        feature_datum_csys_constructions
+        feature_datum_csys_column_row_uses
+        feature_datum_csys_payloads
+        feature_datum_csys_payload_scalar_pairs
+        feature_datum_csys_payload_fixed_pairs
+        feature_datum_csys_payload_scalars
+        feature_datum_csys_descriptors
+        feature_datum_plane_headers
+        feature_datum_plane_payloads
+        feature_datum_plane_payload_scalar_pairs
+        feature_datum_plane_descriptors
+        feature_body_references
+        feature_input_blocks
+        feature_input_column_row_uses
+        feature_input_column_targets
+        feature_sketch_references
+        feature_projected_curve_references
+        feature_projected_curve_construction_payloads
+        feature_projected_curve_construction_strings
+        feature_fset_reference_graphs
+        feature_fset_construction_payloads
+        feature_delete_reference_fields
+        feature_delete_construction_payloads
+        feature_pattern_references
+        feature_pattern_construction_payloads
+        feature_pattern_counted_reference_lanes
+        feature_pattern_construction_strings
+        feature_pattern_construction_binary64_lanes
+        feature_pattern_transform_lanes
+        feature_multi_instance_output_lanes
+        feature_identical_instance_output_lanes
+        feature_point_construction_headers
+        feature_point_construction_scalar_lanes
+        feature_draft_construction_references
+        feature_draft_construction_index_lanes
+        feature_draft_construction_payloads
+        feature_draft_construction_graph_payloads
+        feature_draft_construction_binary64_lanes
+        feature_draft_construction_binary32_lanes
+        feature_draft_construction_graph_strings
+        feature_draft_construction_identity_frames
+        feature_draft_construction_terminal_lanes
+        feature_surface_construction_references
+        feature_surface_construction_payloads
+        feature_surface_construction_scalar_pairs
+        feature_surface_construction_strings
+        feature_surface_construction_branches
+        feature_sketch_named_point_block_uses
+        feature_sketch_preceding_named_point_uses
+        feature_sketch_point_uses
+        feature_sketch_point_groups
+        feature_sketch_construction_inputs
+        feature_sketch_records
+        feature_sketch_construction_payloads
+        feature_sketch_payload_coordinate_pairs
+        feature_sketch_payload_fixed_pairs
+        feature_sketch_payload_mixed_pairs
+        feature_sketch_payload_scalar_lanes
+        feature_sketch_fixed_points
+        feature_block_constructions
+        feature_block_construction_payloads
+        feature_block_dimensions
+        feature_block_payload_points
+        feature_block_payload_point_groups
+        feature_extrude_profile_references
+        feature_extrude_construction_profiles
+        feature_extrude_32_constructions
+        feature_extrude_payload_headers
+        feature_extrude_payload_32_branches
+        feature_operation_body_scalar_triples
+        feature_operation_body_members
+        feature_operation_body_11_continuations
+        feature_operation_body_reference_lanes
+        feature_simple_hole_templates
+        feature_simple_hole_repeated_scalar_lanes
+        feature_simple_hole_repeated_scalar_lane_block_references
+        feature_hole_package_construction_group_lanes
+        feature_hole_package_construction_group_uses
+        feature_parameter_bindings
+        feature_parameter_uses
+        );
+    }
 }
 
 /// Records extracted from the `om` domain.
@@ -1166,6 +1267,7 @@ impl NativeModel {
             &feature_surface_construction_payloads,
         )?;
         let feature_swp104_leading_branches = feature_swp104_leading_branches(container)?;
+        let feature_swp104_parameter_classes = feature_swp104_parameter_classes(container)?;
         let feature_thru_curve_construction_branch_groups =
             feature_thru_curve_construction_branch_groups(container)?;
         let feature_thru_curve_construction_envelopes =
@@ -1575,6 +1677,7 @@ impl NativeModel {
                 feature_surface_construction_strings,
                 feature_surface_construction_branches,
                 feature_swp104_leading_branches,
+                feature_swp104_parameter_classes,
                 feature_thru_curve_construction_branch_groups,
                 feature_thru_curve_construction_envelopes,
                 feature_extrude_profile_references,

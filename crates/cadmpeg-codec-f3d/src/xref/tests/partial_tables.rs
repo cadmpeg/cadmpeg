@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! An unreadable entry beside an external reference table gives up that
 //! entry alone, and the table decodes.
-#![allow(clippy::unwrap_used)]
 
 use std::io::Cursor;
 
@@ -24,7 +23,7 @@ fn malformed_component_reference_data_gives_up_its_own_entry() {
         redirections.as_bytes(),
     );
     let head = "part archive-entry \"ComponentReferenceData.json\" stream=\"\" offset=";
-    for depth in [DecodeDepth::Full, DecodeDepth::Container] {
+    for depth in [DecodeDepth::Design, DecodeDepth::Container] {
         let options = DecodeOptions {
             depth,
             ..DecodeOptions::default()
@@ -45,7 +44,7 @@ fn malformed_component_reference_data_gives_up_its_own_entry() {
                 .any(|loss| loss.code == unreadable
                     && loss.message.contains("RedirectionsStream.dat"))
         );
-        if depth == DecodeDepth::Full {
+        if depth == DecodeDepth::Design {
             let references = &f3d_native(decoded.ir()).xref_references;
             assert_eq!(references.len(), 1);
             assert_eq!(references[0].relative_path.as_str(), "part.f3d");
