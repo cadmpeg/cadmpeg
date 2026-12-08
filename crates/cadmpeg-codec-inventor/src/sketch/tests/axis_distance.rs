@@ -60,8 +60,8 @@ fn distance_definition(axis: &[u32]) -> serde_json::Value {
 }
 
 #[test]
-fn a_projected_distance_to_an_axis_line_is_counted_native() {
-    for (flagged, native) in [(true, 1_usize), (false, 0)] {
+fn a_projected_distance_to_an_axis_line_is_doubled() {
+    for flagged in [true, false] {
         let (mut inventory, sketch) = closed_square_inventory();
         if flagged {
             let line = inventory
@@ -111,44 +111,43 @@ fn a_projected_distance_to_an_axis_line_is_counted_native() {
             .expect("projection context");
         let projected = project(&ctx, &inventory, &[parameter]).expect("sketch projection");
         assert_eq!(projected.reads.constraints.len(), 1);
-        assert_eq!(projected.native_axis_distances, native);
         let definition =
             json::to_value(&projected.reads.constraints[0].design.relation).expect("wire");
+        assert_eq!(definition["kind"], "distance");
         assert_eq!(
-            definition["kind"],
-            if flagged { "native" } else { "distance" }
+            definition["value"]["doubled"].as_bool(),
+            flagged.then_some(true)
         );
     }
 }
 
 #[test]
-fn a_distance_to_an_axis_line_stays_native() {
-    assert_eq!(distance_definition(&[])["kind"], "distance");
+fn a_distance_to_an_axis_line_is_twice_the_distance() {
+    let plain = distance_definition(&[]);
+    assert_eq!(plain["kind"], "distance");
+    assert!(plain["value"].get("doubled").is_none(), "{plain}");
     for axis in [&[7][..], &[3], &[7, 3]] {
         let definition = distance_definition(axis);
-        assert_eq!(definition["kind"], "native", "{definition}");
+        assert_eq!(definition["kind"], "distance", "{definition}");
+        assert_eq!(definition["value"]["doubled"], true, "{definition}");
+        assert_eq!(definition["value"]["along"]["kind"], "aligned");
+        assert_eq!(definition["value"]["value"]["kind"], "parameter");
         assert_eq!(
-            definition["value"]["kind"],
-            "inventor:axis_distance_dimension"
-        );
-        assert_eq!(definition["value"]["values"][0]["kind"], "length");
-        assert_eq!(
-            definition["value"]["values"][0]["value"]["kind"],
-            "parameter"
-        );
-        assert_eq!(
-            definition["value"]["values"][0]["value"]["value"],
+            definition["value"]["value"]["value"],
             "inventor:test:parameter#1"
         );
     }
 }
 
 #[test]
-fn native_axis_distances_are_reported_with_a_pinned_loss() {
-    assert!(crate::sketch::axis_distance_loss(0).is_none());
-    let note = crate::sketch::axis_distance_loss(3).expect("loss for retained dimensions");
-    assert_eq!(note.code.local_code(), "sketch.axis-distance-native");
-    assert!(note
-        .message
-        .contains("3 Inventor sketch distance dimension"));
+fn the_axis_line_flag_marks_only_lines() {
+    let (inventory, _) = closed_square_inventory();
+    let point = inventory
+        .entities
+        .iter()
+        .find(|entity| matches!(entity.kind, PmDcSketchEntityKind::Point { .. }))
+        .expect("square corner");
+    let mut payload = PmDcSketchEntityPayload::clone(point);
+    payload.entity_flags = AXIS_LINE_FLAG;
+    assert!(!payload.is_axis_line());
 }

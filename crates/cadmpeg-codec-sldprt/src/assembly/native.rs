@@ -42,6 +42,7 @@ pub(super) struct NativeAssembly {
     placements: Vec<NativePlacement>,
     losses: Vec<LossNote>,
     given_up: Vec<GivenUpPart>,
+    root_instances: Vec<super::mirror::RootInstance>,
 }
 
 /// The document and configuration of a sub-assembly definition, which
@@ -103,6 +104,10 @@ impl NativeAssembly {
 
     pub(super) fn push_placement(&mut self, placement: NativePlacement) {
         self.placements.push(placement);
+    }
+
+    pub(super) fn push_root_instance(&mut self, instance: super::mirror::RootInstance) {
+        self.root_instances.push(instance);
     }
 
     pub(super) fn push_loss(&mut self, loss: LossNote) {
@@ -210,6 +215,8 @@ impl NativeAssembly {
             mates: Vec::new(),
             carries_parasolid: false,
             virtual_sites,
+            root_instances: self.root_instances,
+            mirrors: Vec::new(),
         }
     }
 
