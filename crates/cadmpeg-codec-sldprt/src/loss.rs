@@ -224,6 +224,8 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    FeatureWrapScalarRetained,
+    FeatureWrapInputsUnread,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -792,6 +794,8 @@ impl SldprtLossCode {
             Self::SketchRelationMultiplyProjected => "sketch.relation-multiply-projected",
             Self::SketchDimensionClassUnknown => "sketch.dimension-class-unknown",
             Self::SketchDimensionRepeated => "sketch.dimension-repeated",
+            Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
+            Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
@@ -1122,6 +1126,8 @@ impl SldprtLossCode {
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1507,6 +1513,8 @@ impl SldprtLossCode {
             | Self::SketchDimensionClassUnknown
             | Self::SketchDimensionRepeated
             | Self::SketchRelationMultiplyProjected
+            | Self::FeatureWrapScalarRetained
+            | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
@@ -1798,6 +1806,8 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.wrap-scalar-retained",
+                "feature.wrap-inputs-unread",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
