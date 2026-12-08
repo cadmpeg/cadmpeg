@@ -217,7 +217,6 @@ fn sketch_read() -> crate::sketch::read::ReadSketch {
         native_ref: None,
     }
 }
-
 #[test]
 fn extrude_keeps_direction_sides_and_output() {
     let FeatureOperation::Extrude(value) = admit(&extrude_record()) else {
@@ -247,7 +246,6 @@ fn extrude_keeps_direction_sides_and_output() {
     };
     assert_eq!(direction.resolved.expect("direction").as_raw().z, -1.0);
 }
-
 #[test]
 fn symmetric_extrude_keeps_total_travel() {
     let mut recorded = extrude_record();
@@ -266,7 +264,6 @@ fn symmetric_extrude_keeps_total_travel() {
         })
     );
 }
-
 #[test]
 fn revolve_keeps_axis_angles_and_output() {
     let result = admit(&operation::Operation::Revolve {
@@ -303,7 +300,6 @@ fn revolve_keeps_axis_angles_and_output() {
     );
     assert_eq!(value.output.boolean, Some(Boolean::NewBody));
 }
-
 #[test]
 fn fillet_keeps_every_set_and_radius() {
     let FeatureOperation::Fillet(value) = admit(&operation::Operation::Fillet {
@@ -337,7 +333,6 @@ fn fillet_keeps_every_set_and_radius() {
         )
     );
 }
-
 #[test]
 fn chamfer_keeps_size_and_flip() {
     for size in [
@@ -542,6 +537,7 @@ fn hole_keeps_drilling_positions_head_bottom_and_extent() {
 #[test]
 fn thicken_keeps_its_thickness_and_join_with_unread_side_and_targets() {
     let (FeatureOperation::Thicken(value), None) = marked(&operation::Operation::Thicken {
+        controls: None,
         faces: faces(),
         thickness: positive(2.0),
     }) else {
@@ -713,6 +709,7 @@ fn body_operations_keep_tools_motion_and_healing() {
         })
     );
     let FeatureOperation::Offset(value) = admit(&operation::Operation::OffsetFaces {
+        unread_controls: false,
         faces: faces(),
         distance: length(-2.0),
     }) else {
@@ -920,6 +917,7 @@ fn shell_wall_and_thicken_bind_their_thickness() {
         matches!(plate.kind, SheetMetalKind::Wall { thickness: Some(Dimension::Parameter(ref p)), .. } if p == &id)
     );
     let thicken = operation::Operation::Thicken {
+        controls: None,
         faces: faces(),
         thickness: positive(2.0),
     };

@@ -255,10 +255,12 @@ pub(crate) enum Operation {
         thickness: PositiveLength,
     },
     Thicken {
+        controls: Option<(u16, u16)>,
         faces: FaceRead,
         thickness: PositiveLength,
     },
     OffsetFaces {
+        unread_controls: bool,
         faces: FaceRead,
         distance: Length,
     },
@@ -509,6 +511,10 @@ impl Operation {
             } | Self::Contour { .. }
                 | Self::Shell { .. }
                 | Self::Thicken { .. }
+                | Self::OffsetFaces {
+                    unread_controls: true,
+                    ..
+                }
                 | Self::Thread { .. }
                 | Self::Unfold { .. }
                 | Self::Refold

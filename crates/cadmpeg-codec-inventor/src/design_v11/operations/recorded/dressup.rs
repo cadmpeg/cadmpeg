@@ -162,15 +162,38 @@ pub(super) fn shell(
     })))
 }
 
-pub(super) fn thicken(faces: &FaceRead, thickness: PositiveLength) -> Projected<FeatureOperation> {
+pub(super) fn thicken(
+    faces: &FaceRead,
+    thickness: PositiveLength,
+    controls: Option<(u16, u16)>,
+) -> Projected<FeatureOperation> {
     Ok(FeatureOperation::Thicken(Box::new(new::Thicken {
         faces: selections::faces(faces)?,
-        thickness: Some(wall(thickness)),
-        boolean: Some(cadmpeg_ir::design::options::Boolean::Apply {
-            op: cadmpeg_ir::design::options::BooleanOp::Join,
-            targets: Some(cadmpeg_ir::design::options::Targets::unread(
-                cadmpeg_ir::design::selection::Anchor::Input,
-            )),
+        thickness: Some(match controls.map(|c| c.0) {
+            Some(2) => Thickness::Symmetric(Dimension::Literal(thickness)),
+            Some(side) => Thickness::OneSide {
+                value: Some(Dimension::Literal(thickness)),
+                side: Some(if side == 1 {
+                    cadmpeg_ir::design::options::WallSide::Inside
+                } else {
+                    cadmpeg_ir::design::options::WallSide::Outside
+                }),
+            },
+            None => wall(thickness),
+        }),
+        boolean: Some(if controls.is_some_and(|c| c.1 == 1) {
+            cadmpeg_ir::design::options::Boolean::NewBody
+        } else {
+            cadmpeg_ir::design::options::Boolean::Apply {
+                op: if controls.is_some_and(|c| c.1 == 2) {
+                    cadmpeg_ir::design::options::BooleanOp::Cut
+                } else {
+                    cadmpeg_ir::design::options::BooleanOp::Join
+                },
+                targets: Some(cadmpeg_ir::design::options::Targets::unread(
+                    cadmpeg_ir::design::selection::Anchor::Input,
+                )),
+            }
         }),
         native_options: BTreeMap::default(),
         source_settings: BTreeMap::default(),

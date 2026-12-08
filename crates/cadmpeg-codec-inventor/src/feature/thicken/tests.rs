@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+mod controls;
+
 use super::*;
 use crate::design::ParameterValue;
 use crate::feature::operation::Operation;
@@ -208,6 +210,13 @@ impl Operands {
 
     /// The distance of the offset read from the record.
     fn operation(&self) -> Result<f64, NativeReason> {
+        self.raw_operation().map(|operation| match operation {
+            Operation::OffsetFaces { distance, .. } => distance.get(),
+            _ => panic!("offset operation"),
+        })
+    }
+
+    fn raw_operation(&self) -> Result<Operation, NativeReason> {
         operation(
             &self.source,
             |reference| {
@@ -239,10 +248,6 @@ impl Operands {
                     .map(|p| p.identity.type_id.as_str())
             },
         )
-        .map(|operation| match operation {
-            Operation::OffsetFaces { distance, .. } => distance.get(),
-            _ => panic!("offset operation"),
-        })
     }
 
     fn change_slot(&mut self, slot: usize, change: impl FnOnce(&mut PmDcFeaturePropertyKind)) {

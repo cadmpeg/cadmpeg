@@ -6142,3 +6142,29 @@ name = "slot_2"
 type = "subrecord"
 source = "spec"
 anchor = "| 2 | Unequal-thickness selection list |"
+
+[[record]]
+name = "pm_dc_thicken_controls_major20"
+kind = "slot"
+section = "13"
+anchor = "In segment major version 20, slot 6 is null."
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/thicken/controlled.rs"
+note = "Property slots refer to independently typed records."
+
+[[record.field]]
+name = "negative_direction_slot_2"
+type = "bool8"
+source = "spec"
+anchor = "Slot 2 selects the negative direction"
+
+[[record.field]]
+name = "symmetric_total_thickness_slot_3"
+type = "bool8"
+source = "spec"
+anchor = "Slot 3 selects symmetric thickness"
+
+[[record.field]]
+name = "automatic_blending_slot_16"
+type = "bool8"
+source = "spec"
+anchor = "Slot 16 selects automatic blending"

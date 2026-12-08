@@ -105,7 +105,51 @@ pub(super) fn project(
         };
         if let Some(record) = records.get(&node.record).and_then(Option::as_ref) {
             let binding = |slot: usize| {
-                let ordinal = record.properties.references().get(slot)?.record_ordinal()?;
+                if slot == 6
+                    && matches!(recorded, Operation::OffsetFaces { .. })
+                    && record.save_version_major() != 20
+                {
+                    return None;
+                }
+                let reference = if slot == 6
+                    && matches!(
+                        recorded,
+                        Operation::Thicken {
+                            controls: Some(_),
+                            ..
+                        } | Operation::OffsetFaces { .. }
+                    )
+                    && record.properties.references().get(slot)?.index() == 0
+                {
+                    let list = record.properties.references().first()?.record_ordinal()?;
+                    let list = properties
+                        .get(&(record.identity.segment_token.as_str(), list))?
+                        .as_ref()?;
+                    let crate::feature::PmDcFeaturePropertyKind::References { items, .. } =
+                        &list.kind
+                    else {
+                        return None;
+                    };
+                    let [selected] = items.references() else {
+                        return None;
+                    };
+                    let wrapper = properties
+                        .get(&(
+                            record.identity.segment_token.as_str(),
+                            selected.record_ordinal()?,
+                        ))?
+                        .as_ref()?;
+                    let crate::feature::PmDcFeaturePropertyKind::ThickenSelection {
+                        parameter, ..
+                    } = &wrapper.kind
+                    else {
+                        return None;
+                    };
+                    *parameter
+                } else {
+                    *record.properties.references().get(slot)?
+                };
+                let ordinal = reference.record_ordinal()?;
                 let parameter = parameters
                     .get(&(record.identity.segment_token.as_str(), ordinal))?
                     .as_ref()?;
@@ -179,6 +223,18 @@ pub(super) fn project(
                     .copied()
                     .flatten()
             });
+            let mut controls = controls;
+            if matches!(
+                recorded,
+                Operation::Thicken { .. } | Operation::OffsetFaces { .. }
+            ) {
+                if let Some(id) = binding(12) {
+                    controls.insert(
+                        cadmpeg_ir::codec_name!("inventor:property_12_parameter"),
+                        cadmpeg_ir::design::options::NativeOption::Real(Dimension::Parameter(id)),
+                    );
+                }
+            }
             if !controls.is_empty() {
                 if let Some(options) =
                     super::feature_options::options_mut(&mut definition.operation)
@@ -318,6 +374,19 @@ fn bind_operands(
                 }
                 (Some(Thickness::Symmetric(value)), Some(id)) => *value = Dimension::Parameter(id),
                 _ => {}
+            }
+        }
+        (Operation::OffsetFaces { .. }, FeatureOperation::Offset(offset)) => {
+            if let ([set], Some(id)) = (offset.sets.as_mut_slice(), binding(6)) {
+                let negative = set
+                    .distance
+                    .as_ref()
+                    .is_some_and(|d| matches!(d, Dimension::Literal(v) if v.get() < 0.0));
+                set.distance = Some(if negative {
+                    Dimension::Negated(id)
+                } else {
+                    Dimension::Parameter(id)
+                });
             }
         }
         (Operation::Thicken { .. }, FeatureOperation::Thicken(thicken)) => {

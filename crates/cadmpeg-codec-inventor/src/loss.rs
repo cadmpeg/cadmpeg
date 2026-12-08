@@ -149,6 +149,9 @@ pub(crate) enum InventorLossCode {
     FeatureThickenOperandsNative,
     /// Thicken retains a construction form with unresolved operands.
     FeatureThickenConstructionNative,
+    FeatureThickenControlsNative,
+    FeatureThickenAutomaticBlendingNative,
+    FeatureThickenSurfaceOutputNative,
     /// A typed Stitch Surface keeps its Boolean controls as source properties
     /// and assumes the tolerance role of its slot-4 parameter.
     FeatureStitchControlsNative,
@@ -437,6 +440,11 @@ impl InventorLossCode {
             Self::FeatureFaceJoinIdenticalOwners => "feature.face-join-identical-owners",
             Self::FeatureThreadDefinitionPartial => "feature.thread-definition-partial",
             Self::FeatureThickenOperandsNative => "feature.thicken-operands-native",
+            Self::FeatureThickenAutomaticBlendingNative => {
+                "feature.thicken-automatic-blending-native"
+            }
+            Self::FeatureThickenSurfaceOutputNative => "feature.thicken-surface-output-native",
+            Self::FeatureThickenControlsNative => "feature.thicken-controls-native",
             Self::FeatureThickenConstructionNative => "feature.thicken-construction-native",
             Self::FeatureStitchControlsNative => "feature.stitch-controls-native",
             Self::FeatureShellDefinitionPartial => "feature.shell-definition-partial",
@@ -617,6 +625,9 @@ impl InventorLossCode {
             | Self::FeatureRectangularPatternComputationAssumed
             | Self::FeatureThreadDefinitionPartial
             | Self::FeatureThickenOperandsNative
+            | Self::FeatureThickenAutomaticBlendingNative
+            | Self::FeatureThickenSurfaceOutputNative
+            | Self::FeatureThickenControlsNative
             | Self::FeatureThickenConstructionNative
             | Self::FeatureStitchControlsNative
             | Self::FeatureDesignOperationNative
@@ -837,6 +848,9 @@ mod tests {
                 "feature.thread-definition-partial",
                 "feature.thicken-operands-native",
                 "feature.thicken-construction-native",
+                "feature.thicken-controls-native",
+                "feature.thicken-automatic-blending-native",
+                "feature.thicken-surface-output-native",
                 "feature.stitch-controls-native",
                 "feature.shell-definition-partial",
                 "feature.sheet-metal-attachment-controls-native",

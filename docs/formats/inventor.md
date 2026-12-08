@@ -804,7 +804,11 @@ Feature-label class identifier `ecf481729c4d5f925f2192b4a83096ac` identifies Thi
 
 A selection-list member of type `68888bbfd11105af000847b00524dc09` contains the versioned content header, a face-collection reference, and a parameter reference, then ends. The two references form the eight-byte Thicken selection tail. Control records in slots 13 and 14 use the feature-enumeration grammar.
 
-Slot 6 supplies the thickness length in internal centimetres. Slot 12 supplies a dimensionless value. Both parameters use the ownership rules of section 11. Part-operation value 3 selects a solid join, and value 2 selects a cut. Slot 0 supplies the selected support geometry through a selection list. Each non-null selection reference resolves in the same PmDc segment and identifies a native selection-property record.
+In segment major version 20, slot 6 is null. Slot 0 contains one selection wrapper whose face collection supplies all selected faces. The wrapper parameter equals the parameter of the sole feature dimension in slot 9. This length parameter supplies the distance and its expression binding. Slot 2 selects the negative direction when true and the positive direction when false. Slot 3 selects symmetric thickness when true; the distance is the total thickness, split equally on both sides. Slot 16 selects automatic blending. Part-operation values 1, 2, and 3 select new body, cut, and join respectively. The result collection is in slot 15.
+
+Feature-label class identifier `9ef02ca8e047869baa2223823f5506d2` identifies the surface-output form of Thicken. Part-operation value 5 selects surface output. Slot 11 supplies the result surface-body wrapper and slot 15 is null. The wrapper parameter supplies the signed face offset, with direction from slot 2.
+
+In the other admitted forms, slot 6 supplies the thickness length in internal centimetres. Slot 12 supplies a dimensionless value. Both parameters use the ownership rules of section 11. Part-operation value 3 selects a solid join, and value 2 selects a cut. Slot 0 supplies the selected support geometry through a selection list. Each non-null selection reference resolves in the same PmDc segment and identifies a native selection-property record.
 
 In segment major versions 19 and 25, the following control tuple defines an in-place forward face offset:
 

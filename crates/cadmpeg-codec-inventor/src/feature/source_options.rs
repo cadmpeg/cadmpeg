@@ -55,6 +55,29 @@ pub(crate) fn controls<'a>(
             }
         }
     }
+    if matches!(
+        operation,
+        Operation::Thicken { .. } | Operation::OffsetFaces { .. }
+    ) {
+        for slot in [1, 13, 14] {
+            if let Some(PmDcFeaturePropertyKind::Enumeration {
+                type_value, value, ..
+            }) = at(slot)
+            {
+                for (word, number) in [
+                    ("type", i64::from(*type_value)),
+                    ("value", i64::from(*value)),
+                ] {
+                    if let Some(key) = CodecName::new(
+                        &cadmpeg_core::codec_id!("inventor"),
+                        &format!("property_{slot}_{word}"),
+                    ) {
+                        options.insert(key, NativeOption::Integer(Dimension::Literal(number)));
+                    }
+                }
+            }
+        }
+    }
     if matches!(operation, Operation::Hole(_))
         && matches!(
             at(0),
