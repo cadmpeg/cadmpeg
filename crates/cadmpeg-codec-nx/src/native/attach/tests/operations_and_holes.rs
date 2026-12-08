@@ -807,12 +807,18 @@ fn nx_mainstream_operation_labels_project_typed_unresolved_definitions() {
     ] {
         assert_eq!(labeled(label), Definition::Pattern);
     }
+    assert_eq!(labeled("Mirror Feature"), Definition::MirrorFeature);
 }
 
 #[test]
 fn nx_container_record_is_not_a_modeling_feature() {
     assert!(!projects_neutral_feature("Container"));
     assert!(projects_neutral_feature("EXTRUDE"));
+}
+
+#[test]
+fn nx_line_label_is_an_associative_line() {
+    assert_eq!(labeled("LINE"), Definition::AssociativeLine);
 }
 
 #[test]

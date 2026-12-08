@@ -28,6 +28,56 @@ use crate::records::topology::body_recipe::AsmHistoricalEntityKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 use std::collections::HashMap;
 
+fn is_profile_operand(
+    operand: &crate::records::topology::face::DesignFaceOperand,
+    scope: &crate::records::feature::scope::DesignParameterScope,
+    groups: &[crate::records::topology::construction::DesignConstructionOperandGroup],
+) -> bool {
+    let Some(group_index) = operand.group_record_index() else {
+        return false;
+    };
+    let Some(stream) = crate::ids::native_stream(&operand.id) else {
+        return false;
+    };
+    if crate::ids::native_stream(&scope.id) != Some(stream) {
+        return false;
+    }
+    let mut matching = groups.iter().filter(|group| {
+        crate::ids::native_stream(&group.id) == Some(stream)
+            && group.scope_record_index == scope.record_index
+            && group.record_index == group_index
+    });
+    let Some(group) = matching.next() else {
+        return false;
+    };
+    matching.next().is_none()
+        && operand.scope_record_index == scope.record_index
+        && group.scope_reference_ordinal == operand.scope_reference_ordinal
+        && group.role() == DesignOperandRole::PROFILE
+        && operand
+            .group_member_ordinal()
+            .and_then(|ordinal| usize::try_from(ordinal).ok())
+            .and_then(|ordinal| group.members().get(ordinal))
+            .is_some_and(|member| member.value == operand.record_index())
+}
+
+fn select_recipe_face(
+    operand: &mut crate::records::topology::face::DesignFaceOperand,
+    face: i64,
+    prior_feature_assumed: bool,
+    withdrawals: &mut super::fallback_face::Withdrawals,
+) {
+    operand.resolved_face_slots = vec![face];
+    if prior_feature_assumed {
+        withdrawals.losses.push(
+            crate::loss::F3dLossCode::FeatureFaceRecipePriorFeatureAssumed.note(format!(
+                "Face operand {} selects preceding face {face} by a complete counted boundary whose references name one earlier feature.",
+                operand.id
+            )),
+        );
+    }
+}
+
 pub(super) fn exact_face_selection_group<'a>(
     operand: &crate::records::topology::face::DesignFaceOperand,
     scope: &crate::records::feature::scope::DesignParameterScope,
@@ -387,9 +437,16 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     for reference in &mut operand.recipe_references {
         bind_historical_recipe_reference_candidates(reference, topology, recipe_topologies)?;
     }
-    let recipe_face = face_recipes
-        .get(topology, super::face_recipe::FaceRecipeIndex::new)
-        .resolve(operand);
+    let recipe_index = face_recipes.get(topology, super::face_recipe::FaceRecipeIndex::new);
+    let mut recipe_face = recipe_index.resolve(operand);
+    let mut prior_feature_assumed = false;
+    if recipe_face.is_none()
+        && feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
+        && is_profile_operand(operand, scope, operand_groups)
+    {
+        recipe_face = recipe_index.resolve_prior_feature(operand);
+        prior_feature_assumed = recipe_face.is_some();
+    }
     if scope.kind() == crate::records::feature::scope::DesignFeatureKind::DeleteFace {
         operand.resolved_face_slots = recipe_face.into_iter().collect();
         return Ok(());
@@ -410,6 +467,9 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
     }
     let Some(changed_faces) = face_changes_across_state_chain(state, previous_state_id, states)
     else {
+        if let Some(face) = recipe_face {
+            select_recipe_face(operand, face, prior_feature_assumed, withdrawals);
+        }
         return Ok(());
     };
     let direct_face_candidates =
@@ -746,9 +806,7 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         }
     }
     if let Some(face) = recipe_face {
-        // Every recipe node matches one boundary edge of this face and the
-        // face fans around both of its ends.
-        operand.resolved_face_slots = vec![face];
+        select_recipe_face(operand, face, prior_feature_assumed, withdrawals);
     }
     if feature_family == Some(crate::design::DesignFeatureFamily::Extrude)
         && operand.resolved_face_slots.is_empty()
@@ -791,5 +849,19 @@ pub(super) fn bind_historical_face_operand_candidates<'a>(
         operand.resolved_face_slots = vec![face];
     }
 
+    if extrude_face_role
+        == Some(crate::records::topology::extrude_selection::DesignExtrudeFaceRole::Start)
+    {
+        if let Some(face) = crate::design::face_resolve::extrude_start_prefix_face(operand)
+            .filter(|face| withdrawals.admits(operand, &[*face], topology, topology_queries))
+        {
+            operand.resolved_face_slots = vec![face];
+            operand.resolved_active_face = None;
+        }
+    }
+
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

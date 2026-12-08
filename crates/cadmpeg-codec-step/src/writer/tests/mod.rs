@@ -8,6 +8,7 @@ mod collapsed_edges;
 mod cones;
 mod drawings;
 mod helix;
+mod item_names;
 mod layers;
 mod orientation;
 mod pmi;

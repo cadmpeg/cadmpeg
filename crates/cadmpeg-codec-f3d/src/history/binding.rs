@@ -58,6 +58,7 @@ pub(super) type FastMap<K, V> = HashMap<K, V, FastBuildHasher>;
 pub(super) type FastSet<T> = HashSet<T, FastBuildHasher>;
 
 mod indexed;
+mod lookahead;
 pub(crate) mod transition_geometry;
 use indexed::IndexedTopology;
 
@@ -142,29 +143,34 @@ pub(crate) fn bind_with_cache_and_preframed(
     binder.header = parsed_header.as_ref();
     let workers = cadmpeg_core::parallelism().min(6);
     if workers > 1 && states.len() >= 8 {
-        if let Some(parallel_stats) = try_bind_parallel(
-            ctx,
-            states,
-            &ParallelBindEnv {
-                archive: &archive,
-                active_count,
-                archived_ids: &archived_ids,
-                source_subtypes: &source_subtypes,
-                header: parsed_header.as_ref(),
-                saved_limit,
-                bytes,
-                work,
-                workers,
-                started,
-            },
-        ) {
-            return Ok((
-                parallel_stats,
-                Some(crate::history_records::CachedRecordArchive {
-                    archive,
-                    subtypes: source_subtypes,
-                }),
-            ));
+        let env = ParallelBindEnv {
+            archive: &archive,
+            active_count,
+            archived_ids: &archived_ids,
+            source_subtypes: &source_subtypes,
+            header: parsed_header.as_ref(),
+            saved_limit,
+            bytes,
+            work,
+            workers,
+            started,
+        };
+        match plan_steps(states, &env) {
+            Planned::OverBudget(plans) => {
+                binder.lookahead = Some(lookahead::Lookahead::new(plans, workers));
+            }
+            planned => {
+                if let Some(parallel_stats) = try_bind_parallel(ctx, states, &env, planned) {
+                    drop(binder);
+                    return Ok((
+                        parallel_stats,
+                        Some(crate::history_records::CachedRecordArchive {
+                            archive,
+                            subtypes: source_subtypes,
+                        }),
+                    ));
+                }
+            }
         }
     }
     let mut newer_index: Option<usize> = None;
@@ -177,6 +183,9 @@ pub(crate) fn bind_with_cache_and_preframed(
         walk_entity_versions_hashed(states, active_count, &archived_ids, |ordinal, versions| {
             if !complete {
                 return;
+            }
+            if let Some(lookahead) = &mut binder.lookahead {
+                lookahead.advance();
             }
             stats.full_records += versions.len();
             let changed: Slots = if let Some(newer_index) = newer_index {
@@ -1142,13 +1151,25 @@ struct ParallelBindEnv<'a> {
     started: Instant,
 }
 
-fn try_bind_parallel(
-    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
-    states: &mut [AsmDeltaState],
-    env: &ParallelBindEnv<'_>,
-) -> Option<Statistics> {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+/// The decode plans of a history's steps, measured against the work left.
+enum Planned<'a> {
+    /// Every step has a plan, and the plans together fit the work left.
+    Fits {
+        plans: Vec<ParallelStepPlan<'a>>,
+        initial_versions: FastMap<i64, i64>,
+        stats: Statistics,
+        total_work: usize,
+    },
+    /// The plans cost more than the work left. Holds the plans of the steps
+    /// before the step that takes the total past it.
+    OverBudget(Vec<ParallelStepPlan<'a>>),
+    /// A step has no plan.
+    Unplanned,
+}
 
+/// Plans each step, and stops at the first step whose plan takes the total
+/// past the work left.
+fn plan_steps<'a>(states: &[AsmDeltaState], env: &ParallelBindEnv<'a>) -> Planned<'a> {
     let ParallelBindEnv {
         archive,
         active_count,
@@ -1156,10 +1177,8 @@ fn try_bind_parallel(
         source_subtypes,
         header,
         saved_limit,
-        bytes,
         work,
-        workers,
-        started,
+        ..
     } = *env;
 
     let mut stats = Statistics::default();
@@ -1171,6 +1190,8 @@ fn try_bind_parallel(
     let mut initial_versions: FastMap<i64, i64> = FastMap::default();
     let mut newer_index: Option<usize> = None;
     let mut complete = true;
+    let work_left = work.remaining();
+    let mut total_work = Some(0_usize);
 
     let walked =
         walk_entity_versions_hashed(states, active_count, archived_ids, |ordinal, versions| {
@@ -1211,6 +1232,7 @@ fn try_bind_parallel(
                     complete = false;
                     return;
                 };
+                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
                 plans.push(plan);
             } else {
                 if binder.update(&changed, versions).is_none() {
@@ -1225,24 +1247,63 @@ fn try_bind_parallel(
                     .filter_map(|slot| binder.live.table.get(slot).copied())
                     .collect();
                 initial_versions.clone_from(versions);
-                plans.push(ParallelStepPlan::Initial { ordinal, records });
+                let plan = ParallelStepPlan::Initial { ordinal, records };
+                total_work = total_work.and_then(|total| total.checked_add(plan.work_cost()));
+                plans.push(plan);
+            }
+            if total_work.is_none_or(|total| total > work_left) {
+                complete = false;
             }
             newer_index = Some(ordinal);
         });
     drop(binder);
 
-    if !walked || !complete || plans.is_empty() {
-        return None;
+    match total_work {
+        Some(total_work) if total_work <= work_left => {
+            if !walked || !complete || plans.is_empty() {
+                return Planned::Unplanned;
+            }
+            Planned::Fits {
+                plans,
+                initial_versions,
+                stats,
+                total_work,
+            }
+        }
+        _ => {
+            plans.pop();
+            Planned::OverBudget(plans)
+        }
     }
+}
 
-    let mut total_work = 0_usize;
-    for plan in &plans {
-        let next = total_work.checked_add(plan.work_cost())?;
-        total_work = next;
-    }
-    if total_work > work.remaining() {
+fn try_bind_parallel(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    states: &mut [AsmDeltaState],
+    env: &ParallelBindEnv<'_>,
+    planned: Planned<'_>,
+) -> Option<Statistics> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let ParallelBindEnv {
+        archive,
+        bytes,
+        header,
+        source_subtypes,
+        work,
+        workers,
+        started,
+        ..
+    } = *env;
+    let Planned::Fits {
+        plans,
+        initial_versions,
+        mut stats,
+        total_work,
+    } = planned
+    else {
         return None;
-    }
+    };
 
     // Schedule longest-processing-time jobs first so any full fallback overlaps
     // with the small incremental steps across all worker threads.
@@ -1640,6 +1701,7 @@ fn decode_slots(
             work,
             subtypes,
         },
+        None,
         stats,
     )
 }
@@ -1656,16 +1718,31 @@ fn decode_ordered_slots(
     slots: &[i64],
     bytes: &[u8],
     env: &DecodeSlotsEnv<'_>,
+    lookahead: Option<&mut lookahead::Lookahead<'_>>,
     stats: &mut Statistics,
 ) -> Result<Option<AsmHistoricalTopology>, cadmpeg_core::CodecError> {
     let records = slots
         .iter()
-        .filter_map(|slot| live.table.get(slot).map(|record| (*record).clone()))
+        .filter_map(|slot| live.table.get(slot).copied())
         .collect::<Vec<_>>();
     if !env.work.charge_by(work_units(records.len())) {
         return Ok(None);
     }
     stats.decoded_records += records.len();
+    if let (Some(lookahead), Some(subtypes)) = (lookahead, env.subtypes) {
+        if let Some(topology) = lookahead.take(
+            ctx,
+            &records,
+            &lookahead::DecodeInputs {
+                bytes,
+                header: env.header,
+                subtypes,
+            },
+        ) {
+            return Ok(Some(topology));
+        }
+    }
+    let records: Vec<Record> = records.into_iter().cloned().collect();
     let result = match env.subtypes {
         Some(table) => {
             crate::brep::decode_history_with_subtypes(ctx, &records, bytes, env.header, table)
@@ -1702,6 +1779,7 @@ struct Binder<'a> {
     source_subtypes: Option<&'a cadmpeg_asm::nurbs::toks::SubtypeTable>,
     definitions: Vec<Definition>,
     work: &'a WorkBudget,
+    lookahead: Option<lookahead::Lookahead<'a>>,
 }
 
 impl<'a> Binder<'a> {
@@ -1717,6 +1795,7 @@ impl<'a> Binder<'a> {
             subtype_table: None,
             source_subtypes: None,
             definitions: Vec::new(),
+            lookahead: None,
             archive,
             live: Live::new(),
             units: Units::default(),
@@ -2673,6 +2752,7 @@ impl<'a> Binder<'a> {
                 work: self.work,
                 subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
             },
+            self.lookahead.as_mut(),
             stats,
         )?
         else {
@@ -2731,6 +2811,7 @@ impl<'a> Binder<'a> {
                     work: self.work,
                     subtypes: self.source_subtypes.or(self.subtype_table.as_ref()),
                 },
+                self.lookahead.as_mut(),
                 stats,
             )?
             else {
@@ -2837,6 +2918,7 @@ impl<'a> Binder<'a> {
                 work: self.work,
                 subtypes: self.source_subtypes,
             },
+            self.lookahead.as_mut(),
             stats,
         )
     }
