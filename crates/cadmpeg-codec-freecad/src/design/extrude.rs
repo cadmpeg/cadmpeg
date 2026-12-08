@@ -24,8 +24,8 @@ pub(super) enum ExtrudeClass {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ReadDirectionSource {
     Custom,
-    /// The direction-link property.
-    Edge(String),
+    /// The direction-link selection.
+    Edge(ReadSelection),
     ProfileNormal,
 }
 
@@ -164,7 +164,7 @@ pub(super) fn read(
         starts_body: links.starts(),
     };
     if kind == "Part::Extrusion" {
-        return part_extrusion(ctx, properties, carried);
+        return part_extrusion(ctx, properties, links, carried);
     }
     pad(ctx, kind, class, properties, links, carried)
 }
@@ -183,6 +183,7 @@ fn read_profile(owner: &str, properties: &[&PropertyRecord], links: &Links<'_>) 
 fn part_extrusion(
     ctx: &DecodeContext<'_>,
     properties: &[&PropertyRecord],
+    links: &Links<'_>,
     carried: Carried,
 ) -> Result<Option<ReadExtrude>, CodecError> {
     let Carried {
@@ -213,7 +214,7 @@ fn part_extrusion(
                 Some(required!(UnitVector3::normalized(
                     required!(raw_direction).get()
                 ))),
-                ReadDirectionSource::Edge(reference.id.clone()),
+                ReadDirectionSource::Edge(links.selection(reference)),
             )
         }
         2 => (
@@ -460,7 +461,7 @@ fn pad(
             vector: required!(UnitVector3::normalized(
                 required!(super::vector_property(ctx, properties, "Direction")?).get(),
             )),
-            source: ReadDirectionSource::Edge(reference_axis.id.clone()),
+            source: ReadDirectionSource::Edge(links.selection(reference_axis)),
         }
     } else {
         let normal = match profile.whole() {

@@ -20,6 +20,17 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 ## 1. Container, header, and design records
 
+### DR-1197. Control words of a tapered two-sided through-all Extrude
+
+**Question.** Do the two control words `2` or target option `1` change the through-all termination or the independent side taper laws?
+
+**Known.** The current reference-aware Extrude prologue stores direction `2` and first- and second-side extent words `4`. Relative to the first extent word, the tail stores a zero byte at `+4`, control word `2` at `+5`, target option `1` at `+9`, and the second extent word at `+13`. Two zero bytes at `+17` precede control word `2` at `+19`. A marked reference at `+23` names the `Side2TaperAngle` owner in the scope reference table. A zero byte at `+34` precedes sided measurement word `0` at `+35`. Nullable slot five before the first extent names the `TaperAngle` owner. Extent tag `4` means through all; the measurement word selects a two-sided reading. These tags do not state the effect of the two control words.
+
+**Need.** Controlled saves of a two-sided through-all Extrude with a fixed profile and fixed affected bodies. Vary the first and second taper angles independently through zero, equal, and unequal angles of both signs. Vary each available side termination control separately. Compare the two control words, target option, taper-owner references, termination groups, and resulting side faces to determine which controls change the termination or taper laws.
+
+**Conflict.** None.
+
+**Note.** The decoder assumes target option `1` and the control-word-`2` spelling preserve through-all termination on both sides and the independent side taper angles. It retains the target option as a native option and charges `feature.extrude-through-all-controls-assumed` for this reading.
 ### DR-1244. Pose frame of typed local occurrence paths
 
 **Question.** Which occurrence instance and coordinate frame does a typed operation-table path select, and which saved pose has precedence over a typed local component path?
@@ -30,7 +41,18 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Conflict.** The local component-path matrix and the occurrence-envelope parent composition can select different poses. The saved-state relation must identify the current pose.
 
-**Note.** DR-520 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
+**Note.** DR-1253 covers empty and multi-reference operation-table paths. DR-153 covers component-path discriminators.
+### DR-1195. Locator prefix fields and inserted-source member paths
+
+**Question.** What field boundaries and semantics occupy bytes 39 through 55 of the version-four null-construction locator, and is there a stored alias for an old unmatched insertion key after a link is broken?
+
+**Known.** Version-four admission checks ten zero bytes at 11 through 20 and a zero byte at 21; bytes 22 through 55 remain unconstrained. The matrix at 58 remains the operand frame. A prefix outside the version-five values charges `assembly.locator-prefix-frame-assumed`; its semantics remain open. A 215-byte locator of registered type `2E3AC990-483D-4A55-8662-C064B976A957`, version 4, can match the null-construction suffix from offset 56 without matching the specified prefix. In the unmatched prefix, bytes 39 through 45 and 49 through 55 are zero; bytes 46 through 48 are not zero. The u32 at 39 is zero, not 2 or 3. Neither offset 39 nor 43 starts a plain or typed local reference. Candidate eight-byte readings at 39, 40, 41, 43, 47 and 48 are finite, nonzero and not unit magnitude. These flags do not identify a scalar field or its alignment. Planar-face-centre and sketch-line-start As-built revolute connectors can both use registered version-five locators with prefix word 3 and zero bytes 43 through 55. Thus bytes 46 through 48 remain zero for both geometry selections in that version. The face-centre form has two 225-byte explicit-frame locators. The line-start form can have one 97-byte identity locator and one 225-byte explicit-frame locator. With different connector origins, this span difference does not isolate a geometry-type or key-point-type field. The null reference, explicit rigid matrix, scope backlink, wrapper, discriminator and zero tail match the specified suffix. The registered version-one wrapper has type `FF415D89-A1DB-44AC-B824-E9A772B86ED4` and selects registered version-four occurrence paths of type `96CBEA21-17E0-4BCB-BA77-04EA87B47934`. The 273-byte empty-table scope already admits a 225-byte explicit-frame locator and a 97-byte identity locator. Its unresolved explicit-frame member has two wrapper paths and eight identity GUIDs. The first occurrence key matches both `component_insert_construction.occurrence_key` and `xref_references.placement_source.occurrence_guid`. In a target-only decode, the second key can match retained scope path fields without a concrete native occurrence-carrier or model-path match. The other member has a unique complete model path. A path-field match alone does not establish a source occurrence.
+
+**Need.** For the locator prefix, first reproduce registered locator version 4; verify that registration before making a geometry comparison. Then compare an As-built revolute joint about Z with a planar-face-centre connector against the same joint with a sketch-line-start connector. Put the line start at the face centre and direct the line along Z, so origin and axes agree. Keep component placements, owner nesting, limits, rest settings and capture settings fixed. The construction-axis API input is unavailable; do not request it as the alternate connector. A version-five locator with zero bytes 46 through 48 cannot settle the nonzero version-four fields. The comparison must identify whether bytes 46 through 48 belong to an identity, scalar or enum field and where that field starts and ends; finite candidate readings are insufficient. The linked source-member join and repeated-insertion selection are now specified and decoded: the first occurrence key selects the target insertion, while the next key and source asset select the source child. Recreating a group after breaking a link produces a one-record, two-key local path whose first key names the copied parent occurrence and whose second key names its child; both resolve under the existing grammar. An old group can retain a leading key with no occurrence match, even when its terminal child is local. Determine whether a stored old-to-new occurrence alias exists for that old group. Without such an alias, retain its existing unjoined-member loss; do not discard the leading key.
+
+**Conflict.** The version-five wide-locator grammar requires prefix word 2 or 3 and thirteen zero bytes at 43. The unmatched version-four prefix violates both checks. The current insertion key resolves recreated local groups and distinguishes repeated linked insertions. A persisted old group can still have an unmatched leading key even though its terminal child is local. Dropping that key would assert an unproved alias.
+
+**Note.** The explicit-construction identity locator is already specified as a 97-byte frame. Its span is not an admission gap. The 810-byte version-four Assemble grammar with connector GUIDs is specified and admitted; it is outside this item. The prefix question and source-member question are independent and require separate evidence.
 
 ### DR-1078. Island in the profile of an Intersect Extrude
 
@@ -144,11 +166,11 @@ This document uses ASD-STE100 Simplified Technical English. Record names, field 
 
 **Need.** A field or an order rule that selects the live envelope. The state bytes decide whether the feature is suppressed and the rolled-back flag decides where the timeline marker stands, so the selection changes the evaluated design.
 
-### DR-520. Operation tables with an empty path, a two-reference path, or version two or three
+### DR-1253. Operation tables with an empty path, path ordinals, or version two or three
 
-**Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? In which frame does a version-four table with a two-reference path pose its inner occurrence, and what do the path-ordinal values select? Which pose does the final entry of a version-two or version-three direct table give?
+**Question.** How does an operation table with an empty occurrence path select an occurrence, its final pose, and the saved operation state? What do the path-ordinal values select? Which pose does the final entry of a version-two or version-three direct table give?
 
-**Known.** `f3d.md` §1.4 "**Direct operation-table poses.**" defines the direct table, whose path has one reference, for versions zero through four, and the pose of its final entry for versions zero, one, and four. Version-two and version-three direct tables have the version-one grammar. The decoder applies their final entry as the occurrence pose of a version-one table and reports `assembly.operation-table-version-assumed`. A version-four table can store path count `0`, then byte `03`, a u32 count of `0` or `1`, and that many u32 values before its references. A table with count `0` has entry cursor `FF FF FF FF` and an empty entry run. A table with count `1` has one entry; its matrix equals the matrix of one local occurrence-placement record of the same Design stream, and the values `1` and `2` occur in a Design with two component occurrences. Every reference of such a table names the root component or an operation record. Version-two and version-three tables with an empty path store the component reference directly after the path count. A version-four table with a two-reference path stores the outer occurrence-placement reference first and three u32 values after byte `02`. The decoder reads the path-ordinal value of a one-reference path, applies the table to the occurrence that the path names, and reports `assembly.operation-table-path-ordinal-assumed`. It retains every empty-path table and every two-reference table with `assembly.operation-table-pose-native`.
+**Known.** `f3d.md` §1.4 "**Direct operation-table poses.**" defines the direct table, whose path has one or two references, for versions zero through four, and the pose of its final entry for versions zero, one, and four. Version-two and version-three direct tables have the version-one grammar. The decoder applies their final entry as the occurrence pose of a version-one table and reports `assembly.operation-table-version-assumed`. A version-four table can store path count `0`, then byte `03`, a u32 count of `0` or `1`, and that many u32 values before its references. A table with count `0` has entry cursor `FF FF FF FF` and an empty entry run. A table with count `1` has one entry; its matrix equals the matrix of one local occurrence-placement record of the same Design stream, and the values `1` and `2` occur in a Design with two component occurrences. Every reference of such a table names the root component or an operation record. Version-two and version-three tables with an empty path store the component reference directly after the path count. A version-four table with a two-reference path stores the outer occurrence-placement reference first and three u32 values after byte `02`. The decoder reads the path-ordinal value of a one- or two-reference path, applies the table to the occurrence that the path names, and reports `assembly.operation-table-path-ordinal-assumed`. It retains every empty-path table with `assembly.operation-table-pose-native`.
 
 **Need.** The record that the u32 values after byte `02` or `03` index, and the meaning of the references between the `03` field and the entry cursor. Compare designs with one, two, and nested local occurrences, each saved before and after one position change. Vary suppression and the timeline position separately for the saved-state selector. A design with a version-two or version-three direct table, saved before and after one position change of the occurrence that the path names.
 
@@ -1293,6 +1315,18 @@ The first closing reference run identifies a direct contained child by its local
 **Conflict.** None.
 
 **Note.** Auxiliary metadata remains in the complete source frame with `xref.placement-metadata-native`. Extended control and change-category envelopes remain `xref.placement-undecoded` losses.
+
+### DR-1256. Leading elements of an attributed placement path
+
+**Question.** What does an attributed legacy occurrence placement path name with the elements that precede its target: a null element with discriminator `0xFFFFFFFF`, or a repeat of the target with an ordinary discriminator?
+
+**Known.** `f3d.md` §1.4 "An attributed legacy occurrence placement can store a path count greater than one" gives the element forms. The decoder reads the placement of the last element and keeps the complete frame, with its leading elements, in the source frame. Frames of this form close under the attributed grammar after the leading elements, and each stores a closing owner, a role GUID, and an identity or matrix placement.
+
+**Need.** Saves of an inserted design that a second inserted design contains, and saves that move such an insert, each compared with the single-element frame of the same occurrence.
+
+**Conflict.** None.
+
+**Note.** The leading elements stay in the source frame with `xref.placement-metadata-native`.
 
 ### DR-100. Rigid-group operand forms and root identities
 
@@ -3555,6 +3589,8 @@ A start group with one bounded-face member and a 123-byte primary frame has zero
 | 62 | 5 | 0 | 0 |
 
 The 13-node member has one empty prefix-face lane. The 62-node member has 63 prefix operands, each with a nonempty face lane, and its selected-face candidate lane is empty.
+
+The selected historical slots of an extent group can have zero or several model face identities in the BREP source of the bound ASM history. Such a slot keeps its native pick and historical witness. The decoder assumes that a historical slot selects the unique model face with that slot in the BREP source of the bound ASM history. It applies this assumption to bounded-face extent picks and selected-face start picks, retains their native identities and historical witnesses, and charges `history.face-slot-identity-assumed`. The relation between these slots and model faces requires a state-qualified identity proof.
 
 **Need.** The mapping of a saved boundary edge to a chain of preceding edges, and the binding of empty prefix-face lanes (DR-170). Independent selections before and after a boundary split must distinguish a selected face from its adjacent faces.
 

@@ -8740,6 +8740,24 @@ Offsets are relative to the end of the LP-UTF16 Hole kind. The record covers the
 | 12 | 4 | `member_count` | `u32` | little | spec | A Hole scope can have a reciprocal tail. |
 | 16 | 11 | `self_reference` | `bytes[11]` | little | spec | A Hole scope can have a reciprocal tail. |
 
+## `marked_reciprocal_hole_tail_end`
+
+Spec §3.1 · layout: byte offsets · size: 26 B
+
+Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/parameter_scope.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 1 | `marker` | `u8` | little | spec | An unnamed tail with two members can store byte `01` between the second companion reference and the second suppression flag. · value `1` |
+| 1 | 1 | `second_suppression_flag` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 2 | 1 | `flag_padding` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 3 | 11 | `third_companion` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 14 | 11 | `closing_self_reference` | `bytes[11]` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+| 25 | 1 | `terminator` | `u8` | little | spec | A second companion reference, a second suppression flag and one zero byte, a third companion reference, a closing self reference, and one zero byte end the tail. |
+
 ## `assembly_compact_wide_scope`
 
 Spec §Assembly operands · layout: byte offsets · size: not stated
@@ -12589,11 +12607,15 @@ Parsed by:
 
 Spec §Assembly operands · layout: byte offsets · size: 215 B
 
+Registered locator versions 4 and 5 share the suffix. Version-four admission leaves bytes 22 through 55 unconstrained.
+
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 11 | 10 | `version_four_zero_run` | `bytes[10]` | little | spec | ten zero bytes at offsets 11 through 20 |
+| 21 | 1 | `version_four_null_byte` | `u8` | little | spec | a zero byte at 21 |
 | 56 | 1 | `construction_reference` | `u8` | little | spec | This null-construction matrix locator spans 215 bytes. |
 | 57 | 1 | `identity_flag` | `u8` | little | spec | This null-construction matrix locator spans 215 bytes. |
 | 58 | 128 | `transform` | `f64[16]` | little | spec | This null-construction matrix locator spans 215 bytes. |
@@ -12605,7 +12627,8 @@ Parsed by:
 
 Unstated regions:
 
-- `0..56` (56 B): Common wide prefix.
+- `0..11` (11 B): Indexed header.
+- `22..56` (34 B): Version-four admission imposes no constraint. Version five uses the wide prefix.
 
 ## `assembly_locator_prefix_two`
 
@@ -16821,6 +16844,28 @@ Spec §Assembly operands · layout: byte offsets · size: 59 B
 | 51 | 4 | `one` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 | 55 | 4 | `asset_guid_length` | `u32` | little | spec | the typed body-operand reference prefix has 59 bytes |
 
+## `current_extrude_tapered_through_all_tail`
+
+Spec §3.1 · layout: byte offsets · size: 39 B
+
+Offsets are relative to the first-side extent word.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `first_side_extent` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `4` |
+| 4 | 1 | `separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+| 5 | 4 | `first_control` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `2` |
+| 9 | 4 | `target_option` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `1` |
+| 13 | 4 | `second_side_extent` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `4` |
+| 17 | 2 | `zero_run_2` | `bytes[2]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `[0, 0]` |
+| 19 | 4 | `second_control` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `2` |
+| 23 | 11 | `second_taper_reference` | `bytes[11]` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` |
+| 34 | 1 | `post_taper_separator` | `u8` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+| 35 | 4 | `measurement` | `u32` | little | spec | The two-sided tapered through-all tail has two extent words `4`, target option `1`, and two control words `2` · value `0` |
+
 ## `geometric_relationship_linear_relation`
 
 Spec §Assembly operands · layout: byte offsets · size: 170 B
@@ -17018,6 +17063,19 @@ Parsed by:
 | 18 | 1 | `separator` | `u8` | little | spec | A cross-document typed reference element follows · value `0` |
 | 19 | 4 | `type_guid_length` | `u32` | little | spec | A cross-document typed reference element follows · value `36` |
 | 23 | 36 | `type_guid_ascii` | `bytes[36]` | little | spec | A cross-document typed reference element follows |
+
+## `operation_table_path_ordinals`
+
+Spec §1.4 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/xref/operation_pose.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `marker` | `u8` | little | spec | byte `02`, a u32 equal to the path count · value `2` |
+| 1 | `count` | `u32` | little | spec | a u32 equal to the path count |
+| 2 | `ordinals` | `array` | little | spec | that many u32 path ordinals |
 
 ## `cut_paste_identity_frame`
 
@@ -17310,6 +17368,142 @@ Parsed by:
 | 218 | 11 | `index_plus_one_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 | 229 | 1 | `scope_separator` | `u8` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
 | 230 | 11 | `scope_reference` | `bytes[11]` | little | spec | The linked circular-pattern axis frame has 241 bytes. |
+
+## `assembly_ownerless_as_built_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 334 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/assembly.rs`
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/assembly_alignment.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 21 | 11 | `first_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 32 | 11 | `second_leading_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | An ownerless As-built scope |
+| 47 | 4 | `locator_count` | `u32` | little | spec | An ownerless As-built scope |
+| 51 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 62 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 73 | 11 | `joint_reference` | `bytes[11]` | little | spec | An ownerless As-built scope |
+| 163 | 4 | `reference_count` | `u32` | little | spec | An ownerless As-built scope |
+
+Unstated regions:
+
+- `0..21` (21 B): Fields outside the connector reference run.
+- `84..163` (79 B): Fields outside the connector reference run.
+- `167..334` (167 B): Reference members, family name and scope tail.
+
+## `joint_origin_direct_carrier_399`
+
+Spec §3.1 · layout: byte offsets · size: 399 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 1 | `prefix_marker` | `u8` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 49 | 11 | `construction_reference` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 60 | 9 | `reference_suffix` | `bytes[9]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame · value `[0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 69 | 128 | `matrix` | `f64[16]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+| 388 | 11 | `scope_backlink` | `bytes[11]` | little | spec | A version-2 `JointOrigin` scope can store its solved frame |
+
+Unstated regions:
+
+- `0..48` (48 B): Carrier fields outside the solved-frame prefix and backlink.
+- `197..388` (191 B): Carrier fields outside the solved-frame prefix and backlink.
+
+## `assembly_ownerless_as_built_scope_378`
+
+Spec §Assembly operands · layout: byte offsets · size: 378 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 43 | 4 | `additional_owner_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 47 | 22 | `additional_owners` | `bytes[22]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 69 | 4 | `locator_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 73 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 84 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 95 | 11 | `joint_reference` | `bytes[11]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 185 | 4 | `reference_count` | `u32` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+| 189 | 77 | `reference_members` | `bytes[77]` | little | spec | The ownerless As-built form has a counted limit-owner extension |
+
+Unstated regions:
+
+- `0..43` (43 B): Fields outside the counted owner and connector runs.
+- `106..185` (79 B): Fields outside the counted owner and connector runs.
+- `266..378` (112 B): Scope state, family name and tail.
+
+## `assembly_placement_as_built_scope_382`
+
+Spec §Assembly operands · layout: byte offsets · size: 382 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 55 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 66 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 167 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 171 | 99 | `reference_members` | `bytes[99]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `77..167` (90 B): Fields outside the property and owner runs.
+- `270..382` (112 B): State, family name and scope tail.
+
+## `assembly_placement_as_built_scope_426`
+
+Spec §Assembly operands · layout: byte offsets · size: 426 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 20 | 1 | `property_presence` | `u8` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 21 | 4 | `property_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 47 | 4 | `additional_owner_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 51 | 22 | `additional_owners` | `bytes[22]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 73 | 4 | `locator_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 77 | 11 | `first_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 88 | 11 | `second_locator_reference` | `bytes[11]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 189 | 4 | `reference_count` | `u32` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+| 193 | 121 | `reference_members` | `bytes[121]` | little | spec | A placement-ordered wide As-built scope with a present empty property block |
+
+Unstated regions:
+
+- `0..20` (20 B): Fields outside the property and owner runs.
+- `25..47` (22 B): Fields outside the property and owner runs.
+- `99..189` (90 B): Fields outside the property and owner runs.
+- `314..426` (112 B): State, family name and scope tail.
+
+## `assembly_version_four_guid_scope`
+
+Spec §Assembly operands · layout: byte offsets · size: 810 B
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 54 | 128 | `first_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 182 | 76 | `first_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 276 | 128 | `second_transform` | `f64[16]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 404 | 76 | `second_connector_guid` | `bytes[76]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 484 | 11 | `angle_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 495 | 11 | `z_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 506 | 11 | `x_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 517 | 11 | `y_owner` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 538 | 11 | `first_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 549 | 11 | `second_locator` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 560 | 11 | `joint_reference` | `bytes[11]` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+| 650 | 4 | `reference_count` | `u32` | little | spec | The expanded version-four scope with connector GUIDs spans 810 bytes. |
+
+Unstated regions:
+
+- `0..54` (54 B): Version-four prologue.
+- `258..276` (18 B): Connector separator.
+- `480..484` (4 B): Owner-run prefix.
+- `528..538` (10 B): Locator-run prefix.
+- `571..650` (79 B): Scope state before the reference table.
+- `654..810` (156 B): Four marked table references and version-four scope tail.
 
 ## `coil_matrix_boolean_section`
 

@@ -234,6 +234,11 @@ impl Targets {
             _ => false,
         }
     }
+
+    /// The principal target for an origin object (`XY_Plane`, `X_Axis`, ...).
+    pub(super) fn origin(&self, object: &str) -> Option<&PickTarget> {
+        self.origins.get(object)
+    }
 }
 
 /// The sketch of each sketch feature among `features` and its records. Each

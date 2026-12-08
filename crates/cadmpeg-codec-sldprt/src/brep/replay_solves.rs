@@ -2,8 +2,10 @@
 //! Exact geometry solves that the decode of the current state and the
 //! replay of the saved states share.
 
-use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::ThreadId;
 
 use cadmpeg_core::decode::{u64_from_index, DecodeContext, DecodeTrace};
 use cadmpeg_core::CodecError;
@@ -49,9 +51,9 @@ const KEY_WORDS: usize = 32 * 1024;
 
 #[derive(Default)]
 pub(crate) struct ReplaySolves {
-    sections: RefCell<Memo<Option<SolvedBlend>>>,
-    rolling: RefCell<Memo<Result<BlendFit, FitFailure>>>,
-    charts: RefCell<Memo<Option<RefinedChart>>>,
+    sections: Mutex<Memo<Option<SolvedBlend>>>,
+    rolling: Mutex<Memo<Result<BlendFit, FitFailure>>>,
+    charts: Mutex<Memo<Option<RefinedChart>>>,
     /// The budget of the blend and chart fits. The other solves have their
     /// own budget, so the edges that a state solves before its blend faces
     /// cannot take the entries of the fits.
@@ -60,46 +62,134 @@ pub(crate) struct ReplaySolves {
     /// changed its boundary misses its section fit and can still span the
     /// stretch an earlier state fitted. These entries hold the surfaces of
     /// the section fits again, so they have their own budget.
-    stretches: RefCell<Memo<Option<BlendCache>>>,
+    stretches: Mutex<Memo<Option<BlendCache>>>,
     stretch_fits: Budget,
-    covers: RefCell<Memo<Option<bool>>>,
-    vertex_misses: RefCell<Memo<Option<f64>>>,
-    chart_ranges: RefCell<Memo<Option<ChartEdgeRange>>>,
-    edge_pcurves: RefCell<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
-    intersection_pcurves: RefCell<Memo<DerivedIntersectionPcurve>>,
-    surface_curves: RefCell<Memo<Option<NurbsCurve>>>,
-    curve_parameters: RefCell<Memo<super::graph::InverseResolution<f64>>>,
-    surface_residuals: RefCell<Memo<Option<f64>>>,
+    covers: Mutex<Memo<Option<bool>>>,
+    vertex_misses: Mutex<Memo<Option<f64>>>,
+    chart_ranges: Mutex<Memo<Option<ChartEdgeRange>>>,
+    edge_pcurves: Mutex<Memo<Result<NurbsPcurveResolution, NurbsError>>>,
+    intersection_pcurves: Mutex<Memo<DerivedIntersectionPcurve>>,
+    surface_curves: Mutex<Memo<Option<NurbsCurve>>>,
+    curve_parameters: Mutex<Memo<super::graph::InverseResolution<f64>>>,
+    surface_residuals: Mutex<Memo<Option<f64>>>,
     edges: Budget,
 }
 
 /// The entries and accounted bytes that a group of memos holds.
+///
+/// States decode on several threads at once, so the memos and their budget
+/// are shared. A solve runs outside every lock; a hit gives the stored result
+/// and trace, and the caller replays the trace against its own decode.
 #[derive(Default)]
 struct Budget {
-    bytes: Cell<u64>,
-    entries: Cell<usize>,
-    /// The ordinal of the state being decoded. A full budget evicts the
+    /// The ordinal of the latest state started. A full budget evicts the
     /// entries of the state that used them least recently.
-    state: Cell<u64>,
-    /// The state whose own entries fill the budget. Until the next state it
-    /// has no entry to evict.
-    exhausted: Cell<Option<u64>>,
+    state: AtomicU64,
+    /// The accounted entries, held while an insertion makes room.
+    held: Mutex<Held>,
 }
 
-struct Memo<T>(HashMap<InputKey, Entry<T>>);
+#[derive(Default)]
+struct Held {
+    bytes: u64,
+    entries: usize,
+    /// The state whose own entries fill the budget. Until the next state it
+    /// has no entry to evict.
+    exhausted: Option<u64>,
+}
+
+struct Memo<T> {
+    entries: HashMap<InputKey, Entry<T>>,
+    /// The solves a thread runs now. Another thread that needs one of them
+    /// waits for its result instead of running it again.
+    running: HashMap<InputKey, Arc<Flight<T>>>,
+}
+
+/// A solve's result and the decode operations it recorded.
+type Shared<T> = (T, Arc<DecodeTrace>);
+
+/// Where a running solve is.
+enum Outcome<T> {
+    Running,
+    Solved(Shared<T>),
+    /// The solve ended with no result to share: a refusal, or a panic.
+    Unshared,
+}
+
+/// A solve one thread runs and others wait for.
+struct Flight<T> {
+    outcome: Mutex<Outcome<T>>,
+    done: Condvar,
+    /// The thread that runs the solve. A solve that needs its own key runs
+    /// it again instead of waiting for itself.
+    runner: ThreadId,
+}
+
+impl<T: Clone> Flight<T> {
+    fn new() -> Self {
+        Self {
+            outcome: Mutex::new(Outcome::Running),
+            done: Condvar::new(),
+            runner: std::thread::current().id(),
+        }
+    }
+
+    fn wait(&self) -> Option<Shared<T>> {
+        let mut outcome = lock(&self.outcome);
+        loop {
+            match &*outcome {
+                Outcome::Running => {}
+                Outcome::Solved(shared) => return Some(shared.clone()),
+                Outcome::Unshared => return None,
+            }
+            outcome = self
+                .done
+                .wait(outcome)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+/// Ends a running solve, on every return and unwind of the thread that runs
+/// it.
+struct Landing<'m, T> {
+    memo: &'m Mutex<Memo<T>>,
+    key: InputKey,
+    flight: Arc<Flight<T>>,
+    outcome: Option<Shared<T>>,
+}
+
+impl<T> Drop for Landing<'_, T> {
+    fn drop(&mut self) {
+        lock(self.memo).running.remove(&self.key);
+        *lock(&self.flight.outcome) = self
+            .outcome
+            .take()
+            .map_or(Outcome::Unshared, Outcome::Solved);
+        self.flight.done.notify_all();
+    }
+}
 
 struct Entry<T> {
     result: T,
-    trace: DecodeTrace,
+    trace: Arc<DecodeTrace>,
     /// The bytes the budget accounts for the entry.
     bytes: u64,
     /// The last state that used the entry.
-    used: Cell<u64>,
+    used: AtomicU64,
+}
+
+/// The value behind `mutex`, also after a thread panicked while it held it.
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl<T> Default for Memo<T> {
     fn default() -> Self {
-        Self(HashMap::new())
+        Self {
+            entries: HashMap::new(),
+            running: HashMap::new(),
+        }
     }
 }
 
@@ -112,12 +202,12 @@ trait Generations {
     fn evict(&self, state: u64) -> (u64, usize);
 }
 
-impl<T> Generations for RefCell<Memo<T>> {
+impl<T> Generations for Mutex<Memo<T>> {
     fn oldest_before(&self, state: u64) -> Option<u64> {
-        self.borrow()
-            .0
+        lock(self)
+            .entries
             .values()
-            .map(|entry| entry.used.get())
+            .map(|entry| entry.used.load(Ordering::Relaxed))
             .filter(|used| *used < state)
             .min()
     }
@@ -125,8 +215,8 @@ impl<T> Generations for RefCell<Memo<T>> {
     fn evict(&self, state: u64) -> (u64, usize) {
         let mut bytes = 0;
         let mut count = 0;
-        self.borrow_mut().0.retain(|_, entry| {
-            let keep = entry.used.get() != state;
+        lock(self).entries.retain(|_, entry| {
+            let keep = entry.used.load(Ordering::Relaxed) != state;
             if !keep {
                 bytes += entry.bytes;
                 count += 1;
@@ -142,16 +232,14 @@ impl ReplaySolves {
     /// a full budget evicts them, least recent state first.
     pub(crate) fn next_state(&self) {
         for budget in [&self.fits, &self.stretch_fits, &self.edges] {
-            if let Some(state) = budget.state.get().checked_add(1) {
-                budget.state.set(state);
-            }
+            budget.state.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     fn fit<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &RefCell<Memo<T>>,
+        memo: &Mutex<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
@@ -163,7 +251,7 @@ impl ReplaySolves {
     fn edge<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
-        memo: &RefCell<Memo<T>>,
+        memo: &Mutex<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
@@ -623,12 +711,19 @@ impl ReplaySolves {
     }
 }
 
+/// What a memo holds for a key when a solve looks it up.
+enum Found<T> {
+    Stored(T, Arc<DecodeTrace>),
+    Running(Arc<Flight<T>>),
+    Missing(Arc<Flight<T>>),
+}
+
 impl Budget {
     fn solve<T: Clone>(
         &self,
         ctx: &DecodeContext<'_>,
         group: &[&dyn Generations],
-        memo: &RefCell<Memo<T>>,
+        memo: &Mutex<Memo<T>>,
         key: Option<InputKey>,
         run: impl FnOnce() -> Result<T, CodecError>,
         heap_bytes: impl FnOnce(&T) -> Option<u64>,
@@ -636,41 +731,74 @@ impl Budget {
         let Some(mut key) = key else {
             return run();
         };
-        let state = self.state.get();
-        let reused = memo.borrow().0.get(&key).map(|entry| {
-            ctx.accept_trace(&entry.trace).then(|| {
-                entry.used.set(state);
-                entry.result.clone()
-            })
-        });
-        match reused {
-            Some(Some(result)) => return Ok(result),
-            Some(None) => return run(),
-            None => {}
-        }
+        let state = self.state.load(Ordering::Relaxed);
+        let found = {
+            let mut memo = lock(memo);
+            if let Some(entry) = memo.entries.get(&key) {
+                entry.used.store(state, Ordering::Relaxed);
+                Found::Stored(entry.result.clone(), Arc::clone(&entry.trace))
+            } else if let Some(flight) = memo
+                .running
+                .get(&key)
+                .filter(|flight| flight.runner != std::thread::current().id())
+            {
+                Found::Running(Arc::clone(flight))
+            } else {
+                let flight = Arc::new(Flight::new());
+                memo.running.insert(key.clone(), Arc::clone(&flight));
+                Found::Missing(flight)
+            }
+        };
+        let flight = match found {
+            Found::Stored(result, trace) => {
+                return if ctx.accept_trace(&trace) {
+                    Ok(result)
+                } else {
+                    run()
+                };
+            }
+            Found::Running(flight) => {
+                return match flight.wait() {
+                    Some((result, trace)) if ctx.accept_trace(&trace) => Ok(result),
+                    _ => run(),
+                };
+            }
+            Found::Missing(flight) => flight,
+        };
+        let mut landing = Landing {
+            memo,
+            key: key.clone(),
+            flight,
+            outcome: None,
+        };
         let (result, trace) = ctx.record_trace(run);
         let result = result?;
         if ctx.resource_refusal().is_none() {
+            let trace = Arc::new(trace);
+            landing.outcome = Some((result.clone(), Arc::clone(&trace)));
             key.0.shrink_to_fit();
             let bytes = (|| {
                 key.bytes()
                     .checked_add(trace.retained_bytes_estimate())?
                     .checked_add(heap_bytes(&result)?)
             })();
-            if let Some(bytes) = bytes.filter(|bytes| self.make_room(group, *bytes)) {
-                let mut memo = memo.borrow_mut();
-                if memo.0.try_reserve(1).is_ok() {
-                    memo.0.insert(
-                        key,
-                        Entry {
-                            result: result.clone(),
-                            trace,
-                            bytes,
-                            used: Cell::new(state),
-                        },
-                    );
-                    self.bytes.set(self.bytes.get() + bytes);
-                    self.entries.set(self.entries.get() + 1);
+            if let Some(bytes) = bytes {
+                let mut held = lock(&self.held);
+                if self.make_room(&mut held, group, bytes) {
+                    let mut memo = lock(memo);
+                    if !memo.entries.contains_key(&key) && memo.entries.try_reserve(1).is_ok() {
+                        memo.entries.insert(
+                            key,
+                            Entry {
+                                result: result.clone(),
+                                trace,
+                                bytes,
+                                used: AtomicU64::new(state),
+                            },
+                        );
+                        held.bytes += bytes;
+                        held.entries += 1;
+                    }
                 }
             }
         }
@@ -679,13 +807,13 @@ impl Budget {
 
     /// Whether an entry of `bytes` fits once the budget evicts the entries
     /// that earlier states used, least recent state first.
-    fn make_room(&self, group: &[&dyn Generations], bytes: u64) -> bool {
+    fn make_room(&self, held: &mut Held, group: &[&dyn Generations], bytes: u64) -> bool {
         if bytes > CACHE_BYTES {
             return false;
         }
-        let state = self.state.get();
-        while self.entries.get() >= CACHE_ENTRIES || self.bytes.get() > CACHE_BYTES - bytes {
-            if self.exhausted.get() == Some(state) {
+        let state = self.state.load(Ordering::Relaxed);
+        while held.entries >= CACHE_ENTRIES || held.bytes > CACHE_BYTES - bytes {
+            if held.exhausted == Some(state) {
                 return false;
             }
             let Some(oldest) = group
@@ -693,13 +821,13 @@ impl Budget {
                 .filter_map(|memo| memo.oldest_before(state))
                 .min()
             else {
-                self.exhausted.set(Some(state));
+                held.exhausted = Some(state);
                 return false;
             };
             for memo in group {
                 let (bytes, count) = memo.evict(oldest);
-                self.bytes.set(self.bytes.get() - bytes);
-                self.entries.set(self.entries.get() - count);
+                held.bytes -= bytes;
+                held.entries -= count;
             }
         }
         true
@@ -754,7 +882,7 @@ fn chart_bytes(chart: Option<&RefinedChart>) -> Option<u64> {
 }
 
 /// Exact solve inputs, including the sign of zero on every floating lane.
-#[derive(Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
 pub(super) struct InputKey(Vec<u64>);
 
 impl InputKey {
