@@ -2169,3 +2169,28 @@ Parsed by:
 | 0 | 8 | `values` | `u32[2]` | little | spec | values:u32[2] |
 | 8 | 24 | `lower` | `f64[3]` | little | spec | lower:f64[3] |
 | 32 | 24 | `upper` | `f64[3]` | little | spec | upper:f64[3] |
+
+## `shell_operands`
+
+Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `slot_0` | `subrecord` | little | spec | \| 0 \| Shell direction enumeration \| |
+| 1 | `slot_1` | `subrecord` | little | spec | \| 1 \| Removed-face collection \| |
+| 2 | `slot_2` | `subrecord` | little | spec | \| 2 \| Unequal-thickness selection list \| |
+
+## `pm_dc_thicken_controls_major20`
+
+Spec §13 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Property slots refer to independently typed records.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/thicken/controlled.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `negative_direction_slot_2` | `bool8` | little | spec | Slot 2 selects the negative direction |
+| 1 | `symmetric_total_thickness_slot_3` | `bool8` | little | spec | Slot 3 selects symmetric thickness |
+| 2 | `automatic_blending_slot_16` | `bool8` | little | spec | Slot 16 selects automatic blending |
