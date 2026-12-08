@@ -138,6 +138,8 @@ pub(crate) enum SldprtLossCode {
     PmiSwiftFaceDocumentTailAssumed,
     /// Feature history record has duplicate identity or unresolved references.
     HistoryIncompleteReferences,
+    /// Construction order uses Keywords where resolved objects are absent.
+    HistoryConstructionOrderAssumed,
     /// The stored marks do not fix the rollback position of the feature tree.
     HistoryRollbackUnread,
     /// A configuration stores states between features that its states
@@ -228,8 +230,21 @@ pub(crate) enum SldprtLossCode {
     SketchDimensionRepeated,
     /// Feature retains its native kind without a complete neutral operation.
     FeatureNativeKindRetained,
+    /// The attribute feature has no complete design operation.
+    FeatureAttributeNativeRetained,
+    /// The sketch-picture feature has no complete design operation.
+    FeatureSketchPictureNativeRetained,
+    /// The annotations feature has no complete design operation.
+    FeatureAnnotationsNativeRetained,
+    /// The weldment feature has no complete design operation.
+    FeatureWeldmentNativeRetained,
+    /// The coincident feature has no complete design operation.
+    FeatureCoincidentNativeRetained,
+    /// The imported-surface feature has no complete design operation.
+    FeatureImportedSurfaceNativeRetained,
     FeatureWrapScalarRetained,
     FeatureWrapInputsUnread,
+
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -791,6 +806,7 @@ impl SldprtLossCode {
             Self::PmiSwiftPresentationUnframed => "pmi.swift-presentation-unframed",
             Self::PmiSwiftFaceDocumentLayoutAssumed => "pmi.swift-face-document-layout-assumed",
             Self::PmiSwiftFaceDocumentTailAssumed => "pmi.swift-face-document-tail-assumed",
+            Self::HistoryConstructionOrderAssumed => "history.construction-order-assumed",
             Self::HistoryIncompleteReferences => "history.incomplete-references",
             Self::HistoryRollbackUnread => "history.rollback-unread",
             Self::HistoryStatesUnread => "history.states-unread",
@@ -822,6 +838,15 @@ impl SldprtLossCode {
             Self::FeatureWrapScalarRetained => "feature.wrap-scalar-retained",
             Self::FeatureWrapInputsUnread => "feature.wrap-inputs-unread",
             Self::FeatureNativeKindRetained => "feature.native-kind-retained",
+            Self::FeatureAttributeNativeRetained => "feature.attribute-native-retained",
+            Self::FeatureSketchPictureNativeRetained => "feature.sketch-picture-native-retained",
+            Self::FeatureAnnotationsNativeRetained => "feature.annotations-native-retained",
+            Self::FeatureWeldmentNativeRetained => "feature.weldment-native-retained",
+            Self::FeatureCoincidentNativeRetained => "feature.coincident-native-retained",
+            Self::FeatureImportedSurfaceNativeRetained => {
+                "feature.imported-surface-native-retained"
+            }
+
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
@@ -1109,9 +1134,9 @@ impl SldprtLossCode {
             Self::ContainerNoParasolidStream
             | Self::GeometryMeshBodyNotTransferred
             | Self::GeometryImportedBodiesNotTransferred => Severity::Error,
-            Self::HistoryApplicationNotTransferred | Self::HistoryApplicationNestingCut => {
-                Severity::Warning
-            }
+            Self::HistoryConstructionOrderAssumed
+            | Self::HistoryApplicationNotTransferred
+            | Self::HistoryApplicationNestingCut => Severity::Warning,
             Self::ConfigActiveIdentityUnresolved
             | Self::ConfigActivePartitionMismatch
             | Self::ConfigActivePartitionUnread
@@ -1165,6 +1190,12 @@ impl SldprtLossCode {
             | Self::FeatureWrapScalarRetained
             | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureAttributeNativeRetained
+            | Self::FeatureSketchPictureNativeRetained
+            | Self::FeatureAnnotationsNativeRetained
+            | Self::FeatureWeldmentNativeRetained
+            | Self::FeatureCoincidentNativeRetained
+            | Self::FeatureImportedSurfaceNativeRetained
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1546,6 +1577,7 @@ impl SldprtLossCode {
             | Self::PmiSemanticParseCapped
             | Self::PmiSwiftAnnotationUnsupported
             | Self::PmiSwiftFeatureWalkCapped
+            | Self::HistoryConstructionOrderAssumed
             | Self::HistoryIncompleteReferences
             | Self::HistoryRollbackUnread
             | Self::HistoryStatesUnread
@@ -1572,6 +1604,12 @@ impl SldprtLossCode {
             | Self::FeatureWrapScalarRetained
             | Self::FeatureWrapInputsUnread
             | Self::FeatureNativeKindRetained
+            | Self::FeatureAttributeNativeRetained
+            | Self::FeatureSketchPictureNativeRetained
+            | Self::FeatureAnnotationsNativeRetained
+            | Self::FeatureWeldmentNativeRetained
+            | Self::FeatureCoincidentNativeRetained
+            | Self::FeatureImportedSurfaceNativeRetained
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1836,6 +1874,7 @@ mod tests {
                 "pmi.swift-face-document-layout-assumed",
                 "pmi.swift-face-document-tail-assumed",
                 "history.incomplete-references",
+                "history.construction-order-assumed",
                 "history.rollback-unread",
                 "history.states-unread",
                 "history.rollback-mark-class-inferred",
@@ -1864,6 +1903,12 @@ mod tests {
                 "sketch.dimension-class-unknown",
                 "sketch.dimension-repeated",
                 "feature.native-kind-retained",
+                "feature.attribute-native-retained",
+                "feature.sketch-picture-native-retained",
+                "feature.annotations-native-retained",
+                "feature.weldment-native-retained",
+                "feature.coincident-native-retained",
+                "feature.imported-surface-native-retained",
                 "feature.wrap-scalar-retained",
                 "feature.wrap-inputs-unread",
                 "feature.split-body-operands-unread",

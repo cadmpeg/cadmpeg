@@ -1653,7 +1653,7 @@ The design reads a built circle in this order. A built circle that has the cente
 
 **Question.** Which plane holds a profile sketch whose profile object holds no `moCompRefPlane_c` record that the decoder reads as a plane? Does a component reference-plane record of the profile's own object with `3` or `2` at +122, or with the byte `fb` at +126, place the profile?
 
-**Known.** The object pointer at the end of a profile's `sgSketch` names its plane (`sldprt.md` §2.3). Where the profile writes that object in full, the record lies inside the profile object: a principal-plane component record names Top or Right by its selector, and the declared record with selector `3` names Front (`sldprt.md` §2). A profile object holds, of its own, a declared Front record, a principal-plane component record, a component reference-plane record (`sldprt.md` §2), a selector-0 record with a transform (below), several of these, or no record of this family. The component reference-plane record also has selector `0` and a transform; the two forms differ at +0, where the component reference-plane record stores the feature number of a datum plane and the selector-0 record stores `0`, `1` or `0x100ff`. The first three bind the profile (`sldprt.md` §2): the declared Front record and the principal-plane component record by the plane they name, and the component reference-plane record by its placement. Records of the component reference-plane layout also occur with `3` or `2` at +122, and with the byte `fb` or `f9` at +126 in place of the first `ff`. The decoder reads only component reference-plane records whose u32 at +122 is `4` and whose four bytes at +126 are `ff`, and places a profile by such a record of its own object. The profiles that hold a record with `3` or `2` at +122 are not consumed by a feature, and for most of them the B-rep holds no vertex at their points on either the record's frame or the frame the decoder gives. For the profiles that hold a record with `fb` at +126, the record's frame fits the B-rep of some better and of others worse than the frame the decoder gives. Whether such records place their profiles is open. The decoder reads no declared record in a feature-input lane that holds no class name `moCompRefPlane_c` (`sldprt.md` §2), and none whose object-kind byte is less than `0x65`; some declared Front records hold a smaller byte. The decoder places a profile whose own object holds only records it does not read, or none, by the record of the preceding object or the lane default. In the profiles whose stream an archive walk reads to the profile's end, each plane pointer the walk reads is a record of the profile's own object or a plane written in place (feature number `-1`). Counted by B-rep vertices at the sketch points, shifted along the normal by the lengths of the features that consume the sketch, some sketches placed on the Front plane by the record of the preceding object or the lane default lie on more vertices on the Top or the Right plane. For a revolved profile whose axis lies in both the Front and the Top plane, the revolved faces are the same on either plane, and the vertex count does not decide the plane.
+**Known.** A profile-local declared `moFaceRefPlnData_c` fixed frame supplies its face support before an inherited plane reference. Class-reference forms remain open (EV-130). The object pointer at the end of a profile's `sgSketch` names its plane (`sldprt.md` §2.3). Where the profile writes that object in full, the record lies inside the profile object: a principal-plane component record names Top or Right by its selector, and the declared record with selector `3` names Front (`sldprt.md` §2). A profile object holds, of its own, a declared Front record, a principal-plane component record, a component reference-plane record (`sldprt.md` §2), a selector-0 record with a transform (below), several of these, or no record of this family. The component reference-plane record also has selector `0` and a transform; the two forms differ at +0, where the component reference-plane record stores the feature number of a datum plane and the selector-0 record stores `0`, `1` or `0x100ff`. The first three bind the profile (`sldprt.md` §2): the declared Front record and the principal-plane component record by the plane they name, and the component reference-plane record by its placement. Records of the component reference-plane layout also occur with `3` or `2` at +122, and with the byte `fb` or `f9` at +126 in place of the first `ff`. The decoder reads only component reference-plane records whose u32 at +122 is `4` and whose four bytes at +126 are `ff`, and places a profile by such a record of its own object. The profiles that hold a record with `3` or `2` at +122 are not consumed by a feature, and for most of them the B-rep holds no vertex at their points on either the record's frame or the frame the decoder gives. For the profiles that hold a record with `fb` at +126, the record's frame fits the B-rep of some better and of others worse than the frame the decoder gives. Whether such records place their profiles is open. The decoder reads no declared record in a feature-input lane that holds no class name `moCompRefPlane_c` (`sldprt.md` §2), and none whose object-kind byte is less than `0x65`; some declared Front records hold a smaller byte. The decoder places a profile whose own object holds only records it does not read, or none, by the record of the preceding object or the lane default. In the profiles whose stream an archive walk reads to the profile's end, each plane pointer the walk reads is a record of the profile's own object or a plane written in place (feature number `-1`). Counted by B-rep vertices at the sketch points, shifted along the normal by the lengths of the features that consume the sketch, some sketches placed on the Front plane by the record of the preceding object or the lane default lie on more vertices on the Top or the Right plane. For a revolved profile whose axis lies in both the Front and the Top plane, the revolved faces are the same on either plane, and the vertex count does not decide the plane.
 
 The selector-0 record matches the principal-plane component record of `sldprt.md` §2 from +4 through its transform: the u32 at +4 is `0`, the selector is `0`, the matrix-present byte is `1`, and a row-major f64 matrix, a translation and the homogeneous scale `1` follow. The u32 at +0 is `0`, `1` or `0x100ff`; that it is a feature number is open. The byte at +126 is `fb`, the byte of the declared record's trailer, where the principal-plane component record has the sentinel `ffffffff`, in every such record whose u32 at +0 is `1` or `0x100ff` and in some whose u32 at +0 is `0`; whether that trailer belongs to this record is open. Its extent is open: 138 bytes by the extent of the principal-plane component record, 139 by that of the declared record. Read as the frame whose axes are the columns of the matrix `M` and whose origin is `-M * t` for the translation `t`, the inverse of the transform as for the component transform of `sldprt.md` §2, the record's frame fits more B-rep vertices or faces than the Front plane for more sketches than it fits fewer; with `t` read as the origin, it fits fewer for more sketches than it fits more. Whether the record names the profile's plane is open.
 
@@ -1908,6 +1908,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save an extrusion with a sketch picture and a selected contour. Change the profile sketch and then the contour selection separately. Compare the extrusion archive pointers, compact selections, and sketch object references.
 
+### EV-180. Construction order outside the resolved object roster
+
+**Question.** Which record gives construction order for Keywords features with no unique object-name record in the active configuration’s ResolvedFeatures?
+
+**Known.** Keywords stores feature elements with identifiers and parent links. ResolvedFeatures stores object names with object identities in byte order. A source identity selects a unique object name; a unique display name supplies a secondary match. Features outside this roster keep their Keywords sibling slots. Sibling features follow roster order; a parent and its nested features occupy one contiguous ordinal run. An absent or conflicting active configuration roster retains Keywords order and charges history.construction-order-assumed for histories with at least two features. Unmatched features without a fixed metadata slot, and all shared roster claims, retain their sibling slots and charge the count. The active configuration index selects the roster. A non-empty roster admits fixed Keywords sibling slots for established lights-and-cameras folder, ambient light, directional light, and exploded-view metadata roles with no object-name candidate. The equivalence of Config-0 to an unresolved active configuration is unknown.
+
+**Need.** A part with a suppressed feature and two configurations, saved with each configuration active, with the Keywords order and the object-name rosters compared.
+
 ### EV-80. CAM member record dispatch
 
 **Question.** Which record schemas delimit the machine, stock, setup, tool, operation, and motion fields of the CAM members?
@@ -1980,6 +1988,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.
 
+### EV-88. Compact mate-list class map
+
+**Question.** Which class-map count precedes a compact mate list?
+
+**Known.** The compact header holds a u16 mate count. A new-class tag follows it. It carries no initial class-map count. Declared mate classes and their parameters remain readable. Class references need the preceding archive map.
+
+**Need.** Save an assembly with two coincident mates, add a distance mate, and compare the class declarations and references in the configuration and its mate list.
+
 ### EV-60. Wrap scalar meaning and operands
 
 **Question.** Which wrap control supplies the scalar, and which records identify its effect, sketch, and face?
@@ -1989,6 +2005,53 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Need.** Save a cylindrical face and one sketch with emboss, deboss, and scribe effects. Change the depth and document length unit separately. Compare the scalar and operand records.
 
 **Note.** The decoder retains the scalar as the native `StoredWrapScalar` property and charges `feature.wrap-scalar-retained`. An unmatched record or ambiguous owner charges `feature.wrap-inputs-unread`.
+### EV-95. Attribute operation
+
+**Question.** How do attribute records bind their definition and values to a design target?
+
+**Known.** A Keywords feature can carry the `Attribute` type without a source identifier or a bound input class. Its native feature record retains its attributes and child content.
+
+**Need.** Create an attribute with one integer, real, and text field. Attach it to a face, change one field, and compare the Keywords records and input objects.
+
+### EV-96. Sketch picture operation
+
+**Question.** Which references complete the sketch picture placement and image binding?
+
+**Known.** The `moSketchBitmapData_c` object carries six f64 values, two pixel dimensions, a name, and checked constant words. The `moSketchBitmap_c` object links the feature to that data object; further references follow.
+
+**Need.** Insert a picture in a sketch. Change its origin, scale, angle, and image separately. Compare the data object and following references.
+
+### EV-97. Classless annotations container
+
+**Question.** Which stored relation identifies an annotations container without its native class?
+
+**Known.** The `moDetailCabinet_c` class identifies the annotations container. A Keywords `Annotations` type alone does not state that class or its child ownership.
+
+**Need.** Save a part with one annotation and one user folder. Change the annotation folder membership and compare the Keywords identifiers, native classes, and parent links.
+
+### EV-98. Weldment operation
+
+**Question.** Which records bind the weldment root to its members and settings?
+
+**Known.** The `moWeldmentFeature_c` record contains the common feature and checked u32 words `0` and `1`. Those words do not specify member profiles or member paths.
+
+**Need.** Create a weldment with one member. Change the member profile and path separately and compare the root and child records.
+
+### EV-99. Coincident operation
+
+**Question.** Which stored references and flags define the coincident feature operands?
+
+**Known.** A Keywords `Coincident` feature can bind to `moMateCoincident`. The type token does not specify the operand geometry, alignment, or coordinate frame.
+
+**Need.** Create a coincident relation between two planar faces. Reverse alignment, change one operand, and compare the operand references and flags.
+
+### EV-100. Imported reference surface operation
+
+**Question.** Which face and edge identities define the imported surface result?
+
+**Known.** The `moRefSurface_c` record contains face and edge identity-hop lists, a fixed byte region, and a `moPMarkRecord_c`. The lists do not establish a complete design operation without a result binding.
+
+**Need.** Create an imported surface with two faces. Change one source face and compare the identity hops, result-body binding, and mark record.
 
 ### EV-150. Hole Wizard end condition
 
@@ -2013,6 +2076,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** A mirror has an independent plane operand. The compact plane-reference forms provide a source identifier. A unique source that selects an earlier reference-plane feature supplies a coincident construction input. A plane frame without a resolved source retains the frame and charges the unread-operand loss.
 
 **Need.** A mirror about a principal plane and a mirror about an offset datum plane, each saved before and after a change of the selected plane; compare the plane operands and the datum source identifiers.
+
+### EV-130. Profile face-plane class references
+
+**Question.** Which class-reference records supply a profile face frame when the profile has no local `moFaceRefPlnData_c` class declaration?
+
+**Known.** A local `moFaceRefPlnData_c` declaration can precede a 97-byte frame with an origin in metres, a unit normal, marker byte `1`, and two orthogonal unit in-plane axes. The frame supplies the profile support before an inherited principal-plane reference. The decoder reads this declared form. A class reference requires the archive class table to identify the frame body.
+
+**Need.** Save face-supported sketches with repeated face-plane data classes, change the support face, and compare the class references and frame bodies.
 
 ### EV-145. Addressed Draft wrapper roles
 
