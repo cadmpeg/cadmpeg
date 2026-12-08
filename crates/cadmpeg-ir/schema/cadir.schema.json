@@ -4164,7 +4164,11 @@
               "const": "thin"
             },
             "thickness": {
-              "description": "The wall's thickness and where it lies.",
+              "description": "The wall's thickness and where it lies. Where `start` is stated, the\nwall from an extrude's origin to the span's end.",
+              "$ref": "#/$defs/Thickness"
+            },
+            "start": {
+              "description": "The wall from an extrude's origin to the span's start, on a span whose\nstart is not at the origin. `None` gives the whole result the\n`thickness` wall.",
               "$ref": "#/$defs/Thickness"
             },
             "ends": {

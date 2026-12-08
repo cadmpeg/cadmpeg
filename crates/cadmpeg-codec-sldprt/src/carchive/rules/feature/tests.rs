@@ -1,8 +1,8 @@
 use super::{
-    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end,
-    cut_list_sort_head, cutlist, declared_class_start, detailcabinet, dimtol, display_object_at,
-    displaydim, drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem,
-    is_turn_block, long_head_zeros, named_object_has_id, named_object_start, next_display_object,
+    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end, cutlist,
+    declared_class_start, detailcabinet, dimtol, display_object_at, displaydim,
+    drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem, is_turn_block,
+    long_head_zeros, named_object_has_id, named_object_start, next_display_object,
     next_named_object, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
     turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
@@ -262,41 +262,6 @@ fn a_cut_list_tail_cut_short_by_the_stream_end_is_not_a_tail() {
     let mut bytes = cut_list_tail(3);
     bytes.pop();
     assert!(!with_reader(&bytes, at_cut_list_tail));
-}
-
-const SORT_OPTIONS: &[u8] = b"\xff\xff\x01\x00\x16\x00moCutListSortOptions_c";
-/// A cut-list sort head with `word` and `six` as its six bytes, then `next`.
-fn sort_head(word: u32, six: [u8; 6], next: &[u8]) -> Vec<u8> {
-    let mut bytes = word.to_le_bytes().to_vec();
-    bytes.extend(six);
-    bytes.extend(next);
-    bytes
-}
-
-#[test]
-fn a_cut_list_sort_head_holds_word_zero_or_one() {
-    for word in [0, 1] {
-        let bytes = sort_head(word, [0; 6], SORT_OPTIONS);
-        assert_eq!(with_reader(&bytes, cut_list_sort_head), Some(word));
-    }
-}
-
-#[test]
-fn a_cut_list_sort_head_with_another_word_is_not_a_head() {
-    let bytes = sort_head(2, [0; 6], SORT_OPTIONS);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
-}
-
-#[test]
-fn a_cut_list_sort_head_with_a_nonzero_byte_is_not_a_head() {
-    let bytes = sort_head(0, [0, 0, 0, 1, 0, 0], SORT_OPTIONS);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
-}
-
-#[test]
-fn twelve_zero_bytes_are_not_a_cut_list_sort_head() {
-    let bytes = sort_head(0, [0; 6], &[0, 0, 0x01, 0x80]);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
 }
 
 /// A `moSolidBodyFolder_c` feature with an empty block: an inline `moNodeName_c`
@@ -1874,6 +1839,7 @@ mod end_point_handle;
 mod extrusion_block;
 mod favourite_view;
 mod flat_pattern;
+mod folder_own_bytes;
 mod helix;
 mod hem;
 mod hem_bend;
