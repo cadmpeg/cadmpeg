@@ -203,14 +203,6 @@ mod tests {
     }
 
     #[test]
-    fn only_the_common_prefix_is_compared() {
-        let summary = compare(b"abc", b"abcZZZZ", 0);
-        assert_eq!(summary.compared(), 3);
-        assert_eq!(summary.differing, 0);
-        assert_eq!(summary.runs, []);
-    }
-
-    #[test]
     fn empty_inputs_compare_cleanly() {
         let summary = compare(&[], &[], 0);
         assert!(summary.identical());

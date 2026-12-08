@@ -159,11 +159,25 @@ impl<'a> Source<'a> {
                     "extrude"
                         | "revolve"
                         | "sweep"
+                        | "loft"
                         | "fillet"
                         | "chamfer"
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "moveFace"
+                        | "split"
+                        | "splitPart"
+                        | "deleteFace"
+                        | "linearPattern"
+                        | "circularPattern"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
                         | "offsetSurface"
                         | "extendSurface"
                         | "fill"
@@ -273,7 +287,7 @@ impl<'a> Source<'a> {
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Length, Scalar};
+    use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
@@ -314,6 +328,29 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("moveFace") => &[
+            ("offsetDistance", "OffsetDistance", Length),
+            ("translationDistance", "TranslationDistance", Length),
+            ("angle", "Angle", Angle),
+        ],
+        Some("linearPattern") => &[
+            ("distance", "Distance", Length),
+            ("distanceTwo", "SecondDistance", Length),
+            ("instanceCount", "Count", Count),
+            ("instanceCountTwo", "SecondCount", Count),
+        ],
+        Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
+        Some("transform") => &[
+            ("dx", "TranslationX", Length),
+            ("dy", "TranslationY", Length),
+            ("dz", "TranslationZ", Length),
+            ("angle", "AlongAngle", Angle),
+        ],
+        Some("thicken") => &[
+            ("thickness", "MidplaneThickness", Length),
+            ("thickness1", "FirstWallThickness", Length),
+            ("thickness2", "SecondWallThickness", Length),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
         Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
         Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
@@ -332,6 +369,11 @@ impl Source<'_> {
         let tag = |key| self.peek_tag(key);
         let flag = |key| self.peek_flag(key) == Ok(true);
         match (self.kind(), key) {
+            (Some("moveFace"), "offsetDistance") => {
+                tag("moveFaceType").unwrap_or("OFFSET") == "OFFSET"
+            }
+            (Some("moveFace"), "translationDistance") => tag("moveFaceType") == Some("TRANSLATE"),
+            (Some("moveFace"), "angle") => tag("moveFaceType") == Some("ROTATE"),
             (Some("extrude"), "depth") => tag("endBound") == Some("BLIND"),
             (Some("extrude"), "thickness") => tag("bodyType") == Some("THIN") && flag("midplane"),
             (Some("extrude"), "thickness1" | "thickness2") => {
@@ -385,6 +427,12 @@ impl Source<'_> {
                 features::tapped_standard(self.record)
                     && features::tap_through(self.record) != Ok(true)
             }
+            (Some("transform"), "dx" | "dy" | "dz") => {
+                tag("transformType") == Some("TRANSLATION_3D")
+            }
+            (Some("transform"), "angle") => tag("transformType") == Some("ROTATION"),
+            (Some("thicken"), "thickness") => flag("midplane"),
+            (Some("thicken"), "thickness1" | "thickness2") => !flag("midplane"),
             (Some("sweep"), "scaleFactor") => flag("hasScale"),
             (Some("sweep"), "turns" | "angle" | "pitch") => {
                 flag("hasTwist")
@@ -501,6 +549,7 @@ pub(super) fn project(
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(sources.features.len());
     let mut preceding = BTreeSet::new();
+    let mut seeds = BTreeSet::new();
     for source in &sources.features {
         let name = source.name.as_str();
         let feature = FeatureId::mint(source.id.as_str())
@@ -509,6 +558,7 @@ pub(super) fn project(
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,
+            seeds: &seeds,
             owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
@@ -582,6 +632,9 @@ pub(super) fn project(
         }
         if let FeatureOperation::Sketch(sketch) = &operation {
             preceding.insert(sketch.as_str().to_owned());
+        }
+        if projected && source.suppressed != Some(true) {
+            seeds.insert(source.id.clone());
         }
         let typed_operation = !matches!(
             operation,

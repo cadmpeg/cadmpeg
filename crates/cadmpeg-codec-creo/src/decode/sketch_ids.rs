@@ -191,8 +191,7 @@ pub(super) fn feature_definition_record_id(
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
-        || (definition.identity.schema_id().is_none()
-            && definition.identity.owner_feature_id().is_none())
+        || definition.identity.id() == 0
     {
         format!(
             "creo:featdefs:feature_definition#offset:{}",
@@ -217,8 +216,7 @@ pub(super) fn feature_sketch_record_id_in_scan(
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
-        || (definition.identity.schema_id().is_none()
-            && definition.identity.owner_feature_id().is_none())
+        || definition.identity.id() == 0
     {
         format!("creo:featdefs:sketch#offset:{}", definition.offset)
     } else {
@@ -237,8 +235,7 @@ pub(super) fn model_sketch_id(
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
-        || (definition.identity.schema_id().is_none()
-            && definition.identity.owner_feature_id().is_none());
+        || definition.identity.id() == 0;
     let text = if ambiguous {
         format!("creo:model:sketch#offset:{}", definition.offset)
     } else {

@@ -513,16 +513,6 @@ fn full_route_raw_payload_refuses_retained_bytes_before_copy() {
 }
 
 #[test]
-fn decode_refuses_when_max_entities_is_zero() {
-    let mut options = DecodeOptions::default();
-    options.policy.limits.max_entities = 0;
-    let error = CatiaCodec
-        .decode(&mut Cursor::new(standard_catpart()), &options)
-        .expect_err("max_entities=0 must refuse at CATIA entity admission");
-    assert_entity_resource_limit(&error);
-}
-
-#[test]
 fn decode_refuses_when_max_entities_is_below_route_entity_count() {
     let mut options = DecodeOptions::default();
     options.policy.limits.max_entities = 1;

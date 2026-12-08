@@ -84,6 +84,23 @@ fn classed_offset_plane_source_requires_exact_length_delimited_type() {
 }
 
 #[test]
+fn classed_offset_plane_source_must_name_a_known_plane() {
+    let mut payload = 1u32.to_le_bytes().to_vec();
+    payload.extend(b"\xff\xff\x01\x00\x1b\x00moFromSktEnt3IntSurfIdRep_c\x00\x00");
+    let known = HashSet::from([1, 3]);
+    let planes = HashSet::from([3]);
+    assert_eq!(
+        offset_plane_reference_source(&payload, &known, &planes, None),
+        None
+    );
+    payload[..4].copy_from_slice(&3u32.to_le_bytes());
+    assert_eq!(
+        offset_plane_reference_source(&payload, &known, &planes, None),
+        Some(3)
+    );
+}
+
+#[test]
 fn typed_offset_plane_reference_requires_one_known_plane_target() {
     let record = |source: u32, signature: [u8; 4], selector: u32| {
         let mut bytes = Vec::new();

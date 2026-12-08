@@ -3,7 +3,9 @@
 
 use cadmpeg_core::decode::u64_from_index;
 
+mod compact_through_all;
 pub(crate) mod through_all;
+pub(crate) mod walls;
 
 use super::legacy_class_397;
 use super::legacy_class_415;
@@ -154,6 +156,23 @@ pub(super) fn exact_extrude_prologue(
     reference_count_at: usize,
     reference_members: &[u32],
 ) -> Option<DesignExtrudePrologue> {
+    if class_tag == "323"
+        && paired_class_tag == "263"
+        && paired_at
+            .checked_sub(start)
+            .zip(reference_count_at.checked_sub(start))
+            .is_some_and(|(length, count)| {
+                compact_through_all::matches_frame(
+                    u64_from_index(length),
+                    u64_from_index(count),
+                    reference_members.len(),
+                )
+            })
+    {
+        if let Some(prologue) = compact_through_all::exact(bytes, start, reference_members) {
+            return Some(prologue);
+        }
+    }
     if paired_at
         .checked_sub(start)
         .zip(reference_count_at.checked_sub(start))

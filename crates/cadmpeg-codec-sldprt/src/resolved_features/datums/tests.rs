@@ -410,3 +410,29 @@ fn offset_plane_with_a_displayed_distance_is_reported() {
     assert_eq!(datums.offset_sides.displayed.count(), 1);
     assert_eq!(distance(&datums), 5.0);
 }
+
+/// A record that is no reference plane, at `ordinal`.
+fn folder_record(id: &str, source: u32, ordinal: u32) -> Feature {
+    Feature {
+        input_class: Some("moDetailCabinet_c".into()),
+        ..plane_record(id, source, ordinal, None)
+    }
+}
+
+#[test]
+fn offset_plane_does_not_bind_a_record_that_is_no_plane() {
+    let datums = read(
+        vec![
+            folder_record("folder", 1, 0),
+            plane_record("offset", 7, 1, Some("4mm")),
+        ],
+        [(
+            "offset",
+            Plane {
+                source: Some("folder".into()),
+                ..Plane::default()
+            },
+        )],
+    );
+    assert_eq!(datums.offsets["offset"].reference, None);
+}
