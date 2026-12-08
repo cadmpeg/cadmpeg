@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::f64::consts::TAU;
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use super::scalars::FeatureObjectNames;

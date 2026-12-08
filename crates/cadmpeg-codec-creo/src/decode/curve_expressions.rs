@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId as IrFeatureId, ParameterId};
 use cadmpeg_ir::geometry::procedural_curves::ProceduralCurveDefinition;
 use cadmpeg_ir::geometry::{Curve, CurveGeometry, ProceduralCurve, SolvedCurveGeometry};
 use cadmpeg_ir::ids::{CurveId, ProceduralCurveId};
@@ -147,8 +147,8 @@ fn curve_expression_helix_operation(
     Some(Operation::Helix(Helix {
         axis: HelixAxis::Placed {
             origin: *helix_payload.center(),
-            direction: cadmpeg_ir::features::geometry::FeatureDirection3::new(axis.get())?,
-            reference: cadmpeg_ir::features::geometry::FeatureDirection3::new(reference)?,
+            direction: cadmpeg_ir::units::NonzeroVector3::new(axis.get())?,
+            reference: cadmpeg_ir::units::NonzeroVector3::new(reference)?,
             radius: helix.radius,
             pitch: cadmpeg_ir::scalar::NonZeroLength::new(axial_pitch)?,
         },

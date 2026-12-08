@@ -5,11 +5,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::sum::{finite_dot, ExactSignedSum, ScaledValue};
 use crate::math::{Point2, Point3, Vector3};
 use crate::scalar::{FiniteReal, PositiveReal};
 use crate::units::UnitVector3;
+use crate::units::{FinitePoint3, FiniteVector3};
 
 /// A row-major affine transform applied to two-dimensional geometry.
 ///
@@ -402,8 +402,8 @@ impl Transform {
 #[cfg(test)]
 mod tests {
     use super::{PositiveReal, Transform, Transform2, TransformError};
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
     use crate::math::{Point3, Vector3};
+    use crate::units::{FinitePoint3, FiniteVector3};
     use cadmpeg_core::serde_erase::json;
 
     mod numeric;

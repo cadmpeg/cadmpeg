@@ -4,7 +4,7 @@ use crate::design::{PmDcUnitDimension, ReadParameter};
 use crate::test_support::root_part_ir;
 use cadmpeg_core::decode::{DecodeArena, DecodePolicy};
 use cadmpeg_core::serde_erase::json;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::scalar::{FiniteReal, Length};
 
 fn parameter(name: &str, text: &str, number: Option<f64>) -> ReadParameter {
@@ -70,7 +70,8 @@ fn parameter_reference_and_feature_owner_keep_identity() {
     let mut half = parameter("half", "width / (2 ul)", Some(5.0));
     half.dependencies.extend([width.id.clone()]);
     half.owner = Some(
-        cadmpeg_ir::features::FeatureId::mint("inventor:design:feature#sketch").expect("feature"),
+        cadmpeg_ir::design::ids::FeatureId::mint("inventor:design:feature#sketch")
+            .expect("feature"),
     );
     let ir = project_parameters(&[width.clone(), half.clone()]);
     let p = &ir.design.parameters[0];
@@ -216,27 +217,9 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     use crate::record_identity::{Located, RecordTypeId};
     use crate::test_support::sheet_metal::list;
 
-    let length = || {
-        cadmpeg_ir::features::parameters::ParameterValue::Length(Length::new(1.0).expect("length"))
-    };
-    let (first, first_legacy) = crate::feature::fillet::tests::parameter(4, length());
-    let (second, second_legacy) = crate::feature::fillet::tests::parameter(5, length());
-    let read = |raw: &crate::design::PmDcParameter,
-                legacy: &cadmpeg_ir::features::parameters::DesignParameter| {
-        ReadParameter {
-            id: legacy.id.clone(),
-            owner: legacy.owner.clone(),
-            source_ordinal: legacy.ordinal,
-            closure_ordinal: legacy.ordinal,
-            name: legacy.name.clone(),
-            expression: legacy.expression.clone(),
-            dependencies: Vec::new(),
-            dimension: PmDcUnitDimension::Length,
-            number: Some(FiniteReal::new(1.0).expect("cache")),
-            symbol: None,
-            native_ref: raw.id(),
-        }
-    };
+    let length = || crate::design::ParameterValue::Length(Length::new(1.0).expect("length"));
+    let (first, first_read) = crate::feature::fillet::tests::parameter(4, length());
+    let (second, second_read) = crate::feature::fillet::tests::parameter(5, length());
     let table = |ordinal, members: &[u32]| {
         let payload: PmDcParameterTablePayload = json::from_value(cadmpeg_core::json!({
             "save_version_major": 29, "header_value": 0, "header_id": 0,
@@ -254,7 +237,7 @@ fn a_parameter_is_placed_by_its_table_member_list() {
     };
     let positions = |tables: &[_]| {
         let mut ir = root_part_ir();
-        let admitted = [read(&first, &first_legacy), read(&second, &second_legacy)];
+        let admitted = [first_read.clone(), second_read.clone()];
         let arena = DecodeArena::new();
         let policy = DecodePolicy::service();
         let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &policy).expect("context");
@@ -274,7 +257,7 @@ fn a_parameter_is_placed_by_its_table_member_list() {
             .iter()
             .map(|parameter| (parameter.id.clone(), parameter.position))
             .collect::<BTreeMap<_, _>>();
-        (by_id[&first_legacy.id], by_id[&second_legacy.id])
+        (by_id[&first_read.id], by_id[&second_read.id])
     };
     assert_eq!(positions(&[table(9, &[6, 5])]), (Some(1), Some(0)));
     assert_eq!(positions(&[table(9, &[6]), table(10, &[5])]), (None, None));

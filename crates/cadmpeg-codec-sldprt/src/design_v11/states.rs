@@ -27,9 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use cadmpeg_core::decode::{
-    DecodeContext, LimitScope, ResourceDimension, ResourceFailure, ResourceLimit,
-};
+use cadmpeg_core::decode::{DecodeContext, LimitScope, ResourceDimension, ResourceLimit};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::configuration::DesignConfiguration;
 use cadmpeg_ir::design::dimension::Dimension;
@@ -37,13 +35,13 @@ use cadmpeg_ir::design::evaluation::{
     Evaluation, EvaluationStatus, StateBase, StateContent, StateDelta,
 };
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::{ConfigurationId, FeatureId};
 use cadmpeg_ir::design::ids::{ContainerId, EvaluationId};
 use cadmpeg_ir::design::names::NameEntry;
 use cadmpeg_ir::design::ops::body::PatternInstances;
 use cadmpeg_ir::design::ops::surface::MeshKind;
 use cadmpeg_ir::design::refs::{EntityRef, Evaluated, Member, Position};
 use cadmpeg_ir::document::{CadIr, Topology};
-use cadmpeg_ir::features::{ConfigurationId, FeatureId};
 use cadmpeg_ir::ids::{BodyId, Identity, ProductDefinitionId};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::schema::{EntityKind, EntitySchema};
@@ -243,20 +241,41 @@ pub(super) fn retired_records(
     Ok(retired)
 }
 
+/// The id of each record of `geometry` that the state of a body of `bodies`
+/// holds and the state of `kept` does not, with the position in `bodies` of
+/// the first body whose state holds it.
+pub(crate) fn unstated_records(
+    ctx: &DecodeContext<'_>,
+    geometry: &Topology,
+    bodies: &[BodyId],
+    kept: &[BodyId],
+) -> Result<BTreeMap<String, usize>, CodecError> {
+    let reach = Reach::new(ctx, geometry)?;
+    let kept = reach.state_ids(ctx, kept)?;
+    let mut records = BTreeMap::new();
+    for (position, body) in bodies.iter().enumerate() {
+        for id in reach.state_ids(ctx, std::slice::from_ref(body))? {
+            if !kept.contains(id) {
+                records.entry(id.to_owned()).or_insert(position);
+            }
+        }
+    }
+    Ok(records)
+}
+
 fn admit_state(ctx: &DecodeContext<'_>, base_depth: u64) -> Result<(), CodecError> {
     let limit = ctx.policy().limits.max_state_chain_depth;
     if base_depth < limit {
         return Ok(());
     }
-    Err(ResourceLimit {
-        scope: LimitScope::Session,
-        dimension: ResourceDimension::RecursionDepth,
-        reason: ResourceFailure::BudgetExceeded,
+    Err(ResourceLimit::budget_exceeded(
+        ResourceDimension::RecursionDepth,
         limit,
-        used: base_depth,
-        additional: 1,
-        operation: "SolidWorks evaluation-chain depth",
-    }
+        base_depth,
+        1,
+        "SolidWorks evaluation-chain depth",
+    )
+    .with_scope(LimitScope::Session)
     .into())
 }
 

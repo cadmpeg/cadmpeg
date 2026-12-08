@@ -45,7 +45,7 @@ fn a_partial_face_is_left_out_and_its_solid_is_written_as_a_valid_sheet() {
     assert_eq!(geometry.edges.len(), ir.geometry.edges.len());
     assert_eq!(geometry.surfaces.len(), ir.geometry.surfaces.len() - 1);
     assert_eq!(geometry.bodies[0].kind, BodyKind::Sheet);
-    let report = crate::validate::validate_neutral(&written, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&written).unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
     let messages = messages(&losses);
     assert_eq!(messages.len(), 2, "{messages:?}");
@@ -71,7 +71,7 @@ fn a_marked_region_lists_its_shells_and_keeps_every_face() {
     );
     assert_eq!(geometry.faces.len(), ir.geometry.faces.len());
     assert_eq!(geometry.bodies[0].kind, BodyKind::Sheet);
-    let report = crate::validate::validate_neutral(&written, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&written).unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
     assert_eq!(messages(&losses).len(), 1);
 }
@@ -96,7 +96,7 @@ fn a_dropped_face_opens_its_solid_into_a_valid_sheet() {
     assert_eq!(geometry.surfaces.len(), ir.geometry.surfaces.len() - 1);
     assert_eq!(geometry.shells.len(), ir.geometry.shells.len());
     assert_eq!(geometry.bodies[0].kind, BodyKind::Sheet);
-    let report = crate::validate::validate_neutral(&written, Vec::new()).unwrap();
+    let report = crate::validate::validate_neutral(&written).unwrap();
     assert!(report.is_ok(), "{:?}", report.findings);
 }
 

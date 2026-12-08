@@ -20,6 +20,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::names::{CodecName, NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::assembly::RigidGroup;
 use cadmpeg_ir::design::ops::shared::{
@@ -27,20 +28,17 @@ use cadmpeg_ir::design::ops::shared::{
     JointOffset,
 };
 use cadmpeg_ir::design::options::{NativeOption, NativeOptions};
-use cadmpeg_ir::design::projection::fields::{Field, ModelFeatureField};
-use cadmpeg_ir::design::projection::restated::Restater;
 use cadmpeg_ir::design::selection::{
     Anchor, DefinitionRef, Members, OccurrencePath, OrderedSelection, PathStep, PickContext,
     PickTarget, Picked, Picks, Selection, StepRef,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::{OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::products::{JointId, Occurrence, ProductDefinition};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 
 use crate::design::assembly::operand_keys::OperandKeys;
@@ -242,8 +240,7 @@ impl<'a> Inputs<'a> {
 /// Restate each joint feature of `features`, a scope's features, from the
 /// joint its scope record binds. `owner` is the scope's definition. A
 /// feature that does not restate keeps its operation, and a loss names it. A
-/// rigid group states every joint of its scope. Returns each feature that
-/// gives up its component.
+/// rigid group states every joint of its scope.
 ///
 /// A feature keeps its component. Where the connector paths do not start at
 /// a component other than the scope's definition and do start at the
@@ -255,7 +252,7 @@ pub(super) fn project(
     owner: &ProductDefinitionId,
     inputs: &Inputs<'_>,
     losses: &mut Vec<LossNote>,
-) -> Vec<FeatureId> {
+) {
     let definitions = features
         .iter()
         .map(|feature| {
@@ -272,7 +269,6 @@ pub(super) fn project(
     let mut unprojected = Vec::new();
     let mut assumed = Vec::new();
     let mut unframed = Vec::new();
-    let mut cleared_features = Vec::new();
     for feature in features.iter_mut() {
         if !matches!(
             feature.definition.operation,
@@ -323,7 +319,6 @@ pub(super) fn project(
         };
         if cleared {
             feature.component = None;
-            cleared_features.push(feature.id.clone());
         }
         if matches!(&operation, FeatureOperation::Joint(design) if !design.connectors.iter().all(framed))
         {
@@ -362,18 +357,43 @@ pub(super) fn project(
             assumed.join(", ")
         )));
     }
-    cleared_features
 }
 
-/// State in `model` that each of `features`, as [`project`] returns them,
-/// gives up its component.
-pub(super) fn record(model: &mut cadmpeg_ir::document::Model, features: Vec<FeatureId>) {
-    for feature in features {
-        model.restated_mut().record(
-            feature.as_str(),
-            Restater::Record(feature.as_str().to_owned()),
-            vec![ModelFeatureField::ProductDefinition.key()],
-        );
+/// Give each `Assemble` feature of `stored` the suppression its joint's
+/// motion record stores, where its scope tail or the active configuration
+/// states none.
+pub(super) fn motion_suppression(
+    stored: &mut [crate::design::features::Feature<'_>],
+    motions: &[crate::records::feature::joint_motion::DesignJointMotion],
+    losses: &mut Vec<LossNote>,
+) {
+    for feature in stored {
+        let Some(stream) = crate::ids::native_stream(&feature.scope.id) else {
+            continue;
+        };
+        let Some(activation) = crate::design::assembly::assemble_joint_activation(
+            feature.scope,
+            crate::design::assembly::scope_joint_motion(feature.scope, stream, motions),
+        ) else {
+            continue;
+        };
+        let motion = activation.suppressed.value;
+        match feature
+            .scope
+            .stated_suppression()
+            .or(feature.scope.configured_suppression)
+        {
+            Some(stated) => {
+                if stated != motion {
+                    losses.push(F3dLossCode::AssemblyJointSuppressionConflict.note(format!(
+                        "scope {} states suppression {stated} and its motion record {motion} at byte {}; the stated suppression is kept.",
+                        feature.scope.id, activation.suppressed.offset
+                    )));
+                }
+                feature.suppressed = stated;
+            }
+            None => feature.suppressed = motion,
+        }
     }
 }
 

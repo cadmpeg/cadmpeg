@@ -12,9 +12,9 @@ use super::{
     SpatialSketchEntity,
 };
 use crate::design::dimensions::DimensionConstraintInputs;
-use crate::design::feature_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::design::features::Feature;
 use crate::design::sketch_project::SketchProjectInputs;
+use crate::design::sketch_project::{SpatialProfileSearch, SPATIAL_PROFILE_SEARCH_WORK};
 use crate::records::dimensions::{
     DesignDimensionAnnotationFrame, DesignDimensionLocusGroup, DesignDimensionLocusPair,
     DesignDimensionPresentationFrame, DesignDimensionRecipeRecord,

@@ -6,10 +6,10 @@ use super::{
     TessellationTextureAssignment, TessellationTriangleGroup, TessellationWire,
     TextureCoordinateAddressing, TextureCoordinates,
 };
-use crate::features::geometry::{FinitePoint3, FiniteVector3};
 use crate::math::{Point3, Vector3};
 use crate::scalar::NonNegativeReal;
 use crate::units::{FinitePoint2, UnitVector3};
+use crate::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_core::serde_erase::json;
 
 fn square() -> Vec<Point3> {
@@ -733,7 +733,7 @@ fn a_channel_states_its_addressing_by_name() {
 
 #[test]
 fn a_tessellation_holds_its_admitted_mesh_and_takes_an_admitted_replacement() {
-    use crate::features::geometry::{FinitePoint3, FiniteVector3};
+    use crate::units::{FinitePoint3, FiniteVector3};
 
     let base = mesh();
     let normals = vec![Vector3::new(0.0, 0.0, 1.0); base.vertex_count()];
@@ -900,7 +900,7 @@ fn a_tessellation_writes_the_state_it_names_and_refuses_a_null_one() {
     value.state = Some(crate::design::refs::StateRef {
         configuration: None,
         of: crate::design::refs::Evaluated::Tool(
-            crate::features::FeatureId::mint("test:design:feature#3").unwrap(),
+            crate::design::ids::FeatureId::mint("test:design:feature#3").unwrap(),
         ),
     });
     let wire = json::to_value(&value).unwrap();

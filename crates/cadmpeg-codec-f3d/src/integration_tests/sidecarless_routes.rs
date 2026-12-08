@@ -8,10 +8,10 @@ use std::io::{Cursor, Write};
 use cadmpeg_ir::codec::write::{EncodeInput, Encoder};
 use cadmpeg_ir::codec::{Codec, DecodeOptions};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, PlanarCurve};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::ExportReport;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::CadIr;
 
 use crate::test_support::configuration_table::{

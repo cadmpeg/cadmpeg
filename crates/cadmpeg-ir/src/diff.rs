@@ -8,7 +8,8 @@
 //! tolerance and its caveats, including that the relation is not transitive:
 //! every verdict here concerns exactly the two documents passed in.
 //!
-//! The comparison covers tolerances, every model and native arena, and
+//! The comparison covers fragment, tolerances, up axis, scope, every geometry,
+//! model, design, process, and native arena, and
 //! [`crate::document::SourceMeta`] — the source format id, all dialect layers,
 //! and its attributes, where a codec records the program version, the object
 //! count, and the rest of what it read out of the container.
@@ -54,6 +55,7 @@ pub struct AttributeChange {
 /// Changes in the two documents' source metadata.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[non_exhaustive]
 pub struct SourceDiff {
     /// `(left, right)` source format ids, present only when they differ.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -195,6 +197,7 @@ where
 /// A modified entity and its differing top-level fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[non_exhaustive]
 pub struct ModifiedEntity {
     /// Diff key of the entity, as produced by the arena's key function.
     pub id: String,
@@ -206,9 +209,10 @@ pub struct ModifiedEntity {
 /// Compared arena: a registered arena, the design's name table, or a native
 /// namespace arena.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ArenaKind {
     /// An arena declared by `arena_registry!`.
-    Model(ArenaName),
+    Registered(ArenaName),
     /// The name table of the design, serialized as `design.names`, keyed by
     /// entity id.
     DesignNames,
@@ -237,7 +241,7 @@ impl ArenaKind {
 impl fmt::Display for ArenaKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Model(name) => f.write_str(name.as_str()),
+            Self::Registered(name) => f.write_str(name.as_str()),
             Self::DesignNames => f.write_str(DESIGN_NAMES),
             Self::Native { format, name } => write!(f, "native.{format}.{name}"),
         }
@@ -247,7 +251,7 @@ impl fmt::Display for ArenaKind {
 impl PartialEq<str> for ArenaKind {
     fn eq(&self, other: &str) -> bool {
         match self {
-            Self::Model(name) => name.as_str() == other,
+            Self::Registered(name) => name.as_str() == other,
             Self::DesignNames => other == DESIGN_NAMES,
             Self::Native { format, name } => {
                 other
@@ -285,8 +289,9 @@ impl JsonSchema for ArenaKind {
 /// Changes within one entity arena.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[non_exhaustive]
 pub struct ArenaDiff {
-    /// Arena name, matching the field name in [`crate::CadIr`] (e.g. `"faces"`).
+    /// Arena name; design and process arenas use their home and field name.
     pub kind: ArenaKind,
     /// Diff keys of entities present only in the right-hand document.
     pub added: Vec<String>,
@@ -298,6 +303,7 @@ pub struct ArenaDiff {
 
 /// Structural changes between two IR documents.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct IrDiff {
     /// `(left, right)` tolerances, present only when the two documents' tolerances differ.
     pub tolerance_change: Option<(crate::units::Tolerances, crate::units::Tolerances)>,
@@ -309,6 +315,8 @@ pub struct IrDiff {
     /// `(left, right)` scopes, present only when the two documents hold
     /// different classes.
     pub scope_change: Option<(ContentScope, ContentScope)>,
+    /// `(left, right)` fragment flags, present when they differ.
+    pub fragment_change: Option<(bool, bool)>,
     /// Source-metadata changes, including the informational digest section.
     pub source: SourceDiff,
     /// Per-arena diffs, one entry per arena compared.
@@ -316,12 +324,13 @@ pub struct IrDiff {
 }
 
 impl IrDiff {
-    /// Returns `true` when neither tolerances, scope, source metadata, nor
+    /// Returns `true` when neither fragment, tolerances, up axis, scope, source metadata, nor
     /// any arena differ.
     pub fn is_empty(&self) -> bool {
         self.tolerance_change.is_none()
             && self.up_axis_change.is_none()
             && self.scope_change.is_none()
+            && self.fragment_change.is_none()
             && self.source.is_empty()
             && self.per_arena.iter().all(|arena| {
                 arena.added.is_empty() && arena.removed.is_empty() && arena.modified.is_empty()
@@ -347,6 +356,8 @@ struct IrDiffWriteWire<'a> {
     )>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope_change: &'a Option<(ContentScope, ContentScope)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fragment_change: &'a Option<(bool, bool)>,
     source: &'a SourceDiff,
     per_arena: &'a [ArenaDiff],
 }
@@ -358,6 +369,7 @@ impl Serialize for IrDiff {
             tolerance_change: &self.tolerance_change,
             up_axis_change: &self.up_axis_change,
             scope_change: &self.scope_change,
+            fragment_change: &self.fragment_change,
             source: &self.source,
             per_arena: &self.per_arena,
         }
@@ -458,7 +470,7 @@ macro_rules! define_diff_arenas {
     ($( $field:ident: $element:ty, $class:ident, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?; )*) => {
         fn diff_arenas(left: &CadIr, right: &CadIr) -> Vec<ArenaDiff> {
             vec![$(arena(
-                ArenaKind::Model(crate::document::arena_name!($field, $class, $home)),
+                ArenaKind::Registered(crate::document::arena_name!($field, $class, $home)),
                 &left.$home.$field,
                 &right.$home.$field,
                 crate::schema::ArenaRecord::record_identity,
@@ -609,6 +621,8 @@ pub fn diff(left: &CadIr, right: &CadIr) -> IrDiff {
         tolerance_change,
         up_axis_change,
         scope_change,
+        fragment_change: (left.fragment != right.fragment)
+            .then_some((left.fragment, right.fragment)),
         source: diff_source(left, right),
         per_arena,
     }
@@ -628,7 +642,7 @@ mod tests {
         let mut right = left.clone();
         let moved = right.geometry.points[0].position().get();
         right.geometry.points[0].set_position(
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(
+            crate::units::FinitePoint3::new(crate::math::Point3::new(
                 moved.x + 1.0,
                 moved.y,
                 moved.z,
@@ -710,10 +724,8 @@ mod tests {
         );
         let moved = right.geometry.points[index].position().get();
         right.geometry.points[index].set_position(
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(
-                after, moved.y, moved.z,
-            ))
-            .expect("a finite position is a point"),
+            crate::units::FinitePoint3::new(crate::math::Point3::new(after, moved.y, moved.z))
+                .expect("a finite position is a point"),
         );
 
         assert_ne!(
@@ -787,6 +799,24 @@ mod tests {
         assert!(diff(&left, &left).scope_change.is_none());
     }
 
+    #[test]
+    fn fragment_change_is_a_difference() {
+        let left = unit_cube().expect("valid unit cube fixture");
+        let mut right = left.clone();
+        right.fragment = !left.fragment;
+        let result = diff(&left, &right);
+        assert_eq!(
+            result.fragment_change,
+            Some((left.fragment, right.fragment))
+        );
+        assert!(!result.is_empty());
+        assert_eq!(
+            json::to_value(&result).expect("diff serializes")["fragment_change"],
+            cadmpeg_core::json!([left.fragment, right.fragment])
+        );
+        assert!(diff(&left, &left).is_empty());
+    }
+
     /// A change with physical meaning stays reported. A relative `1.0e-6` on a
     /// coordinate is six orders above the tolerance.
     #[test]
@@ -796,7 +826,7 @@ mod tests {
         let index = scaled_point(&left);
         let point = right.geometry.points[index].position().get();
         right.geometry.points[index].set_position(
-            crate::features::geometry::FinitePoint3::new(crate::math::Point3::new(
+            crate::units::FinitePoint3::new(crate::math::Point3::new(
                 point.x.mul_add(1.0e-6, point.x),
                 point.y,
                 point.z,

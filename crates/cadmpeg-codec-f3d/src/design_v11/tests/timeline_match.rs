@@ -62,13 +62,19 @@ fn an_item_takes_the_feature_that_the_order_places_at_its_position() {
     let own = scope(STREAM, DesignFeatureKind::Extrude, 10);
     let mut stored = crate::design::features::read(
         std::slice::from_ref(&origin),
-        &[((STREAM, 501), 1)].into_iter().collect(),
+        &crate::design::feature_project::scope_order::ScopeOrder {
+            positions: [((STREAM, 501), 1)].into_iter().collect(),
+            ..Default::default()
+        },
         &[],
         &mut Vec::new(),
     );
     stored.extend(crate::design::features::read(
         std::slice::from_ref(&own),
-        &[((STREAM, 10), 0)].into_iter().collect(),
+        &crate::design::feature_project::scope_order::ScopeOrder {
+            positions: [((STREAM, 10), 0)].into_iter().collect(),
+            ..Default::default()
+        },
         &[],
         &mut Vec::new(),
     ));

@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::construction::{
@@ -13,6 +14,7 @@ use cadmpeg_ir::design::construction::{
 };
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::body::{
     Combine, DeleteFaces, Heal, Kept, PieceForm, Split, SplitMethod, SplitMode, SplitTool,
     ToolExtension,
@@ -29,8 +31,6 @@ use cadmpeg_ir::design::selection::{
     Selection, SelectionRule, SetSelection, Unordered,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::operation_settings::BooleanKind;
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Length, PositiveLength};
@@ -66,6 +66,7 @@ pub(super) struct Source<'a> {
     places: &'a HashMap<String, OwnerPlace>,
     /// The component that the feature belongs to, where the feature names one.
     pub(super) component: Option<&'a ProductDefinitionId>,
+    pub(super) cut_occurrence: Option<&'a cadmpeg_ir::ids::OccurrenceId>,
     pub(super) unread: Vec<&'static str>,
     unstated: Vec<&'static str>,
     marks: Vec<(&'static str, Exactness)>,
@@ -372,6 +373,14 @@ impl<'a> Source<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Inputs<'a> {
+    pub(super) parameters: &'a [&'a DesignParameter],
+    pub(super) scopes: &'a [DesignParameterScope],
+    pub(super) places: &'a HashMap<String, OwnerPlace>,
+    pub(super) transfers: &'a HashMap<FeatureId, cadmpeg_ir::ids::OccurrenceId>,
+}
+
 /// State the operation of each feature of `features` that the timeline left
 /// unresolved or native and whose operands the decoder read. The operation
 /// states every operand that was read, and the feature is marked where another
@@ -380,11 +389,15 @@ pub(super) fn project(
     ctx: &DecodeContext<'_>,
     features: &mut [Feature],
     read: &Read<'_>,
-    parameters: &[&DesignParameter],
-    scopes: &[DesignParameterScope],
-    places: &HashMap<String, OwnerPlace>,
+    inputs: Inputs<'_>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(Vec<Mark>, BTreeSet<FeatureId>), CodecError> {
+    let Inputs {
+        parameters,
+        scopes,
+        places,
+        transfers,
+    } = inputs;
     let mut marks = Vec::new();
     let mut incomplete = BTreeSet::new();
     let mut by_id = HashMap::new();
@@ -416,6 +429,7 @@ pub(super) fn project(
             parameters,
             places,
             component: feature.component.as_ref(),
+            cut_occurrence: transfers.get(&feature.id),
             unread: Vec::new(),
             unstated: Vec::new(),
             marks: Vec::new(),
@@ -541,6 +555,9 @@ fn operation(
         DesignScopePayload::ComponentInsert(_)
         | DesignScopePayload::CopyPaste(_)
         | DesignScopePayload::DerivedInstance(_) => super::place::place(source),
+        DesignScopePayload::Native(_) if scope.kind_name() == "CutPaste" => {
+            super::place::place(source)
+        }
         DesignScopePayload::BaseFeature(stored) => stored::base(stored.as_ref(), source),
         DesignScopePayload::BaseMeshFeature => stored::meshes(source),
         DesignScopePayload::Form => stored::form(source),
@@ -595,7 +612,9 @@ fn operation(
         DesignScopePayload::Move(Some(stored)) => Some(bodies::move_bodies(stored, source)),
         DesignScopePayload::Modify(Some(stored)) => Some(bodies::modify(stored, source)),
         DesignScopePayload::Align(Some(stored)) => bodies::align(stored, source),
-        DesignScopePayload::MoveFace(Some(stored)) => Some(bodies::move_faces(stored, source)),
+        DesignScopePayload::MoveFace(Some(stored)) => {
+            Some(super::move_faces::move_faces(Some(stored), source))
+        }
         DesignScopePayload::Scale(Some(stored)) => Some(bodies::scale(stored, source)),
         DesignScopePayload::RemoveBody => Some(bodies::remove_bodies(source)),
         DesignScopePayload::OffsetFaces(stored) => {
@@ -624,6 +643,16 @@ fn operation(
         DesignScopePayload::SilhouetteSplit(Some(stored)) => {
             Some(surfaces::silhouette(stored, source))
         }
+        DesignScopePayload::Rib(Some(stored)) => Some(super::rib::rib(
+            stored,
+            cadmpeg_ir::design::ops::swept::RibGrowth::InPlane,
+            source,
+        )),
+        DesignScopePayload::Web(Some(stored)) => Some(super::rib::rib(
+            stored,
+            cadmpeg_ir::design::ops::swept::RibGrowth::Normal,
+            source,
+        )),
         DesignScopePayload::ReverseNormal(stored) => {
             Some(surfaces::reverse_normal(stored.as_ref(), source))
         }
@@ -888,36 +917,25 @@ fn split(
     }))
 }
 
-/// The tool that `group` selects: the plane of its one construction plane, else
-/// its members. The stored choice to extend the tool does not change a split by
-/// a plane, so there it is a source setting.
+/// The tool that `group` selects: the plane of its one datum or principal
+/// entity, else its members. The stored choice to extend the tool does not
+/// change a split by a plane, so there it is a source setting.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
-    use cadmpeg_ir::design::selection::PickTarget;
     const OPERAND: &str = "the splitting tool";
     let picks = source.read.members(source.scope, group);
-    if let [Picked {
-        target: PickTarget::Datum { .. },
-        ..
-    }] = picks.as_slice()
-    {
+    if let Some(plane) = plane_tool(&picks, source, OPERAND) {
         if let Some(extend) = extend {
             source_settings.insert(
                 cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
                 NativeOption::Bool(Dimension::Literal(extend)),
             );
         }
-        return SplitTool::Plane(Box::new(construction(
-            vec![input(
-                source.selection(picks, OPERAND),
-                Some((Subject::Whole, Relation::Coincident)),
-            )],
-            None,
-        )));
+        return plane;
     }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
@@ -929,6 +947,29 @@ fn split_tool(
             }
         }),
     }
+}
+
+/// The plane of a tool that picks one datum or principal entity alone.
+pub(super) fn plane_tool(
+    picks: &[Picked],
+    source: &mut Source<'_>,
+    operand: &'static str,
+) -> Option<SplitTool> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    let [Picked {
+        target: PickTarget::Datum { .. } | PickTarget::Principal { .. },
+        ..
+    }] = picks
+    else {
+        return None;
+    };
+    Some(SplitTool::Plane(Box::new(construction(
+        vec![input(
+            source.selection(picks.to_vec(), operand),
+            Some((Subject::Whole, Relation::Coincident)),
+        )],
+        None,
+    ))))
 }
 
 /// A split of bodies stores its tool group before its target group.

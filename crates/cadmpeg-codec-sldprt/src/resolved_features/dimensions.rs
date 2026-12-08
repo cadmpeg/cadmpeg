@@ -35,9 +35,9 @@ use crate::records::{
 };
 use cadmpeg_core::decode::id_from_index;
 use cadmpeg_core::decode::View;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::sketches::SketchEntityId;
 use std::collections::{HashMap, HashSet};
 
 const EPS_DIMENSIONS_PROJECT_RELATION_POINT_DIMENSIONED_CIRCLES_E8: f64 = 1.0e-8;
@@ -734,7 +734,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
         sketches_by_feature.insert(native, sketch);
     }
     let ownership = owned_relation_parameters(nodes, parameters, lanes);
-    let mut parameters_by_id = HashMap::<&cadmpeg_ir::features::ParameterId, _>::new();
+    let mut parameters_by_id = HashMap::<&cadmpeg_ir::design::ids::ParameterId, _>::new();
     let mut parameter_key_bytes = 0usize;
     for parameter in parameters {
         parameter_key_bytes = parameter_key_bytes.max(parameter.id.as_str().len());
@@ -948,7 +948,7 @@ pub(crate) fn project_dimensioned_sketch_geometry(
                 continue;
             };
             let sketch_text = sketch.as_str().to_owned();
-            let Ok(sketch_id) = cadmpeg_ir::sketches::SketchId::mint(sketch_text) else {
+            let Ok(sketch_id) = cadmpeg_ir::design::ids::SketchId::mint(sketch_text) else {
                 continue;
             };
             let native_ref = carrier.marker.id().to_string();
@@ -992,7 +992,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
         sketches_by_feature.insert(native_ref, sketch);
     }
     let ownership = owned_relation_parameters(nodes, parameters, lanes);
-    let mut parameters_by_id = HashMap::<&cadmpeg_ir::features::ParameterId, _>::new();
+    let mut parameters_by_id = HashMap::<&cadmpeg_ir::design::ids::ParameterId, _>::new();
     for parameter in parameters {
         parameters_by_id.contains_key(&parameter.id);
         parameters_by_id.insert(&parameter.id, parameter);
@@ -1137,7 +1137,7 @@ pub(crate) fn project_relation_point_dimensioned_circles(
                 continue;
             };
             let sketch_id = sketch.as_str().to_owned();
-            let Ok(sketch_id) = cadmpeg_ir::sketches::SketchId::mint(sketch_id) else {
+            let Ok(sketch_id) = cadmpeg_ir::design::ids::SketchId::mint(sketch_id) else {
                 continue;
             };
             let native_ref = marker.id().to_string();
@@ -1337,7 +1337,7 @@ fn radial_dimension_radius(parameter: &crate::design_read::parameters::Parameter
 fn reconcile_direct_circle_dimension_carriers(
     entities: &mut Vec<SketchEntity>,
     sketch: Option<&mut Sketch>,
-    sketch_id: &cadmpeg_ir::sketches::SketchId,
+    sketch_id: &cadmpeg_ir::design::ids::SketchId,
     feature: &str,
     inputs: &MarkerCircleInputs<'_>,
 ) {
@@ -1538,10 +1538,10 @@ fn append_marker_circle(
 }
 
 fn copy_marker_circle_sketch_id(
-    id: &cadmpeg_ir::sketches::SketchId,
-) -> Result<cadmpeg_ir::sketches::SketchId, cadmpeg_core::CodecError> {
+    id: &cadmpeg_ir::design::ids::SketchId,
+) -> Result<cadmpeg_ir::design::ids::SketchId, cadmpeg_core::CodecError> {
     let text = id.as_str().to_owned();
-    cadmpeg_ir::sketches::SketchId::mint(text).map_err(|_| {
+    cadmpeg_ir::design::ids::SketchId::mint(text).map_err(|_| {
         cadmpeg_core::CodecError::malformed("invalid SLDPRT marker circle sketch identity")
     })
 }
@@ -1557,7 +1557,7 @@ struct FeatureLaneMarkers<'a> {
 /// each sketch feature, gathered once in parameter, lane and stream order.
 struct MarkerCircleInputs<'a> {
     radial_dimensions: HashMap<
-        &'a cadmpeg_ir::features::FeatureId,
+        &'a cadmpeg_ir::design::ids::FeatureId,
         Vec<(&'a crate::design_read::parameters::Parameter, f64)>,
     >,
     markers: HashMap<&'a str, Vec<FeatureLaneMarkers<'a>>>,
@@ -1623,7 +1623,7 @@ impl<'a> MarkerCircleInputs<'a> {
 
     fn radial_dimensions(
         &self,
-        feature: &cadmpeg_ir::features::FeatureId,
+        feature: &cadmpeg_ir::design::ids::FeatureId,
     ) -> &[(&'a crate::design_read::parameters::Parameter, f64)] {
         self.radial_dimensions
             .get(feature)
@@ -1678,8 +1678,8 @@ impl<'a> MarkerCircleInputs<'a> {
 /// The first sketch with this id.
 fn sketch_at<'s>(
     sketches: &'s mut [Sketch],
-    positions: &HashMap<cadmpeg_ir::sketches::SketchId, usize>,
-    id: &cadmpeg_ir::sketches::SketchId,
+    positions: &HashMap<cadmpeg_ir::design::ids::SketchId, usize>,
+    id: &cadmpeg_ir::design::ids::SketchId,
 ) -> Option<&'s mut Sketch> {
     sketches.get_mut(*positions.get(id)?)
 }

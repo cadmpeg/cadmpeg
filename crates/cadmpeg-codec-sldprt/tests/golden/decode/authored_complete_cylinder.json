@@ -686,16 +686,6 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "00_11"
         },
-        "sldprt:brep:coedge#seam:10:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_periodic_seam"
-        },
-        "sldprt:brep:coedge#seam:10:1": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_periodic_seam"
-        },
         "sldprt:brep:curve#70": {
           "offset": 99,
           "stream": "Contents/Config-0-Partition",
@@ -705,11 +695,6 @@
           "offset": 198,
           "stream": "Contents/Config-0-Partition",
           "tag": "compact_curve"
-        },
-        "sldprt:brep:curve#seam:10": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_periodic_seam"
         },
         "sldprt:brep:edge#40": {
           "offset": 414,
@@ -721,11 +706,6 @@
           "stream": "Contents/Config-0-Partition",
           "tag": "00_10"
         },
-        "sldprt:brep:edge#seam:10": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_periodic_seam"
-        },
         "sldprt:brep:face#10": {
           "offset": 297,
           "stream": "Contents/Config-0-Partition",
@@ -735,26 +715,6 @@
           "offset": 336,
           "stream": "Contents/Config-0-Partition",
           "tag": "00_0f"
-        },
-        "sldprt:brep:pcurve#cylinder:30": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_cylindrical_pcurve"
-        },
-        "sldprt:brep:pcurve#cylinder:31": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_cylindrical_pcurve"
-        },
-        "sldprt:brep:pcurve#cylinder:seam:10:0": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_cylindrical_pcurve"
-        },
-        "sldprt:brep:pcurve#cylinder:seam:10:1": {
-          "offset": 0,
-          "stream": "Contents/Config-0-Partition",
-          "tag": "derived_cylindrical_pcurve"
         },
         "sldprt:brep:point#60": {
           "offset": 534,

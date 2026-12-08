@@ -227,12 +227,8 @@ fn a_validation_error_in_the_written_document_is_record_invalid() {
     let point = &mut ir.geometry.points[0];
     let at = point.position().get();
     point.set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-            at.x + 1.0,
-            at.y,
-            at.z,
-        ))
-        .unwrap(),
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(at.x + 1.0, at.y, at.z))
+            .unwrap(),
     );
     let losses = plan_losses(&ir);
     assert!(loss(&losses, "record.invalid").is_some(), "{losses:#?}");
@@ -245,7 +241,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
     use cadmpeg_ir::design::parameter::{DesignParameter, ParameterDefinition, ParameterValue};
     let mut ir = written_cube();
     ir.design.parameters.push(DesignParameter {
-        id: cadmpeg_ir::features::ParameterId::mint("other:design:parameter#unset").unwrap(),
+        id: cadmpeg_ir::design::ids::ParameterId::mint("other:design:parameter#unset").unwrap(),
         scope: cadmpeg_ir::ids::ProductDefinitionId::mint("other:model:definition#part").unwrap(),
         owner: None,
         position: None,
@@ -262,7 +258,7 @@ fn an_error_of_a_design_rule_writes_the_part_with_a_loss() {
         source_settings: std::collections::BTreeMap::default(),
         native_ref: None,
     });
-    let report = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(
         report.findings.iter().any(|finding| {
             finding.severity >= cadmpeg_ir::report::Severity::Error
@@ -373,7 +369,7 @@ fn validation_errors_outside_the_geometry_and_history_arenas_and_without_a_recor
         name: "a".into(),
         values: Vec::new(),
     });
-    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir, Vec::new()).unwrap();
+    let mut validation = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
     validation.findings.clear();
     for (entity, message) in [
         (Some(attribute), "attribute finding"),

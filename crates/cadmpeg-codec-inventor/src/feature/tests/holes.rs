@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Hole forms, center selections, and extent projection.
 
+use crate::design::{ParameterValue, ReadParameter};
 use crate::feature::hole;
 use crate::feature::operation::{
     operands::{Hole, HoleEnd, HoleHead},
     Operation,
 };
 use crate::feature::tests::{
-    inventory, neutral_parameter, raw_parameter, reference, reference_list, references, segment,
-    test_feature, test_header, test_label, test_projection_index, test_property, with_record,
+    cache, inventory, neutral_parameter, raw_parameter, reference, reference_list, references,
+    segment, test_feature, test_header, test_label, test_projection_index, test_property,
+    with_record,
 };
 use crate::feature::{
     PmDcFeature, PmDcFeatureEnumFamily, PmDcFeatureLabel, PmDcFeatureProperty,
@@ -20,7 +22,6 @@ use crate::record_identity::Located;
 use crate::test_support::test_fixtures::content;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::parameters::{DesignParameter, ParameterValue};
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length};
 
@@ -34,7 +35,7 @@ const DIRECTION_TYPE: [u8; 16] = [
 
 struct HoleFixture {
     parameters: Vec<crate::design::PmDcParameter>,
-    values: Vec<DesignParameter>,
+    values: Vec<ReadParameter>,
     properties: Vec<PmDcFeatureProperty>,
     transform: crate::sketch::PmDcTransform,
     direction: crate::sketch::PmDcDirection,
@@ -380,15 +381,21 @@ fn spotface_uses_a_flat_recess_and_retains_its_form() {
 #[test]
 fn spotface_drill_point_angles_require_an_interior_angle() {
     let mut fixture = HoleFixture::new(3, 11, 1);
-    fixture.values[5].value = Some(ParameterValue::Angle(
-        Angle::new(1.0).expect("finite test angle"),
-    ));
+    cache(
+        &mut fixture.values[5],
+        Some(ParameterValue::Angle(
+            Angle::new(1.0).expect("finite test angle"),
+        )),
+    );
     let hole = fixture.project(&[]).expect("drilled spotface projection");
     assert!(matches!(hole.head, HoleHead::CounterboreDrilled { tip, .. } if tip.get() == 1.0));
     for angle in [-1.0, std::f64::consts::PI] {
-        fixture.values[5].value = Some(ParameterValue::Angle(
-            Angle::new(angle).expect("finite test angle"),
-        ));
+        cache(
+            &mut fixture.values[5],
+            Some(ParameterValue::Angle(
+                Angle::new(angle).expect("finite test angle"),
+            )),
+        );
         assert!(fixture.project(&[]).is_none());
     }
 }
@@ -460,16 +467,22 @@ fn invalid_center_graphs_stay_native() {
 fn invalid_recess_dimensions_and_unresolved_boolean_stay_native() {
     for (parameter, value) in [(3, 0.0), (3, -1.0)] {
         let mut fixture = HoleFixture::new(3, 11, 5);
-        fixture.values[parameter].value = Some(ParameterValue::Length(
-            Length::new(value).expect("finite test length"),
-        ));
+        cache(
+            &mut fixture.values[parameter],
+            Some(ParameterValue::Length(
+                Length::new(value).expect("finite test length"),
+            )),
+        );
         assert!(fixture.project(&[]).is_none());
     }
     // Preserve the invalid pair as read; design admission decides whether it can be expressed.
     let mut fixture = HoleFixture::new(3, 11, 5);
-    fixture.values[2].value = Some(ParameterValue::Length(
-        Length::new(2.0).expect("finite test length"),
-    ));
+    cache(
+        &mut fixture.values[2],
+        Some(ParameterValue::Length(
+            Length::new(2.0).expect("finite test length"),
+        )),
+    );
     let hole = fixture.project(&[]).expect("the hole is stated");
     assert!(
         matches!(hole.head, HoleHead::Counterbore { diameter, .. } if diameter.get() == hole.diameter.get())
@@ -606,9 +619,12 @@ fn fixed_depth_holes_require_positive_depth() {
         let mut fixture = HoleFixture::new(0, extent_type, 1);
         assert!(fixture.project(&[]).is_some());
         for depth in [0.0, -1.0] {
-            fixture.values[1].value = Some(ParameterValue::Length(
-                Length::new(depth).expect("finite test length"),
-            ));
+            cache(
+                &mut fixture.values[1],
+                Some(ParameterValue::Length(
+                    Length::new(depth).expect("finite test length"),
+                )),
+            );
             assert!(fixture.project(&[]).is_none());
         }
     }
@@ -713,4 +729,166 @@ fn center_property(items: PmDcReferenceList) -> PmDcFeatureProperty {
     property.identity.type_id =
         crate::record_identity::RecordTypeId::from_bytes(hole::CENTERS_TYPE);
     property
+}
+
+#[test]
+fn projects_generated_hole() {
+    let raw_parameters = (70..76).map(raw_parameter).collect::<Vec<_>>();
+    let neutral_parameters = [
+        ParameterValue::Length(Length::new(5.0).expect("finite length fixture")),
+        ParameterValue::Length(Length::new(20.0).expect("finite length fixture")),
+        ParameterValue::Length(Length::new(9.0).expect("finite length fixture")),
+        ParameterValue::Length(Length::new(3.0).expect("finite length fixture")),
+        ParameterValue::Angle(Angle::new(1.5).expect("finite angle fixture")),
+        ParameterValue::Angle(Angle::new(2.0).expect("finite angle fixture")),
+    ]
+    .into_iter()
+    .zip(&raw_parameters)
+    .map(|(value, raw)| neutral_parameter(raw, value))
+    .collect::<Vec<_>>();
+    let transform = Located::new(
+        crate::sketch::PmDcTransformPayload {
+            save_version_major: 16,
+            header: test_header(),
+            prefix_present: false,
+            matrix: crate::compact_matrix::CompactMatrix::try_from_rows(
+                0,
+                0,
+                [
+                    [1.0, 0.0, 0.0, 1.0],
+                    [0.0, 1.0, 0.0, 2.0],
+                    [0.0, 0.0, 1.0, 3.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ],
+            )
+            .expect("finite explicit matrix fixture"),
+        },
+        crate::record_identity::RecordTypeId::try_from(
+            "184d8790d011f8d10008cabc0663dc09".to_owned(),
+        )
+        .expect("test GUID"),
+        segment().clone(),
+        60,
+    );
+    let direction = Located::new(
+        crate::sketch::PmDcDirectionPayload {
+            save_version_major: 16,
+            header: test_header(),
+            entity_flags: 0,
+            parameter: cadmpeg_ir::scalar::FiniteReal::ZERO,
+            extension: None,
+            direction: [
+                cadmpeg_ir::scalar::FiniteReal::ZERO,
+                cadmpeg_ir::scalar::FiniteReal::ZERO,
+                cadmpeg_ir::scalar::FiniteReal::ONE.negated(),
+            ],
+        },
+        crate::record_identity::RecordTypeId::try_from(
+            "40df52ced011d0d20008ccbc0663dc09".to_owned(),
+        )
+        .expect("test GUID"),
+        segment().clone(),
+        61,
+    );
+    let properties = vec![
+        test_property(
+            1,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Hole,
+                type_value: 3,
+                value: 2,
+            },
+        ),
+        test_property(
+            2,
+            PmDcFeaturePropertyKind::Enumeration {
+                family: PmDcFeatureEnumFamily::Extent,
+                type_value: 11,
+                value: 5,
+            },
+        ),
+        test_property(
+            3,
+            PmDcFeaturePropertyKind::Boolean {
+                name: String::new(),
+                name_value: 0,
+                value: false,
+            },
+        ),
+        test_property(
+            4,
+            PmDcFeaturePropertyKind::Placement {
+                transform: reference(61),
+                point: reference(90),
+                value: reference(91),
+            },
+        ),
+        test_property(
+            5,
+            PmDcFeaturePropertyKind::References {
+                family: PmDcFeatureReferenceFamily::ObjectCollection,
+                items: reference_list(&[7]),
+            },
+        ),
+        test_property(
+            6,
+            PmDcFeaturePropertyKind::SurfaceBody {
+                body: reference(30),
+            },
+        ),
+    ];
+    let feature = test_feature(
+        100,
+        25,
+        &[
+            (0, 1),
+            (1, 70),
+            (2, 71),
+            (3, 72),
+            (4, 73),
+            (5, 74),
+            (6, 75),
+            (8, 60),
+            (9, 2),
+            (16, 61),
+            (17, 3),
+            (21, 4),
+            (24, 5),
+        ],
+    );
+    let label = test_label(100, 9, HOLE_CLASS_ID, &[]);
+    let index = test_projection_index(
+        &properties,
+        &raw_parameters,
+        &neutral_parameters,
+        &[],
+        &[],
+        std::slice::from_ref(&direction),
+        std::slice::from_ref(&transform),
+        &[],
+    );
+    let arena = DecodeArena::new();
+    let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
+        .expect("projection context");
+    crate::feature::project_hole(&ctx, &feature, &label, &index)
+        .expect("hole candidate")
+        .expect("hole projection");
+    let operations = index.operations.borrow();
+    let Some(crate::feature::operation::Operation::Hole(hole)) = operations.get(&feature.id())
+    else {
+        panic!("hole")
+    };
+    assert!(
+        matches!(hole.head, crate::feature::operation::operands::HoleHead::CounterboreDrilled { diameter, depth, tip }
+        if diameter.get() == 9.0 && depth.get() == 3.0 && tip.get() == 2.0)
+    );
+    assert_eq!(hole.diameter.get(), 5.0);
+    assert!(
+        matches!(hole.points.as_slice(), [point] if matches!(point.get(), Point3 { x: 10.0, y: 20.0, z: 30.0 }))
+    );
+    assert!(matches!(hole.direction.as_raw(), Vector3 { z: 1.0, .. }));
+    assert!(matches!(
+        hole.end,
+        crate::feature::operation::operands::HoleEnd::ThroughAll
+    ));
 }

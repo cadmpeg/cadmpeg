@@ -15,7 +15,6 @@ use crate::design::selection::OccurrencePath;
 use crate::design::units::UnitSystem;
 use crate::document::SourceMeta;
 use crate::ids::{BodyId, Identity, OccurrenceId, ProductDefinitionId};
-use crate::sketches::SketchId;
 use crate::transform::Transform;
 
 crate::ids::id_type!(
@@ -135,11 +134,6 @@ pub struct ProductDefinition {
         deserialize_with = "deserialize_default_representation"
     )]
     pub default_representation: Option<RepresentationRef>,
-    /// The sketches of the model's sketch arena that the definition owns.
-    /// The list names records of that arena and, like it, stays out of the
-    /// CADIR wire.
-    #[serde(skip)]
-    pub sketches: Vec<SketchId>,
     /// The unit system the definition's source document is authored and
     /// displayed in.
     #[serde(
@@ -200,7 +194,6 @@ impl ProductDefinition {
             instance_bodies: Vec::new(),
             representations: None,
             default_representation: None,
-            sketches: Vec::new(),
             units: None,
             general_tolerance: None,
             unstated: None,
@@ -246,7 +239,6 @@ impl ProductDefinition {
             && self.instance_bodies.is_empty()
             && self.representations.is_none()
             && self.default_representation.is_none()
-            && self.sketches.is_empty()
             && self.units.is_none()
             && self.general_tolerance.is_none()
             && self.active.is_none()
@@ -267,7 +259,7 @@ pub fn stated_definitions(
 /// The definitions other than the root that no occurrence of `model`
 /// places and that the document stores: each is a top-level definition of
 /// its output (§3.4, Encode sets).
-pub fn unplaced_definitions(
+pub(crate) fn unplaced_definitions(
     model: &crate::document::Model,
 ) -> impl Iterator<Item = &ProductDefinition> {
     let placed: std::collections::BTreeSet<&ProductDefinitionId> = model
@@ -435,6 +427,13 @@ pub struct Occurrence {
         deserialize_with = "deserialize_visible"
     )]
     pub visible: Option<bool>,
+    /// Whether the source leaves the instance out of the bill of materials.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_excluded_from_bom"
+    )]
+    pub excluded_from_bom: Option<bool>,
     /// The content of the prototype the occurrence shows. `None` means the
     /// source does not state it: the prototype's default representation,
     /// else its full content.
@@ -477,6 +476,7 @@ impl Occurrence {
             transform,
             suppressed: None,
             visible: None,
+            excluded_from_bom: None,
             representation: None,
             overrides: Vec::new(),
             name: None,
@@ -591,38 +591,6 @@ pub struct InstanceBodies {
 mod tests {
     mod root;
     mod wire;
-    use cadmpeg_core::serde_erase::json;
-
-    #[test]
-    fn a_blank_selection_id_has_no_wire_spelling() {
-        assert!(
-            json::from_value::<crate::features::evaluation::SelectionMember>(
-                cadmpeg_core::json!({"kind": "face", "id": "   "})
-            )
-            .is_err()
-        );
-        assert!(
-            json::from_value::<crate::features::evaluation::SelectionMember>(
-                cadmpeg_core::json!({"kind": "face", "id": " a "})
-            )
-            .is_ok()
-        );
-        let topology = |id: &str| {
-            cadmpeg_core::json!({
-                "id": "test:model:feature-result#1",
-                "output_of": "test:test:feature#1",
-                "members": [{"kind": "face", "id": id}],
-            })
-        };
-        assert!(
-            json::from_value::<crate::features::evaluation::FeatureResultTopology>(topology("   "))
-                .is_err()
-        );
-        assert!(
-            json::from_value::<crate::features::evaluation::FeatureResultTopology>(topology(" a "))
-                .is_ok()
-        );
-    }
 }
 
 #[cfg(test)]
@@ -663,6 +631,7 @@ cadmpeg_core::named_optional_field!(deserialize_stamp, NonBlankString, "stamp");
 cadmpeg_core::named_optional_field!(deserialize_object, NonBlankString, "object");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
 cadmpeg_core::named_optional_field!(deserialize_suppressed<T>, T, "suppressed");
+cadmpeg_core::named_optional_field!(deserialize_excluded_from_bom<T>, T, "excluded_from_bom");
 cadmpeg_core::named_optional_field!(deserialize_transform<T>, T, "transform");
 cadmpeg_core::named_optional_field!(deserialize_visible<T>, T, "visible");
 cadmpeg_core::named_optional_field!(deserialize_generated_from, GeneratedFrom, "generated_from");

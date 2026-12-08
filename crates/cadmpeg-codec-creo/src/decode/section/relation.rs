@@ -3,9 +3,9 @@
 
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::ParameterId;
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveAngle, PositiveReal};
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 
 use crate::decode::sketch::axis::SectionAxis;
 
@@ -420,8 +420,8 @@ impl SectionRelation {
 mod tests {
     use super::{LocusPair, SectionLocus, SectionRelation, SectionRelationKind};
     use cadmpeg_core::CodecError;
+    use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
     use cadmpeg_ir::scalar::{Angle, Length, PositiveReal};
-    use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId};
 
     fn entity(index: u32) -> SketchEntityId {
         SketchEntityId::mint(format!("creo:test:sketch_entity#{index}")).expect("identity grammar")

@@ -87,6 +87,7 @@ pub(crate) struct State {
     live_faces: BTreeSet<String>,
     edges: BTreeMap<String, Value>,
     complete_vertices: bool,
+    vertices: BTreeSet<String>,
 }
 pub(crate) struct Inputs<'a> {
     bundle: &'a Bundle<'a>,
@@ -346,6 +347,26 @@ impl<'a> Inputs<'a> {
             "featureId",
         )?
         .to_owned())
+    }
+
+    /// The body-producing feature `creator` comes strictly before the feature `later`,
+    /// and each id names exactly one feature.
+    pub(crate) fn created_before(&self, creator: &str, later: &str) -> bool {
+        let position = |native: &str| {
+            let mut at = self.features.iter().enumerate().filter(|(_, feature)| {
+                feature.get("featureId").and_then(Value::as_str) == Some(native)
+            });
+            match (at.next(), at.next()) {
+                (Some((index, _)), None) => Some(index),
+                _ => None,
+            }
+        };
+        match (position(creator), position(later)) {
+            (Some(creator), Some(later)) => {
+                creator < later && self.body_features.binary_search(&creator).is_ok()
+            }
+            _ => false,
+        }
     }
 
     /// The feature id names exactly one feature before `ordinal`.
@@ -731,6 +752,7 @@ fn load(
         live_faces,
         edges,
         complete_vertices,
+        vertices,
     })
 }
 
@@ -949,6 +971,22 @@ impl State {
         }
         Ok(())
     }
+    pub(in crate::reader) fn plane_operand(&self, id: &str) -> Option<&'static str> {
+        if self.faces.contains_key(id) {
+            return self.face_frame(id).ok().map(|_| "plane");
+        }
+        if let Some(edge) = self.edges.get(id) {
+            return Some(
+                if edge.pointer("/curve/type").and_then(Value::as_str) == Some("LINE") {
+                    "line"
+                } else {
+                    "curve"
+                },
+            );
+        }
+        self.vertices.contains(id).then_some("point")
+    }
+
     pub(crate) fn face_frame(&self, face_id: &str) -> Mapping<Value> {
         let face = self
             .faces
@@ -998,6 +1036,7 @@ impl State {
             faces: BTreeMap::new(),
             live_faces: BTreeSet::new(),
             complete_vertices: true,
+            vertices: BTreeSet::new(),
             edges: edges
                 .into_iter()
                 .filter_map(|edge| Some((edge.get("id")?.as_str()?.to_owned(), edge)))

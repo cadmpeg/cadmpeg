@@ -24,8 +24,7 @@ cadmpeg_core::named_optional_field!(deserialize_extended, DesignThreadExtended, 
 cadmpeg_core::named_optional_field!(deserialize_full_length, bool, "full_length");
 cadmpeg_core::named_optional_field!(deserialize_right_handed, bool, "right_handed");
 
-/// Fields that the extended Thread prefix and the extended standard
-/// construction marker state.
+/// Fields that the extended Thread prefix and its construction state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct DesignThreadExtended {
@@ -40,7 +39,7 @@ pub(crate) struct DesignThreadExtended {
         deserialize_with = "deserialize_full_length"
     )]
     pub(crate) full_length: Option<bool>,
-    /// Whether an extended standard thread is right-handed.
+    /// Whether the thread is right-handed.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -363,7 +362,7 @@ impl TryFrom<String> for DesignThreadNominalSize {
     fn try_from(text: String) -> Result<Self, Self::Error> {
         if nominal_size_value(&text).is_none() {
             return Err(
-                "nominal_size_text must encode a finite positive decimal or a fraction of positive integers"
+                "nominal_size_text must encode a finite positive decimal, fraction, or numbered inch size"
                     .into(),
             );
         }
@@ -374,6 +373,7 @@ impl TryFrom<String> for DesignThreadNominalSize {
 /// The value of a positive finite decimal, or of a fraction `N/D` of two
 /// positive integers.
 fn nominal_size_value(text: &str) -> Option<f64> {
+    let text = numbered_size_decimal(text).unwrap_or(text);
     let value = match text.split_once('/') {
         None => text.parse::<f64>().ok()?,
         Some((numerator, denominator)) => {
@@ -385,6 +385,23 @@ fn nominal_size_value(text: &str) -> Option<f64> {
     (value.is_finite() && value > 0.0).then_some(value)
 }
 
+/// The decimal of a numbered inch size `D(#N)`.
+fn numbered_size_decimal(text: &str) -> Option<&str> {
+    let (decimal, number) = text.strip_suffix(')')?.split_once("(#")?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    if decimal.is_empty()
+        || !decimal
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || byte == b'.')
+        || decimal.bytes().filter(|byte| *byte == b'.').count() > 1
+    {
+        return None;
+    }
+    Some(decimal)
+}
+
 impl DesignThreadNominalSize {
     #[must_use]
     #[cfg(test)]
@@ -394,12 +411,6 @@ impl DesignThreadNominalSize {
 
     pub(crate) fn value(&self) -> Option<f64> {
         nominal_size_value(&self.0)
-    }
-
-    /// Whether the size is a decimal: a fraction names a size in the units
-    /// of its profile.
-    pub(crate) fn is_decimal(&self) -> bool {
-        !self.0.contains('/')
     }
 }
 

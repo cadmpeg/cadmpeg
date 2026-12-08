@@ -2,13 +2,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::records::feature::combine::BooleanKind;
 use cadmpeg_core::decode::DecodeDepth;
 use cadmpeg_ir::design::feature::FeatureOperation;
 use cadmpeg_ir::design::refs::EntityRef;
 use cadmpeg_ir::design::selection::{
     DefinitionRef, OccurrencePath, PathStep, PickContext, Picked, Picks, StepRef,
 };
-use cadmpeg_ir::features::operation_settings::BooleanKind;
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId};
 use cadmpeg_ir::products::{ExternalDocument, Occurrence, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -189,6 +189,7 @@ fn reference(id: &str, ordinal: u32, frame: Vec<u8>) -> XrefReference {
         operation_pose: None,
         contained_poses: Vec::new(),
         owned_poses: Vec::new(),
+        hidden_contained: Vec::new(),
         id: id.into(),
         ordinal: 0,
         occurrence_ordinal: ordinal,
@@ -291,7 +292,7 @@ fn projected(mut ir: cadmpeg_ir::CadIr) -> (Vec<Picked>, Vec<LossNote>) {
             DecodeDepth::Design,
             &[],
             &HashMap::new(),
-            None,
+            crate::design_v11::Reads::default(),
             &mut losses,
         )
         .unwrap();

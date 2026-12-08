@@ -179,7 +179,7 @@ pub(in crate::feature) fn project(
     inventory: &FeatureInventory,
     losses: &mut Vec<LossNote>,
     options: &mut BTreeMap<
-        cadmpeg_ir::features::FeatureId,
+        cadmpeg_ir::design::ids::FeatureId,
         cadmpeg_ir::design::options::NativeOptions,
     >,
 ) -> Result<usize, CodecError> {

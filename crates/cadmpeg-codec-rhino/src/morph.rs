@@ -600,8 +600,8 @@ mod tests {
     #[test]
     fn a_morph_states_the_carriers_of_its_variant_and_of_its_localizers() {
         use crate::test_support::real_option;
-        use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
         use cadmpeg_ir::math::{Point3, Vector3};
+        use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
         let list = |values: Vec<NativeOption>| NativeOption::List(values);
         let reals = |values: [f64; 2]| list(values.map(real_option).to_vec());
         let point = |x: f64, y: f64, z: f64| {

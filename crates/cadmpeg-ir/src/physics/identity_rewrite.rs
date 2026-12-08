@@ -19,3 +19,5 @@ rewrite_record!(Articulation, []; {id, root});
 rewrite_scalar!(ColliderShape);
 rewrite_record!(Collider, []; {id, target, shape, enabled, material});
 rewrite_record!(PhysicsScene, []; {id, name, gravity_direction, gravity_magnitude});
+
+one_zero_enum!(ColliderShape; {Exact, ConvexHull, ConvexDecomposition, BoundingBox, BoundingSphere, Simplified, Native {name}});
