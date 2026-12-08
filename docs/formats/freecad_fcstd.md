@@ -227,6 +227,13 @@ The exact-shape runtime type is `Part::PropertyPartShape`. Other runtime types d
 exact-shape or persistent element-map parsing. Part shape properties reference text or binary
 B-rep entries. Shape records retain native table
 indices, locations, geometry carriers, topology, tolerances, flags, parameter ranges, and pcurves.
+A B-rep payload states each table, pole, knot, node, and triangle count before the records it
+counts, so each record of a count follows it in the payload. The knot multiplicities of a 3D
+curve or a surface sum to at most its pole count plus its degree plus one. A parameter curve may
+store a longer knot vector; the decoder reads one of up to 2,000,000 knots in a text payload and
+1,000,000 in a binary payload as stored, and the transfer refuses the pcurve.
+A text knot multiplicity is at most the degree plus one; a binary knot multiplicity is bounded
+only by the length of the knot vector.
 The direct `Part` carrier is the only exact-shape side-entry admission point. A non-empty `Part
 file` attribute names that property's one text or binary B-rep entry; an inline `brep` or `binary`
 carrier has no side entry. An exact-shape property has at most one `Part` carrier and at most one

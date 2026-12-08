@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::unknown::part::Cause;
 
 fn sketch_frame(model: &Model) -> Value {
     let id = crate::reader::id("sketch", "Base sketch");
@@ -99,19 +100,33 @@ fn offset_datum_and_attached_sketch_have_resolved_frames() {
 }
 
 #[test]
-fn flipped_offset_plane_keeps_native_with_named_loss() {
-    let (_, report) = read(&offset_bundle(true, "OFFSET")).unwrap();
-    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
-        == Some("onshape/plane.not-supported")
-        && loss.detail.contains("flipped offset plane")));
+fn flipped_offset_plane_has_negative_distance() {
+    let (model, _) = read(&offset_bundle(true, "OFFSET")).unwrap();
+    let datum = review::design_operation(&model.ir, "raised-datum");
+    assert_eq!(datum["kind"], "datum");
+    assert_eq!(
+        datum["value"]["element"]["value"]["inputs"][0]["value"]["value"]["value"],
+        -7.0
+    );
+    assert_frame(
+        &model,
+        &json!({"origin":{"x":0.0,"y":0.0,"z":-7.0},
+        "z_axis":{"x":0.0,"y":0.0,"z":1.0}, "x_axis":{"x":1.0,"y":0.0,"z":0.0}}),
+    );
 }
 
 #[test]
 fn unsupported_plane_type_keeps_native_with_named_loss() {
-    let (_, report) = read(&offset_bundle(false, "THREE_POINT")).unwrap();
-    assert!(report.losses().iter().any(|loss| loss.code.as_deref()
-        == Some("onshape/plane.not-supported")
-        && loss.detail.contains("cplaneType")));
+    for kind in ["LINE_ANGLE", "TANGENT_PLANE", "SYNTHETIC_UNKNOWN"] {
+        let (model, report) = read(&offset_bundle(false, kind)).unwrap();
+        let datum = review::design_operation(&model.ir, "raised-datum");
+        assert_eq!(datum["kind"], "unresolved");
+        assert_eq!(datum["value"]["family"], "datum");
+        assert!(report.losses().iter().any(|loss| loss.code.as_deref()
+            == Some("onshape/plane.not-supported")
+            && loss.detail.contains(kind)
+            && loss.detail.contains("oriented in-plane frame")));
+    }
 }
 
 #[test]
@@ -604,4 +619,69 @@ fn accounting_reports_only_the_unused_datum_control() {
         losses,
         ["parameter futureFlag has no projected design field; subject: Raised datum"]
     );
+}
+
+#[test]
+fn construction_plane_constraints_resolve_stored_entity_kinds() {
+    for (kind, ids, relations) in [
+        (
+            "PLANE_POINT",
+            vec!["plane-a", "point-a"],
+            vec!["parallel", "coincident"],
+        ),
+        (
+            "LINE_POINT",
+            vec!["line-a", "point-a"],
+            vec!["perpendicular", "coincident"],
+        ),
+        (
+            "CURVE_POINT",
+            vec!["line-a", "point-a"],
+            vec!["perpendicular", "coincident"],
+        ),
+        (
+            "THREE_POINT",
+            vec!["point-a", "point-b", "point-c"],
+            vec!["coincident", "coincident", "coincident"],
+        ),
+        ("MID_PLANE", vec!["plane-a", "plane-b"], vec!["midway"]),
+    ] {
+        let bytes = changed(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("bodydetails/2.json") {
+                value["bodies"][0]["faces"] = json!([
+                    {"id":"plane-a","orientation":true,"loops":[],
+                     "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.0},"normal":{"x":0.0,"y":0.0,"z":1.0}}},
+                    {"id":"plane-b","orientation":true,"loops":[],
+                     "surface":{"type":"PLANE","origin":{"x":0.0,"y":0.0,"z":0.01},"normal":{"x":0.0,"y":0.0,"z":1.0}}}
+                ]);
+                value["bodies"][0]["vertices"] = json!([
+                    {"id":"point-a"}, {"id":"point-b"}, {"id":"point-c"}
+                ]);
+                value["bodies"][0]["edges"] = json!([
+                    {"id":"line-a","vertices":["point-a","point-b"],
+                     "curve":{"type":"LINE","origin":{"x":0.0,"y":0.0,"z":0.0},"direction":{"x":1.0,"y":0.0,"z":0.0}}},
+                    {"id":"line-b","vertices":["point-b","point-c"],
+                     "curve":{"type":"LINE","origin":{"x":0.0,"y":0.0,"z":0.0},"direction":{"x":0.0,"y":1.0,"z":0.0}}}
+                ]);
+            }
+            if path.ends_with("features.json") {
+                value["features"][2] = json!({"btType":"BTMFeature-134","featureId":"constructed-plane",
+                    "featureType":"cPlane","parameters":[
+                    {"parameterId":"cplaneType","value":kind},
+                    {"parameterId":"entities","queries":[{"deterministicIds":ids}]}]});
+            }
+        });
+        let (model, report) = read(&bytes).unwrap();
+        let operation = review::design_operation(&model.ir, "constructed-plane");
+        assert_eq!(operation["kind"], "datum", "{kind}: {:?}", report.losses());
+        let plane = &operation["value"]["element"]["value"];
+        let inputs = plane["inputs"].as_array().unwrap();
+        assert_eq!(inputs.len(), relations.len());
+        for (input, relation) in inputs.iter().zip(relations) {
+            assert_eq!(input["role"]["relation"]["kind"], relation);
+            assert_eq!(input["reference"]["kind"], "picks");
+        }
+        assert!(plane.get("resolved").is_none());
+        crate::test_support::review::validate(crate::test_support::review::decode(&bytes));
+    }
 }

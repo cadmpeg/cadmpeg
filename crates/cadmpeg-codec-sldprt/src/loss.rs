@@ -516,6 +516,8 @@ pub(crate) enum SldprtLossCode {
     AssemblyFlexiblePlacementsNotTransferred,
     /// Component documents embedded in the assembly document are not decoded.
     AssemblyEmbeddedDocumentsNotTransferred,
+    /// A component mirror feature is stated without its operands.
+    AssemblyMirrorNotTyped,
     /// A linked assembly keeps its document identity only in native records.
     AssemblyDocumentLinkNative,
     /// A linked assembly's document identity is not read.
@@ -910,6 +912,7 @@ impl SldprtLossCode {
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
                 "assembly.embedded-documents-not-transferred"
             }
+            Self::AssemblyMirrorNotTyped => "assembly.mirror-not-typed",
             Self::AssemblyDocumentLinkNative => "assembly.document-link-native",
             Self::AssemblyDocumentLinkUnread => "assembly.document-link-unread",
             Self::DesignFeatureUnresolved => "design.feature-unresolved",
@@ -1152,6 +1155,7 @@ impl SldprtLossCode {
             | Self::AssemblyMateFlipAssumed
             | Self::AssemblyVirtualComponentsNotTransferred
             | Self::AssemblyEmbeddedDocumentsNotTransferred
+            | Self::AssemblyMirrorNotTyped
             | Self::AssemblyDocumentLinkUnread
             | Self::DesignFolderDropped
             | Self::DesignStateNameNative
@@ -1286,7 +1290,8 @@ impl SldprtLossCode {
             | Self::AssemblyFlexiblePlacementsNotTransferred => {
                 LossTaxonomy::AssemblyPlacementsNotTransferred
             }
-            Self::DesignFeatureUnresolved
+            Self::AssemblyMirrorNotTyped
+            | Self::DesignFeatureUnresolved
             | Self::DesignDatumUnresolved
             | Self::DesignEquationUnread => LossTaxonomy::RecordNotTyped,
             Self::DesignFolderDropped => LossTaxonomy::MetadataNotTransferred,
@@ -1836,6 +1841,7 @@ mod tests {
                 "assembly.configurations-not-transferred",
                 "assembly.flexible-placements-not-transferred",
                 "assembly.embedded-documents-not-transferred",
+                "assembly.mirror-not-typed",
                 "assembly.document-link-native",
                 "assembly.document-link-unread",
                 "design.feature-unresolved",
