@@ -1,0 +1,359 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Feature floors may only rise.
+# Counts use full-depth decoding and design.features.
+
+["1WireRGBWController.f3d"]
+features = 76
+design_errors = 0
+
+["F30a.f3z"]
+features = 6
+design_errors = 0
+
+["F30b.f3z"]
+features = 7
+design_errors = 0
+
+["circular_compute_identical.f3d"]
+features = 7
+design_errors = 0
+
+["circular_compute_optimized.f3d"]
+features = 7
+design_errors = 0
+
+["circular_suppressed.f3d"]
+features = 7
+design_errors = 0
+
+["circular_suppressed_symmetric.f3d"]
+features = 7
+design_errors = 0
+
+["circular_symmetric_optimized.f3d"]
+features = 7
+design_errors = 0
+
+["combine_cross_component.f3d"]
+features = 9
+design_errors = 0
+
+["combine_cut_split.f3d"]
+features = 6
+design_errors = 0
+
+["combine_intersect_two_lumps.f3d"]
+features = 8
+design_errors = 0
+
+["combine_join_control.f3d"]
+features = 5
+design_errors = 0
+
+["combine_join_then_fillet.f3d"]
+features = 6
+design_errors = 0
+
+["combine_keep_tools.f3d"]
+features = 5
+design_errors = 0
+
+["combine_new_component.f3d"]
+features = 6
+design_errors = 0
+
+["combine_pattern_copies.f3d"]
+features = 7
+design_errors = 0
+
+["combine_pattern_seed_repeated.f3d"]
+features = 7
+design_errors = 0
+
+["combine_tools_n1.f3d"]
+features = 5
+design_errors = 0
+
+["combine_tools_n2.f3d"]
+features = 7
+design_errors = 0
+
+["combine_tools_n3.f3d"]
+features = 9
+design_errors = 0
+
+["compute_adjust.f3d"]
+features = 5
+design_errors = 0
+
+["compute_identical.f3d"]
+features = 5
+design_errors = 0
+
+["compute_optimized.f3d"]
+features = 5
+design_errors = 0
+
+["copy_paste_one_body.f3d"]
+features = 4
+design_errors = 0
+
+["copy_paste_three_bodies.f3d"]
+features = 9
+design_errors = 0
+
+["copy_paste_two_bodies.f3d"]
+features = 7
+design_errors = 0
+
+["copy_paste_two_components.f3d"]
+features = 8
+design_errors = 0
+
+["cylinder_primitive_prefixed_489.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_from_face_bottom_minus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_from_face_top_minus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_offset_start_minus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_offset_start_plus5.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_offset_start_plus5_reversed.f3d"]
+features = 2
+design_errors = 0
+
+["extrude_two_sided_signs.f3d"]
+features = 9
+design_errors = 0
+
+["join_absorbs_new_body.f3d"]
+features = 8
+design_errors = 0
+
+["join_absorbs_new_body_base.f3d"]
+features = 5
+design_errors = 0
+
+["join_absorbs_new_body_control.f3d"]
+features = 8
+design_errors = 0
+
+["join_absorbs_new_body_mirror.f3d"]
+features = 10
+design_errors = 0
+
+["joint_revolute_limits.f3d"]
+features = 6
+design_errors = 0
+
+["mirror_remove.f3d"]
+features = 6
+design_errors = 0
+
+["open_profile_surface_revolve.f3d"]
+features = 2
+design_errors = 0
+
+["optimized_extent_pattern.f3d"]
+features = 5
+design_errors = 0
+
+["optimized_symmetric_extent_pattern.f3d"]
+features = 5
+design_errors = 0
+
+["optimized_symmetric_pattern.f3d"]
+features = 5
+design_errors = 0
+
+["region_A.f3d"]
+features = 2
+design_errors = 0
+
+["region_B.f3d"]
+features = 2
+design_errors = 0
+
+["region_C.f3d"]
+features = 2
+design_errors = 0
+
+["region_D.f3d"]
+features = 2
+design_errors = 0
+
+["reverse_normal_loft.f3d"]
+features = 5
+design_errors = 0
+
+["reverse_normal_loft_control.f3d"]
+features = 4
+design_errors = 0
+
+["reverse_normal_revolve.f3d"]
+features = 3
+design_errors = 0
+
+["reverse_normal_three_components.f3d"]
+features = 12
+design_errors = 0
+
+["reverse_normal_two_bodies.f3d"]
+features = 6
+design_errors = 0
+
+["reverse_normal_two_components.f3d"]
+features = 8
+design_errors = 0
+
+["reverse_normal_two_plus_one.f3d"]
+features = 10
+design_errors = 0
+
+["reverse_normal_two_revolves.f3d"]
+features = 5
+design_errors = 0
+
+["strip_cut.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_direction_two_only.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_grid_corner.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_grid_middle.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_symmetric_both.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_symmetric_direction_two.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_symmetric_even.f3d"]
+features = 5
+design_errors = 0
+
+["suppressed_two_instances.f3d"]
+features = 5
+design_errors = 0
+
+["sym_extent_q2.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q4.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q4_negative.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q4x5.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q5_dir2only.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q6.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q7.f3d"]
+features = 6
+design_errors = 0
+
+["sym_extent_q8.f3d"]
+features = 6
+design_errors = 0
+
+["sym_q3_both.f3d"]
+features = 5
+design_errors = 0
+
+["sym_q3_dir1only.f3d"]
+features = 5
+design_errors = 0
+
+["sym_q3_dir2only.f3d"]
+features = 5
+design_errors = 0
+
+["sym_q4_dir2only.f3d"]
+features = 5
+design_errors = 0
+
+["symmetric_pattern.f3d"]
+features = 5
+design_errors = 0
+
+["symmetric_pattern_body.f3d"]
+features = 5
+design_errors = 0
+
+["symmetric_surface_revolve.f3d"]
+features = 2
+design_errors = 0
+
+["tessellate_convert.f3d"]
+features = 4
+design_errors = 0
+
+["tessellate_one_body.f3d"]
+features = 3
+design_errors = 0
+
+["tessellate_reduce.f3d"]
+features = 4
+design_errors = 0
+
+["tessellate_two_bodies.f3d"]
+features = 5
+design_errors = 0
+
+["timeline_combine_suppressed.f3d"]
+features = 7
+design_errors = 0
+
+["timeline_group_suppressed.f3d"]
+features = 7
+design_errors = 0
+
+["timeline_marker_after_occurrence.f3d"]
+features = 5
+design_errors = 0
+
+["timeline_rolled_after_edit.f3d"]
+features = 6
+design_errors = 0
+
+["timeline_suppressed_rolled.f3d"]
+features = 6
+design_errors = 0
+
+["two_target_pattern.f3d"]
+features = 8
+design_errors = 0

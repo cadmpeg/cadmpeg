@@ -151,6 +151,7 @@ fn check_repeated_owners(placements: usize) {
         linked_assets: std::collections::BTreeMap::new(),
         instance_scopes: &mut instance_scopes,
         joints: Vec::new(),
+        histories: std::collections::BTreeMap::new(),
         linear_tolerances: std::collections::HashMap::new(),
     }
     .merge(&mut ir, &mut report, &mut fidelity, &table)

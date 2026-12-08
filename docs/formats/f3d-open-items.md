@@ -4454,6 +4454,13 @@ In the leading-flag form, a placement set when the occurrence is created is its 
 
 **Note.** The decoder names the feature with the kind spelling directly followed by the ordinal and charges `feature.construction-name-composed`.
 
+### DR-1194. Straight edge parameter retention after vertex changes
+
+**Question.** Which writer operation retains a straight edge's stored parameters when an endpoint vertex moves along its carrier?
+
+**Known.** A straight edge stores ordered start and end vertex references, one explicit double parameter for each end, a curve reference, and a sense Boolean. A vertex stores a point reference. The straight carrier stores a base position and an unnormalized direction. The vertex projection bounds the neutral edge when its stored parameter disagrees and its point lies on the line within the tolerance in force.
+
+**Need.** Create a line-bounded body, split it, and move a split vertex along the same line. Save before and after each operation. Compare the edge parameters, vertex point references, point positions, and carrier directions across the state revisions.
 ### DR-1196. Hole and Thread suppression flags that disagree
 
 **Question.** Which suppression state is live when a two-member reciprocal Hole tail and its Thread member disagree?
