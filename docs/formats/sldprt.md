@@ -2739,6 +2739,28 @@ cells, and sense. Equal loop, vertex, and edge pointers do not establish equal
 FIN frames. A partition FIN supplies the current record for its transmit index;
 companion deltas retain historical versions.
 
+One site can hold more than one complete FACE, LOOP, FIN, VERTEX, or POINT
+record of one transmit index. These rules apply to each pair of records of
+one index:
+
+1. A partition record supplies the current record. A deltas record of the
+   same index does not change it, and does not resolve a partition index that
+   rule 3 leaves unresolved.
+2. Two records of one section with equal complete frames are one record.
+3. Two records of one section with different complete frames leave the index
+   unresolved. Two records of one section of which one has no known frame end
+   also leave the index unresolved. No record is selected, and a later record
+   of the section does not select one.
+
+The format has no field that gives precedence between two records of one
+section. An unresolved FACE is withheld and gives the loss
+`topology.face-record-ambiguous`. An unresolved LOOP, FIN, or POINT that a
+current record refers to gives `topology.loop-record-ambiguous`,
+`topology.fin-record-ambiguous`, or `geometry.point-record-ambiguous`. An
+unresolved VERTEX that a current FIN or vertex loop refers to gives
+`topology.vertex-record-unresolved`. The rule for EDGE records is open item
+BC-04.
+
 `loop_bare` has a 14-byte body: `loop_bare.attr at +0` (u16), `loop_bare.node_id at +2` (u32), `loop_bare.refs at +6` (u16[4]).
 
 `loop_tripled` has an 18-byte body: `loop_tripled.attr at +0` (u16), `loop_tripled.node_id at +2` (u32), `loop_tripled.refs at +6` (bytes[12]).

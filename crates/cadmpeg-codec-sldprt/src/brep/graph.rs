@@ -557,6 +557,8 @@ pub(crate) struct Stats {
     pub(crate) source_entity_records: usize,
     /// Face-color bindings withheld because current records conflict.
     pub(crate) unresolved_face_colors: usize,
+    /// FACE identities withheld because complete records conflict.
+    pub(crate) unresolved_topology_faces: usize,
     /// Referenced POINT identities withheld because complete records conflict.
     pub(crate) unresolved_topology_points: usize,
     /// Referenced LOOP identities withheld because complete records conflict.
@@ -3727,6 +3729,7 @@ fn decode_graph_inner(
     }
     let mut annotations = AnnotationBuilder::new();
     let source_stream = StreamHandle::new(stream.clone());
+    out.stats.unresolved_topology_faces = t.ambiguous_bridge_count();
     if t.bridges().is_empty() {
         return Ok(out);
     }
