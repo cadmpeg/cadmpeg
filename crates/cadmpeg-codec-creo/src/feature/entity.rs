@@ -25,6 +25,43 @@ pub(crate) struct FeatureEntityTable {
 }
 
 impl FeatureEntityTable {
+    /// A uniquely associated non-surface datum in a supported table class.
+    pub(crate) fn single_generated_datum(&self) -> Option<u32> {
+        let [entry] = self.entries.as_slice() else {
+            return None;
+        };
+        (matches!(self.table_class_id, 29 | 64)
+            && entry.class_id() == 0
+            && self.contains_non_surface_entity_id(entry.entity_id))
+        .then_some(entry.entity_id)
+    }
+
+    /// Ordered source-less cap uses of a bounded linear-sweep table.
+    pub(crate) fn ordered_extrusion_caps(
+        &self,
+    ) -> Option<(&FeatureEntityTableEntry, &FeatureEntityTableEntry)> {
+        let [start, end, sides @ ..] = self.entries.as_slice() else {
+            return None;
+        };
+        if start.class_id() != 204
+            || end.class_id() != 203
+            || start.source_entity_id().is_some()
+            || end.source_entity_id().is_some()
+            || sides.is_empty()
+            || sides.iter().any(|side| side.class_id() != 200)
+            || !sides.iter().any(|side| side.source_entity_id().is_some())
+        {
+            return None;
+        }
+        match self.table_class_id {
+            29 => Some((start, end)),
+            79 if matches!(sides, [linked, side] if linked.source_entity_id().is_some() && side.source_entity_id().is_none()) => {
+                Some((start, end))
+            }
+            _ => None,
+        }
+    }
+
     /// Admits a table whose materialized identifiers are exactly the entries
     /// the model decoded as `srf_array` identifiers.
     #[cfg(test)]

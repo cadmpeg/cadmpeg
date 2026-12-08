@@ -50,7 +50,7 @@ fn definition_fixture_families_have_valid_nested_checksums() {
             let record = bytes::definition_record(archive, payload);
             let document = bytes::document_with_definitions(version, archive, &[record], &[]);
             for depth in [
-                cadmpeg_core::decode::DecodeDepth::Full,
+                cadmpeg_core::decode::DecodeDepth::Design,
                 cadmpeg_core::decode::DecodeDepth::Container,
             ] {
                 let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -153,7 +153,7 @@ fn definition_diagnostics_keep_codes_locations_and_prior_failures_in_both_decode
                 usize::from(!malformed_tail)
             );
             for depth in [
-                cadmpeg_core::decode::DecodeDepth::Full,
+                cadmpeg_core::decode::DecodeDepth::Design,
                 cadmpeg_core::decode::DecodeDepth::Container,
             ] {
                 let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -237,7 +237,7 @@ fn each_failed_definition_keeps_its_own_diagnostic_location() {
         .collect::<Vec<_>>();
     assert_eq!(offsets.len(), 2);
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -287,7 +287,7 @@ fn container_only_keeps_recorded_definition_field_losses() {
     let record = definition_record(false, false, 0.002);
     let document = bytes::document_with_definitions("80", ArchiveVersion::V8, &[record], &[]);
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let result = EditableDecodeResult::from(
@@ -331,7 +331,7 @@ fn definition_field_losses_keep_each_record_location_before_later_failure() {
             .collect::<Vec<_>>();
         assert_eq!(offsets.len(), 2);
         for depth in [
-            cadmpeg_core::decode::DecodeDepth::Full,
+            cadmpeg_core::decode::DecodeDepth::Design,
             cadmpeg_core::decode::DecodeDepth::Container,
         ] {
             let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;
@@ -385,7 +385,7 @@ fn container_only_keeps_coded_container_checksum_failures() {
         ],
     );
     for depth in [
-        cadmpeg_core::decode::DecodeDepth::Full,
+        cadmpeg_core::decode::DecodeDepth::Design,
         cadmpeg_core::decode::DecodeDepth::Container,
     ] {
         let container_only = depth == cadmpeg_core::decode::DecodeDepth::Container;

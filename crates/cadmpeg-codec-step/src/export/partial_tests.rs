@@ -95,3 +95,30 @@ fn a_complete_solid_is_still_a_manifold_solid() {
         "{losses:?}"
     );
 }
+
+#[test]
+fn a_write_names_each_design_record_with_unstated_children() {
+    let mut ir = cadmpeg_ir::examples::unit_cube().unwrap();
+    let definition = &mut ir.model.product_definitions[0];
+    definition.unstated = Some(cadmpeg_ir::topology::Unstated::Members);
+    let definition = definition.id.clone();
+    let container: cadmpeg_ir::design::ids::ContainerId =
+        cadmpeg_ir::design::ids::ContainerId::mint("test:design:container#unread").unwrap();
+    ir.design
+        .containers
+        .push(cadmpeg_ir::design::container::Container::Unstated {
+            id: container.clone(),
+            members: std::collections::BTreeSet::new(),
+        });
+
+    let (_, losses) = write(&ir);
+    let named: Vec<&String> = losses
+        .iter()
+        .filter(|loss| loss.contains("cannot state that the document omits members"))
+        .collect();
+    assert_eq!(named.len(), 1, "{losses:?}");
+    assert!(
+        named[0].contains(definition.as_str()) && named[0].contains(container.as_str()),
+        "{named:?}"
+    );
+}

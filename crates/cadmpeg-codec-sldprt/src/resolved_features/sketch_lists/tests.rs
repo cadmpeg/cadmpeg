@@ -304,16 +304,6 @@ fn a_clockwise_arc_runs_from_its_second_index_counterclockwise() {
     assert!((end_angle - 2.0 * PI).abs() < EPS_TEST);
 }
 
-/// A sense word `-1` whose centre index is not followed by i32 `-2` is not an
-/// arc record.
-#[test]
-fn a_clockwise_word_without_the_minus_two_cells_stays_unresolved() {
-    let (mut payload, arc) = quarter_points_arc(2, 1, -1);
-    let cells = arc + CURRENT_FIELDS + CENTER + 2;
-    payload[cells..cells + 4].copy_from_slice(&3u32.to_le_bytes());
-    assert!(curve_stays_unresolved(&payload, arc));
-}
-
 #[test]
 fn a_curve_whose_selector_has_bit_zero_set_stays_unresolved() {
     let mut sample = sample();
@@ -333,14 +323,6 @@ fn a_curve_whose_selector_has_bit_zero_set_stays_unresolved() {
 /// Write `value` as a little-endian u32 at `at`.
 fn put_u32(payload: &mut [u8], at: usize, value: u32) {
     payload[at..at + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-/// Whether the record at `offset` stays a listed curve record with no
-/// geometry.
-fn curve_stays_unresolved(payload: &[u8], offset: usize) -> bool {
-    let lists = SketchRecordLists::new(payload);
-    matches!(lists.record(offset), Some(ListedRecord::Curve { .. }))
-        && listed_geometry(payload, offset, &millimetres).is_none()
 }
 
 /// Where a current-layout line record stores its trailer u32.
@@ -699,19 +681,20 @@ fn geometry_locus_arcs_and_circles_keep_point_record_readings_with_a_loss() {
     assert!(point_record_index_basis_loss(&sample.payload, sample.line).is_none());
 }
 
+/// A framed 92-byte selector-4 line on locus `05 00 01 00` reads by
+/// point-record position whether or not a record head follows it: the four
+/// lines of a corner rectangle are such records, and only positions close
+/// the rectangle on the corners of the solid extruded from it.
 #[test]
-fn current_prefix_92_byte_selector_four_geometry_locus_line_uses_object_indices() {
+fn current_prefix_92_byte_selector_four_geometry_locus_line_uses_point_record_positions() {
     let mut sample = sample();
     sample.payload.drain(sample.line + 92..sample.line + 94);
     sample.payload[sample.line + head::LOCUS..sample.line + head::LOCUS + 4]
         .copy_from_slice(&OBJECT_INDEX_LOCUS);
-    assert!(
-        super::super::endpoints::wide_indexed_curve_endpoint_indices(&sample.payload, sample.line)
-            .is_some()
+    assert_eq!(
+        curve_form(&sample.payload, sample.line),
+        Some(CurveForm::Line { start: 1, end: 2 })
     );
-    assert!(curve_stays_unresolved(&sample.payload, sample.line));
-    assert!(geometry(&sample, sample.line).is_none());
-    assert!(point_record_index_basis_loss(&sample.payload, sample.line).is_none());
     sample.payload.truncate(sample.line + 92);
     assert_eq!(
         curve_form(&sample.payload, sample.line),

@@ -3,23 +3,23 @@
   "entries": [
     {
       "attributes": {
-        "central_header_offset": "4655",
-        "crc32": "200cbc79",
+        "central_header_offset": "4593",
+        "crc32": "b2a6c397",
         "data_offset": "42",
         "header_offset": "0"
       },
-      "expanded": 31478,
+      "expanded": 31324,
       "kind": "deflate",
       "name": "Document.xml",
       "role": "document",
-      "stored": 3384
+      "stored": 3322
     },
     {
       "attributes": {
-        "central_header_offset": "4713",
+        "central_header_offset": "4651",
         "crc32": "31a867d3",
-        "data_offset": "3471",
-        "header_offset": "3426"
+        "data_offset": "3409",
+        "header_offset": "3364"
       },
       "expanded": 8913,
       "kind": "deflate",
@@ -29,10 +29,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "4774",
+        "central_header_offset": "4712",
         "crc32": "3f9766c3",
-        "data_offset": "4288",
-        "header_offset": "4242"
+        "data_offset": "4226",
+        "header_offset": "4180"
       },
       "expanded": 207,
       "kind": "deflate",
@@ -42,10 +42,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "4836",
+        "central_header_offset": "4774",
         "crc32": "1fb2f7aa",
-        "data_offset": "4481",
-        "header_offset": "4441"
+        "data_offset": "4419",
+        "header_offset": "4379"
       },
       "expanded": 52,
       "kind": "deflate",
@@ -55,10 +55,10 @@
     },
     {
       "attributes": {
-        "central_header_offset": "4892",
+        "central_header_offset": "4830",
         "crc32": "a9da79d1",
-        "data_offset": "4546",
-        "header_offset": "4487"
+        "data_offset": "4484",
+        "header_offset": "4425"
       },
       "expanded": 154,
       "kind": "deflate",

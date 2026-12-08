@@ -93,7 +93,7 @@ Ve 0.001 0 0 0 0 0 1001000 *
         entries.push((name, &brep[..]));
     }
     let bytes = archive_entries(&entries);
-    for depth in [DecodeDepth::Geometry, DecodeDepth::Full] {
+    for depth in [DecodeDepth::Geometry, DecodeDepth::Design] {
         let decoded = FcstdCodec
             .decode(
                 &mut Cursor::new(&bytes),

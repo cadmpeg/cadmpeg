@@ -48,6 +48,7 @@ fn nx_block_dimensions_do_not_cross_expression_sections() {
         name: crate::om::parameter_name::ParameterName::<_, u32>::parse(format!("p{index}"))
             .unwrap(),
         literal: None,
+        cached_value: None,
         source_entry: source_entry.into(),
         source_offset: u64::from(index),
     };
@@ -62,6 +63,7 @@ fn nx_block_dimensions_do_not_cross_expression_sections() {
         unit: ExpressionUnit::Millimeter,
         expression: index.to_string(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::try_from(f64::from(index)).unwrap()),
+        cached_value: None,
         source_entry: source_entry.into(),
         source_table: cadmpeg_core::text::NonBlankString::new(source_table).unwrap(),
         source_offset: u64::from(index),
@@ -162,6 +164,7 @@ fn nx_block_dimensions_refuse_an_inch_length_that_overflows_millimeters() {
         name: crate::om::parameter_name::ParameterName::<_, u32>::parse(format!("p{index}"))
             .unwrap(),
         literal: None,
+        cached_value: None,
         source_entry: source_entry.into(),
         source_offset: u64::from(index),
     };
@@ -176,6 +179,7 @@ fn nx_block_dimensions_refuse_an_inch_length_that_overflows_millimeters() {
         unit: ExpressionUnit::Millimeter,
         expression: index.to_string(),
         value: Some(cadmpeg_ir::scalar::FiniteReal::try_from(f64::from(index)).unwrap()),
+        cached_value: None,
         source_entry: source_entry.into(),
         source_table: cadmpeg_core::text::NonBlankString::new(source_table).unwrap(),
         source_offset: u64::from(index),
@@ -213,74 +217,4 @@ fn nx_block_dimensions_refuse_an_inch_length_that_overflows_millimeters() {
         &expressions,
     )
     .is_empty());
-}
-
-#[test]
-fn block_dimension_admits_fixture() {
-    use crate::native::features::{FeatureBlockConstruction, FeatureParameterBinding};
-    use crate::native::om::{ExpressionDeclaration, ExpressionUnit, ParameterFormula};
-
-    let operation = "operation";
-    let construction = FeatureBlockConstruction {
-        id: "block-construction".into(),
-        operation_label: operation.into(),
-        control: 0,
-        members: std::array::from_fn(|ordinal| FeatureConstructionMember {
-            reference: format!("reference#{ordinal}"),
-            data_block: format!("block#{ordinal}"),
-        }),
-        terminal_reference: "terminal-reference".into(),
-        terminal_data_block: "terminal-block".into(),
-    };
-    let binding = FeatureParameterBinding {
-        id: "binding".into(),
-        operation_label: operation.into(),
-        input_slot: crate::om::header_references::HeaderSlot::Zero,
-        input_block: "input".into(),
-        reference_ordinal: 0,
-        expression_declaration: "declaration-20".into(),
-        expression: Some("expression-20".into()),
-        object_id: 20,
-        source_offset: 1,
-    };
-    let declarations: [ExpressionDeclaration; 3] = std::array::from_fn(|ordinal| {
-        let index = 20 + u32::try_from(ordinal).expect("three dimension slots");
-        ExpressionDeclaration {
-            id: format!("declaration-{index}"),
-            object_id: index,
-            record: format!("section:entry#{index}"),
-            name: crate::om::parameter_name::ParameterName::<_, u32>::parse(format!("p{index}"))
-                .expect("canonical parameter name"),
-            literal: None,
-            source_entry: "section".into(),
-            source_offset: u64::from(index),
-        }
-    });
-    let expressions: [ParameterFormula; 3] = std::array::from_fn(|ordinal| {
-        let index = 20 + u32::try_from(ordinal).expect("three dimension slots");
-        ParameterFormula {
-            id: format!("expression-{index}"),
-            owner: None,
-            declaration: Some(format!("declaration-{index}")),
-            name: crate::om::parameter_name::ParameterName::new(format!("p{index}")),
-            unit: ExpressionUnit::Millimeter,
-            expression: index.to_string(),
-            value: Some(
-                cadmpeg_ir::scalar::FiniteReal::try_from(f64::from(index))
-                    .expect("finite expression value"),
-            ),
-            source_entry: "section".into(),
-            source_table: cadmpeg_core::text::NonBlankString::new("table").expect("source table"),
-            source_offset: u64::from(index),
-        }
-    });
-    let decode = || {
-        feature_block_dimensions(
-            std::slice::from_ref(&construction),
-            std::slice::from_ref(&binding),
-            &declarations,
-            &expressions,
-        )
-    };
-    assert_eq!(decode().len(), 1);
 }

@@ -99,6 +99,7 @@ fn placed_twice(ordered: bool) -> CadIr {
     grouped.definition.operation = set;
     ir.design.features.push(grouped);
     ir.design.containers.push(Container::Unordered {
+        name: None,
         id: id("container", "group"),
         kind: UnorderedKind::Group,
         members: BTreeSet::from([Member::Feature(feature("set"))]),
@@ -154,6 +155,7 @@ fn spanned(twice: bool) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir
 }
@@ -275,6 +277,7 @@ fn driven(prototype: &str) -> CadIr {
     });
     ir.design.features.push(cut);
     ir.design.containers.push(Container::Ordered {
+        name: None,
         id: id("container", "assembly"),
         kind: OrderedKind::Timeline,
         members: vec![Member::Feature(feature("cut"))],
@@ -290,6 +293,7 @@ fn driven(prototype: &str) -> CadIr {
         occurrences: BTreeMap::new(),
         current: Vec::new(),
         unproduced: BTreeSet::new(),
+        unstated: None,
     });
     ir.design.features[0].driven_by = Some(Driver::Feature(feature("cut")));
     ir
@@ -331,9 +335,7 @@ fn coupling_joints_pick_joint_features() {
         .push(fixture::unresolved("other", OperationFamily::Extrude));
     assert_finding(&ir, "which is no Joint feature");
     for feature in &mut ir.design.features[1..] {
-        feature.definition.operation = FeatureOperation::Unresolved {
-            family: OperationFamily::Joint,
-        };
+        feature.definition.operation = FeatureOperation::unresolved(OperationFamily::Joint);
     }
     assert_no_finding_containing(&ir, "which is no Joint feature");
 }

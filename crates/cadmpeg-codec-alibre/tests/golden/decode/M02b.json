@@ -1,0 +1,6481 @@
+{
+  "ir": {
+    "design": {
+      "arrangements": [],
+      "configurations": [],
+      "containers": [
+        {
+          "kind": "unordered",
+          "value": {
+            "id": "alibre:design:container#constraints",
+            "kind": "group",
+            "members": [
+              {
+                "kind": "feature",
+                "value": "alibre:design:feature#116"
+              },
+              {
+                "kind": "feature",
+                "value": "alibre:design:feature#117"
+              }
+            ]
+          }
+        }
+      ],
+      "evaluations": [],
+      "features": [
+        {
+          "definition": {
+            "operation": {
+              "kind": "joint",
+              "value": {
+                "alignment": {
+                  "kind": "opposed"
+                },
+                "connectors": [
+                  {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "kind": "entity",
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "context": {
+                            "kind": "occurrence",
+                            "value": [
+                              {
+                                "occurrence": {
+                                  "kind": "occurrence",
+                                  "value": "alibre:model:occurrence#103"
+                                }
+                              }
+                            ]
+                          },
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "[{512,0,1,0,3,FF}]"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#159",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "start"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "kind": "entity",
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "context": {
+                            "kind": "occurrence",
+                            "value": [
+                              {
+                                "occurrence": {
+                                  "kind": "occurrence",
+                                  "value": "alibre:model:occurrence#102"
+                                }
+                              }
+                            ]
+                          },
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "[{512,0,1,0,3,BF}]"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#216",
+                                "kind": "face",
+                                "role": {
+                                  "kind": "end"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "kind": {
+                  "kind": "coincident",
+                  "value": {}
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:design:feature#116",
+          "name": "InsertMate"
+        },
+        {
+          "definition": {
+            "operation": {
+              "kind": "joint",
+              "value": {
+                "connectors": [
+                  {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "kind": "entity",
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "context": {
+                            "kind": "occurrence",
+                            "value": [
+                              {
+                                "occurrence": {
+                                  "kind": "occurrence",
+                                  "value": "alibre:model:occurrence#103"
+                                }
+                              }
+                            ]
+                          },
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "[{512,0,1,0,3,LF,1}]"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#159",
+                                "index": 1,
+                                "kind": "face",
+                                "role": {
+                                  "kind": "side"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  },
+                  {
+                    "at": {
+                      "kind": "current"
+                    },
+                    "kind": "entity",
+                    "picks": {
+                      "kind": "named",
+                      "value": [
+                        {
+                          "context": {
+                            "kind": "occurrence",
+                            "value": [
+                              {
+                                "occurrence": {
+                                  "kind": "occurrence",
+                                  "value": "alibre:model:occurrence#102"
+                                }
+                              }
+                            ]
+                          },
+                          "native": {
+                            "codec": "alibre",
+                            "value": {
+                              "kind": "text",
+                              "value": "[{512,0,2,0,3,LF,65537}]"
+                            }
+                          },
+                          "target": {
+                            "kind": "entity",
+                            "value": {
+                              "kind": "generated",
+                              "value": {
+                                "feature": "alibre:step:feature#218",
+                                "index": 65537,
+                                "kind": "face",
+                                "role": {
+                                  "kind": "other",
+                                  "value": "alibre:LF"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                ],
+                "kind": {
+                  "kind": "concentric"
+                },
+                "native_options": {},
+                "source_settings": {}
+              }
+            }
+          },
+          "id": "alibre:design:feature#117",
+          "name": "InsertAxis"
+        }
+      ],
+      "names": [],
+      "parameters": [],
+      "programs": [],
+      "publications": [],
+      "scopes": [
+        {
+          "active_arrangements": [],
+          "current": [],
+          "definition": "alibre:model:product-definition#root",
+          "occurrences": {
+            "alibre:model:occurrence#102": {
+              "arrangements": [],
+              "grounded": true,
+              "parameters": {}
+            },
+            "alibre:model:occurrence#103": {
+              "arrangements": [],
+              "parameters": {}
+            }
+          },
+          "roots": [
+            "alibre:design:container#constraints"
+          ],
+          "unproduced": []
+        }
+      ],
+      "sheet_metal_rules": [],
+      "sketch_constraints": [],
+      "sketch_entities": [],
+      "sketches": [],
+      "spatial_sketch_constraints": [],
+      "spatial_sketch_entities": [],
+      "spatial_sketches": [],
+      "spreadsheets": []
+    },
+    "fragment": false,
+    "geometry": {
+      "bodies": [
+        {
+          "id": "alibre:m0@brep:entity#0",
+          "kind": "solid"
+        },
+        {
+          "id": "alibre:m1@brep:entity#0",
+          "kind": "solid"
+        }
+      ],
+      "coedges": [
+        {
+          "edge": "alibre:m0@brep:entity#124",
+          "id": "alibre:m0@brep:entity#103",
+          "owner_loop": "alibre:m0@brep:entity#69",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#93",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#109",
+          "id": "alibre:m0@brep:entity#107",
+          "owner_loop": "alibre:m0@brep:entity#48",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#79",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#132",
+          "id": "alibre:m0@brep:entity#108",
+          "owner_loop": "alibre:m0@brep:entity#31",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#129",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#114",
+          "id": "alibre:m0@brep:entity#113",
+          "owner_loop": "alibre:m0@brep:entity#69",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#83",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#132",
+          "id": "alibre:m0@brep:entity#129",
+          "owner_loop": "alibre:m0@brep:entity#69",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#108",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#26",
+          "id": "alibre:m0@brep:entity#16",
+          "owner_loop": "alibre:m0@brep:entity#8",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#25",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#37",
+          "id": "alibre:m0@brep:entity#23",
+          "owner_loop": "alibre:m0@brep:entity#13",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#36",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#39",
+          "id": "alibre:m0@brep:entity#24",
+          "owner_loop": "alibre:m0@brep:entity#15",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#38",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#26",
+          "id": "alibre:m0@brep:entity#25",
+          "owner_loop": "alibre:m0@brep:entity#40",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#16",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#54",
+          "id": "alibre:m0@brep:entity#33",
+          "owner_loop": "alibre:m0@brep:entity#21",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#53",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#56",
+          "id": "alibre:m0@brep:entity#34",
+          "owner_loop": "alibre:m0@brep:entity#13",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#52",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#58",
+          "id": "alibre:m0@brep:entity#35",
+          "owner_loop": "alibre:m0@brep:entity#13",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#57",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#37",
+          "id": "alibre:m0@brep:entity#36",
+          "owner_loop": "alibre:m0@brep:entity#60",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#23",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#39",
+          "id": "alibre:m0@brep:entity#38",
+          "owner_loop": "alibre:m0@brep:entity#65",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#24",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#82",
+          "id": "alibre:m0@brep:entity#50",
+          "owner_loop": "alibre:m0@brep:entity#31",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#81",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#84",
+          "id": "alibre:m0@brep:entity#51",
+          "owner_loop": "alibre:m0@brep:entity#21",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#80",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#56",
+          "id": "alibre:m0@brep:entity#52",
+          "owner_loop": "alibre:m0@brep:entity#21",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#34",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#54",
+          "id": "alibre:m0@brep:entity#53",
+          "owner_loop": "alibre:m0@brep:entity#60",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#33",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#89",
+          "id": "alibre:m0@brep:entity#55",
+          "owner_loop": "alibre:m0@brep:entity#13",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#88",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#58",
+          "id": "alibre:m0@brep:entity#57",
+          "owner_loop": "alibre:m0@brep:entity#48",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#35",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#97",
+          "id": "alibre:m0@brep:entity#59",
+          "owner_loop": "alibre:m0@brep:entity#60",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#78",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#97",
+          "id": "alibre:m0@brep:entity#78",
+          "owner_loop": "alibre:m0@brep:entity#48",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#59",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#109",
+          "id": "alibre:m0@brep:entity#79",
+          "owner_loop": "alibre:m0@brep:entity#31",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#107",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#84",
+          "id": "alibre:m0@brep:entity#80",
+          "owner_loop": "alibre:m0@brep:entity#31",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#51",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#82",
+          "id": "alibre:m0@brep:entity#81",
+          "owner_loop": "alibre:m0@brep:entity#60",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#50",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#114",
+          "id": "alibre:m0@brep:entity#83",
+          "owner_loop": "alibre:m0@brep:entity#21",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#113",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#89",
+          "id": "alibre:m0@brep:entity#88",
+          "owner_loop": "alibre:m0@brep:entity#69",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#55",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m0@brep:entity#124",
+          "id": "alibre:m0@brep:entity#93",
+          "owner_loop": "alibre:m0@brep:entity#48",
+          "pcurves": [],
+          "radial_next": "alibre:m0@brep:entity#103",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m1@brep:entity#23",
+          "id": "alibre:m1@brep:entity#15",
+          "owner_loop": "alibre:m1@brep:entity#7",
+          "pcurves": [],
+          "radial_next": "alibre:m1@brep:entity#21",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m1@brep:entity#23",
+          "id": "alibre:m1@brep:entity#21",
+          "owner_loop": "alibre:m1@brep:entity#12",
+          "pcurves": [],
+          "radial_next": "alibre:m1@brep:entity#15",
+          "sense": "reversed"
+        },
+        {
+          "edge": "alibre:m1@brep:entity#27",
+          "id": "alibre:m1@brep:entity#22",
+          "owner_loop": "alibre:m1@brep:entity#14",
+          "pcurves": [],
+          "radial_next": "alibre:m1@brep:entity#26",
+          "sense": "forward"
+        },
+        {
+          "edge": "alibre:m1@brep:entity#27",
+          "id": "alibre:m1@brep:entity#26",
+          "owner_loop": "alibre:m1@brep:entity#19",
+          "pcurves": [],
+          "radial_next": "alibre:m1@brep:entity#22",
+          "sense": "reversed"
+        }
+      ],
+      "curves": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -15.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#112"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#117"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": 15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#121"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -15.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#128"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#135"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#139"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": -15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#144"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": -15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#148"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": -1.2111523905001707e-16,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#43"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": 15.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#64"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "center": {
+                "x": -1.2111523905001707e-16,
+                "y": 0.0,
+                "z": 10.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#68"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 15.0,
+                "z": 10.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#87"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": 10.0,
+                "y": 15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#92"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "direction": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "line",
+              "origin": {
+                "x": -10.0,
+                "y": 15.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#96"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "center": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 20.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m1@brep:entity#30"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "center": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "kind": "circle",
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m1@brep:entity#34"
+        }
+      ],
+      "edges": [
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#135",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#111",
+            "start": "alibre:m0@brep:entity#134"
+          },
+          "id": "alibre:m0@brep:entity#109"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#139",
+            "param_range": [
+              0.0,
+              30.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#116",
+            "start": "alibre:m0@brep:entity#91"
+          },
+          "id": "alibre:m0@brep:entity#114"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#144",
+            "param_range": [
+              0.0,
+              30.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#95",
+            "start": "alibre:m0@brep:entity#134"
+          },
+          "id": "alibre:m0@brep:entity#124"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#148",
+            "param_range": [
+              0.0,
+              20.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#134",
+            "start": "alibre:m0@brep:entity#116"
+          },
+          "id": "alibre:m0@brep:entity#132"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#43",
+            "param_range": [
+              -3.141592653589793,
+              3.141592653589793
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#42",
+            "start": "alibre:m0@brep:entity#42"
+          },
+          "id": "alibre:m0@brep:entity#26"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#64",
+            "param_range": [
+              0.0,
+              20.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#63",
+            "start": "alibre:m0@brep:entity#62"
+          },
+          "id": "alibre:m0@brep:entity#37"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#68",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#67",
+            "start": "alibre:m0@brep:entity#67"
+          },
+          "id": "alibre:m0@brep:entity#39"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#87",
+            "param_range": [
+              0.0,
+              30.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#86",
+            "start": "alibre:m0@brep:entity#63"
+          },
+          "id": "alibre:m0@brep:entity#54"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#92",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#63",
+            "start": "alibre:m0@brep:entity#91"
+          },
+          "id": "alibre:m0@brep:entity#56"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#96",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#62",
+            "start": "alibre:m0@brep:entity#95"
+          },
+          "id": "alibre:m0@brep:entity#58"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#112",
+            "param_range": [
+              0.0,
+              20.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#111",
+            "start": "alibre:m0@brep:entity#86"
+          },
+          "id": "alibre:m0@brep:entity#82"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#117",
+            "param_range": [
+              0.0,
+              10.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#86",
+            "start": "alibre:m0@brep:entity#116"
+          },
+          "id": "alibre:m0@brep:entity#84"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#121",
+            "param_range": [
+              0.0,
+              20.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#91",
+            "start": "alibre:m0@brep:entity#95"
+          },
+          "id": "alibre:m0@brep:entity#89"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m0@brep:entity#128",
+            "param_range": [
+              0.0,
+              30.0
+            ]
+          },
+          "ends": {
+            "end": "alibre:m0@brep:entity#62",
+            "start": "alibre:m0@brep:entity#111"
+          },
+          "id": "alibre:m0@brep:entity#97"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m1@brep:entity#30",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:m1@brep:entity#29",
+            "start": "alibre:m1@brep:entity#29"
+          },
+          "id": "alibre:m1@brep:entity#23"
+        },
+        {
+          "carrier": {
+            "curve": "alibre:m1@brep:entity#34",
+            "param_range": [
+              0.0,
+              6.283185307179586
+            ]
+          },
+          "ends": {
+            "end": "alibre:m1@brep:entity#33",
+            "start": "alibre:m1@brep:entity#33"
+          },
+          "id": "alibre:m1@brep:entity#27"
+        }
+      ],
+      "faces": [
+        {
+          "id": "alibre:m0@brep:entity#12",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#21"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#22"
+        },
+        {
+          "id": "alibre:m0@brep:entity#20",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#31"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#32"
+        },
+        {
+          "id": "alibre:m0@brep:entity#30",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#48"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#49"
+        },
+        {
+          "id": "alibre:m0@brep:entity#47",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#65",
+              "alibre:m0@brep:entity#60"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#77"
+        },
+        {
+          "id": "alibre:m0@brep:entity#5",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#8",
+              "alibre:m0@brep:entity#15"
+            ]
+          },
+          "sense": "reversed",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#9"
+        },
+        {
+          "id": "alibre:m0@brep:entity#7",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#13"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#14"
+        },
+        {
+          "id": "alibre:m0@brep:entity#70",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m0@brep:entity#40",
+              "alibre:m0@brep:entity#69"
+            ]
+          },
+          "sense": "reversed",
+          "shell": "alibre:m0@brep:entity#4",
+          "surface": "alibre:m0@brep:entity#71"
+        },
+        {
+          "id": "alibre:m1@brep:entity#11",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m1@brep:entity#19"
+            ]
+          },
+          "sense": "reversed",
+          "shell": "alibre:m1@brep:entity#3",
+          "surface": "alibre:m1@brep:entity#20"
+        },
+        {
+          "id": "alibre:m1@brep:entity#4",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m1@brep:entity#7",
+              "alibre:m1@brep:entity#14"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m1@brep:entity#3",
+          "surface": "alibre:m1@brep:entity#8"
+        },
+        {
+          "id": "alibre:m1@brep:entity#6",
+          "loops": {
+            "kind": "unspecified",
+            "loops": [
+              "alibre:m1@brep:entity#12"
+            ]
+          },
+          "sense": "forward",
+          "shell": "alibre:m1@brep:entity#3",
+          "surface": "alibre:m1@brep:entity#13"
+        }
+      ],
+      "loops": [
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#23",
+              "alibre:m0@brep:entity#34",
+              "alibre:m0@brep:entity#55",
+              "alibre:m0@brep:entity#35"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#7",
+          "id": "alibre:m0@brep:entity#13"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#24"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#5",
+          "id": "alibre:m0@brep:entity#15"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#33",
+              "alibre:m0@brep:entity#51",
+              "alibre:m0@brep:entity#83",
+              "alibre:m0@brep:entity#52"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#12",
+          "id": "alibre:m0@brep:entity#21"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#50",
+              "alibre:m0@brep:entity#79",
+              "alibre:m0@brep:entity#108",
+              "alibre:m0@brep:entity#80"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#20",
+          "id": "alibre:m0@brep:entity#31"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#25"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#70",
+          "id": "alibre:m0@brep:entity#40"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#78",
+              "alibre:m0@brep:entity#57",
+              "alibre:m0@brep:entity#93",
+              "alibre:m0@brep:entity#107"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#30",
+          "id": "alibre:m0@brep:entity#48"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#36",
+              "alibre:m0@brep:entity#59",
+              "alibre:m0@brep:entity#81",
+              "alibre:m0@brep:entity#53"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#47",
+          "id": "alibre:m0@brep:entity#60"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#38"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#47",
+          "id": "alibre:m0@brep:entity#65"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#103",
+              "alibre:m0@brep:entity#88",
+              "alibre:m0@brep:entity#113",
+              "alibre:m0@brep:entity#129"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#70",
+          "id": "alibre:m0@brep:entity#69"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m0@brep:entity#16"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m0@brep:entity#5",
+          "id": "alibre:m0@brep:entity#8"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m1@brep:entity#21"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m1@brep:entity#6",
+          "id": "alibre:m1@brep:entity#12"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m1@brep:entity#22"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m1@brep:entity#4",
+          "id": "alibre:m1@brep:entity#14"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m1@brep:entity#26"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m1@brep:entity#11",
+          "id": "alibre:m1@brep:entity#19"
+        },
+        {
+          "boundary": {
+            "coedges": [
+              "alibre:m1@brep:entity#15"
+            ],
+            "kind": "ring",
+            "vertex_uses": []
+          },
+          "face": "alibre:m1@brep:entity#4",
+          "id": "alibre:m1@brep:entity#7"
+        }
+      ],
+      "pcurves": [],
+      "points": [
+        {
+          "id": "alibre:m0@brep:entity#100",
+          "position": {
+            "x": 10.0,
+            "y": 15.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#102",
+          "position": {
+            "x": -1.2111523905001707e-16,
+            "y": 2.5,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#119",
+          "position": {
+            "x": 10.0,
+            "y": -15.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#123",
+          "position": {
+            "x": 10.0,
+            "y": 15.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#126",
+          "position": {
+            "x": -10.0,
+            "y": 15.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#137",
+          "position": {
+            "x": -10.0,
+            "y": -15.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#141",
+          "position": {
+            "x": 10.0,
+            "y": -15.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#150",
+          "position": {
+            "x": -10.0,
+            "y": -15.0,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#73",
+          "position": {
+            "x": 1.850464607368212e-16,
+            "y": -2.5,
+            "z": 0.0
+          }
+        },
+        {
+          "id": "alibre:m0@brep:entity#99",
+          "position": {
+            "x": -10.0,
+            "y": 15.0,
+            "z": 10.0
+          }
+        },
+        {
+          "id": "alibre:m1@brep:entity#36",
+          "position": {
+            "x": 2.5,
+            "y": 0.0,
+            "z": 20.0
+          }
+        },
+        {
+          "id": "alibre:m1@brep:entity#38",
+          "position": {
+            "x": 2.5,
+            "y": 0.0,
+            "z": 0.0
+          }
+        }
+      ],
+      "procedural_curves": [],
+      "procedural_surfaces": [],
+      "regions": [
+        {
+          "body": "alibre:m0@brep:entity#0",
+          "id": "alibre:m0@brep:entity#2",
+          "shells": [
+            "alibre:m0@brep:entity#4"
+          ]
+        },
+        {
+          "body": "alibre:m1@brep:entity#0",
+          "id": "alibre:m1@brep:entity#2",
+          "shells": [
+            "alibre:m1@brep:entity#3"
+          ]
+        }
+      ],
+      "shells": [
+        {
+          "id": "alibre:m0@brep:entity#4",
+          "members": [],
+          "region": "alibre:m0@brep:entity#2"
+        },
+        {
+          "id": "alibre:m1@brep:entity#3",
+          "members": [],
+          "region": "alibre:m1@brep:entity#2"
+        }
+      ],
+      "subds": [],
+      "surfaces": [
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 15.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#14"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 10.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#22"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": -15.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#32"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": -1.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "origin": {
+                "x": -10.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 0.0,
+                "y": -1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#49"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": -1.2111523905001707e-16,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#71"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": -1.2111523905001707e-16,
+                "y": 0.0,
+                "z": 10.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#77"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": -1.0
+              },
+              "kind": "cylinder",
+              "origin": {
+                "x": -1.2111523905001707e-16,
+                "y": 0.0,
+                "z": 10.0
+              },
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 0.0,
+                "y": 1.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m0@brep:entity#9"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 20.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m1@brep:entity#13"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "kind": "plane",
+              "normal": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "u_axis": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m1@brep:entity#20"
+        },
+        {
+          "geometry": {
+            "kind": "solved",
+            "value": {
+              "axis": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 1.0
+              },
+              "kind": "cylinder",
+              "origin": {
+                "x": 0.0,
+                "y": 0.0,
+                "z": 0.0
+              },
+              "radius": 2.5,
+              "ref_direction": {
+                "x": 1.0,
+                "y": 0.0,
+                "z": 0.0
+              }
+            }
+          },
+          "id": "alibre:m1@brep:entity#8"
+        }
+      ],
+      "vertices": [
+        {
+          "id": "alibre:m0@brep:entity#111",
+          "point": "alibre:m0@brep:entity#137"
+        },
+        {
+          "id": "alibre:m0@brep:entity#116",
+          "point": "alibre:m0@brep:entity#141"
+        },
+        {
+          "id": "alibre:m0@brep:entity#134",
+          "point": "alibre:m0@brep:entity#150"
+        },
+        {
+          "id": "alibre:m0@brep:entity#42",
+          "point": "alibre:m0@brep:entity#73"
+        },
+        {
+          "id": "alibre:m0@brep:entity#62",
+          "point": "alibre:m0@brep:entity#99"
+        },
+        {
+          "id": "alibre:m0@brep:entity#63",
+          "point": "alibre:m0@brep:entity#100"
+        },
+        {
+          "id": "alibre:m0@brep:entity#67",
+          "point": "alibre:m0@brep:entity#102"
+        },
+        {
+          "id": "alibre:m0@brep:entity#86",
+          "point": "alibre:m0@brep:entity#119"
+        },
+        {
+          "id": "alibre:m0@brep:entity#91",
+          "point": "alibre:m0@brep:entity#123"
+        },
+        {
+          "id": "alibre:m0@brep:entity#95",
+          "point": "alibre:m0@brep:entity#126"
+        },
+        {
+          "id": "alibre:m1@brep:entity#29",
+          "point": "alibre:m1@brep:entity#36"
+        },
+        {
+          "id": "alibre:m1@brep:entity#33",
+          "point": "alibre:m1@brep:entity#38"
+        }
+      ]
+    },
+    "ir_version": "11",
+    "model": {
+      "appearance_bindings": [],
+      "appearances": [],
+      "articulations": [],
+      "assets": [],
+      "attributes": [
+        {
+          "id": "alibre:m0@brep:attribute#1",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "alibre:m0@brep:entity#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#3"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#0"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#10",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#5"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#17"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#5"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#101",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#39"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#66"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#39"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#104",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#70"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#130"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#70"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#105",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#30"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#75"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#30"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#0]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#106",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#47"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#131"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#76"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#47"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#11",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#7"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#18"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#7"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#110",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#82"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#136"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#82"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#115",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#84"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#140"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#84"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#118",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#54"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#85"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#54"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#120",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#89"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#142"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#89"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#122",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#56"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#90"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#56"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#125",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#58"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#94"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#58"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#127",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#97"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#145"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#97"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#130",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#70"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#146"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#104"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#70"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#131",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#47"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#106"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#47"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#5]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#133",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#109"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#149"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#109"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#136",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#82"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#110"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#82"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#138",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#114"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#151"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#114"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#140",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#84"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#115"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#84"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#142",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#89"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#120"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#89"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#143",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#124"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#152"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#124"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#145",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#97"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#127"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#97"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#146",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#70"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#130"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#70"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#4]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#147",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#132"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#153"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#132"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#149",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#109"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#133"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#109"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#151",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#114"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#138"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#114"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#152",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#124"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#143"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#124"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#153",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#132"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#147"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#132"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#17",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#5"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#10"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#5"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#6]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#18",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#7"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#27"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#7"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#19",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#12"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#28"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#12"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#27",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#7"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#18"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#7"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#3]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#28",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#12"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#44"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#19"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#12"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#29",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#20"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#45"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#20"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#3",
+          "name": "name_attrib-gen-attrib",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "alibre:m0@brep:entity#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#0"
+            },
+            {
+              "kind": "integer",
+              "value": 14675622
+            },
+            {
+              "kind": "string",
+              "value": "alibrePartClosedBody%8"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#41",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#26"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#72"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#26"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#44",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#12"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#28"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#12"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#2]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#45",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#20"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#74"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#29"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#20"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#46",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#30"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#75"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#30"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#6",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#5"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#10"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#5"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#61",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#37"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#98"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#37"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#66",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#39"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#101"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#39"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#72",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#26"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#41"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#26"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 2
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#74",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#20"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#45"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#20"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#1]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#75",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#30"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#105"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#46"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#30"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#76",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m0@brep:entity#47"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#106"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#47"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#85",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#54"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#118"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#54"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 5
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#90",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#56"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#122"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#56"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#94",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#58"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#125"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#58"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 4
+            }
+          ]
+        },
+        {
+          "id": "alibre:m0@brep:attribute#98",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m0@brep:entity#37"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#61"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#37"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#1",
+          "name": "name_attrib-gen-attrib",
+          "target": {
+            "entity": {
+              "kind": "body",
+              "value": "alibre:m1@brep:entity#0"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#0"
+            },
+            {
+              "kind": "integer",
+              "value": 14675622
+            },
+            {
+              "kind": "string",
+              "value": "alibrePartClosedBody%5"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#10",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#6"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#17"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#16",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#4"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#9"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#4"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#0]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#17",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#6"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#24"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#10"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#18",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#25"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#24",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#6"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#17"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#6"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#2]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#25",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#31"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#18"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#28",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m1@brep:entity#23"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#35"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#23"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#31",
+          "name": "Autograph-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#11"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#25"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#11"
+            },
+            {
+              "kind": "integer",
+              "value": 12709541
+            },
+            {
+              "kind": "string",
+              "value": "[#1]"
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#32",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m1@brep:entity#27"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#37"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#27"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#35",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m1@brep:entity#23"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#28"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#23"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#37",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "edge",
+              "value": "alibre:m1@brep:entity#27"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#32"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#27"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#5",
+          "name": "TimeStamp-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#4"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#9"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#4"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 7
+            }
+          ]
+        },
+        {
+          "id": "alibre:m1@brep:attribute#9",
+          "name": "StateID-Alibre-attrib",
+          "target": {
+            "entity": {
+              "kind": "face",
+              "value": "alibre:m1@brep:entity#4"
+            }
+          },
+          "values": [
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#-1"
+            },
+            {
+              "kind": "integer",
+              "value": -1
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#16"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#5"
+            },
+            {
+              "kind": "reference",
+              "value": "alibre:brep:entity#4"
+            },
+            {
+              "kind": "integer",
+              "value": 8515237
+            },
+            {
+              "kind": "integer",
+              "value": 1
+            }
+          ]
+        }
+      ],
+      "colliders": [],
+      "declared_measures": [],
+      "drawings": [],
+      "mass_properties": [],
+      "occurrences": [
+        {
+          "id": "alibre:model:occurrence#102",
+          "name": "P03a<1>",
+          "native_ref": "alibre:model:inclusion#5624BE35-7101-475B-81A4-75D7A3D5AD8E",
+          "overrides": [],
+          "prototype": "alibre:xref:product-definition#m0",
+          "suppressed": false,
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ],
+          "visible": true
+        },
+        {
+          "id": "alibre:model:occurrence#103",
+          "name": "P16a<1>",
+          "native_ref": "alibre:model:inclusion#4E580E0D-3760-4929-8B75-8329102D9E1A",
+          "overrides": [],
+          "prototype": "alibre:xref:product-definition#m1",
+          "suppressed": false,
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              10.0
+            ]
+          ],
+          "visible": true
+        }
+      ],
+      "physical_materials": [],
+      "physics_scenes": [],
+      "pmi": [],
+      "point_clouds": [],
+      "presentation_layers": [],
+      "product_definitions": [
+        {
+          "bodies": [],
+          "bom_properties": {},
+          "id": "alibre:model:product-definition#root",
+          "instance_bodies": [],
+          "kind": "assembly",
+          "occurrences": [
+            "alibre:model:occurrence#102",
+            "alibre:model:occurrence#103"
+          ],
+          "source_name": "M02b",
+          "storage": {
+            "document": {},
+            "kind": "file"
+          }
+        },
+        {
+          "bodies": [
+            "alibre:m0@brep:entity#0"
+          ],
+          "bom_properties": {},
+          "id": "alibre:xref:product-definition#m0",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "storage": {
+            "document": {
+              "document_id": "F7B4C26B-8200-4C32-8605-78000E2CED6C",
+              "path": "P03a.AD_PRT"
+            },
+            "kind": "file",
+            "source": {
+              "attributes": {
+                "acis_save_format_version": "3300",
+                "kernel_family": "acis",
+                "product_family": "Alibre, Inc",
+                "product_version": "ACIS 33.0.1 NT"
+              },
+              "identity": {
+                "dialects": {
+                  "extra": [
+                    {
+                      "admission": {
+                        "kind": "unverified",
+                        "using": "save-format-217"
+                      },
+                      "declared": {
+                        "reference_width": "4",
+                        "save_format_major": "33",
+                        "save_format_minor": "0"
+                      },
+                      "dialect": "acis:save-format-binary-other"
+                    }
+                  ],
+                  "primary": {
+                    "admission": {
+                      "kind": "admitted"
+                    },
+                    "declared": {},
+                    "dialect": "alibre:cfb-acis-binary"
+                  }
+                },
+                "kind": "classified"
+              }
+            }
+          }
+        },
+        {
+          "bodies": [
+            "alibre:m1@brep:entity#0"
+          ],
+          "bom_properties": {},
+          "id": "alibre:xref:product-definition#m1",
+          "instance_bodies": [],
+          "kind": "part",
+          "occurrences": [],
+          "storage": {
+            "document": {
+              "document_id": "E0C65765-C804-49D5-BFE7-0F8BF928B47C",
+              "path": "P16a.AD_PRT"
+            },
+            "kind": "file",
+            "source": {
+              "attributes": {
+                "acis_save_format_version": "3300",
+                "kernel_family": "acis",
+                "product_family": "Alibre, Inc",
+                "product_version": "ACIS 33.0.1 NT"
+              },
+              "identity": {
+                "dialects": {
+                  "extra": [
+                    {
+                      "admission": {
+                        "kind": "unverified",
+                        "using": "save-format-217"
+                      },
+                      "declared": {
+                        "reference_width": "4",
+                        "save_format_major": "33",
+                        "save_format_minor": "0"
+                      },
+                      "dialect": "acis:save-format-binary-other"
+                    }
+                  ],
+                  "primary": {
+                    "admission": {
+                      "kind": "admitted"
+                    },
+                    "declared": {},
+                    "dialect": "alibre:cfb-acis-binary"
+                  }
+                },
+                "kind": "classified"
+              }
+            }
+          }
+        }
+      ],
+      "rigid_bodies": [],
+      "solver_settings": [],
+      "tessellations": []
+    },
+    "native": {
+      "alibre": {
+        "body_native_keys": [
+          {
+            "body": "alibre:m0@brep:entity#0",
+            "body_ordinal": 0,
+            "id": "alibre:m0@asm:body-native-key#0",
+            "record_index": 0,
+            "source_brep": "SAB_DATA"
+          },
+          {
+            "body": "alibre:m1@brep:entity#0",
+            "body_ordinal": 0,
+            "id": "alibre:m1@asm:body-native-key#0",
+            "record_index": 0,
+            "source_brep": "SAB_DATA"
+          }
+        ],
+        "edge_continuities": [
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#109",
+            "id": "alibre:m0@asm:edge-continuity#109",
+            "record_index": 109,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#114",
+            "id": "alibre:m0@asm:edge-continuity#114",
+            "record_index": 114,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#124",
+            "id": "alibre:m0@asm:edge-continuity#124",
+            "record_index": 124,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#132",
+            "id": "alibre:m0@asm:edge-continuity#132",
+            "record_index": 132,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#26",
+            "id": "alibre:m0@asm:edge-continuity#26",
+            "record_index": 26,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#37",
+            "id": "alibre:m0@asm:edge-continuity#37",
+            "record_index": 37,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#39",
+            "id": "alibre:m0@asm:edge-continuity#39",
+            "record_index": 39,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#54",
+            "id": "alibre:m0@asm:edge-continuity#54",
+            "record_index": 54,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#56",
+            "id": "alibre:m0@asm:edge-continuity#56",
+            "record_index": 56,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#58",
+            "id": "alibre:m0@asm:edge-continuity#58",
+            "record_index": 58,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#82",
+            "id": "alibre:m0@asm:edge-continuity#82",
+            "record_index": 82,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#84",
+            "id": "alibre:m0@asm:edge-continuity#84",
+            "record_index": 84,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#89",
+            "id": "alibre:m0@asm:edge-continuity#89",
+            "record_index": 89,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m0@brep:entity#97",
+            "id": "alibre:m0@asm:edge-continuity#97",
+            "record_index": 97,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m1@brep:entity#23",
+            "id": "alibre:m1@asm:edge-continuity#23",
+            "record_index": 23,
+            "sense": "forward"
+          },
+          {
+            "continuity": "unknown",
+            "edge": "alibre:m1@brep:entity#27",
+            "id": "alibre:m1@asm:edge-continuity#27",
+            "record_index": 27,
+            "sense": "forward"
+          }
+        ],
+        "edge_ownerships": [
+          {
+            "edge": "alibre:m0@brep:entity#109",
+            "id": "alibre:m0@asm:edge-ownership#109",
+            "owner_coedge": "alibre:m0@brep:entity#107",
+            "record_index": 109
+          },
+          {
+            "edge": "alibre:m0@brep:entity#114",
+            "id": "alibre:m0@asm:edge-ownership#114",
+            "owner_coedge": "alibre:m0@brep:entity#83",
+            "record_index": 114
+          },
+          {
+            "edge": "alibre:m0@brep:entity#124",
+            "id": "alibre:m0@asm:edge-ownership#124",
+            "owner_coedge": "alibre:m0@brep:entity#93",
+            "record_index": 124
+          },
+          {
+            "edge": "alibre:m0@brep:entity#132",
+            "id": "alibre:m0@asm:edge-ownership#132",
+            "owner_coedge": "alibre:m0@brep:entity#108",
+            "record_index": 132
+          },
+          {
+            "edge": "alibre:m0@brep:entity#26",
+            "id": "alibre:m0@asm:edge-ownership#26",
+            "owner_coedge": "alibre:m0@brep:entity#25",
+            "record_index": 26
+          },
+          {
+            "edge": "alibre:m0@brep:entity#37",
+            "id": "alibre:m0@asm:edge-ownership#37",
+            "owner_coedge": "alibre:m0@brep:entity#23",
+            "record_index": 37
+          },
+          {
+            "edge": "alibre:m0@brep:entity#39",
+            "id": "alibre:m0@asm:edge-ownership#39",
+            "owner_coedge": "alibre:m0@brep:entity#38",
+            "record_index": 39
+          },
+          {
+            "edge": "alibre:m0@brep:entity#54",
+            "id": "alibre:m0@asm:edge-ownership#54",
+            "owner_coedge": "alibre:m0@brep:entity#33",
+            "record_index": 54
+          },
+          {
+            "edge": "alibre:m0@brep:entity#56",
+            "id": "alibre:m0@asm:edge-ownership#56",
+            "owner_coedge": "alibre:m0@brep:entity#52",
+            "record_index": 56
+          },
+          {
+            "edge": "alibre:m0@brep:entity#58",
+            "id": "alibre:m0@asm:edge-ownership#58",
+            "owner_coedge": "alibre:m0@brep:entity#35",
+            "record_index": 58
+          },
+          {
+            "edge": "alibre:m0@brep:entity#82",
+            "id": "alibre:m0@asm:edge-ownership#82",
+            "owner_coedge": "alibre:m0@brep:entity#50",
+            "record_index": 82
+          },
+          {
+            "edge": "alibre:m0@brep:entity#84",
+            "id": "alibre:m0@asm:edge-ownership#84",
+            "owner_coedge": "alibre:m0@brep:entity#80",
+            "record_index": 84
+          },
+          {
+            "edge": "alibre:m0@brep:entity#89",
+            "id": "alibre:m0@asm:edge-ownership#89",
+            "owner_coedge": "alibre:m0@brep:entity#55",
+            "record_index": 89
+          },
+          {
+            "edge": "alibre:m0@brep:entity#97",
+            "id": "alibre:m0@asm:edge-ownership#97",
+            "owner_coedge": "alibre:m0@brep:entity#78",
+            "record_index": 97
+          },
+          {
+            "edge": "alibre:m1@brep:entity#23",
+            "id": "alibre:m1@asm:edge-ownership#23",
+            "owner_coedge": "alibre:m1@brep:entity#15",
+            "record_index": 23
+          },
+          {
+            "edge": "alibre:m1@brep:entity#27",
+            "id": "alibre:m1@asm:edge-ownership#27",
+            "owner_coedge": "alibre:m1@brep:entity#22",
+            "record_index": 27
+          }
+        ],
+        "face_native_keys": [
+          {
+            "face": "alibre:m0@brep:entity#12",
+            "id": "alibre:m0@asm:face-native-key#12",
+            "record_index": 12
+          },
+          {
+            "face": "alibre:m0@brep:entity#20",
+            "id": "alibre:m0@asm:face-native-key#20",
+            "record_index": 20
+          },
+          {
+            "face": "alibre:m0@brep:entity#30",
+            "id": "alibre:m0@asm:face-native-key#30",
+            "record_index": 30
+          },
+          {
+            "face": "alibre:m0@brep:entity#47",
+            "id": "alibre:m0@asm:face-native-key#47",
+            "record_index": 47
+          },
+          {
+            "face": "alibre:m0@brep:entity#5",
+            "id": "alibre:m0@asm:face-native-key#5",
+            "record_index": 5
+          },
+          {
+            "face": "alibre:m0@brep:entity#7",
+            "id": "alibre:m0@asm:face-native-key#7",
+            "record_index": 7
+          },
+          {
+            "face": "alibre:m0@brep:entity#70",
+            "id": "alibre:m0@asm:face-native-key#70",
+            "record_index": 70
+          },
+          {
+            "face": "alibre:m1@brep:entity#11",
+            "id": "alibre:m1@asm:face-native-key#11",
+            "record_index": 11
+          },
+          {
+            "face": "alibre:m1@brep:entity#4",
+            "id": "alibre:m1@asm:face-native-key#4",
+            "record_index": 4
+          },
+          {
+            "face": "alibre:m1@brep:entity#6",
+            "id": "alibre:m1@asm:face-native-key#6",
+            "record_index": 6
+          }
+        ],
+        "face_sidedness": [
+          {
+            "face": "alibre:m0@brep:entity#12",
+            "id": "alibre:m0@asm:face-sidedness#12",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 12
+          },
+          {
+            "face": "alibre:m0@brep:entity#20",
+            "id": "alibre:m0@asm:face-sidedness#20",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 20
+          },
+          {
+            "face": "alibre:m0@brep:entity#30",
+            "id": "alibre:m0@asm:face-sidedness#30",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 30
+          },
+          {
+            "face": "alibre:m0@brep:entity#47",
+            "id": "alibre:m0@asm:face-sidedness#47",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 47
+          },
+          {
+            "face": "alibre:m0@brep:entity#5",
+            "id": "alibre:m0@asm:face-sidedness#5",
+            "native_sense": "reversed",
+            "normalized_sense": "reversed",
+            "record_index": 5
+          },
+          {
+            "face": "alibre:m0@brep:entity#7",
+            "id": "alibre:m0@asm:face-sidedness#7",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 7
+          },
+          {
+            "face": "alibre:m0@brep:entity#70",
+            "id": "alibre:m0@asm:face-sidedness#70",
+            "native_sense": "reversed",
+            "normalized_sense": "reversed",
+            "record_index": 70
+          },
+          {
+            "face": "alibre:m1@brep:entity#11",
+            "id": "alibre:m1@asm:face-sidedness#11",
+            "native_sense": "reversed",
+            "normalized_sense": "reversed",
+            "record_index": 11
+          },
+          {
+            "face": "alibre:m1@brep:entity#4",
+            "id": "alibre:m1@asm:face-sidedness#4",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 4
+          },
+          {
+            "face": "alibre:m1@brep:entity#6",
+            "id": "alibre:m1@asm:face-sidedness#6",
+            "native_sense": "forward",
+            "normalized_sense": "forward",
+            "record_index": 6
+          }
+        ],
+        "inclusions": [
+          {
+            "guid": "4E580E0D-3760-4929-8B75-8329102D9E1A",
+            "id": "alibre:model:inclusion#4E580E0D-3760-4929-8B75-8329102D9E1A"
+          },
+          {
+            "guid": "5624BE35-7101-475B-81A4-75D7A3D5AD8E",
+            "id": "alibre:model:inclusion#5624BE35-7101-475B-81A4-75D7A3D5AD8E"
+          }
+        ],
+        "mesh_surface_sentinels": [],
+        "tolerant_coedge_parameters": [],
+        "tolerant_edge_tails": [],
+        "tolerant_vertex_tails": [],
+        "transform_hints": [],
+        "vertex_ownerships": [],
+        "wire_topologies": []
+      }
+    },
+    "process": {
+      "features": [],
+      "groups": [],
+      "machines": [],
+      "operations": [],
+      "parameters": [],
+      "presets": [],
+      "programs": [],
+      "setups": [],
+      "states": [],
+      "toolpaths": [],
+      "tools": []
+    },
+    "scope": {
+      "design": true,
+      "model": true,
+      "process": false
+    },
+    "source": {
+      "attributes": {
+        "product_version": "PRODUCTVERSION 28,1,1,28227"
+      },
+      "identity": {
+        "dialects": {
+          "extra": [],
+          "primary": {
+            "admission": {
+              "kind": "admitted"
+            },
+            "declared": {},
+            "dialect": "alibre:cfb-assembly"
+          }
+        },
+        "kind": "classified"
+      }
+    },
+    "tolerances": {
+      "angular": 1e-10,
+      "linear": 1e-6
+    },
+    "units": {
+      "angle": "radian",
+      "length": "millimeter",
+      "mass": "kilogram",
+      "time": "second"
+    }
+  },
+  "report": {
+    "coverage": {},
+    "identity": {
+      "dialects": {
+        "extra": [],
+        "primary": {
+          "admission": {
+            "kind": "admitted"
+          },
+          "declared": {},
+          "dialect": "alibre:cfb-assembly"
+        }
+      },
+      "kind": "classified"
+    },
+    "losses": [
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.streams-undecoded",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "streams without a decoder: LIGHT_CONFIGURATION_DATA, PROP_DATA, VERSION, CONSTITUENTS, GLOBAL_PARAMETER_DATA_CACHE; the component references of CONSTITUENTS repeat those of STEP_DATA",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.constraint-field-unmapped",
+            "kind": "object_records_untransferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "2 constraint(s) state attributes that no joint carries: the logicals at attributes 3 to 6 and 8 of the mate operation, attributes 10 to 12 of a distance or angle mate, and attributes 2 to 5 of each operand; #116 \"InsertMate\" states the logicals FTFFF",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-guid-unmapped",
+            "kind": "object_records_untransferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "2 inclusion(s) list 2 member(s) that state 2 GUID(s) (attribute 5 of DESIGNMEMBER, and attribute 6 for a member that names a member of a subassembly); the occurrence carries the GUID of its inclusion only",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.record-extensions-unprojected",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: the extended entity base stores an integer in 103 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.streams-undecoded",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.dimension-annotation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: state Extrude2 holds a dimension annotation, which the history does not map",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.direction-flag-assumed",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: the logical of a blind end condition is read as the reversal of the sketch normal",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-tolerance-unmerged",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-design-unmerged",
+            "kind": "assembly_components_external",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P03a: design records of the file are not merged into the assembly",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.record-extensions-unprojected",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: the extended entity base stores an integer in 25 record(s), and a body record stores one more in 1; the source states neither, and the decoder drops them",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "source.streams-undecoded",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: streams without a decoder: DESIGN_PARAMETER_DATA, PROP_DATA, VERSION, HOLE_OPERATIONS_DATA, CUSTOM_ITEM_PROP_DATA, GLOBAL_PARAMETER_DATA_CACHE, STANDARD_DESIGN_PROP_DATA, LIGHT_CONFIGURATION_DATA, EXTERNAL_THREAD_OPERATIONS_DATA",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-dialect-unverified",
+            "kind": "source_dialect_unverified",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: the SAB_DATA stream declares save format 33.0, which no verified Spatial ACIS band declares; its records were read with the grammar `acis:save-format-217` declares, and what they decoded is reported as it decoded",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.dimension-annotation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: state Extrude2 holds a dimension annotation, which the history does not map",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.direction-flag-assumed",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: the logical of a blind end condition is read as the reversal of the sketch normal",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "history.presentation-unmapped",
+            "kind": "feature_history_retained",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: document profile, measurement format, font, hatch, configuration, and version records are not mapped",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-tolerance-unmerged",
+            "kind": "metadata_not_transferred",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: states the document tolerances linear 0.000009999999999999999 mm and angular 0.0000000001 rad; the assembly keeps linear 0.000001 mm and angular 0.0000000001 rad",
+        "severity": "warning"
+      },
+      {
+        "code": {
+          "kind": "namespaced",
+          "value": {
+            "code": "assembly.member-design-unmerged",
+            "kind": "assembly_components_external",
+            "namespace": "alibre"
+          }
+        },
+        "message": "component P16a: design records of the file are not merged into the assembly",
+        "severity": "warning"
+      }
+    ],
+    "notes": [],
+    "transfer": {
+      "geometry_transferred": true,
+      "kind": "design"
+    },
+    "transfer_ledger": {
+      "entries": []
+    }
+  },
+  "source_fidelity": {
+    "annotations": {
+      "exactness": {
+        "alibre:m0@brep:entity#112": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#117": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#121": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#128": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#135": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#139": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#14": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#144": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#148": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#22": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#26": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#32": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#39": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#43": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#49": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#64": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#68": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#71": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#77": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#87": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#9": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#92": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m0@brep:entity#96": {
+          "fields": {
+            "geometry.value.direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#13": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#20": {
+          "fields": {
+            "geometry.value.normal": "derived",
+            "geometry.value.u_axis": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#23": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#27": {
+          "fields": {
+            "carrier.param_range": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#30": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#34": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        },
+        "alibre:m1@brep:entity#8": {
+          "fields": {
+            "geometry.value.axis": "derived",
+            "geometry.value.ref_direction": "derived"
+          },
+          "kind": "fields"
+        }
+      },
+      "provenance": {
+        "alibre:m0@brep:attribute#1": {
+          "offset": 246,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#10": {
+          "offset": 1063,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#101": {
+          "offset": 8201,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#104": {
+          "offset": 8370,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#105": {
+          "offset": 8427,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#106": {
+          "offset": 8485,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#11": {
+          "offset": 1127,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#110": {
+          "offset": 8787,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#115": {
+          "offset": 9164,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#118": {
+          "offset": 9355,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#120": {
+          "offset": 9465,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#122": {
+          "offset": 9618,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#125": {
+          "offset": 9855,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#127": {
+          "offset": 9965,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#130": {
+          "offset": 10177,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#131": {
+          "offset": 10234,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#133": {
+          "offset": 10419,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#136": {
+          "offset": 10610,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#138": {
+          "offset": 10720,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#140": {
+          "offset": 10873,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#142": {
+          "offset": 10983,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#143": {
+          "offset": 11040,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#145": {
+          "offset": 11193,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#146": {
+          "offset": 11250,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#147": {
+          "offset": 11308,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#149": {
+          "offset": 11461,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#151": {
+          "offset": 11571,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#152": {
+          "offset": 11628,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#153": {
+          "offset": 11685,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#17": {
+          "offset": 1674,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#18": {
+          "offset": 1741,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#19": {
+          "offset": 1798,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#27": {
+          "offset": 2484,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#28": {
+          "offset": 2542,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#29": {
+          "offset": 2599,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#3": {
+          "offset": 372,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "name_attrib-gen-attrib"
+        },
+        "alibre:m0@brep:attribute#41": {
+          "offset": 3631,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#44": {
+          "offset": 3865,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#45": {
+          "offset": 3923,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#46": {
+          "offset": 3980,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#6": {
+          "offset": 632,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#61": {
+          "offset": 5257,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#66": {
+          "offset": 5599,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#72": {
+          "offset": 6142,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#74": {
+          "offset": 6257,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#75": {
+          "offset": 6315,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#76": {
+          "offset": 6372,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#85": {
+          "offset": 7093,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#90": {
+          "offset": 7470,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#94": {
+          "offset": 7720,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m0@brep:attribute#98": {
+          "offset": 8038,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m0@brep:entity#0": {
+          "offset": 193,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "body"
+        },
+        "alibre:m0@brep:entity#100": {
+          "offset": 8148,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#102": {
+          "offset": 8258,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#103": {
+          "offset": 8311,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#107": {
+          "offset": 8542,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#108": {
+          "offset": 8601,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#109": {
+          "offset": 8660,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#111": {
+          "offset": 8844,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#112": {
+          "offset": 8882,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#113": {
+          "offset": 8978,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#114": {
+          "offset": 9037,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#116": {
+          "offset": 9221,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#117": {
+          "offset": 9259,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#119": {
+          "offset": 9412,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#12": {
+          "offset": 1184,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#121": {
+          "offset": 9522,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#123": {
+          "offset": 9675,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#124": {
+          "offset": 9728,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#126": {
+          "offset": 9912,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#128": {
+          "offset": 10022,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#129": {
+          "offset": 10118,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#13": {
+          "offset": 1291,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#132": {
+          "offset": 10292,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#134": {
+          "offset": 10476,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#135": {
+          "offset": 10514,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#137": {
+          "offset": 10667,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#139": {
+          "offset": 10777,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#14": {
+          "offset": 1390,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m0@brep:entity#141": {
+          "offset": 10930,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#144": {
+          "offset": 11097,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#148": {
+          "offset": 11365,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#15": {
+          "offset": 1510,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#150": {
+          "offset": 11518,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#16": {
+          "offset": 1609,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#2": {
+          "offset": 324,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "lump"
+        },
+        "alibre:m0@brep:entity#20": {
+          "offset": 1855,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#21": {
+          "offset": 1962,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#22": {
+          "offset": 2061,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m0@brep:entity#23": {
+          "offset": 2176,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#24": {
+          "offset": 2235,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#25": {
+          "offset": 2294,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#26": {
+          "offset": 2353,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#30": {
+          "offset": 2656,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#31": {
+          "offset": 2763,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#32": {
+          "offset": 2862,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m0@brep:entity#33": {
+          "offset": 2977,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#34": {
+          "offset": 3036,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#35": {
+          "offset": 3095,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#36": {
+          "offset": 3154,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#37": {
+          "offset": 3213,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#38": {
+          "offset": 3340,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#39": {
+          "offset": 3399,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#4": {
+          "offset": 462,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "shell"
+        },
+        "alibre:m0@brep:entity#40": {
+          "offset": 3526,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#42": {
+          "offset": 3688,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#43": {
+          "offset": 3732,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:m0@brep:entity#47": {
+          "offset": 4037,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#48": {
+          "offset": 4144,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#49": {
+          "offset": 4243,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m0@brep:entity#5": {
+          "offset": 521,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#50": {
+          "offset": 4358,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#51": {
+          "offset": 4417,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#52": {
+          "offset": 4476,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#53": {
+          "offset": 4535,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#54": {
+          "offset": 4594,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#55": {
+          "offset": 4721,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#56": {
+          "offset": 4780,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#57": {
+          "offset": 4907,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#58": {
+          "offset": 4966,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#59": {
+          "offset": 5093,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#60": {
+          "offset": 5152,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#62": {
+          "offset": 5314,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#63": {
+          "offset": 5352,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#64": {
+          "offset": 5390,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#65": {
+          "offset": 5494,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#67": {
+          "offset": 5656,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#68": {
+          "offset": 5694,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:m0@brep:entity#69": {
+          "offset": 5815,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#7": {
+          "offset": 689,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#70": {
+          "offset": 5920,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m0@brep:entity#71": {
+          "offset": 6027,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m0@brep:entity#73": {
+          "offset": 6199,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m0@brep:entity#77": {
+          "offset": 6429,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m0@brep:entity#78": {
+          "offset": 6544,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#79": {
+          "offset": 6603,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#8": {
+          "offset": 796,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m0@brep:entity#80": {
+          "offset": 6662,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#81": {
+          "offset": 6721,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#82": {
+          "offset": 6780,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#83": {
+          "offset": 6907,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#84": {
+          "offset": 6966,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#86": {
+          "offset": 7150,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#87": {
+          "offset": 7188,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#88": {
+          "offset": 7284,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#89": {
+          "offset": 7343,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#9": {
+          "offset": 899,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "cone-surface"
+        },
+        "alibre:m0@brep:entity#91": {
+          "offset": 7527,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#92": {
+          "offset": 7565,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#93": {
+          "offset": 7661,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m0@brep:entity#95": {
+          "offset": 7777,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m0@brep:entity#96": {
+          "offset": 7815,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "straight-curve"
+        },
+        "alibre:m0@brep:entity#97": {
+          "offset": 7911,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m0@brep:entity#99": {
+          "offset": 8095,
+          "stream": "alibre:m0@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m1@brep:attribute#1": {
+          "offset": 246,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "name_attrib-gen-attrib"
+        },
+        "alibre:m1@brep:attribute#10": {
+          "offset": 1070,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#16": {
+          "offset": 1623,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#17": {
+          "offset": 1690,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#18": {
+          "offset": 1747,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#24": {
+          "offset": 2273,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#25": {
+          "offset": 2331,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#28": {
+          "offset": 2574,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#31": {
+          "offset": 2808,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "Autograph-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#32": {
+          "offset": 2866,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#35": {
+          "offset": 3082,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#37": {
+          "offset": 3197,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#5": {
+          "offset": 560,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "TimeStamp-Alibre-attrib"
+        },
+        "alibre:m1@brep:attribute#9": {
+          "offset": 1006,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "StateID-Alibre-attrib"
+        },
+        "alibre:m1@brep:entity#0": {
+          "offset": 193,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "body"
+        },
+        "alibre:m1@brep:entity#11": {
+          "offset": 1127,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m1@brep:entity#12": {
+          "offset": 1234,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m1@brep:entity#13": {
+          "offset": 1339,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m1@brep:entity#14": {
+          "offset": 1459,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m1@brep:entity#15": {
+          "offset": 1558,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m1@brep:entity#19": {
+          "offset": 1804,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m1@brep:entity#2": {
+          "offset": 342,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "lump"
+        },
+        "alibre:m1@brep:entity#20": {
+          "offset": 1909,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "plane-surface"
+        },
+        "alibre:m1@brep:entity#21": {
+          "offset": 2024,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m1@brep:entity#22": {
+          "offset": 2083,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m1@brep:entity#23": {
+          "offset": 2142,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m1@brep:entity#26": {
+          "offset": 2388,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "coedge"
+        },
+        "alibre:m1@brep:entity#27": {
+          "offset": 2447,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "edge"
+        },
+        "alibre:m1@brep:entity#29": {
+          "offset": 2631,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m1@brep:entity#3": {
+          "offset": 390,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "shell"
+        },
+        "alibre:m1@brep:entity#30": {
+          "offset": 2675,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:m1@brep:entity#33": {
+          "offset": 2923,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "vertex"
+        },
+        "alibre:m1@brep:entity#34": {
+          "offset": 2961,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "ellipse-curve"
+        },
+        "alibre:m1@brep:entity#36": {
+          "offset": 3139,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m1@brep:entity#38": {
+          "offset": 3254,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "point"
+        },
+        "alibre:m1@brep:entity#4": {
+          "offset": 449,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m1@brep:entity#6": {
+          "offset": 632,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "face"
+        },
+        "alibre:m1@brep:entity#7": {
+          "offset": 739,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "loop"
+        },
+        "alibre:m1@brep:entity#8": {
+          "offset": 842,
+          "stream": "alibre:m1@SAB_DATA",
+          "tag": "cone-surface"
+        }
+      }
+    },
+    "codec_digests": {},
+    "content_digest": "723a00c927913c1bdfdaae17b38c38491e2dd4a00071c7ea4dfe43d679ee8f1f",
+    "decode_digest": "6a371f3283b1d682938234521183a10af7dba505b1ad955df0917a2b0cc21314",
+    "file_digests": {},
+    "retained_records": {},
+    "unrepresented": []
+  }
+}

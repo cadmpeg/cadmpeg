@@ -11,13 +11,10 @@ use std::collections::HashMap;
 
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-use cadmpeg_ir::features::selections::DistinctMembers;
-use cadmpeg_ir::features::{
-    Feature, FeatureContent, FeatureDefinition, FeatureId, FeatureOperation, NativeFeatureKind,
-};
+use cadmpeg_ir::design::ids::FeatureId;
 use serde::{Deserialize, Serialize};
 
+use crate::feature::node::{Node, NodeKind};
 use crate::pmdc::{
     flags_extension, inventor_id, reference_list, Cursor, PmDcReference, PmDcReferenceList,
 };
@@ -36,8 +33,6 @@ const MODEL_ROOT_TABLE_VALUE: usize = 3;
 const MODEL_ROOT_TABLE_REPEAT_VALUE: usize = 9;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
-/// Source tag of the flat-pattern model feature.
-const FLAT_PATTERN_TAG: &str = "flat_pattern";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct PmDcModelRootPayload {
@@ -371,18 +366,18 @@ pub(crate) fn resolve_scopes(
     Ok(scopes)
 }
 
-/// Projects one native-family feature for each flat-pattern model root of a
+/// One flat-pattern node for each flat-pattern model root of a
 /// segment that has exactly one document model root.
 ///
 /// The flat-pattern model is derived from the folded document model, so its
 /// features follow every projected document feature. `first_ordinal` is the
 /// first ordinal after them; roots take consecutive ordinals in record order.
-pub(crate) fn project_model_features(
+pub(crate) fn project_model_nodes(
     ctx: &DecodeContext<'_>,
     roots: &[PmDcModelRoot],
     segments: &[BrepSegmentName],
     first_ordinal: u64,
-) -> Result<Vec<Feature>, CodecError> {
+) -> Result<Vec<Node>, CodecError> {
     let mut document_roots = HashMap::<&str, usize>::new();
     for root in roots {
         if root_role(root, segments) == Some(BrepSegmentRole::Document) {
@@ -391,7 +386,7 @@ pub(crate) fn project_model_features(
                 .or_default() += 1;
         }
     }
-    let mut features = Vec::new();
+    let mut nodes = Vec::new();
     let mut ordinal = first_ordinal;
     for root in roots {
         if root_role(root, segments) != Some(BrepSegmentRole::FlatPattern)
@@ -400,31 +395,22 @@ pub(crate) fn project_model_features(
             continue;
         }
         ctx.charge_entities(1, "project Inventor flat-pattern feature")?;
-        let native_ref = root.id();
-        features.push(Feature {
-            product_definition: None,
+        nodes.push(Node {
             id: model_feature_id(root)?,
+            record: root.id(),
             ordinal,
             name: None,
             suppressed: None,
-            dependencies: DistinctMembers::default(),
-            source_properties: std::collections::BTreeMap::new(),
-            source_tag: Some(FLAT_PATTERN_TAG.into()),
-            source_text: None,
-            source_content: FeatureContent::default(),
-            evaluation: FeatureEvaluation::from_definition(FeatureDefinition::Operation(
-                FeatureOperation::Native {
-                    kind: NativeFeatureKind::Other(FLAT_PATTERN_KIND.into()),
-                    parameters: std::collections::BTreeMap::new(),
-                },
-            )),
-            native_ref: Some(native_ref),
+            placed: false,
+            below_end: false,
+            flat_pattern: true,
+            kind: NodeKind::FlatPattern,
         });
         ordinal = ordinal
             .checked_add(1)
             .ok_or_else(|| CodecError::malformed("Inventor feature ordinal overflows"))?;
     }
-    Ok(features)
+    Ok(nodes)
 }
 
 #[cfg(test)]

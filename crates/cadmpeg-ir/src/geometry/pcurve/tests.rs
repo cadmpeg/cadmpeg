@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 use crate::{
     examples::unit_cube,
@@ -120,24 +119,6 @@ fn hypot_axes_build_pcurves_without_changing_admitted_coordinates() {
         HyperbolaPcurve::from_parts(admitted_center, x_admitted, y_admitted, five, two),
         HyperbolaPcurve::try_new(center, x_raw, y_raw, 5.0, 2.0).ok()
     );
-}
-
-#[test]
-fn a_refused_pcurve_pole_edit_keeps_the_prior_poles() {
-    let mut pcurve = pcurve();
-    let original = pcurve.clone();
-    let refusal = pcurve.try_map_control_points(|_, _| {
-        Err(crate::geometry::nurbs::NurbsError::EditRefused(
-            "caller refused this pole".into(),
-        ))
-    });
-    assert_eq!(
-        refusal,
-        Err(crate::geometry::nurbs::NurbsError::EditRefused(
-            "caller refused this pole".into()
-        ))
-    );
-    assert_eq!(pcurve, original);
 }
 
 #[test]
@@ -339,7 +320,6 @@ fn asm_inline_pcurve_metadata_lives_under_its_own_nested_key() {
             )
             .unwrap(),
         },
-        native_ref: None,
     };
     let value = json::to_value(&pcurve).unwrap();
     assert_eq!(

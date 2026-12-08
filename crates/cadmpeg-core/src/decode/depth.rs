@@ -27,11 +27,9 @@ pub enum DecodeDepth {
     /// tessellation, product structure, placements, appearance, PMI, and
     /// attributes). Every design and process arena is empty.
     Geometry,
-    /// The model and the design that built it. Every process arena is empty.
-    Design,
     /// The model, its design, and its manufacturing process.
     #[default]
-    Full,
+    Design,
 }
 
 impl DecodeDepth {
@@ -42,7 +40,6 @@ impl DecodeDepth {
             Self::Container => "container",
             Self::Geometry => "geometry",
             Self::Design => "design",
-            Self::Full => "full",
         }
     }
 }
@@ -61,8 +58,7 @@ mod tests {
     fn depths_order_by_what_they_transfer() {
         assert!(DecodeDepth::Container < DecodeDepth::Geometry);
         assert!(DecodeDepth::Geometry < DecodeDepth::Design);
-        assert!(DecodeDepth::Design < DecodeDepth::Full);
-        assert_eq!(DecodeDepth::default(), DecodeDepth::Full);
+        assert_eq!(DecodeDepth::default(), DecodeDepth::Design);
     }
 
     #[test]
@@ -71,7 +67,6 @@ mod tests {
             DecodeDepth::Container,
             DecodeDepth::Geometry,
             DecodeDepth::Design,
-            DecodeDepth::Full,
         ] {
             assert_eq!(
                 crate::serde_erase::json::to_value(depth).expect("depth serializes"),

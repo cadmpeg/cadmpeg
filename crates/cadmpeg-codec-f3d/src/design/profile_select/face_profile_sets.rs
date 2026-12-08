@@ -34,15 +34,16 @@ use super::cap_regions::{
     face_cap, face_outlines_cover_caps, oriented_loops, relation, Cap, PlaneFrame, AREA_AGREEMENT,
     CAP_EDGES, PARALLEL_CAP,
 };
+use crate::design::extrude_travel::{TravelSides, TravelStart};
+use crate::design::extrusions::Extrusion;
 use crate::design::face_resolve::{
     extrude_profile_group_operand_indices, extrude_profile_group_roots,
-    historical_face_selection_with_native,
 };
 use crate::design::geometry::{point_in_polygon, point_segment_distance};
 use crate::history_records::{AsmHistoricalPlane, AsmHistoricalTopology, AsmHistory};
 use crate::ids::native_stream;
 use crate::loss::F3dLossCode;
-use crate::records::feature::scope::DesignParameterScope;
+use crate::records::feature::extrude::DesignExtrudeOperation;
 use crate::records::topology::{
     construction::DesignConstructionOperandGroup, extrude_selection::DesignExtrudeOperandRole,
     face::DesignFaceOperand,
@@ -75,7 +76,6 @@ const SEARCH_LIMITS: SearchLimits = SearchLimits {
 
 /// The arenas that infer Extrude face profiles.
 pub(crate) struct FaceProfileSetResolution<'a> {
-    pub(crate) scopes: &'a [DesignParameterScope],
     pub(crate) groups: &'a [DesignConstructionOperandGroup],
     pub(crate) operands: &'a [DesignFaceOperand],
     pub(crate) histories: &'a [AsmHistory],
@@ -174,57 +174,37 @@ fn disputed(group: &str, reason: &str) -> LossNote {
 /// Replace each native single-group Extrude face profile whose set its own
 /// transition infers with the inferred historical faces.
 pub(crate) fn bind_extrude_face_profile_sets(
-    features: &mut [cadmpeg_ir::features::Feature],
+    extrusions: &mut [Extrusion<'_>],
     resolution: &FaceProfileSetResolution<'_>,
 ) -> Result<Vec<LossNote>, CodecError> {
     let mut losses = Vec::new();
-    for feature in features {
-        let Some(scope) = feature
-            .native_ref
-            .as_deref()
-            .and_then(|id| resolution.scopes.iter().find(|scope| scope.id == id))
-        else {
-            continue;
-        };
-        let mut outcome = Ok(Vec::new());
-        feature.evaluation.edit(|definition, _| {
-            outcome = bind_one(definition, scope, resolution, SEARCH_LIMITS);
-        });
-        losses.extend(outcome?);
+    for extrusion in extrusions {
+        losses.extend(bind_one(extrusion, resolution, SEARCH_LIMITS)?);
     }
     Ok(losses)
 }
 
 fn bind_one(
-    definition: &mut cadmpeg_ir::features::FeatureDefinition,
-    scope: &DesignParameterScope,
+    extrusion: &mut Extrusion<'_>,
     resolution: &FaceProfileSetResolution<'_>,
     limits: SearchLimits,
 ) -> Result<Vec<LossNote>, CodecError> {
-    use cadmpeg_ir::features::extents::{
-        ExtrudeDirection, ExtrudeExtent, ExtrudeSide, ExtrudeStart, LinearTermination,
-    };
-    use cadmpeg_ir::features::operation_settings::BooleanOp;
-    use cadmpeg_ir::features::profiles::{PlanarProfileRef, ProfileRef};
-    use cadmpeg_ir::features::selections::FaceSelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
+    use crate::design::profiles::{PlanarProfileRef, ProfileRef};
 
-    let FeatureDefinition::Operation(FeatureOperation::Extrude {
+    let Extrusion {
+        scope,
         profile,
-        direction: ExtrudeDirection::ProfileNormal {} | ExtrudeDirection::ReversedProfileNormal {},
-        start: ExtrudeStart::ProfilePlane {},
-        extent:
-            ExtrudeExtent::OneSided {
-                side:
-                    ExtrudeSide {
-                        termination: LinearTermination::Blind { length },
-                        draft: None,
-                    },
-            },
-        op,
+        inferred,
+        travel,
         ..
-    }) = definition
+    } = extrusion;
+    let scope = *scope;
+    let (TravelStart::ProfilePlane, Some(_), TravelSides::One(end)) =
+        (&travel.start, travel.reversed, &travel.sides)
     else {
+        return Ok(Vec::new());
+    };
+    let Some(length) = end.blind() else {
         return Ok(Vec::new());
     };
     let ProfileRef::Planar(PlanarProfileRef::Native(native)) = profile else {
@@ -317,11 +297,11 @@ fn bind_one(
         preceding,
         topology,
         inserted: &changes.inserted,
-        length: length.abs().get(),
+        length,
         members: members.len(),
         resolved: &resolved,
         changed: &changed,
-        new_body: *op == BooleanOp::NewBody,
+        new_body: travel.operation == DesignExtrudeOperation::NewBody,
         tolerance,
         limits,
     }) {
@@ -367,26 +347,17 @@ fn bind_one(
             &format!("its inferred faces {faces:?} do not fill its members"),
         )]);
     };
-    let Some(FaceSelection::Historical {
-        state,
-        faces,
-        native: selection_native,
-    }) = historical_face_selection_with_native(scope, previous_state_id, ordered, root.id.clone())
+    let Ok(selected) =
+        PlanarProfileRef::historical_faces(previous_state_id, ordered, vec![root.id.clone()])
     else {
         return Ok(vec![disputed(
             &group,
             "its inferred faces form no historical face selection",
         )]);
     };
-    let Ok(native_ids) = vec![selection_native.as_str().to_owned()].try_into() else {
-        return Ok(Vec::new());
-    };
     let unresolved = members.iter().filter(|member| member.is_none()).count();
-    *profile = ProfileRef::Planar(PlanarProfileRef::HistoricalFaces {
-        state,
-        faces,
-        native: native_ids,
-    });
+    *profile = ProfileRef::Planar(selected);
+    *inferred = true;
     let mut losses = vec![inference];
     if unresolved > 1 {
         losses.push(F3dLossCode::FeatureExtrudeProfileFaceOrderAssumed.note(format!(

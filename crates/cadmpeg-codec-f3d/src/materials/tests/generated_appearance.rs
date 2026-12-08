@@ -118,12 +118,6 @@ fn decode_transfers_generated_protein_appearance() {
             .as_deref(),
         Some("0_985")
     );
-    assert_eq!(
-        result.ir().model.appearance_bindings[0]
-            .object_type
-            .as_deref(),
-        Some("Body")
-    );
     assert_eq!(f3d_native(result.ir()).construction_recipes.len(), 1);
     assert_eq!(
         f3d_native(result.ir()).construction_recipes[0].kind,

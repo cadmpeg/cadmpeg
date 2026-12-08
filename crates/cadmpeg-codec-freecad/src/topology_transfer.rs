@@ -11,7 +11,6 @@ use locations::{Located, Locations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::geometry::nurbs::NurbsError;
 use cadmpeg_ir::geometry::pcurve::{Pcurve, PcurveGeometry, PcurveNurbs};
 use cadmpeg_ir::geometry::pcurve::{PcurveMetadata, PcurveNurbsPoles, WeightedPole2};
@@ -33,11 +32,12 @@ use cadmpeg_ir::scalar::{FiniteReal, NonZeroReal};
 use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
 use cadmpeg_ir::tessellation::{Meshed, Tessellation};
 use cadmpeg_ir::topology::{
-    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, Vertex,
+    Body, BodyKind, Coedge, Edge, Face, Loop, Point, Region, Sense, Shell, ShellMember, Vertex,
 };
 use cadmpeg_ir::transform::{Transform, Transform2};
 use cadmpeg_ir::units::NonzeroPoint2;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::SourceObjectAssociation;
 
 use crate::brep::{
@@ -48,6 +48,8 @@ use crate::brep::{
 use crate::loss::FreecadLossCode;
 use crate::native::PropertyRecord;
 use cadmpeg_ir::report::loss::LossNote;
+
+const EMPTY_SHELL: &str = "FreeCAD shell has no faces and no wire edges";
 
 const EPS_TOPOLOGY_TRANSFER_GEOMETRY: f64 = 1.0e-9;
 const EPS_TOPOLOGY_TRANSFER_DEGENERATE: f64 = 1.0e-10;
@@ -155,6 +157,11 @@ pub(crate) fn transfer(
         occurrences.extend(builder.occurrences);
         losses.extend(builder.losses);
         starts.keep_first(ir, payload, losses);
+        retain_wire_owners(
+            &mut ir.geometry.shells[starts.shells..],
+            &ir.geometry.coedges[starts.coedges..],
+            losses,
+        );
     }
     close_radial_rings(&mut ir.geometry.coedges);
     let referenced_pcurves = referenced_pcurve_ids(&ir.geometry.coedges);
@@ -239,23 +246,26 @@ fn keep_first_from<T: PartialEq>(
 ) {
     let mut stated = HashMap::new();
     let mut repeated = Vec::new();
-    let mut kept = Vec::with_capacity(arena.len());
-    for (index, record) in arena.drain(..).enumerate() {
-        if index >= start {
-            match stated.get(id(&record)) {
-                Some(&first) if kept[first] == record => {
-                    repeated.push(id(&record).to_owned());
-                    continue;
-                }
-                Some(_) => {}
-                None => {
-                    stated.insert(id(&record).to_owned(), kept.len());
-                }
+    let appended = if start == 0 {
+        let records = std::mem::take(arena);
+        *arena = Vec::with_capacity(records.len());
+        records
+    } else {
+        arena.split_off(start)
+    };
+    for record in appended {
+        match stated.get(id(&record)) {
+            Some(&first) if arena[first] == record => {
+                repeated.push(id(&record).to_owned());
+                continue;
+            }
+            Some(_) => {}
+            None => {
+                stated.insert(id(&record).to_owned(), arena.len());
             }
         }
-        kept.push(record);
+        arena.push(record);
     }
-    *arena = kept;
     for id in repeated {
         losses.push(FreecadLossCode::TopologyRecordRepeated.note(format!(
             "shape payload {} lists one shape twice at one location: {id} is stated once and its later copy is not stated",
@@ -545,7 +555,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     id: self.pcurve_id(position + 1, representation_index, false)?,
                     geometry: primary_geometry,
                     metadata: PcurveMetadata::general(None, primary_range.map(Into::into), None),
-                    native_ref: None,
                 });
                 if let Some(secondary) = secondary {
                     let secondary_read =
@@ -580,7 +589,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             secondary_range.map(Into::into),
                             None,
                         ),
-                        native_ref: None,
                     });
                 }
             }
@@ -696,6 +704,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         self.current_body = Some(body_id.clone());
         let kind = self.body_kind(root.shape)?.unwrap_or(BodyKind::General);
         let tessellation_start = ir.model.tessellations.len();
+        let topology_start = RepeatableStarts::of(ir);
+        let edge_start = ir.geometry.edges.len();
         let mut regions = Vec::new();
         self.append_shape_regions(
             ctx,
@@ -708,7 +718,8 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             },
             &mut regions,
         )?;
-        if regions.is_empty() {
+        retain_free_vertex_incidence(ir, &topology_start, edge_start, &mut self.losses);
+        if ir.geometry.regions.len() == topology_start.regions {
             ir.model.tessellations.truncate(tessellation_start);
             return Ok(());
         }
@@ -719,7 +730,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             name: None,
             color: None,
             visible: None,
-            native_ref: None,
             unstated: None,
         });
         if matches!(
@@ -863,9 +873,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 }
                 retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
                 if faces.is_empty() && wire_edges.is_empty() {
-                    return Err(cadmpeg_core::CodecError::Malformed(
-                        cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-                    ));
+                    return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
                 }
                 ir.geometry.shells.push(Shell::with_members(
                     component_id.clone(),
@@ -944,9 +952,7 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
         }
         retain_wire_edges(&ir.geometry.coedges[coedge_start..], &mut wire_edges);
         if faces.is_empty() && wire_edges.is_empty() {
-            return Err(cadmpeg_core::CodecError::Malformed(
-                cadmpeg_ir::features::selections::BodySelectionError::Empty.to_string(),
-            ));
+            return Err(cadmpeg_core::CodecError::malformed(EMPTY_SHELL));
         }
         ir.geometry.shells.push(Shell::with_members(
             shell_id.clone(),
@@ -1102,7 +1108,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         .map_err(|error| CodecError::Malformed(error.to_string()))?,
                     )),
                     source_object: Some(self.source_association()?),
-                    native_ref: None,
                 });
             }
             id
@@ -1244,7 +1249,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                             })
                         })
                         .collect::<Result<Vec<_>, CodecError>>()?,
-                        native_ref: None,
                     });
                 placed_uses.push((edge, use_sense));
             }
@@ -1268,7 +1272,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         ))
                     })?,
                 ),
-                native_ref: None,
             });
             if first_use {
                 self.bind_topology(
@@ -1312,7 +1315,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             name: None,
             color: None,
             tolerance: PositiveLength::from_assigned_real(tolerance),
-            native_ref: None,
         });
         if first_use {
             self.bind_topology(
@@ -1457,7 +1459,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 .map_err(CodecError::malformed)?,
             ends: Some(cadmpeg_ir::topology::EdgeEnds::new(start, end)),
             tolerance: PositiveLength::from_assigned_real(tolerance),
-            native_ref: None,
         });
         self.bind_topology(TextShapeKind::Edge, edge_use.shape, transform, id.as_str())?;
         self.edges.insert(key, placed.clone());
@@ -1514,7 +1515,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                     .map_err(|error| CodecError::Malformed(error.to_string()))?
             })),
             source_object: Some(self.source_association()?),
-            native_ref: None,
         });
         if let TextEdgeRepresentation::PolygonPair {
             polygons,
@@ -1535,7 +1535,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                         .map_err(|error| CodecError::Malformed(error.to_string()))?
                 })),
                 source_object: Some(self.source_association()?),
-                native_ref: None,
             });
         }
         Ok(id)
@@ -1647,7 +1646,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
             tolerance: positive_tolerance(
                 tolerance.get() * uniform_scale(transform.transform)?.get(),
             ),
-            native_ref: None,
         });
         self.bind_topology(
             TextShapeKind::Vertex,
@@ -1692,7 +1690,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 id: id.clone(),
                 geometry,
                 source_object,
-                native_ref: None,
             });
         }
         Ok(id)
@@ -1750,7 +1747,6 @@ impl<'a, 'c, 'r, 'p> Builder<'a, 'c, 'r, 'p> {
                 id: id.clone(),
                 geometry,
                 source_object,
-                native_ref: None,
             });
             if has_procedural_construction {
                 let admission = match self.procedural_admission.take() {
@@ -2349,7 +2345,7 @@ fn uniform_scale(transform: Transform) -> Result<cadmpeg_ir::scalar::PositiveRea
         CodecError::Malformed("B-rep location is not a finite similarity transform".into())
     })?;
     let lengths = columns.map(|column| column.norm());
-    let units = columns.map(cadmpeg_ir::features::geometry::FiniteVector3::unit_nonzero);
+    let units = columns.map(cadmpeg_ir::units::FiniteVector3::unit_nonzero);
     if lengths.iter().any(|length| {
         !length.is_finite()
             || (*length / scale.get() - 1.0).abs() > EPS_TOPOLOGY_TRANSFER_DEGENERATE
@@ -2580,6 +2576,63 @@ fn exact_transforms_equal(left: Transform, right: Transform) -> bool {
         .all(|(left, right)| left == right)
 }
 
+fn retain_free_vertex_incidence(
+    ir: &mut CadIr,
+    starts: &RepeatableStarts,
+    edge_start: usize,
+    losses: &mut Vec<LossNote>,
+) {
+    let endpoints: HashSet<_> = ir.geometry.edges[edge_start..]
+        .iter()
+        .filter_map(|edge| edge.ends.as_ref())
+        .flat_map(|ends| [ends.start.clone(), ends.end.clone()])
+        .collect();
+    if endpoints.is_empty()
+        || !ir.geometry.shells[starts.shells..]
+            .iter()
+            .any(|shell| shell.free_vertices().any(|id| endpoints.contains(id)))
+    {
+        return;
+    }
+    let mut removed_shells = HashSet::new();
+    for shell in &mut ir.geometry.shells[starts.shells..] {
+        let before = shell.members.len();
+        shell.members.retain(|member| {
+            let ShellMember::FreeVertex { id } = member else {
+                return true;
+            };
+            if !endpoints.contains(id) {
+                return true;
+            }
+            losses.push(FreecadLossCode::TopologyFreeVertexIncidenceRetained.note(format!(
+                "shell {} vertex {id} retains its additional free use in the native shape record; neutral incidence uses the edge endpoint",
+                shell.id,
+            )));
+            false
+        });
+        if shell.members.len() != before
+            && shell.members.is_empty()
+            && !ir.geometry.faces.iter().any(|face| face.shell == shell.id)
+        {
+            removed_shells.insert(shell.id.clone());
+        }
+    }
+    ir.geometry
+        .shells
+        .retain(|shell| !removed_shells.contains(&shell.id));
+    let mut removed_regions = HashSet::new();
+    for region in &mut ir.geometry.regions[starts.regions..] {
+        let before = region.stated_shells().count();
+        region.retain_stated_shells(|id| !removed_shells.contains(id));
+        if before != 0 && region.stated_shells().next().is_none() {
+            removed_regions.insert(region.id.clone());
+        }
+    }
+    ir.geometry
+        .regions
+        .retain(|region| !removed_regions.contains(&region.id));
+}
+
 fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {
     if edges.is_empty() {
         return;
@@ -2587,6 +2640,26 @@ fn retain_wire_edges(coedges: &[Coedge], edges: &mut Vec<EdgeId>) {
     let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
     let mut retained = HashSet::new();
     edges.retain(|edge| !boundary.contains(edge) && retained.insert(edge.clone()));
+}
+
+fn retain_wire_owners(shells: &mut [Shell], coedges: &[Coedge], losses: &mut Vec<LossNote>) {
+    let boundary: HashSet<_> = coedges.iter().map(|coedge| &coedge.edge).collect();
+    let mut owned = HashSet::new();
+    for shell in shells {
+        shell.members.retain(|member| {
+            let ShellMember::WireEdge { id } = member else {
+                return true;
+            };
+            if !boundary.contains(id) && owned.insert(id.clone()) {
+                return true;
+            }
+            losses.push(FreecadLossCode::TopologyWireOwnershipRetained.note(format!(
+                "shell {} edge {id} retains additional wire incidence natively; boundary ownership or the first wire owner supplies neutral ownership",
+                shell.id,
+            )));
+            false
+        });
+    }
 }
 
 fn is_boundary(orientation: TextOrientation) -> bool {

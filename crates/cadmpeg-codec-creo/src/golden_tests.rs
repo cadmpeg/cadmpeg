@@ -89,3 +89,49 @@ fn geometry_depth_agrees_with_full_depth() {
     );
     assert_eq!(summary.cut, 0, "{summary:?}");
 }
+
+/// A geometry-depth decode states no native arena of its own: the only Creo
+/// arena it keeps is the retained unknown records, while a full decode of the
+/// same fixtures states the codec's native arenas.
+#[test]
+fn geometry_depth_omits_native_arenas() {
+    let mut full_arenas = 0;
+    for (name, bytes) in harness().fixture_inputs() {
+        let decode = |depth| {
+            CreoCodec.decode(
+                &mut Cursor::new(bytes.clone()),
+                &DecodeOptions {
+                    depth,
+                    ..DecodeOptions::default()
+                },
+            )
+        };
+        let (Ok(full), Ok(geometry)) = (
+            decode(cadmpeg_core::decode::DecodeDepth::Design),
+            decode(cadmpeg_core::decode::DecodeDepth::Geometry),
+        ) else {
+            continue;
+        };
+        let arenas = |result: &cadmpeg_ir::codec::DecodeResult| {
+            result
+                .ir()
+                .native
+                .namespace("creo")
+                .map(|namespace| {
+                    namespace
+                        .arenas()
+                        .keys()
+                        .map(|key| key.as_str().to_owned())
+                        .filter(|key| key != "unknowns")
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        full_arenas += arenas(&full).len();
+        assert_eq!(arenas(&geometry), Vec::<String>::new(), "{name}");
+    }
+    assert!(
+        full_arenas > 0,
+        "no fixture states a native arena at full depth"
+    );
+}
