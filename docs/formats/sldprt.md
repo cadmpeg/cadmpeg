@@ -2616,7 +2616,9 @@ design states joins its partition, the body and the records only it
 reaches leave the geometry, and a `config.state-unstated` loss names the
 body and its partition. A body that the design holds as an unproduced body
 of its scope stays: the root definition lists it, and a
-`design.configuration-body-unplaced` loss names it. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
+`design.configuration-body-unplaced` loss names it, or
+`design.configuration-state-unplaced` where the feature tree holds no
+feature. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
 and Mirror Part features. The section name supplies the stock-body role.
 Both sections carry partition transmit headers and use independent site
 namespaces. Stock bodies remain derived-feature inputs. Configuration body
