@@ -1609,7 +1609,7 @@ struct StandardPopulationSelection {
     records: Vec<StandardSurfaceRecord>,
     supports: Vec<crate::families::standard::records::StandardCurveSupport>,
     edge_table_form: EdgeTableForm,
-    vertex_roster_compatible: bool,
+    vertex_roster: Option<Vec<u32>>,
     body_metadata: Option<crate::container::body_metadata::CatiaBodyMetadata>,
 }
 
@@ -1634,11 +1634,17 @@ fn standard_population_selections(
     else {
         return Ok(None);
     };
+    let mut vertex_counts = Vec::with_capacity(1 + pairs.rest.len());
+    vertex_counts.push(pairs.first.0.vertex_count);
     let mut fbb_starts = Vec::with_capacity(1 + pairs.rest.len());
     fbb_starts.push(pairs.first.0.face_run.face_start());
     for (layout, _) in &pairs.rest {
+        vertex_counts.push(layout.vertex_count);
         fbb_starts.push(layout.face_run.face_start());
     }
+    let mut paired_rosters =
+        crate::families::standard::records::pair_standard_vertex_rosters(brep, &vertex_counts)
+            .into_iter();
     let mut resolved_metadata =
         crate::container::body_metadata::resolve_standard_populations(ctx, scan, &fbb_starts)?
             .into_iter();
@@ -1646,6 +1652,7 @@ fn standard_population_selections(
         fbb::FbbPopulationLayout,
         crate::families::standard::records::StandardSurfacePopulation,
     ),
+                  vertex_roster: Option<Vec<u32>>,
                   body_metadata: Option<crate::container::body_metadata::CatiaBodyMetadata>|
      -> Result<Option<StandardPopulationSelection>, CodecError> {
         let Some(spine) = fbb::population_spine(standard_spine, &layout) else {
@@ -1657,20 +1664,26 @@ fn standard_population_selections(
             records: population.records,
             supports: population.supports,
             edge_table_form: layout.edge_table_form,
-            vertex_roster_compatible: crate::families::standard::records::standard_vertex_roster(
-                &scan.data,
-                layout.vertex_count,
-            )
-            .is_some(),
+            vertex_roster,
             body_metadata,
         }))
     };
-    let Some(first) = select(pairs.first, resolved_metadata.next().flatten())? else {
+    let Some(first) = select(
+        pairs.first,
+        paired_rosters.next().flatten(),
+        resolved_metadata.next().flatten(),
+    )?
+    else {
         return Ok(None);
     };
     let mut rest = Vec::new();
     for pair in pairs.rest {
-        let Some(selection) = select(pair, resolved_metadata.next().flatten())? else {
+        let Some(selection) = select(
+            pair,
+            paired_rosters.next().flatten(),
+            resolved_metadata.next().flatten(),
+        )?
+        else {
             return Ok(None);
         };
         rest.push(selection);
@@ -2156,10 +2169,12 @@ fn try_decode_standard_population(
         },
     };
     let points = vertex_points.unwrap_or_default();
-    let vertex_roster = if selection.is_none_or(|selection| selection.vertex_roster_compatible) {
-        crate::families::standard::records::standard_vertex_roster(&scan.data, points.len())
-    } else {
-        None
+    let vertex_roster = match selection {
+        Some(selection) => selection.vertex_roster.clone(),
+        None => crate::families::standard::records::standard_vertex_roster(brep, points.len())
+            .or_else(|| {
+                crate::families::standard::records::standard_vertex_roster(&scan.data, points.len())
+            }),
     };
     let face_count = if let Some(selection) = selection {
         selection.records.len()
@@ -2788,7 +2803,7 @@ fn try_decode_standard_population(
             consolidated_records,
             shared_journal,
         );
-    let topology_result = attach_standard_topology(ctx, crate::families::standard::decode::AttachStandardTopologyInputs { ir: &mut topology_ir, annotations: &mut topology_annotations, bindings: &face_bindings, records: &records, face_bounds: &face_bounds, spine: standard_spine, edge_table_form, brep, support_override: selection.map(|selection| selection.supports.as_slice()), source: &scan.data, e5_record_range: scan.e5_record_range.clone(), use_vertex_roster: selection.is_none_or(|selection| selection.vertex_roster_compatible), consolidated_edge_vertices: &consolidated_edge_vertices, native_edge_faces: &object_evidence.edge_owner_faces, native_edge_supports: &object_evidence.edge_supports, limit_curves: &object_evidence.limit_curves, work_budget: &topology_budget, diagnostics: &mut topology_diagnostics, bound_limit_curve_count: &mut bound_standard_limit_curve_count, refusal, admission: &mut admission })
+    let topology_result = attach_standard_topology(ctx, crate::families::standard::decode::AttachStandardTopologyInputs { ir: &mut topology_ir, annotations: &mut topology_annotations, bindings: &face_bindings, records: &records, face_bounds: &face_bounds, spine: standard_spine, edge_table_form, brep, support_override: selection.map(|selection| selection.supports.as_slice()), source: &scan.data, e5_record_range: scan.e5_record_range.clone(), vertex_roster: vertex_roster.as_deref(), consolidated_edge_vertices: &consolidated_edge_vertices, native_edge_faces: &object_evidence.edge_owner_faces, native_edge_supports: &object_evidence.edge_supports, limit_curves: &object_evidence.limit_curves, work_budget: &topology_budget, diagnostics: &mut topology_diagnostics, bound_limit_curve_count: &mut bound_standard_limit_curve_count, refusal, admission: &mut admission })
     .and_then(|()| {
         neutral_model_is_admissible(ctx, &mut topology_ir, &unknowns).map_err(StandardTopologyError::Codec)?
             .then_some(())
@@ -4937,7 +4952,7 @@ struct AttachStandardTopologyInputs<
     support_override: Option<&'input7 [crate::families::standard::records::StandardCurveSupport]>,
     source: &'input8 [u8],
     e5_record_range: Option<std::ops::Range<usize>>,
-    use_vertex_roster: bool,
+    vertex_roster: Option<&'input7 [u32]>,
     consolidated_edge_vertices: &'input9 std::collections::BTreeMap<u32, [u32; 2]>,
     native_edge_faces: &'input9 HashMap<u32, HashSet<u32>>,
     native_edge_supports: &'input10 HashMap<u32, StandardEdgeSupport>,
@@ -5217,7 +5232,7 @@ fn attach_standard_topology(
         support_override: inputs.support_override,
         source: inputs.source,
         e5_record_range: inputs.e5_record_range.clone(),
-        use_vertex_roster: inputs.use_vertex_roster,
+        vertex_roster: inputs.vertex_roster,
         consolidated_edge_vertices: inputs.consolidated_edge_vertices,
         native_edge_faces: inputs.native_edge_faces,
         native_edge_supports: inputs.native_edge_supports,
@@ -5287,7 +5302,7 @@ fn attach_standard_topology_inner(
             support_override,
             source,
             e5_record_range,
-            use_vertex_roster,
+            vertex_roster,
             consolidated_edge_vertices,
             native_edge_faces,
             native_edge_supports,
@@ -5543,18 +5558,9 @@ fn attach_standard_topology_inner(
             native_ports.push(pair);
         }
         let native_ports = all_ports.then_some(native_ports);
-        let vertex_roster = if use_vertex_roster {
-            crate::families::standard::records::standard_vertex_roster(
-                source,
-                ir.geometry.points.len(),
-            )
-        } else {
-            None
-        };
-        let allocation_endpoint_points = vertex_roster
-            .as_ref()
-            .map(|roster| standard_successor_endpoint_points(&supports, roster));
-        let roster_endpoint_pairs = vertex_roster.as_ref().and_then(|roster| {
+        let allocation_endpoint_points =
+            vertex_roster.map(|roster| standard_successor_endpoint_points(&supports, roster));
+        let roster_endpoint_pairs = vertex_roster.and_then(|roster| {
             standard_serialized_endpoint_pairs(&supports, &native_edges, roster)
         });
         let mut native_support_ids = HashSet::new();

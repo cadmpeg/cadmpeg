@@ -57,6 +57,7 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     ]);
     let motions = [23, 30].map(|index| DesignJointMotion {
         id: format!("f3d:Design/BulkStream.dat:design-joint-motion#{index}"),
+        activation: None,
         joint_record_index: index,
         joint_byte_offset: 0,
         motion_record_index: index + 100,
