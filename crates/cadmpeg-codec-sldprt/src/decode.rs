@@ -3907,6 +3907,7 @@ fn project_design_history(
     losses.extend(notes);
     ir.model.pmi = crate::history::project::project_notes(histories)?;
     losses.extend(datums.offset_sides.losses());
+    losses.extend(datums.plane_form_losses());
     let configurations = crate::design_read::configurations::read(&semantic_projection)?;
     let mut parameter_projection = histories.to_vec();
     crate::resolved_features::direct_edits::enrich_history_move_face_translations(

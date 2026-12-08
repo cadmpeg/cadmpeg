@@ -122,6 +122,7 @@ pub(super) fn reference_planes(
     let mut candidate_sources = BTreeMap::<(usize, usize), Vec<SketchPlaneUAxisSource>>::new();
     let mut tagged_candidates =
         BTreeMap::<(usize, usize), Vec<(PlaneFrame, SketchPlaneUAxisSource)>>::new();
+    let mut matrix_assumed = HashSet::<(usize, usize)>::new();
     let mut reference_candidates = BTreeMap::<(usize, usize), Vec<String>>::new();
     let mut reference_frame_candidates = BTreeMap::<(usize, usize), Vec<PlaneFrame>>::new();
     let mut explicit_reference_indices = HashSet::new();
@@ -283,6 +284,7 @@ pub(super) fn reference_planes(
             });
             anchored_frames.dedup_by_key(|frame| reference_plane_frame_key(frame));
             let mut from_tag = false;
+            let mut tag_assumed = false;
             let explicit = if offset_frames.is_some() {
                 None
             } else if anchored_frames.is_empty() {
@@ -292,7 +294,8 @@ pub(super) fn reference_planes(
                         .then(|| tagged_plane_data_frame(lane, start, end))
                         .flatten();
                     from_tag = frame.is_some();
-                    frame
+                    tag_assumed = frame.is_some_and(|(_, form)| form == TaggedForm::MatrixAssumed);
+                    frame.map(|(frame, _)| frame)
                 };
                 match explicit_reference_plane_frame(bytes) {
                     Ok(Some(frame)) => Some(frame),
@@ -317,6 +320,9 @@ pub(super) fn reference_planes(
             let (origin, normal, u_axis) = frame;
             let index = (history_index, feature_index);
             if from_tag {
+                if tag_assumed {
+                    matrix_assumed.insert(index);
+                }
                 tagged_candidates
                     .entry(index)
                     .or_default()
@@ -333,6 +339,7 @@ pub(super) fn reference_planes(
                 .push(u_axis_source);
         }
     }
+    matrix_assumed.retain(|index| !candidates.contains_key(index));
     for (index, tagged) in tagged_candidates {
         if candidates.contains_key(&index) {
             continue;
@@ -546,6 +553,7 @@ pub(super) fn reference_planes(
             plane.constructed = plane.frame.is_some()
                 && unique_u_axis_sources.get(&key)
                     == Some(&SketchPlaneUAxisSource::ConstructedMidPlane);
+            plane.matrix_form_assumed = plane.frame.is_some() && matrix_assumed.contains(&key);
         }
     }
     Ok(planes)
@@ -647,16 +655,27 @@ fn plane_data_head(lane: &FeatureInputLane, start: usize, end: usize) -> Option<
         .find_map(|at| plane_data_head_at(payload, at))
 }
 
+/// How the frame of a plane-data object written as a class token is read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TaggedForm {
+    /// Every form that reads at the token gives the frame.
+    Agreed,
+    /// The 121-byte matrix form and the 97-byte fixed form read different
+    /// frames, and the matrix frame owns the fixed form's bytes.
+    MatrixAssumed,
+}
+
 /// The frame at the head of the plane-data object of the reference plane
 /// whose object spans `start..end`, where that object follows a class token
 /// behind six zero bytes (`sldprt.md` §2): the one frame that the 121-byte
 /// matrix form, the 97-byte pairwise-orthogonal form and the 81-byte form
-/// read there within the object, else the 97-byte repeated-normal reading.
+/// read there within the object, else the matrix frame where only the fixed
+/// form reads another frame, else the 97-byte repeated-normal reading.
 fn tagged_plane_data_frame(
     lane: &FeatureInputLane,
     start: usize,
     end: usize,
-) -> Option<(Point3, Vector3, Vector3)> {
+) -> Option<(ReferencePlaneFrame, TaggedForm)> {
     let payload = lane
         .native_payload
         .get(..end.min(lane.native_payload.len()))?;
@@ -667,19 +686,32 @@ fn tagged_plane_data_frame(
             && plane_data_head_at(payload, *at).is_some()
     })?;
     let bytes = |len: usize| payload.get(at..at.checked_add(len)?);
+    let matrix = bytes(matrix_plane::LEN).and_then(matrix_reference_plane_frame);
+    let minimal = bytes(minimal_plane::LEN).and_then(minimal_reference_plane_frame);
     let mut frames = [
-        bytes(matrix_plane::LEN).and_then(matrix_reference_plane_frame),
+        matrix,
         bytes(fixed_plane::LEN).and_then(fixed_reference_plane_frame),
-        bytes(minimal_plane::LEN).and_then(minimal_reference_plane_frame),
+        minimal,
     ]
     .into_iter()
     .flatten();
     let Some(frame) = frames.next() else {
-        return bytes(fixed_plane::LEN).and_then(repeated_normal_reference_plane_frame);
+        return bytes(fixed_plane::LEN)
+            .and_then(repeated_normal_reference_plane_frame)
+            .map(|frame| (frame, TaggedForm::Agreed));
     };
-    frames
-        .all(|other| reference_plane_frame_key(&other) == reference_plane_frame_key(&frame))
-        .then_some(frame)
+    let same = |other: &ReferencePlaneFrame| {
+        reference_plane_frame_key(other) == reference_plane_frame_key(&frame)
+    };
+    if frames.all(|other| same(&other)) {
+        return Some((frame, TaggedForm::Agreed));
+    }
+    let matrix = matrix?;
+    minimal
+        .is_none_or(|minimal| {
+            reference_plane_frame_key(&minimal) == reference_plane_frame_key(&matrix)
+        })
+        .then_some((matrix, TaggedForm::MatrixAssumed))
 }
 
 /// The offset after the name of the feature object that starts at `start`.
