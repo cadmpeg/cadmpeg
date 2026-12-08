@@ -324,6 +324,7 @@ struct DesignProjectionGaps {
     untyped_parameter_units: usize,
     native_sketch_relations: usize,
     native_equal_ellipses: usize,
+    withheld_equal_ellipse_groups: usize,
     native_dimensions: usize,
     unprojected_sketch_placements: usize,
     unprojected_sketch_points: usize,
@@ -450,6 +451,30 @@ fn design_projection_gaps(
             native_dimensions += 1;
         }
     }
+    let elliptical_records = native
+        .sketch_curve_identities
+        .iter()
+        .filter(|curve| ellipses.contains(curve.id.as_str()))
+        .filter_map(|curve| Some((crate::ids::native_stream(&curve.id)?, curve.record_index)))
+        .collect::<std::collections::HashSet<_>>();
+    let withheld_equal_ellipse_groups = native
+        .design_dimension_locus_groups
+        .iter()
+        .filter(|group| {
+            let Some(stream) = crate::ids::native_stream(&group.id) else {
+                return false;
+            };
+            group.state == 0
+                && crate::records::sketch_relations::constraint_kinds_from_state(u64::from(
+                    group.owner_role,
+                ))
+                .0 == [crate::records::sketch_relations::SketchConstraintKind::Equal]
+                && matches!(group.loci.as_slice(), [first, second]
+                    if first.geometry_record_index != second.geometry_record_index
+                        && elliptical_records.contains(&(stream, first.geometry_record_index))
+                        && elliptical_records.contains(&(stream, second.geometry_record_index)))
+        })
+        .count();
     for constraint in &sketches.spatial_constraints {
         if !matches!(
             constraint.definition,
@@ -539,6 +564,7 @@ fn design_projection_gaps(
         ),
         native_sketch_relations,
         native_equal_ellipses,
+        withheld_equal_ellipse_groups,
         native_dimensions,
         unprojected_sketch_placements: native
             .design_sketch_placements
@@ -1155,6 +1181,14 @@ fn report_design_projection_gaps(
         format_args!(
             "{} sketch relation(s) with only the equal bit on two elliptical entities retain native operands because the neutral equal relation takes only lines and circular entities.",
             gaps.native_equal_ellipses
+        ),
+    )?;
+    push(
+        F3dLossCode::SketchEqualEllipsesNative,
+        gaps.withheld_equal_ellipse_groups,
+        format_args!(
+            "{} dimension locus group(s) with only the equal owner role on two elliptical entities keep the relation of their loci and no equal relation, because the neutral equal relation takes only lines and circular entities.",
+            gaps.withheld_equal_ellipse_groups
         ),
     )?;
     push(
