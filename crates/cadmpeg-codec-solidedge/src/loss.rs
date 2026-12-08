@@ -11,6 +11,7 @@ pub(crate) enum SolidEdgeLossCode {
     ContainerNoncanonical,
     BodiesPending,
     UnitsUnread,
+    SettingsNotTransferred,
     UnitCodeUnknown,
     UnitNotNeutral,
     PartitionIncomplete,
@@ -49,6 +50,10 @@ impl SolidEdgeLossCode {
             Self::ContainerNoncanonical => (
                 "container.noncanonical",
                 LossTaxonomy::NoncanonicalSourceSyntax,
+            ),
+            Self::SettingsNotTransferred => (
+                "settings.not-transferred",
+                LossTaxonomy::MetadataNotTransferred,
             ),
             Self::UnitsUnread => ("units.unread", LossTaxonomy::MetadataNotTransferred),
             Self::UnitCodeUnknown => ("units.code-unknown", LossTaxonomy::MetadataNotTransferred),
