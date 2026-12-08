@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ops::swept::{Guide, Loft, LoftShape, Section, SectionForm};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::report::loss::LossNote;
@@ -69,7 +70,7 @@ fn loft(
     cluster: &Cluster<'_>,
     types: &TypeTable,
     ir: &CadIr,
-    owner: &cadmpeg_ir::features::FeatureId,
+    owner: &FeatureId,
     object: &Object<'_>,
     end: usize,
 ) -> Result<FeatureOperation, String> {

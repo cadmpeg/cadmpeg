@@ -149,7 +149,7 @@ fn side_three_states_the_total_depth_symmetrically() {
     let extrude = extrude_of(&result);
     match extrude.span.as_ref().unwrap() {
         Span::Symmetric {
-            amount: Dimension::Literal(amount),
+            amount: Some(Dimension::Literal(amount)),
             measure,
         } => {
             assert!((amount.get() - 10.0).abs() <= EPS_VALUE);
@@ -259,7 +259,7 @@ fn symmetric_revolve_states_the_total_angle() {
     let result = revolution(3.0, Slot::Dim(FRAC_PI_2), [0.0; 3]);
     match revolve_of(&result).span.as_ref().unwrap() {
         Span::Symmetric {
-            amount: Dimension::Literal(amount),
+            amount: Some(Dimension::Literal(amount)),
             measure,
         } => {
             assert!((amount.get() - FRAC_PI_2).abs() <= EPS_VALUE);

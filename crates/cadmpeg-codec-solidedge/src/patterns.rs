@@ -25,11 +25,10 @@ use cadmpeg_ir::design::selection::{
     Anchor, Members, OrderedSelection, PickTarget, Picked, Picks, Selection,
 };
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::{Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
-use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, UnitVector3};
 
 use crate::construction;
 use crate::extents::{model_point, named, real_at, slot, MM_PER_M, PART_CLASS};
@@ -207,7 +206,10 @@ fn count(value: u32, what: &str) -> Result<Dimension<u32>, String> {
 
 fn run<Q>(count: Dimension<u32>, pitch: Dimension<Q>) -> PatternRun<Q> {
     PatternRun {
-        spacing: Spacing::Pitch { count, pitch },
+        spacing: Spacing::Pitch {
+            count: Some(count),
+            pitch: Some(pitch),
+        },
         sides: Some(RunSides::One),
         seed: None,
         increments: Vec::new(),
