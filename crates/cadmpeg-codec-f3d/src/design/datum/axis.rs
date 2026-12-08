@@ -402,7 +402,25 @@ pub(crate) fn read(
                 }
                 losses.push(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed.note(format!("WorkAxis scope {} states its first input as the face and its second as the point of an axis normal to a face at a point; the decoder does not resolve the face, and checks the input classes and the point only where the carrier stores them.", scope.id)));
             } else if reference_type.value().is_some() {
-                losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
+                if let Some(relations) = rule_roles(*reference_type, run, &candidate.endpoints)
+                    .filter(|relations| {
+                        relations.len() == axis.inputs.len()
+                            && geometry
+                            && parameters_zero
+                            && candidate.complete
+                            && !leading_layout_assumed
+                    })
+                {
+                    for (input, relation) in axis.inputs.iter_mut().zip(relations) {
+                        input.role = Some(InputRole {
+                            subject: Subject::Whole,
+                            relation,
+                        });
+                    }
+                    losses.push(F3dLossCode::FeatureWorkAxisInputRolesUnchecked.note(format!("WorkAxis scope {} states the roles of its inputs from refType {}; it assumes that an input without an inline class is a recipe selection, and it does not resolve the inputs to check those roles against the stored line.", scope.id, reference_type.value().map_or_else(String::new, u32::to_string))));
+                } else {
+                    losses.push(F3dLossCode::FeatureWorkAxisRuleUnassigned.note(format!("WorkAxis scope {} retains refType {:?} and its input occurrences with unresolved construction roles; its position and direction supply the stored solved line where representable.", scope.id, reference_type.value())));
+                }
             }
         }
     }
@@ -503,6 +521,50 @@ pub(crate) fn read(
         return Ok(Axis::default());
     }
     Ok(axis)
+}
+
+/// The relations that the inputs of a run take under the rule of
+/// `reference_type`: `16`, the line where two planes meet; `8`, a straight
+/// edge; `6`, the axis of a face of revolution. `None` for another rule, or a
+/// run that does not hold that many distinct same-segment inputs read in full,
+/// each without an inline class other than the recipe selection, none of which
+/// names a record with a point-data frame.
+fn rule_roles(
+    reference_type: ReadField<u32>,
+    run: &AxisReferenceRun,
+    endpoints: &[crate::records::feature::work_axes::AxisEndpoint],
+) -> Option<Vec<Relation>> {
+    use crate::records::feature::path_features::pipe::RECIPE_GUID;
+
+    let relations = match reference_type.value()? {
+        16 => vec![Relation::Coincident, Relation::Coincident],
+        8 => vec![Relation::Coincident],
+        6 => vec![Relation::AxisOf],
+        _ => return None,
+    };
+    let targets = run
+        .references
+        .iter()
+        .map(|reference| {
+            reference
+                .local()
+                .filter(|(_, inline)| {
+                    inline.is_none_or(|guid| guid.eq_ignore_ascii_case(RECIPE_GUID))
+                })
+                .map(|(target, _)| target)
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let distinct = targets
+        .iter()
+        .collect::<std::collections::BTreeSet<_>>()
+        .len();
+    let point = targets.iter().any(|target| {
+        endpoints.iter().any(|endpoint| {
+            u64::from(endpoint.record_index) == *target && !endpoint.readings.is_empty()
+        })
+    });
+    (run.complete() && targets.len() == relations.len() && distinct == targets.len() && !point)
+        .then_some(relations)
 }
 
 #[cfg(test)]

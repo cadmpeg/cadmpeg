@@ -189,13 +189,15 @@ impl<'a> F3zSession<'a> {
                 "archive session requires F3Z".into(),
             ));
         }
-        let (model_root, omitted_drawing_root, mut archive) =
+        let mut identity_losses = Vec::new();
+        let (model_root, omitted_drawing_root, identities, mut archive) =
             super::observer::phase(super::observer::F3zPhase::Classify, || {
                 let (model_root, omitted_drawing_root) = archive::model_root(ctx, &scan)?;
-                let archive = archive::classify_members(ctx, &scan, true)?;
-                Ok((model_root, omitted_drawing_root, archive))
+                let identities = archive::document_identities(ctx, &scan, &mut identity_losses)?;
+                let archive = archive::classify_members(ctx, &scan, &identities, true)?;
+                Ok((model_root, omitted_drawing_root, identities, archive))
             })?;
-        let identities = archive::document_identities(ctx, &scan, &mut archive.losses)?;
+        archive.losses.append(&mut identity_losses);
         let (checkpoint, mut members) =
             super::observer::phase(super::observer::F3zPhase::SessionOpen, || {
                 archive.member_checkpoint(&model_root)?;
@@ -249,6 +251,14 @@ impl<'a> F3zSession<'a> {
             #[cfg(test)]
             require_original_spaces: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    /// The identity the archive's design description states for the member `path`.
+    pub(super) fn document_identity(
+        &self,
+        path: &str,
+    ) -> Option<&cadmpeg_ir::products::ExternalDocument> {
+        self.identities.get(path)
     }
 
     /// Members in deterministic list order, with the model root first.
@@ -414,6 +424,7 @@ impl<'a> F3zSession<'a> {
             ctx.with_arena(&arena, |local| {
                 let mut decoded =
                     crate::decode::decode_archive_member(local, scan, &self.archive.layers)?;
+                crate::cam::project::scope(local, &mut decoded.ir, id, &mut decoded.body.losses)?;
                 let mut identity_changed = false;
                 for definition in &mut decoded.ir.model.product_definitions {
                     use cadmpeg_ir::products::Storage;

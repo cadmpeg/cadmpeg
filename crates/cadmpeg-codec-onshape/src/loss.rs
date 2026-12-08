@@ -6,6 +6,19 @@ cadmpeg_ir::loss_codes! {
 #[derive(Clone, Copy)]
 pub(super) enum OnshapeLossCode {
     HistoryNotSupported,
+    ModifyFilletNative,
+    MoveFaceNative,
+    PatternNotSupported,
+    PatternCenteredUnresolved,
+    PatternDefaultMissing,
+    SplitDeleteFaceNotSupported,
+    DraftFormUnsupported,
+    RibFormUnsupported,
+    EncloseCellsUnresolved,
+    DeleteBodiesFormUnsupported,
+    TransformFormUnsupported,
+    MirrorFormUnsupported,
+    ThickenFormUnsupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
     VariableEvaluated,
@@ -15,6 +28,7 @@ pub(super) enum OnshapeLossCode {
     SweepNotSupported,
     SweepScaleAssumed,
     ShellNotSupported,
+    LoftNotSupported,
     HistoricalPartName,
     FillBoundaryUnresolved,
     BoundaryNetworkUnsupported,
@@ -26,10 +40,12 @@ pub(super) enum OnshapeLossCode {
     ParameterExpressionText,
     EmptyMember,
     SketchGeometryNotSupported,
+    SnapshotUnreadable,
     RecordMalformed,
     MemberUnreadable,
     EdgeGeometryUnsampled,
     StepUnreadable,
+    StepTextUnavailable,
     RollbackUnread,
     ExternalMemberMissing,
     ExternalReferenceMismatch,
@@ -49,8 +65,21 @@ pub(super) enum OnshapeLossCode {
 impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
+            Self::DraftFormUnsupported => "draft.form-unsupported",
+            Self::RibFormUnsupported => "rib.form-unsupported",
+            Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
+            Self::DeleteBodiesFormUnsupported => "delete-bodies.form-unsupported",
+            Self::TransformFormUnsupported => "transform.form-unsupported",
+            Self::MirrorFormUnsupported => "mirror.form-unsupported",
+            Self::ThickenFormUnsupported => "thicken.form-unsupported",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
+            Self::MoveFaceNative => "move-face.native",
+            Self::ModifyFilletNative => "modify-fillet.native",
+            Self::PatternDefaultMissing => "pattern.default-missing",
+            Self::PatternCenteredUnresolved => "pattern.centered-unresolved",
+            Self::PatternNotSupported => "pattern.not-supported",
+            Self::SplitDeleteFaceNotSupported => "split-delete-face.not-supported",
             Self::HistoryNotSupported => "history.not-supported",
             Self::VariableEvaluated => "history.variable-evaluated",
             Self::PartNotMatched => "history.part-not-matched",
@@ -58,6 +87,7 @@ impl OnshapeLossCode {
             Self::SweepNotSupported => "sweep.not-supported",
             Self::SweepScaleAssumed => "sweep.scale-interpolation-assumed",
             Self::ShellNotSupported => "shell.not-supported",
+            Self::LoftNotSupported => "loft.not-supported",
             Self::ThinNotSupported => "extrude.thin-not-supported",
             Self::HistoricalPartName => "history.intermediate-part-name-untransferred",
             Self::FillBoundaryUnresolved => "surface.fill-boundary-unresolved",
@@ -70,10 +100,12 @@ impl OnshapeLossCode {
             Self::ParameterExpressionText => "parameter.expression-text",
             Self::EmptyMember => "container.empty-member",
             Self::SketchGeometryNotSupported => "sketch.geometry-not-supported",
+            Self::SnapshotUnreadable => "snapshot.unreadable",
             Self::RecordMalformed => "record.malformed",
             Self::MemberUnreadable => "member.unreadable",
             Self::EdgeGeometryUnsampled => "topology.edge-geometry-unsampled",
             Self::StepUnreadable => "step.unreadable",
+            Self::StepTextUnavailable => "step.source-text-unavailable",
             Self::RollbackUnread => "history.rollback-unread",
             Self::ExternalMemberMissing => "external.member-missing",
             Self::ExternalReferenceMismatch => "external.reference-mismatch",
@@ -107,9 +139,10 @@ impl OnshapeLossCode {
                     Self::AssemblyRecordUnsupported => {
                         LossTaxonomy::AssemblyPlacementsNotTransferred
                     }
-                    Self::EmptyMember | Self::MemberUnreadable | Self::HistoricalPartName => {
-                        LossTaxonomy::MetadataNotTransferred
-                    }
+                    Self::EmptyMember
+                    | Self::MemberUnreadable
+                    | Self::HistoricalPartName
+                    | Self::StepTextUnavailable => LossTaxonomy::MetadataNotTransferred,
                     _ => LossTaxonomy::FeatureHistoryRetained,
                 },
             ),

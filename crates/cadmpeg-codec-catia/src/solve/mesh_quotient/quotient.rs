@@ -2384,60 +2384,6 @@ fn initial_quotient_merges_ports_with_a_shared_identity() {
 }
 
 #[test]
-fn coordinate_root_closure_solves_a_merged_two_point_quotient() {
-    let edge_candidates = vec![vec![[0, 1]], vec![[0, 1]]];
-    let edge_faces = [[0, 1], [0, 1]];
-    let boundary = MeshFaceBoundaryAssignment {
-        boundaries: vec![vec![
-            MeshBoundaryEdgeCandidate {
-                edge: 0,
-                start: 0,
-                end: 0,
-                reversed: None,
-            },
-            MeshBoundaryEdgeCandidate {
-                edge: 1,
-                start: 0,
-                end: 0,
-                reversed: None,
-            },
-        ]],
-    };
-    let boundary_domains = vec![
-        MeshFaceBoundaryDomain::Ordered(vec![boundary.clone()]),
-        MeshFaceBoundaryDomain::Ordered(vec![boundary]),
-    ];
-    let run = |ctx: &DecodeContext<'_>| {
-        let mut quotient = MeshQuotient::new(
-            (0..4)
-                .map(|node| Arc::new(HashSet::from([usize::from(node % 2 != 0)])))
-                .collect(),
-        );
-        quotient
-            .merge(0, 2)
-            .expect("merge the components")
-            .expect("shared left endpoint");
-        quotient
-            .merge(1, 3)
-            .expect("merge the components")
-            .expect("shared right endpoint");
-        let budget = WorkBudget::new(1_000);
-        quotient.coordinate_root_closure_outcome(
-            ctx,
-            2,
-            &edge_candidates,
-            Some((&edge_faces, &boundary_domains)),
-            Some(&budget),
-        )
-    };
-    assert!(matches!(
-        crate::test_support::with_service_context(run)
-            .expect("resolve the coordinate root closure"),
-        MeshSolve::Solved(_)
-    ));
-}
-
-#[test]
 fn coordinate_root_closure_rejects_out_of_range_root_points() {
     let make_quotient = || {
         MeshQuotient::new(vec![

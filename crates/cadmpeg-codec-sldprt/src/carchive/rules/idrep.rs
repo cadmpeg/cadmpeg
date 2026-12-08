@@ -12,6 +12,9 @@ pub(crate) fn cstringhandle(r: &mut Reader<'_>) -> Res<V> {
     Ok(V::Str(r.cstring()?))
 }
 
+/// The most document strings a `moExtObject_c` object writes before its gap.
+const EXT_OBJECT_STRINGS: usize = 3;
+
 /// `moExtObject_c`.
 pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     let path = reader.ptr(None)?;
@@ -21,9 +24,13 @@ pub(crate) fn extobject(reader: &mut Reader<'_>) -> Res<V> {
     }
     reader.u8()?;
     reader.u32()?;
+    // One to three document strings: a string stands only where its marker does.
     reader.cstring()?;
-    reader.cstring()?;
-    reader.cstring()?;
+    for _ in 1..EXT_OBJECT_STRINGS {
+        if reader.eq(reader.p, &[0xff, 0xfe, 0xff]) {
+            reader.cstring()?;
+        }
+    }
     let at = reader.p;
     let Some(stop) = reader.find(&[0xff, 0xfe, 0xff], at, at + 64) else {
         return Err(bad("ExtObject: no configuration string"));
@@ -65,13 +72,15 @@ pub(crate) fn own(c: &str) -> Option<usize> {
         | "moThinOffsetSurfIdRep_c"
         | "moWireEdgeIdRep_c"
         | "moSimpleEdgeIdRep_c" => 4,
-        "moFromSktEnt3IntSurfIdRep_c"
+        "moCornerRelief3IntSurfIdRep_c"
+        | "moFromSktEnt3IntSurfIdRep_c"
         | "moEndFace3IntSurfIdRep_c"
         | "moSideFace3IntSurfIdRep_c" => three_int::LEN,
         "moEndFaceSurfIdRep_c"
         | "moThinClosingSurfIdRep_c"
         | "moUnBendSurfIdRep_c"
         | "moBendEndSurfIdRep_c"
+        | "moRadiateSurfIdRep_c"
         | "moSegmLeftTrimEdgeIdRep_c"
         | "moSegmRightTrimEdgeIdRep_c"
         | "moSweepSideSurfIdRep_c"
@@ -92,7 +101,7 @@ fn wrap(c: &str) -> Option<usize> {
     Some(match c {
         "moDerivedSurfIdRep_c" => 1,
         "moLPatternSurfIdRep_c" | "moCirPatternSurfIdRep_c" | "moCirPatternSurfIdRep2_c" => 2,
-        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" => 0,
+        "moMirPatternSurfIdRep_c" | "moIndirectSurfIdRep_c" | "moShellSurfIdRep_c" => 0,
         _ => return None,
     })
 }
