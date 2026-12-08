@@ -671,8 +671,11 @@ pub(crate) fn histories(
                 let Some(raw) = node.attribute("id") else {
                     continue;
                 };
-                if crate::records::FeatureSource::try_from(raw).is_err() {
-                    continue;
+                // The reserved marker and a layer index name no feature object.
+                let names_object = node.tag_name().name() != crate::records::LAYER_XML_TAG;
+                match FeatureSource::try_from(raw) {
+                    Ok(FeatureSource::Id(_)) if names_object => {}
+                    _ => continue,
                 }
                 let range = doc.source_range(node.range());
                 let Some(len) = range.end.checked_sub(range.start) else {

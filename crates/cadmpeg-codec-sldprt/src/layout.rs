@@ -4208,6 +4208,27 @@ pub(crate) mod sweep_component_suffix {
     pub(crate) const ZEROS_VALUE: [u8; 6] = [0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
 }
 
+/// Byte offsets for the `loft_section_tail` record.
+///
+/// Spec §2. Record length 29 B.
+pub(crate) mod loft_section_tail {
+    /// Record length in bytes. Spec §2.
+    pub(crate) const LEN: usize = 29;
+    /// Offset of `zeros` (`bytes[20]`). Spec §2.
+    pub(crate) const ZEROS: usize = 0;
+    /// Stated value of `zeros` (`bytes[20]`). Spec §2.
+    pub(crate) const ZEROS_VALUE: [u8; 20] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00,
+    ];
+    /// Offset of `unit` (`f64`, little-endian). Spec §2.
+    pub(crate) const UNIT: usize = 20;
+    /// Offset of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG: usize = 28;
+    /// Stated value of `body_flag` (`u8`). Spec §2.
+    pub(crate) const BODY_FLAG_VALUE: u8 = 0;
+}
+
 /// Byte offsets for the `sweep_reference_blob_prefix` record.
 ///
 /// Spec §2. Record length 10 B.
@@ -4337,4 +4358,40 @@ pub(crate) mod split_first_surface_identity_short {
     pub(crate) const OWN_WORD_1: usize = 18;
     /// Offset of `own_word_2` (`u32`, little-endian). Spec §Split surface-reference prefix.
     pub(crate) const OWN_WORD_2: usize = 22;
+}
+
+/// Byte offsets for the `split_body_single_input_head` record.
+///
+/// Spec §2.3. Record length 66 B.
+pub(crate) mod split_body_single_input_head {
+    /// Record length in bytes. Spec §2.3.
+    pub(crate) const LEN: usize = 66;
+    /// Offset of `prefix` (`bytes[12]`). Spec §2.3.
+    pub(crate) const PREFIX: usize = 0;
+    /// Stated value of `prefix` (`bytes[12]`). Spec §2.3.
+    pub(crate) const PREFIX_VALUE: [u8; 12] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
+    ];
+    /// Offset of `input_object` (`u16`, little-endian). Spec §2.3.
+    pub(crate) const INPUT_OBJECT: usize = 12;
+    /// Offset of `middle` (`bytes[10]`). Spec §2.3.
+    pub(crate) const MIDDLE: usize = 14;
+    /// Stated value of `middle` (`bytes[10]`). Spec §2.3.
+    pub(crate) const MIDDLE_VALUE: [u8; 10] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
+    /// Offset of `m_value` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const M_VALUE: usize = 24;
+    /// Offset of `suffix` (`bytes[16]`). Spec §2.3.
+    pub(crate) const SUFFIX: usize = 28;
+    /// Stated value of `suffix` (`bytes[16]`). Spec §2.3.
+    pub(crate) const SUFFIX_VALUE: [u8; 16] = [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+        0x00,
+    ];
+    /// Offset of `state` (`bytes[18]`). Spec §2.3.
+    pub(crate) const STATE: usize = 44;
+    /// Offset of `end_word` (`u32`, little-endian). Spec §2.3.
+    pub(crate) const END_WORD: usize = 62;
+    /// Stated value of `end_word` (`u32`). Spec §2.3.
+    pub(crate) const END_WORD_VALUE: u32 = 0x0000_0001;
 }

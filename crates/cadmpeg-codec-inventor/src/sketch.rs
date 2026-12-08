@@ -2180,9 +2180,30 @@ pub(crate) fn project(
                 .is_some_and(|native| construction_unresolved.contains(native))
         })
         .count();
+    let raw_by_id = inventory
+        .entities
+        .iter()
+        .map(|record| (record.id(), record))
+        .collect::<HashMap<_, _>>();
+    let read_by_id = read_entities
+        .iter()
+        .map(|entity| (&entity.id, entity))
+        .collect::<HashMap<_, _>>();
     let read_constraints = relations
         .iter()
-        .map(|pending| read::design_constraint(pending, &read_entities, &parameter_kinds))
+        .map(|pending| {
+            let mut read = read::design_constraint(pending, &read_entities, &parameter_kinds);
+            read.center = read.center.filter(|binding| {
+                names_stored_center(
+                    binding,
+                    &pending.sketch,
+                    &read_by_id,
+                    &raw_by_id,
+                    &raw_entities,
+                )
+            });
+            read
+        })
         .collect();
     Ok(SketchProjection {
         reads: read::SketchReads {
@@ -2520,7 +2541,7 @@ fn project_constraint(
             let members = [resolve(entity)?, resolve(center)?];
             (
                 native(
-                    cadmpeg_core::text::NonBlankString::new("circle_center_alignment")?,
+                    cadmpeg_core::text::NonBlankString::new(read::CIRCLE_CENTER_KIND)?,
                     members,
                     None,
                     vec![
@@ -3142,6 +3163,48 @@ fn neutral_point(value: [FiniteReal; 2]) -> Point2 {
     Point2::new(value[0].get() * 10.0, value[1].get() * 10.0)
 }
 
+/// Whether `binding` names the curve's stored center point, and both entities
+/// lie in `sketch`.
+fn names_stored_center(
+    binding: &read::CenterBinding,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    read_by_id: &HashMap<&cadmpeg_ir::design::ids::SketchEntityId, &read::ReadEntity>,
+    raw_by_id: &HashMap<String, &PmDcSketchEntity>,
+    raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> bool {
+    let (Some(curve), Some(point)) = (
+        read_by_id.get(&binding.curve),
+        read_by_id.get(&binding.point),
+    ) else {
+        return false;
+    };
+    if &curve.sketch != sketch || &point.sketch != sketch {
+        return false;
+    }
+    let stored = curve
+        .native_ref
+        .as_deref()
+        .and_then(|native| raw_by_id.get(native))
+        .and_then(|raw| stored_center_ref(raw, raw_entities));
+    stored.is_some() && stored.as_deref() == point.native_ref.as_deref()
+}
+
+/// The record id of the center point that a circle record names.
+fn stored_center_ref(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<String> {
+    let PmDcSketchEntityKind::Circle { center, .. } = &entity.kind else {
+        return None;
+    };
+    let ordinal = center.index().checked_sub(1)?;
+    entities
+        .get(&(entity.identity.segment_token.as_str(), ordinal))
+        .copied()
+        .flatten()
+        .map(Located::id)
+}
+
 pub(crate) fn entity_endpoint_refs(
     entity: &PmDcSketchEntity,
     entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
@@ -3600,6 +3663,38 @@ pub(crate) type PmDcSketchEntity = Located<PmDcSketchEntityPayload>;
 
 impl RecordPayload for PmDcSketchEntityPayload {
     const KIND: &'static str = "sketch-entity";
+}
+
+/// A sketch entity record of the given kind. A construction record is a line
+/// with the construction flags.
+#[cfg(test)]
+pub(crate) fn test_entity(
+    header: PmDcContentHeader,
+    sketch: PmDcReference,
+    kind: PmDcSketchEntityKind,
+    construction: bool,
+    segment: cadmpeg_ir::ids::IdentityKey,
+    ordinal: u32,
+) -> PmDcSketchEntity {
+    Located::new(
+        PmDcSketchEntityPayload {
+            save_version_major: 19,
+            header,
+            entity_flags: if construction {
+                LINE_CONSTRUCTION_FLAGS
+            } else {
+                0
+            },
+            sketch,
+            kind,
+        },
+        crate::record_identity::RecordTypeId::try_from(
+            "b4d4fe0e1a1d11d0b94000a0c9a7bd4e".to_owned(),
+        )
+        .expect("test GUID"),
+        segment,
+        ordinal,
+    )
 }
 
 pub(crate) type PmDcTransform = Located<PmDcTransformPayload>;
@@ -5584,6 +5679,7 @@ pub(crate) mod tests {
     mod axis_distance;
     mod box_member;
     mod carrier_conflict;
+    mod circle_center;
     mod circle_parameter;
     mod construction_flags;
     mod degenerate_line;
