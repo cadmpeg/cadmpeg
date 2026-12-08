@@ -636,7 +636,12 @@ fn an_entity_handle_reads_its_slot_two_words_and_a_zero_u16() {
 
 /// A slot handle body: a handle's ten bytes, then the twelve-byte cell.
 fn slot_handle_body(cell_tail: [u8; 8]) -> Vec<u8> {
-    let mut body = handle_body(5, u32::MAX, 0xabcd);
+    slot_handle_with_first_cell(u32::MAX, 0xabcd, cell_tail)
+}
+
+/// A slot handle body whose handle bytes are the slot `5`, `first` and `third`.
+fn slot_handle_with_first_cell(first: u32, third: u32, cell_tail: [u8; 8]) -> Vec<u8> {
+    let mut body = handle_body(5, first, third);
     body.extend_from_slice(&2_u16.to_le_bytes());
     body.extend_from_slice(&6_u16.to_le_bytes());
     body.extend_from_slice(&cell_tail);
@@ -668,14 +673,41 @@ fn a_slot_handle_refuses_a_cell_without_minus_one_and_zero() {
         );
     }
 
-    let mut first = slot_handle_body([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
-    first[2..6].copy_from_slice(&0_u32.to_le_bytes());
-    assert!(matches!(
-        run_class_rule("sgSlotHandle", &first).0,
-        Err(Stop::Bad(_))
-    ));
     let whole = slot_handle_body([0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
     assert!(run_class_rule("sgSlotHandle", &whole[..21]).0.is_err());
+}
+
+#[test]
+fn a_slot_handle_reads_a_polygon_placeholder_in_its_first_cell() {
+    use super::reader::V;
+    let body =
+        slot_handle_with_first_cell(0xffff_fffe, 0xabcd, [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    assert_eq!(
+        run_class_rule("sgSlotHandle", &body),
+        (Ok(V::List(vec![V::Int(5), V::Int(2), V::Int(6)])), 22)
+    );
+}
+
+#[test]
+fn a_slot_handle_reads_a_small_index_and_zero_in_its_first_cell() {
+    use super::reader::V;
+    let body = slot_handle_with_first_cell(3, 0, [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+    assert_eq!(
+        run_class_rule("sgSlotHandle", &body),
+        (Ok(V::List(vec![V::Int(5), V::Int(2), V::Int(6)])), 22)
+    );
+}
+
+#[test]
+fn a_slot_handle_refuses_a_first_cell_no_handle_form_admits() {
+    use super::reader::Stop;
+    for (first, third) in [(3, 0xabcd), (4096, 0), (0xffff_fffd, 0)] {
+        let body = slot_handle_with_first_cell(first, third, [0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0]);
+        assert!(
+            matches!(run_class_rule("sgSlotHandle", &body).0, Err(Stop::Bad(_))),
+            "{first:#x} {third:#x}"
+        );
+    }
 }
 
 #[test]
