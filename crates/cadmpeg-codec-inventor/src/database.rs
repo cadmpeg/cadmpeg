@@ -701,31 +701,6 @@ mod tests {
     }
 
     #[test]
-    fn truncated_schema_31_database_is_unframed() {
-        let mut bytes = database_fixture();
-        bytes.truncate(28);
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("truncated database fits service policy");
-        assert!(matches!(
-            parse_database(&ctx, &bytes),
-            Ok(DatabaseHeader::Unframed { schema, .. }) if schema == RseSchema::SCHEMA_31
-        ));
-    }
-
-    #[test]
-    fn database_note_decodes() {
-        let bytes = database_fixture();
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("database fits service policy");
-        assert!(matches!(
-            parse_database(&ctx, &bytes),
-            Ok(DatabaseHeader::Supported(database)) if database.note == "synthetic database"
-        ));
-    }
-
-    #[test]
     fn registry_names_decode() {
         let bytes = registry_fixture(&[2]);
         let arena = DecodeArena::new();

@@ -3206,17 +3206,14 @@ pub(crate) fn validate_feature_graph(
     features: &[crate::records::Feature],
 ) -> Result<(), CodecError> {
     let mut by_id = HashMap::new();
+    let mut identified = 0usize;
     for feature in features {
-        if let Some(id) = feature.source_id {
+        if let Some(id) = feature.object_identity() {
+            identified += 1;
             by_id.insert(id, feature);
         }
     }
-    if by_id.len()
-        != features
-            .iter()
-            .filter(|feature| feature.source_id.is_some())
-            .count()
-    {
+    if by_id.len() != identified {
         return Err(CodecError::Malformed("duplicate feature source id".into()));
     }
     let mut by_record = HashMap::new();
@@ -3230,6 +3227,10 @@ pub(crate) fn validate_feature_graph(
         let mut seen = HashSet::new();
         let mut parent = feature.parent_source_id();
         while let Some(id) = parent {
+            // The reserved marker names no object, so no chain runs through it.
+            if id == crate::records::FeatureSource::Reserved {
+                break;
+            }
             if !seen.insert(id) {
                 return Err(CodecError::Malformed("feature parent cycle".into()));
             }

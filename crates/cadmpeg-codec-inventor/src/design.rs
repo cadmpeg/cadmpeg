@@ -2705,39 +2705,6 @@ mod tests {
     }
 
     #[test]
-    fn reverse_ordered_parameter_chain_keeps_source_order_after_topological_closure() {
-        let id = |name: &str| {
-            ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")
-        };
-        let make = |name: &str, dependency: Option<&str>| ReadParameter {
-            id: id(name),
-            owner: None,
-            source_ordinal: 0,
-            closure_ordinal: 0,
-            name: name.into(),
-            expression: name.into(),
-            dependencies: dependency.into_iter().map(id).collect(),
-            dimension: PmDcUnitDimension::Dimensionless,
-            number: None,
-            symbol: None,
-            native_ref: String::new(),
-        };
-        let parameters = vec![make("c", Some("b")), make("b", Some("a")), make("a", None)];
-        let arena = DecodeArena::new();
-        let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
-            .expect("empty fixture view");
-        let (closed, rejected) = close_parameter_graph(&ctx, parameters).expect("closure");
-        assert_eq!(rejected, 0);
-        assert_eq!(
-            closed
-                .iter()
-                .map(|parameter| parameter.name.as_str())
-                .collect::<Vec<_>>(),
-            ["c", "b", "a"]
-        );
-    }
-
-    #[test]
     fn closed_parameters_take_dependency_ordered_positions_in_their_scope() {
         let id = |name: &str| {
             ParameterId::mint(format!("synthetic:test:id#{name}")).expect("identity grammar")

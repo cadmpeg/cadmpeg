@@ -17,9 +17,10 @@ use cadmpeg_ir::design::dimension::{ParameterRef, RefTarget};
 use cadmpeg_ir::design::evaluation::{CurrentState, EvaluationStatus};
 use cadmpeg_ir::design::expr::{Expression, MulOp, Neutral, Node};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation};
-use cadmpeg_ir::design::ids::{ContainerId, SheetMetalRuleId};
-use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{
+    ContainerId, FeatureId, ParameterId, SheetMetalRuleId, SketchConstraintId, SketchEntityId,
+    SketchId,
+};
 use cadmpeg_ir::design::names::{CodecName, NameTable};
 use cadmpeg_ir::design::ops::datum::{Datum, DatumElement};
 use cadmpeg_ir::design::ops::dressup::{
@@ -50,8 +51,7 @@ use cadmpeg_ir::ids::ProductDefinitionId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{FiniteReal, NonNegativeLength, NonNegativeReal, PositiveLength};
-use cadmpeg_ir::units::FinitePoint3;
-use cadmpeg_ir::units::{FinitePoint2, UnitVector3};
+use cadmpeg_ir::units::{FinitePoint2, FinitePoint3, UnitVector3};
 
 use crate::autograph::Autograph;
 use crate::history::{
@@ -711,12 +711,7 @@ impl Projection<'_> {
             return Ok(None);
         };
         let mut unread = Vec::new();
-        let Some(thickness) = self.length("AD_Thickness", PositiveLength::new, &mut unread) else {
-            losses.push(AlibreLossCode::HistorySheetMetalSettingsUnmapped.note(
-                "the AD_Thickness parameter is no positive length, so the part states no sheet-metal rule",
-            ));
-            return Ok(None);
-        };
+        let thickness = self.length("AD_Thickness", PositiveLength::new, &mut unread);
         let radius = self.length("AD_GlobalBendRadius", NonNegativeLength::new, &mut unread);
         let width = self.length("AD_BendReliefWidth", PositiveLength::new, &mut unread);
         let depth = self.length("AD_BendReliefDepth", PositiveLength::new, &mut unread);
@@ -785,7 +780,7 @@ impl Projection<'_> {
             )?,
             scope: definition.clone(),
             name: None,
-            thickness: Some(thickness),
+            thickness,
             bend: BendSpec {
                 radius,
                 radius_side: None,

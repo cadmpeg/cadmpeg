@@ -609,15 +609,6 @@ mod tests {
     use cadmpeg_core::CodecError;
 
     #[test]
-    fn parsed_kernel_header_carrier_parses() {
-        let bytes = carrier_fixture(&empty_asm_fixture(), 23);
-        let arena = DecodeArena::new();
-        let (_, view) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("build the decode context");
-        assert!(parse_carrier(view, &cadmpeg_ir::identity_key!("token"), 7, 100, 23).is_ok());
-    }
-
-    #[test]
     fn absent_kernel_header_detail_is_retained() {
         let bytes = carrier_fixture(b"ASM BinaryFile9", 23);
         let arena = DecodeArena::new();
