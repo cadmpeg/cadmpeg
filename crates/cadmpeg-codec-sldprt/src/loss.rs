@@ -372,16 +372,16 @@ pub(crate) enum SldprtLossCode {
     ContainerNoncanonical,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
-    /// The document carries no usable `swVersion`, so no declared identity was
-    /// verified.
+    /// The source dialect identity is not verified.
     ///
-    /// Charged exactly when the primary-layer [`crate::dialect`] match is
-    /// `Admission::Residual`, from the same predicate that decides the
-    /// admission. A residual `unknown` row is the absence of a declared
-    /// identity, and admission verifies a declared identity, so the pair
-    /// (`sldprt:unknown`, `Admitted`) is unreachable: a part that declares
-    /// nothing must be distinguishable from one whose declaration was
-    /// verified.
+    /// Charged when the primary-layer [`crate::dialect`] match is
+    /// `Admission::Residual` (no usable declared identity); when a row
+    /// selected from `_MO_VERSION_<n>` storage names is retained while a
+    /// given-up section can hold a different `swVersion` declaration; and once
+    /// for each storage-name version that disagrees with another storage name
+    /// or with `swVersion`. A residual `unknown` row is the absence of a
+    /// declared identity, so the pair (`sldprt:unknown`, `Admitted`) is
+    /// unreachable.
     SourceDialectUnverified,
     /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
