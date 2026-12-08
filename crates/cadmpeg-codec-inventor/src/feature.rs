@@ -3324,11 +3324,9 @@ fn project_extrusion(
     label: &PmDcFeatureLabel,
     index: &ProjectionIndex<'_>,
 ) -> Option<Result<FeatureResult, CodecError>> {
-    let compact_cut =
-        label.class_id() == sheet_cut::CLASS_ID && source.properties.references().len() == 20;
-    if !compact_cut
-        && source.properties.references().get(23)? != source.properties.references().get(1)?
-    {
+    let cut = label.class_id() == sheet_cut::CLASS_ID;
+    let compact_cut = cut && source.properties.references().len() == 20;
+    if !cut && source.properties.references().get(23)? != source.properties.references().get(1)? {
         return None;
     }
     let boundary = BoundaryProfile::new(source, label, 1, index);
@@ -5759,7 +5757,14 @@ pub(crate) mod tests {
                 (5, 71),
                 (6, 5),
                 (7, 6),
-                (if slot_count == 20 { 1 } else { 23 }, 2),
+                (
+                    if class_id == sheet_cut::CLASS_ID {
+                        1
+                    } else {
+                        23
+                    },
+                    2,
+                ),
                 (if slot_count == 20 { 19 } else { 26 }, 7),
             ],
         );

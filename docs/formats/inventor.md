@@ -1390,6 +1390,8 @@ Feature-label class `55dbdf16d3118c9b6000f2b21d6eefb0` identifies a sheet-metal 
 
 The 20-property Cut has a boundary patch in slot 1, a direction in slot 2, parameters in slots 4 and 5, Booleans in slots 3, 7, 16, and 18, feature dimensions in slot 15, and a result object collection in slot 19. Slot 4 references the distance parameter. Slot 5 references the taper parameter. Extent value 1 selects distance and value 5 selects through-all. Slot 16 is the cut-across-bends Boolean. A cut across bends terminates through all material. Slot 18 is the cut-normal-to-flat Boolean.
 
+The 34-property Cut has slots 0 through 7 and slot 15 in the roles of the 20-property Cut. Slot 26 is its result object collection. Slots 31 and 33 are Booleans. Slots 8 through 14, 16 through 25, 27 through 30, and 32 are null. Slot 23 is null, so the 34-property Cut does not store the extrusion's copy of the slot-1 boundary patch. The decoder reads slot 31 as the cut-across-bends Boolean and slot 33 as the cut-normal-to-flat Boolean, in the order of slots 16 and 18, and charges the Cut layout assumption.
+
 ### 13.6 Rectangular patterns
 
 Feature-label class `dac27a76d2110d2e60002aab01f31bb0` identifies a rectangular pattern. In feature mode, the participant list of the pattern record gives the seed feature records in seed order. Each seed is a distinct feature or pattern-feature record in the same segment and precedes the pattern in the same model history.

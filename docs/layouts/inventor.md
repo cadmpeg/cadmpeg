@@ -2170,6 +2170,21 @@ Parsed by:
 | 3 | `cut_across_bends` | `u32` | little | spec | Slot 16 is the cut-across-bends Boolean |
 | 4 | `cut_normal_to_flat` | `u32` | little | spec | Slot 18 is the cut-normal-to-flat Boolean |
 
+## `pm_dc_sheet_metal_cut_long_property_slots`
+
+Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated
+
+Slots 0 through 7 and 15 have the 20-property roles. The result collection is slot 26; the extrusion slot-23 copy is null.
+
+Parsed by:
+- `crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs`
+
+| # | Slot | Type | Endian | Src | Meaning |
+| -: | ---- | ---- | ------ | --- | ------- |
+| 0 | `result_collection` | `u32` | little | spec | Slot 26 is its result object collection |
+| 1 | `cut_across_bends` | `u32` | little | spec | reads slot 31 as the cut-across-bends Boolean |
+| 2 | `cut_normal_to_flat` | `u32` | little | spec | slot 33 as the cut-normal-to-flat Boolean |
+
 ## `pm_dc_sheet_metal_seam_property_slots`
 
 Spec §13.5 · layout: ordered slots (no stated byte offsets) · size: not stated

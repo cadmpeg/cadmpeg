@@ -6178,6 +6178,32 @@ source = "spec"
 anchor = "Slot 18 is the cut-normal-to-flat Boolean"
 
 [[record]]
+name = "pm_dc_sheet_metal_cut_long_property_slots"
+kind = "slot"
+section = "13.5"
+anchor = "The 34-property Cut"
+parsed_by = "crates/cadmpeg-codec-inventor/src/feature/sheet_cut.rs"
+note = "Slots 0 through 7 and 15 have the 20-property roles. The result collection is slot 26; the extrusion slot-23 copy is null."
+
+[[record.field]]
+name = "result_collection"
+type = "u32"
+source = "spec"
+anchor = "Slot 26 is its result object collection"
+
+[[record.field]]
+name = "cut_across_bends"
+type = "u32"
+source = "spec"
+anchor = "reads slot 31 as the cut-across-bends Boolean"
+
+[[record.field]]
+name = "cut_normal_to_flat"
+type = "u32"
+source = "spec"
+anchor = "slot 33 as the cut-normal-to-flat Boolean"
+
+[[record]]
 name = "pm_dc_sheet_metal_seam_property_slots"
 kind = "slot"
 section = "13.5"
