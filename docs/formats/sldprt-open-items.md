@@ -319,9 +319,9 @@ image in field data can therefore be classified as a new stream.
 
 **Question.** What native field identifies the role of each optional classless feature-manager node that does not satisfy a defined layout-scoped identity?
 
-**Known.** `sldprt.md` §2 "An `moCurvePattern_c` feature-input object is immediately preceded by its seed feature object" through `sldprt.md` §2 "An `moLPattern_c` interval without a line-reference record carries each displayed translation" identify the annotations container, principal planes, model origin, lights-and-cameras container, ambient and directional lights, sheet-metal node, and exploded-views container. The identities depend on a complete native-class roster. Other source identifiers are allocation positions and are not role codes. `sldprt.md` §2 "A classless Keywords `Feature` whose `Type` token is `EquationDriven` is the equation" identifies the equation container by its operation-family token, which is a role code and needs neither a native class nor a reserved source identifier. `sldprt.md` §8 defines the explicit DisplayLists scene-object source binding. Anonymous scene-object counts do not identify Keywords records.
+**Known.** A classless Keywords `Feature` can carry a source identifier and type token without parameters, properties, text or children. A positive source identifier is an allocation position. A complete native-class roster identifies annotations, principal planes, the model origin, lights and cameras, ambient and directional lights, sheet metal and exploded views. The `EquationDriven` type token identifies the equations container independently of the roster. An explicit DisplayLists scene-object source binding identifies an individual light. Anonymous scene-object counts leave Keywords record identities unresolved. The type token and source identifier are independent stored fields.
 
-**Need.** We must distinguish the remaining binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets, and markups.
+**Need.** Save a part with added and removed feature-manager containers and scene lights. Compare each node's source identifier, type token and explicit scene bindings with the feature-manager layout roster. Include binders, comments, body folders, materials, notes, sensors, favorites, history, selection sets and markups.
 
 ### DI-02. Relation-manager settings boundary
 
@@ -1183,7 +1183,7 @@ The face geometry after a `moFaceRefPlnData_c` in an in-context part has two obs
 
 **Question.** Which field selects the named-object header of a `Config-N-ResolvedFeatures` stream when the file declares `swVersion` 11000 and the header has no Unicode `CString` at +16, and which field selects the detail-cabinet form that ends in a u16 word at once after its two f64, with no zero bytes before the word?
 
-**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
+**Known.** The observed version preferences are a header without the string and a 60-byte block tail below 10000, a header with the string and a 64-byte tail from 10000 to 10999, and a header with the string and a 68-byte tail from 11000. The net-blend reader tries the preferred length first and then 60, 64 and 68, and takes the one after which the reference prefix follows. These preferences do not select every record form. A stream of a file that declares `swVersion` 11000 can write its named-object headers without the `CString` at +16 and its feature-object blocks with the 60-byte tail (`sldprt.md` §2.3); the `Config-N` stream of that configuration then opens with `moPart_c` and `moHeader_c`, as in a file of `swVersion` 9000. Another configuration of the same file can write the later form. A detail cabinet in a file below `swVersion` 10000 can end in a u16 word that is not zero directly after the two f64, and then the next object.
 
 **Need.** A file with each form, and the same file's other configurations, compared for the field that selects the form.
 
@@ -1418,9 +1418,9 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Question.** Which native field states whether the draft angle of an extrusion tapers its sides outward, and whether the offset of its end from a face lies before or beyond the face?
 
-**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
+**Known.** `sldprt.md` §2 "The Keywords dimensions of an extrusion" names the draft angle `D3`. The drafted block can hold an additional display pointer before its tail, at `swVersion` 10000 and at 16000; which version or second-direction state decides it is not established. At `swVersion` 10000, the compact tail holds 20 zero bytes, u32 `1` and eight zero bytes. The offset from a face is the `Depth` or `D1` dimension, and the extrusion's block of `moEndSpec_c` (`sldprt.md` §2.3) stores it as an f64 at +8 beside a non-zero byte at +1.
 
-**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid.
+**Need.** Save one boss with a draft of 10° inward and once outward, and one boss up to 2 mm from a face on each side of it. Compare the block of `moEndSpec_c` and the bytes after it, and the faces of the stored solid. Save a two-direction extrusion after a change to only its second draft angle, and compare the display pointers and the tail flag.
 
 ### EV-44. Object layouts of a stream whose `swVersion` is below 10000
 
@@ -1767,6 +1767,14 @@ The other axis-parallel support frames include the frames of those families whos
 
 **Need.** A part with a hole-wizard hole on a face of a boss extrusion, saved, with the marks of every record of the hole compared to the marks of the main line.
 
+### DI-112. Crossing segments of a compact line profile
+
+**Question.** Does a closed compact line profile whose stored segments cross state a different profile, or does the record state a profile that crosses?
+
+**Known.** The segments and their join order are what the record states. A closed loop of at least three segments whose segments cross keeps its profile in that join order, and the decoder charges `sketch.profile-crossing-kept`. Two segments cross when each has endpoints on opposite sides of the other at a perpendicular distance greater than `1e-8` mm. The dimensioned-rectangle path and the marker profile reader also state loops that cross as profiles. No sample states a crossing profile, and the specification gives no rule that two segments must not cross.
+
+**Need.** A compact sketch with a crossing loop, saved, with its sketch shown in the application, to settle whether the stored coordinates or the join order are the intended reading.
+
 ### EV-125. End-face class cells without an inline identity
 
 **Question.** How does an end-face class declaration bind its repeated cell when nested objects precede its first surface identity?
@@ -1899,6 +1907,22 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** The retained source image, decoded again, isolates each changed record by its id. The patch writes each edit into the record of its feature and refuses the document as a whole. The refusal names a record for some edits and names no record for others. When both paths refuse, the writer writes the stored part and charges one `export:edit.dropped` loss per arena, which names each record that the document adds, removes or edits.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
+
+### EV-165. Extrusion profile ownership across intervening objects
+
+**Question.** Which archive pointer or compact selection binds an extrusion to a profile when no explicit profile property, child list, nested profile stream, or supported adjacency relation resolves it?
+
+**Known.** Extrusion and profile objects have separate feature identities. A feature-input lane can contain other named objects between them. The decoder retains these identities and sketch-input records. It leaves the profile selection unread and emits `sldprt/design.extrude-profile-unresolved` when no supported ownership relation resolves the operand. A `moSketchBitmap_c` and its `moSketchBitmapData_c` can stand between a `moProfileFeature_c` name and the point and curve lists of its `sgSketch`. The decoder applies the enclosing feature interval to the geometry and plane support across the picture and emits `sldprt/sketch.bitmap-ownership-assumed`. A count of one sketch does not establish ownership or select its regions.
+
+**Need.** Save an extrusion with a sketch picture and a selected contour. Change the profile sketch and then the contour selection separately. Compare the extrusion archive pointers, compact selections, and sketch object references.
+
+### EV-160. Extrusion termination without a decoded end spec
+
+**Question.** Which archive reference binds an extrusion to its end spec when its feature interval yields no compact termination?
+
+**Known.** An extrusion without an `EndCondition` property, an owned `Depth` or `D1` scalar, or a decoded compact end spec retains an unread end limit (§2). Compact end specs carry a class identity, direction count, reversal flag and termination codes. A face or vertex end also requires a reference child. The decoder reports this limit with `design.extrude-termination-unread` and retains the independent profile, direction and Boolean operation.
+
+**Need.** Save a cut extrusion with each end condition in turn. Compare its archive object references, end-spec children and compact selection vectors. For face and vertex ends, compare the selected topology identity with the referenced feature result.
 
 ### EV-180. Construction order outside the resolved object roster
 
@@ -2076,6 +2100,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 **Known.** A local `moFaceRefPlnData_c` declaration can precede a 97-byte frame with an origin in metres, a unit normal, marker byte `1`, and two orthogonal unit in-plane axes. The frame supplies the profile support before an inherited principal-plane reference. The decoder reads this declared form. A class reference requires the archive class table to identify the frame body.
 
 **Need.** Save face-supported sketches with repeated face-plane data classes, change the support face, and compare the class references and frame bodies.
+
+### EV-170. Net-blend input roles
+
+**Question.** Which cells define counts and modes, and which operation and constraints do the `moNetBlend_c` reference prefix and control cells state?
+
+**Known.** The compact body after the versioned named feature-object block has a zero u16, two eight-byte reference cells and six control cells. Each reference cell has the four-byte marker `01 00 00 00`, u16 `1` and a positive u16 archive back-reference. The control cells have widths 2, 4, 4, 4, 4 and 2 bytes. Contact, direction, compound-profile and loft-synchronization objects follow. The prefix stores archive object references and native control words.
+
+**Need.** Save a boundary feature with two profiles in each direction. Add one profile in each direction separately, change each contact and direction control, and compare the reference cells, control cells and nested objects.
 
 ### EV-145. Addressed Draft wrapper roles
 

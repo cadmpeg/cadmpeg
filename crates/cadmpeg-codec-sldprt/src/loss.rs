@@ -210,8 +210,13 @@ pub(crate) enum SldprtLossCode {
     SketchArcRecordOffChord,
     /// A compact sketch profile failed neutral profile admission.
     SketchProfileRejected,
+    /// A closed compact line profile whose stored coordinates cross is kept as
+    /// the record states it (DI-112).
+    SketchProfileCrossingKept,
     /// A list line with profile role 1 is marked construction from selector bit 3 (DI-77).
     SketchListedLineConstructionAssumed,
+    /// Sketch geometry uses the feature interval across a picture object (EV-165).
+    SketchBitmapOwnershipAssumed,
     /// A framed list curve drops a constraint-owning reading of +17 (DI-77).
     SketchListedCurveRelationDropped,
     /// Native sketch relation has no projected neutral constraint.
@@ -242,7 +247,10 @@ pub(crate) enum SldprtLossCode {
     FeatureImportedSurfaceNativeRetained,
     FeatureWrapScalarRetained,
     FeatureWrapInputsUnread,
-
+    /// Net blend references and controls retain their native roles.
+    FeatureNetBlendInputsUnresolved,
+    /// A classless native feature has no resolved tree role.
+    FeatureClasslessRoleUnresolved,
     SplitBodyOperandsUnread,
     SplitBodyHeadUnread,
     SplitBodyHeadInferred,
@@ -678,9 +686,14 @@ pub(crate) enum SldprtLossCode {
     DesignExtrudeOffsetSenseUnread,
     /// Extrude through-next limits without an equivalent neutral limit.
     DesignExtrudeThroughNextUnmapped,
+    /// Extrude end limits that no end condition, depth or compact end spec
+    /// states.
+    DesignExtrudeTerminationUnread,
     /// Operands that a feature's record states and the operation leaves
     /// unstated.
     DesignOperandUnread,
+    /// An extrusion has no resolved profile sketch or region selection.
+    DesignExtrudeProfileUnresolved,
     /// Operands that a feature picks by a native name alone.
     DesignOperandNative,
     /// Hole starts read from the sole surface selection of the placement sketch.
@@ -812,7 +825,9 @@ impl SldprtLossCode {
             Self::HistoryXmlNormalised => "history.xml-normalised",
             Self::HistorySummaryIgnored => "history.summary-ignored",
             Self::SketchProfileRejected => "sketch.profile-rejected",
+            Self::SketchProfileCrossingKept => "sketch.profile-crossing-kept",
             Self::SketchListedLineConstructionAssumed => "sketch.listed-line-construction-assumed",
+            Self::SketchBitmapOwnershipAssumed => "sketch.bitmap-ownership-assumed",
             Self::SketchListedCurveRelationDropped => "sketch.listed-curve-relation-dropped",
             Self::SketchHandleUnresolved => "sketch.handle-unresolved",
             Self::SketchLineDegenerate => "sketch.line-degenerate",
@@ -841,7 +856,8 @@ impl SldprtLossCode {
             Self::FeatureImportedSurfaceNativeRetained => {
                 "feature.imported-surface-native-retained"
             }
-
+            Self::FeatureNetBlendInputsUnresolved => "feature.net-blend-inputs-unresolved",
+            Self::FeatureClasslessRoleUnresolved => "feature.classless-role-unresolved",
             Self::SplitBodyOperandsUnread => "feature.split-body-operands-unread",
             Self::SplitBodyHeadUnread => "feature.split-body-head-unread",
             Self::SplitBodyHeadInferred => "feature.split-body-head-inferred",
@@ -1046,7 +1062,9 @@ impl SldprtLossCode {
             Self::DesignExtrudeDraftSenseUnread => "design.extrude-draft-sense-unread",
             Self::DesignExtrudeOffsetSenseUnread => "design.extrude-offset-sense-unread",
             Self::DesignExtrudeThroughNextUnmapped => "design.extrude-through-next-unmapped",
+            Self::DesignExtrudeTerminationUnread => "design.extrude-termination-unread",
             Self::DesignOperandUnread => "design.operand-unread",
+            Self::DesignExtrudeProfileUnresolved => "design.extrude-profile-unresolved",
             Self::DesignOperandNative => "design.operand-native",
             Self::DesignHoleStartAssumed => "design.hole-start-assumed",
             Self::DesignExtrudeSketchEmpty => "design.extrude-sketch-empty",
@@ -1175,7 +1193,9 @@ impl SldprtLossCode {
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
+            | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
@@ -1189,6 +1209,8 @@ impl SldprtLossCode {
             | Self::FeatureWeldmentNativeRetained
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1308,7 +1330,9 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignFeatureUnresolved
@@ -1470,7 +1494,9 @@ impl SldprtLossCode {
             | Self::DesignExtrudeDraftSenseUnread
             | Self::DesignExtrudeOffsetSenseUnread
             | Self::DesignExtrudeThroughNextUnmapped
+            | Self::DesignExtrudeTerminationUnread
             | Self::DesignOperandUnread
+            | Self::DesignExtrudeProfileUnresolved
             | Self::DesignOperandNative
             | Self::DesignHoleStartAssumed
             | Self::DesignExtrudeSketchEmpty
@@ -1585,7 +1611,9 @@ impl SldprtLossCode {
             | Self::SketchArcRecordOffChord
             | Self::SketchPlaneBindingAssumed
             | Self::SketchProfileRejected
+            | Self::SketchProfileCrossingKept
             | Self::SketchListedLineConstructionAssumed
+            | Self::SketchBitmapOwnershipAssumed
             | Self::SketchListedCurveRelationDropped
             | Self::SketchRelationUnprojected
             | Self::SketchDimensionClassUnknown
@@ -1600,6 +1628,8 @@ impl SldprtLossCode {
             | Self::FeatureWeldmentNativeRetained
             | Self::FeatureCoincidentNativeRetained
             | Self::FeatureImportedSurfaceNativeRetained
+            | Self::FeatureNetBlendInputsUnresolved
+            | Self::FeatureClasslessRoleUnresolved
             | Self::SplitBodyOperandsUnread
             | Self::SplitBodyHeadUnread
             | Self::SplitBodyHeadInferred
@@ -1885,7 +1915,9 @@ mod tests {
                 "sketch.point-record-index-basis-assumed",
                 "sketch.arc-record-off-chord",
                 "sketch.profile-rejected",
+                "sketch.profile-crossing-kept",
                 "sketch.listed-line-construction-assumed",
+                "sketch.bitmap-ownership-assumed",
                 "sketch.listed-curve-relation-dropped",
                 "sketch.relation-unprojected",
                 "sketch.relation-multiply-projected",
@@ -1900,6 +1932,8 @@ mod tests {
                 "feature.imported-surface-native-retained",
                 "feature.wrap-scalar-retained",
                 "feature.wrap-inputs-unread",
+                "feature.net-blend-inputs-unresolved",
+                "feature.classless-role-unresolved",
                 "feature.split-body-operands-unread",
                 "feature.split-body-head-unread",
                 "feature.split-body-head-inferred",
@@ -2068,7 +2102,9 @@ mod tests {
                 "design.extrude-draft-sense-unread",
                 "design.extrude-offset-sense-unread",
                 "design.extrude-through-next-unmapped",
+                "design.extrude-termination-unread",
                 "design.operand-unread",
+                "design.extrude-profile-unresolved",
                 "design.operand-native",
                 "design.hole-start-assumed",
                 "design.extrude-sketch-empty",
