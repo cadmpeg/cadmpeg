@@ -13830,14 +13830,14 @@ Unstated regions:
 
 Spec §1.4 · layout: byte offsets · size: 7 B
 
-Offsets start at the member sequence after the empty attribute block. The optional source matrix and UUIDs follow this prefix.
+Offsets start at the member sequence after the attribute block. The optional source matrix and UUIDs follow this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `control` | `u16` | little | spec | The empty-attribute generation can insert a source-placement flag |
+| 0 | 2 | `control` | `u16` | little | spec | The source-placement generation inserts a source-placement flag |
 | 2 | 4 | `ordinal` | `u32` | little | spec | after the positive ordinal and before the two UUIDs |
 | 6 | 1 | `source_identity_flag` | `u8` | little | spec | Flag `1` stores source identity |
 
