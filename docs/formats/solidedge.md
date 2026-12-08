@@ -1170,4 +1170,5 @@ The 623-byte view body stores little-endian `f64` sheet x and y positions
 in metres at body offsets 122 and 130. The scale factor at body offset 146
 is drawing size divided by model size. The second position pair is at body
 offsets 267 and 275; the second scale factor is at body offset 283.
-These offsets exclude the eight-byte PSM frame.
+These offsets exclude the eight-byte PSM frame. Sheet positions use the
+sheet coordinate frame. The scale factor is dimensionless.

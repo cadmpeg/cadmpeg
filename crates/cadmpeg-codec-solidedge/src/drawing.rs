@@ -13,10 +13,12 @@ use cadmpeg_container::compound::CompoundSnapshot;
 use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::drawings::{
-    Drawing, DrawingDefinition, DrawingId, DrawingSet, SetSheet, Sheet, SheetSize,
+    Drawing, DrawingDefinition, DrawingId, DrawingSet, Placed, SetSheet, Sheet, SheetSize,
+    View as DrawingView,
 };
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::scalar::PositiveLength;
+use cadmpeg_ir::scalar::{PositiveLength, PositiveReal};
+use cadmpeg_ir::units::FiniteVector;
 use cadmpeg_ir::CadIr;
 
 pub(crate) fn is_drawing<'a>(
@@ -142,9 +144,73 @@ fn transfer(cluster: &Cluster<'_>, types: &TypeTable, ir: &mut CadIr, losses: &m
     if !found {
         losses.push(Loss::DrawingSheetReferenceUnresolved.note("working sheet group is absent"));
     }
+    views(cluster, types, &set, ir, losses);
     ir.model
         .drawings
         .push(Drawing::new(id(0), DrawingDefinition::Set(set)));
+}
+
+fn views(
+    cluster: &Cluster<'_>,
+    types: &TypeTable,
+    set: &DrawingSet,
+    ir: &mut CadIr,
+    losses: &mut Vec<LossNote>,
+) {
+    for object in cluster
+        .objects()
+        .filter(|o| types.class_name(o.form, o.flags) == Some("CLSID_JDrawingView3d"))
+    {
+        for code in [
+            Loss::DrawingViewDirectionUnread,
+            Loss::DrawingViewXDirectionUnread,
+            Loss::DrawingViewDerivationUnread,
+            Loss::DrawingViewProjectionUnread,
+            Loss::DrawingViewModelUnread,
+        ] {
+            losses.push(code.note(format!("view {} field is unread", object.id)));
+        }
+        let body = &object.bytes[crate::layout::object_frame::LEN..];
+        let mut view = DrawingView::default();
+        let mut position = None;
+        if body.len() == 623 {
+            view.scale = View::f64_le_at(body, 146).and_then(PositiveReal::new);
+            position = View::f64_le_at(body, 122)
+                .zip(View::f64_le_at(body, 130))
+                .and_then(|(x, y)| FiniteVector::new([x * 1000.0, y * 1000.0]));
+            if view.scale.is_none() {
+                losses.push(Loss::DrawingViewScaleUnread.note("view scale is invalid"));
+            }
+            if position.is_none() {
+                losses.push(Loss::DrawingViewPositionUnread.note("view position is invalid"));
+            }
+        } else {
+            losses.push(Loss::DrawingViewFormUnread.note("view prefix selector is unread"));
+        }
+        let drawing = id(object.id);
+        if let [owner] = set.sheets.as_slice() {
+            if let Some(sheet) = ir.model.drawings.iter_mut().find_map(|record| {
+                if record.id == owner.sheet {
+                    if let DrawingDefinition::Sheet(sheet) = &mut record.definition {
+                        return Some(sheet);
+                    }
+                }
+                None
+            }) {
+                sheet.items.push(Placed {
+                    drawing: drawing.clone(),
+                    position,
+                    rotation: None,
+                });
+            }
+        } else {
+            losses.push(Loss::DrawingViewOwnerUnread.note("view sheet reference is unread"));
+        }
+        ir.model.drawings.push(Drawing::new(
+            drawing,
+            DrawingDefinition::View(Box::new(view)),
+        ));
+    }
 }
 
 fn sheet(bytes: &[u8], losses: &mut Vec<LossNote>) -> (Option<String>, Option<SheetSize>) {

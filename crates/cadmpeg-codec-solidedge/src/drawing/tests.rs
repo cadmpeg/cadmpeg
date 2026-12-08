@@ -128,3 +128,117 @@ fn reordered_group_sets_tab_numbers() {
         [Some("1"), Some("2"), Some("3")]
     );
 }
+
+fn transfer_view(length: usize, sheets: &[u32], scale: f64) -> (CadIr, Vec<LossNote>) {
+    let mut body = vec![0; length];
+    if length == 623 {
+        for (at, value) in [(122, 0.2_f64), (130, 0.15), (146, scale)] {
+            body[at..at + 8].copy_from_slice(&value.to_le_bytes());
+        }
+    }
+    let mut objects: Vec<_> = sheets
+        .iter()
+        .map(|&id| drawing_sheet(id, 1, 0, "Sheet"))
+        .collect();
+    objects.push(drawing_group(sheets));
+    objects.push(Object {
+        id: 4,
+        form: 3,
+        flags: 0,
+        body,
+    });
+    let (bytes, map) = cluster_and_map(&objects);
+    let map = SpaceMap::parse(&map).expect("space map");
+    let cluster = Cluster::parse(&bytes, &map).expect("cluster");
+    let table = type_table(
+        &[
+            "JSheets Object",
+            "JSheet Object",
+            "CLSID_JSheetGroup",
+            "CLSID_JDrawingView3d",
+        ],
+        &[],
+    );
+    let types = TypeTable::parse(&table).expect("type table");
+    let mut ir = CadIr::empty();
+    let mut losses = Vec::new();
+    transfer(&cluster, &types, &mut ir, &mut losses);
+    (ir, losses)
+}
+
+fn loss_count(losses: &[LossNote], code: &str) -> usize {
+    losses
+        .iter()
+        .filter(|loss| {
+            cadmpeg_core::serde_erase::json::to_value(loss)
+                .expect("loss JSON")
+                .to_string()
+                .contains(code)
+        })
+        .count()
+}
+
+#[test]
+fn fixed_view_preserves_scale_and_sheet_position() {
+    for scale in [1.0, 0.5, 0.2] {
+        let (ir, losses) = transfer_view(623, &[1], scale);
+        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
+            panic!("sheet");
+        };
+        assert_eq!(sheet.items.len(), 1);
+        assert_eq!(sheet.items[0].drawing, id(4));
+        assert_eq!(sheet.items[0].position, FiniteVector::new([200.0, 150.0]));
+        let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
+            panic!("view");
+        };
+        assert_eq!(view.scale, PositiveReal::new(scale));
+        assert!(view.direction.is_none());
+        assert!(view.x_direction.is_none());
+        assert!(view.derivation.is_none());
+        assert!(view.shows.is_empty());
+        for field in [
+            "direction",
+            "x-direction",
+            "derivation",
+            "projection",
+            "model",
+        ] {
+            assert_eq!(
+                loss_count(&losses, &format!("drawing.view-{field}-unread")),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn short_view_keeps_identity_without_shifted_fields() {
+    for length in [593, 595, 619] {
+        let (ir, losses) = transfer_view(length, &[1], 1.0);
+        let DrawingDefinition::View(view) = &ir.model.drawings[1].definition else {
+            panic!("view");
+        };
+        assert!(view.scale.is_none());
+        let DrawingDefinition::Sheet(sheet) = &ir.model.drawings[0].definition else {
+            panic!("sheet");
+        };
+        assert!(sheet.items[0].position.is_none());
+        assert_eq!(loss_count(&losses, "drawing.view-form-unread"), 1);
+    }
+}
+
+#[test]
+fn two_sheets_keep_view_without_an_assumed_owner() {
+    let (ir, losses) = transfer_view(623, &[1, 2], 0.5);
+    for record in &ir.model.drawings[..2] {
+        let DrawingDefinition::Sheet(sheet) = &record.definition else {
+            panic!("sheet");
+        };
+        assert!(sheet.items.is_empty());
+    }
+    assert!(matches!(
+        ir.model.drawings[2].definition,
+        DrawingDefinition::View(_)
+    ));
+    assert_eq!(loss_count(&losses, "drawing.view-owner-unread"), 1);
+}

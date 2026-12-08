@@ -170,8 +170,14 @@ the 593-byte form has them at 64, 96 and 128. A scale of 2 occurs at offset
 `CLSID_ViewTable` are companion classes. Their counts need not equal the
 view count. Local object-reference candidates do not establish the document
 link. GUID matches to reference streams have count zero.
+`CLSID_ViewDefinitionRelation` has a 16-byte body. `CLSID_ViewTable`
+has body lengths 442, 690 and 960. The projection-angle pair has four
+relation records and four table records; the relation bodies stay equal
+while table bytes change. These changes do not select a projection-angle
+flag or a model-axis frame. Cross-cluster candidates do not establish a
+unique view-to-model relation. The short-form prefix selector remains open.
 
-**Need.** Save a front view, add top, right and isometric views, then switch
+**Need.** Save a front view with explicit model axes, add top, right and isometric views, then switch
 only the projection angle. Read numeric fields in all object classes,
 partitioned by object. Compare the occurrence and view-table frames with the
 view frames. Read section and detail prefix selectors to locate the variable
