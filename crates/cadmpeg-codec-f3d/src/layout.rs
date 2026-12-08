@@ -10776,10 +10776,8 @@ pub(crate) mod thread_extended_compact_trailer {
     pub(crate) const LENGTH_REFERENCE: usize = 11;
     /// Offset of `offset_reference` (`bytes[11]`). Spec §3.1.
     pub(crate) const OFFSET_REFERENCE: usize = 22;
-    /// Offset of `end_flag` (`u8`). Spec §3.1.
-    pub(crate) const END_FLAG: usize = 33;
-    /// Stated value of `end_flag` (`u8`). Spec §3.1.
-    pub(crate) const END_FLAG_VALUE: u8 = 1;
+    /// Offset of `right_handed` (`u8`). Spec §3.1.
+    pub(crate) const RIGHT_HANDED: usize = 33;
 }
 
 /// Byte offsets for the `configuration_root_prefix` record.

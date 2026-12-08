@@ -42489,7 +42489,7 @@ name = "thread_extended_compact_trailer"
 parsed_by = "crates/cadmpeg-codec-f3d/src/design/decode/scopes/thread.rs"
 kind = "byte"
 section = "3.1"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 size = 34
 
 [[record.field]]
@@ -42497,29 +42497,28 @@ name = "hole_reference"
 offset = 0
 type = "bytes[11]"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[record.field]]
 name = "length_reference"
 offset = 11
 type = "bytes[11]"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[record.field]]
 name = "offset_reference"
 offset = 22
 type = "bytes[11]"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[record.field]]
-name = "end_flag"
+name = "right_handed"
 offset = 33
 type = "u8"
 source = "spec"
-anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by byte `1`"
-value = 1
+anchor = "The extended compact trailer stores marked references to the Hole, length owner, and offset owner, followed by the right-handed flag"
 
 [[not_applicable]]
 area = "Design configuration table and rule payloads"
