@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch conic angle keys stored under a negative Z normal.
 
+use super::sketches::conic_attributes;
 use crate::design::sketch_curve::SketchCurve;
 
 #[test]
