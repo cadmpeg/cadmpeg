@@ -164,7 +164,7 @@ Note: The decoder reads the first setback on the face whose loop runs along the 
 
 ## ONSHAPE-033 — Producer named by an untyped history query
 
-Question: Does a stored query without `historyType: "CREATION"` name the feature that created the selected entity, or the latest feature that modified it?
+Question: Does a stored query without `historyType` name the feature that created the selected entity, or the latest feature that modified it?
 
 Known: A query can carry a `featureId` or an `operationId` with deterministic IDs. With `historyType: "CREATION"` the named feature is the creator. The rollback states give the feature interval that produced each stored topology ID. A tangent-propagating fillet re-identifies the edges it touches, so a later fillet or chamfer can select an edge whose rollback producer is the earlier fillet while the query names the block.
 

@@ -625,6 +625,7 @@ pub(super) fn validate_dependencies(
                 // feature may have re-identified it, and that feature produces the
                 // stored id.
                 let created = query.get("historyType").and_then(Value::as_str) == Some("CREATION");
+                let untyped = query.get("historyType").is_none();
                 let ids = rows(&query, "deterministicIds")?;
                 if ids.is_empty() {
                     return Err("feature dependency selection is empty".into());
@@ -638,12 +639,13 @@ pub(super) fn validate_dependencies(
                         .iter()
                         .filter(|named| {
                             *named != &producer
-                                && !created
+                                && untyped
                                 && inputs.created_before(named, &producer)
                         })
                         .count();
                     if explicit.iter().any(|named| {
-                        named != &producer && !inputs.created_before(named, &producer)
+                        named != &producer
+                            && !((created || untyped) && inputs.created_before(named, &producer))
                     }) {
                         return Err(
                             "feature dependency explicit producer contradicts stored topology"

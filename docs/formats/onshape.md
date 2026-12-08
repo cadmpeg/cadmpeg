@@ -282,7 +282,8 @@ reference.
 With `historyType: "CREATION"`, explicit feature and operation provenance
 refers to the creating feature. A later body feature can produce the selected
 geometry revision. The operand depends on both features. Other history
-queries name the selected revision producer. When such a query names a body
+queries with an explicit history type name the selected revision producer.
+A query without `historyType` can name an earlier creator. When it names a body
 feature that precedes the rollback producer, the operand depends on both
 features and the reader charges `history.producer-assumed`; a named feature
 that does not precede the producer, or is not a body feature, contradicts the

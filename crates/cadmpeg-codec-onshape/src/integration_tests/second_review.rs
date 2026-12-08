@@ -629,3 +629,32 @@ fn blends_on_edges_a_tangent_fillet_touched_map_with_a_named_producer_loss() {
         validate(result);
     }
 }
+
+#[test]
+fn typed_revision_producers_cannot_follow_an_earlier_body_feature() {
+    for compact in [false, true] {
+        let bytes = edit(&changed_edge(Some("Plate"), compact), |path, response| {
+            if path.ends_with("features.json") {
+                let query = &mut parameter(&mut response["features"][4], "entities")["queries"][0];
+                if compact {
+                    replace_query(
+                        query,
+                        &json!({
+                            "operationId":["Plate.opFillet"], "historyType":"MODIFICATION"
+                        }),
+                    );
+                } else {
+                    query["historyType"] = json!("MODIFICATION");
+                }
+            }
+        });
+        let result = decode(&bytes);
+        loss(&result, "onshape/history.not-supported");
+        assert!(!result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| loss.code.to_string() == "onshape/history.producer-assumed"));
+        validate(result);
+    }
+}
