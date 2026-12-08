@@ -10,7 +10,7 @@
 //! generic IR validation report.
 
 use crate::{history, ids, native, records};
-use assembly::validate_component_occurrences;
+use assembly::{validate_component_occurrences, validate_joint_activations};
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::document::CadIr;
@@ -387,6 +387,33 @@ fn validate_loaded(
 ) -> Result<Vec<Finding>, CodecError> {
     let ctx = Ctx::new(ir, native, decode);
     let mut findings = crate::scene::validate(&native.display_poses, &ir.model);
+    for operation in &native.cam_operations {
+        if !native
+            .cam_setups
+            .iter()
+            .any(|setup| setup.id == operation.setup)
+        {
+            push_constant_finding(
+                &mut findings,
+                Check::NativeLinks,
+                "CAM operation names no native setup",
+                Some(operation.id.to_string()),
+            );
+        }
+        if operation
+            .tool
+            .as_ref()
+            .is_some_and(|id| !native.cam_tools.iter().any(|tool| tool.id == *id))
+        {
+            push_constant_finding(
+                &mut findings,
+                Check::NativeLinks,
+                "CAM operation names no native tool",
+                Some(operation.id.to_string()),
+            );
+        }
+    }
+
     let mut expected_face_operands = reload_native_arena(decode, ir, "design_face_operands")?;
     let scope_histories = history::scope_histories::bind_scope_histories(
         &native.design_parameter_scopes,
@@ -441,6 +468,7 @@ fn validate_loaded(
     images::validate_decal_images(&ctx, &mut findings);
     validate_mesh_features(&ctx, &mut findings);
     validate_component_occurrences(&ctx, &mut findings);
+    validate_joint_activations(&ctx, &mut findings);
     validate_xref_placement_sources(&ctx, &mut findings)?;
     validate_configurations(&ctx, &mut findings);
     validate_design_intent_failures(&ctx, &mut findings);

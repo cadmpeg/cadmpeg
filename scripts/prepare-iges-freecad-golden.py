@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 
 def parse_args() -> argparse.Namespace:
@@ -70,11 +71,37 @@ def manifest_outputs(expectations: Path, golden_dir: Path) -> list[tuple[Path, s
     return outputs
 
 
+def _has_empty_output_loss(golden: dict[str, Any]) -> bool:
+    report = golden.get("report")
+    if not isinstance(report, dict):
+        return False
+    losses = report.get("losses")
+    if not isinstance(losses, list):
+        return False
+    for loss in losses:
+        if not isinstance(loss, dict):
+            continue
+        code = loss.get("code")
+        value = code.get("value") if isinstance(code, dict) else None
+        if (
+            isinstance(value, dict)
+            and value.get("namespace") == "export"
+            and value.get("code") == "output.empty"
+        ):
+            return True
+    return False
+
+
 def all_writable_outputs(golden_dir: Path) -> list[tuple[Path, str]]:
     outputs = []
     for golden_path in sorted(golden_dir.glob("*.json")):
         output = json.loads(golden_path.read_text(encoding="utf-8"))
         if not isinstance(output, dict) or not isinstance(output.get("output"), str):
+            continue
+        # CADIR §3.4 writes a zero-entity IGES container (`export:output.empty`)
+        # when no entity is representable. FreeCAD 1.1.4 / OCCT 7.8 segfaults
+        # in IGESToBRep_Actor::SetModel when importing a zero-entity IGES file.
+        if _has_empty_output_loss(output):
             continue
         outputs.append(
             (validate_filename(f"{golden_path.stem}.igs", golden_path), output["output"])

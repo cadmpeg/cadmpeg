@@ -851,7 +851,8 @@ fn selection_body_node(
     }
     cursor = fixed_guid_end(bytes, cursor.checked_add(4)?)?;
     cursor = fixed_guid_end(bytes, cursor)?;
-    if View::u32_le_at(bytes, cursor)? != 2 || View::u32_le_at(bytes, cursor.checked_add(4)?)? != 0
+    if View::u32_le_at(bytes, cursor)? != 2
+        || !matches!(View::u32_le_at(bytes, cursor.checked_add(4)?)?, 0 | 1)
     {
         return None;
     }
