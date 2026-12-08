@@ -1105,6 +1105,7 @@ pub(super) fn unwritable_sketch_records(native: &F3dNative) -> Option<Unwritable
             Some(SketchCurveGeometry::Line { .. }) => {
                 Some(crate::design::decode::sketch::CURRENT_SKETCH_LINE_TYPE)
             }
+            Some(SketchCurveGeometry::Conic { .. }) => None,
             Some(SketchCurveGeometry::Arc { .. }) => {
                 Some(crate::design::decode::sketch::CURRENT_SKETCH_CIRCULAR_TYPE)
             }

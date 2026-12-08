@@ -316,3 +316,39 @@ fn a_bound_work_plane_states_its_frame_and_an_unbound_one_stays_unresolved() {
         }
     }
 }
+
+#[test]
+fn a_work_plane_without_a_construction_relation_names_it_unread() {
+    use crate::design::decode::placement_construction::work_planes::bind;
+
+    let placement = crate::test_support::work_plane::placements().remove(0);
+    for ref_type in [2, 3, 5, 8, 11, 12, 13] {
+        let mut placement = placement.clone();
+        placement.fields.ref_type.value = ref_type;
+        let mut scopes = vec![crate::test_support::work_plane::scope(&placement)];
+        assert!(bind(&mut scopes, std::slice::from_ref(&placement)).is_empty());
+        let mut document = Document::new(scopes);
+        document
+            .records
+            .design_placement_constructions
+            .push(placement);
+        let stated = document.stated();
+        let FeatureOperation::Datum(datum) = stated.operation else {
+            panic!("a work plane")
+        };
+        let DatumElement::Plane(plane) = datum.element else {
+            panic!("a plane")
+        };
+        assert!(plane.resolved.is_some());
+        assert!(plane.inputs.iter().all(|input| input.role.is_none()));
+        let unread = F3dLossCode::WorkPlaneConstructionUnread.kind();
+        assert_eq!(
+            stated
+                .losses
+                .iter()
+                .filter(|loss| loss.code == unread)
+                .count(),
+            1
+        );
+    }
+}

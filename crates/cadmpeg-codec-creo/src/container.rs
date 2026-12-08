@@ -3322,11 +3322,12 @@ pub(crate) fn scan_bytes<'a>(
         .as_mut_slice()
         .sort_by_key(|left| left.offset);
     let section_owner_ranges = section_owner_ranges(sections, &feature_rows)?;
-    let feature_definitions = feature::definitions::bind_section_owners(
-        feature_definitions,
-        &feature_operations,
-        &section_owner_ranges,
-    );
+    let feature_definitions =
+        feature::definitions::name_definitions_by_owner(feature::definitions::bind_section_owners(
+            feature_definitions,
+            &feature_operations,
+            &section_owner_ranges,
+        ));
     let mut relation_dimension_symbols = ExternalRelationSymbols::default();
     for dimension in feature_definitions
         .iter()

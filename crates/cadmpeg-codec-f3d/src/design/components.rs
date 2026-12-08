@@ -455,6 +455,9 @@ struct PathPoseOutcome {
     /// Occurrences placed from the closing matrix of an unmarked object
     /// prelude that no component-path carrier of a complete stream names.
     object_prelude_placements: usize,
+    /// Occurrences placed from the closing matrix of an unmarked object
+    /// prelude in a Design stream that stores no component-path record.
+    pathless_prelude_placements: usize,
     /// Kept occurrences whose object-prelude carrier has the one-byte ordinal
     /// prefix value `1`.
     ordinal_prefix_one_placements: usize,
@@ -719,6 +722,9 @@ impl<'a> Projector<'a> {
         occurrence.native_ref = carrier
             .map(|carrier| carrier.id.clone())
             .and_then(native_record_id);
+        occurrence.name = carrier
+            .and_then(DesignComponentOccurrence::instance_name)
+            .map(str::to_owned);
         self.occurrences.insert(key, (occurrence, carrier));
         Ok(())
     }
@@ -1100,6 +1106,7 @@ impl<'a> Projector<'a> {
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
                         occurrence.native_ref = native_record_id(carrier.id.clone());
+                        occurrence.name = carrier.instance_name().map(str::to_owned);
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
                         self.occurrences
                             .insert(id.as_str().to_owned(), (occurrence, Some(carrier)));
@@ -1509,20 +1516,30 @@ impl<'a> Projector<'a> {
         Ok(())
     }
 
-    /// Whether the closing matrix of `carrier` is its placement. The stream of
-    /// `carrier` stores component-path carriers, reads every one of them, and
-    /// each names one expanded occurrence, and none names `carrier` as its
-    /// target. A carrier that no such path poses has then no current pose that
-    /// differs from its closing matrix.
+    /// Whether the closing matrix of `carrier` is its placement: its stream
+    /// stores no component-path record, or it reads every component-path
+    /// record it stores as a path, each names one expanded occurrence, and
+    /// none names `carrier` as its target.
     fn closing_matrix_assumed(&self, carrier: &DesignComponentOccurrence) -> bool {
-        !self.path_poses.path_targets.contains(&carrier.id)
-            && self
-                .stream_components(carrier)
-                .is_some_and(|(stream, components)| {
-                    components.unadmitted_paths == 0
-                        && !self.path_poses.blocked_streams.contains(stream)
-                        && self.path_poses.path_streams.contains(stream)
-                })
+        self.pathless_stream(carrier)
+            || (!self.path_poses.path_targets.contains(&carrier.id)
+                && self
+                    .stream_components(carrier)
+                    .is_some_and(|(stream, components)| {
+                        components.unadmitted_paths == 0
+                            && !self.path_poses.blocked_streams.contains(stream)
+                            && self.path_poses.path_streams.contains(stream)
+                    }))
+    }
+
+    /// Whether the stream of `carrier` stores no component-path record.
+    fn pathless_stream(&self, carrier: &DesignComponentOccurrence) -> bool {
+        self.stream_components(carrier)
+            .is_some_and(|(stream, components)| {
+                components.stored_paths == 0
+                    && components.unadmitted_paths == 0
+                    && !self.path_poses.path_streams.contains(stream)
+            })
     }
 
     /// Keep object snapshots with unresolved body frames in their stored frame.
@@ -1572,15 +1589,19 @@ impl<'a> Projector<'a> {
                     })
             })
             .count();
-        self.path_poses.object_prelude_placements = self
+        let (pathless, with_paths): (Vec<_>, Vec<_>) = self
             .occurrences
             .iter()
-            .filter(|(key, (_, carrier))| {
-                !rejected.contains(key.as_str())
-                    && !self.path_poses.operation_placed.contains(key.as_str())
-                    && carrier.is_some_and(|carrier| unnamed(key, carrier))
+            .filter_map(|(key, (_, carrier))| {
+                carrier.filter(|carrier| {
+                    !rejected.contains(key.as_str())
+                        && !self.path_poses.operation_placed.contains(key.as_str())
+                        && unnamed(key, carrier)
+                })
             })
-            .count();
+            .partition(|carrier| self.pathless_stream(carrier));
+        self.path_poses.object_prelude_placements = with_paths.len();
+        self.path_poses.pathless_prelude_placements = pathless.len();
         self.path_poses.ordinal_prefix_one_placements = self
             .occurrences
             .iter()
@@ -1685,6 +1706,14 @@ impl<'a> Projector<'a> {
         }
         let stored_frame_occurrences =
             place_uninstanced_definitions(&mut self.occurrences, &self.definitions)?;
+        let instance_names = self
+            .occurrences
+            .values()
+            .filter(|(occurrence, carrier)| {
+                carrier.is_some_and(|carrier| carrier.instance_name().is_some())
+                    && occurrence.name.is_some()
+            })
+            .count();
         let mut occurrences = self.occurrences.into_values().collect::<Vec<_>>();
         occurrences.sort_by(|(left, left_carrier), (right, right_carrier)| {
             (
@@ -1808,6 +1837,12 @@ impl<'a> Projector<'a> {
                 self.path_poses.object_prelude_placements
             )));
         }
+        if self.path_poses.pathless_prelude_placements != 0 {
+            losses.push(F3dLossCode::LocalOccurrencePathlessPreludeAssumed.note(format!(
+                "{} local occurrence(s) are placed from the closing matrix of an object-prelude carrier in a Design stream that stores no component-path record; the closing matrix is assumed to be the current local placement in the component frame (DR-530)",
+                self.path_poses.pathless_prelude_placements
+            )));
+        }
         if self.path_poses.ordinal_prefix_one_placements != 0 {
             losses.push(F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed.note(format!(
                 "{} local occurrence(s) come from an object-prelude carrier whose one-byte ordinal prefix is 1; the carrier is placed by the rules of the zero prefix, and the meaning of the value 1 is not known",
@@ -1834,6 +1869,11 @@ impl<'a> Projector<'a> {
         if stored_frame_occurrences != 0 {
             losses.push(F3dLossCode::StoredFrameOccurrence.note(format!(
                 "{stored_frame_occurrences} component definition(s) own bodies but have no placed occurrence; each is placed once below the document root with the identity transform, so its bodies keep their stored frames"
+            )));
+        }
+        if instance_names != 0 {
+            losses.push(F3dLossCode::LocalOccurrenceInstanceNameAssumed.note(format!(
+                "{instance_names} local occurrence(s) take the instance name of their carrier frame as their occurrence name; the role of that name is assumed (DR-1100)"
             )));
         }
         if fallback_owners != 0 {
@@ -2319,6 +2359,7 @@ pub(crate) fn neutral_transform(
 #[cfg(test)]
 mod tests {
     mod copy_paste;
+    mod instance_names;
     mod legacy_inserts;
     mod owners;
     mod path_poses;
@@ -2502,10 +2543,6 @@ mod tests {
         matrix[0][3] = 2.0;
         crate::xref::XrefTable {
             references: vec![crate::records::xref::XrefReference {
-                current_pose: None,
-                operation_pose: None,
-                contained_poses: Vec::new(),
-                owned_poses: Vec::new(),
                 id: "f3d:xref:reference#0".to_owned(),
                 ordinal: 0,
                 occurrence_ordinal: 0,
@@ -2524,6 +2561,7 @@ mod tests {
                 neutron_role: "external-role".to_owned().try_into().unwrap(),
                 neutron_data: String::new(),
                 transform: Some(matrix.try_into().unwrap()),
+                ..resolved_role_reference()
             }],
             ..Default::default()
         }
@@ -4027,6 +4065,7 @@ mod tests {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id: "f3d:xref:reference#0-occurrence-0".into(),
             ordinal: 0,
             occurrence_ordinal: 0,
