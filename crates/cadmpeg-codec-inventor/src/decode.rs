@@ -1244,6 +1244,30 @@ fn decode_container<'a>(
                 "Retained {unread_pmdc_records} PmDc record(s) of segment major versions 10 and 13 whose type has no class-offset layout; their stored bytes are not read."
             )));
         }
+        let assumed_selectors = container
+            .rse
+            .segments
+            .iter()
+            .filter_map(|segment| match &segment.bulk {
+                crate::rse::SegmentBulkState::Framed(bulk) => match &bulk.records {
+                    crate::rse::RecordFrameState::Framed(table) => Some(
+                        table
+                            .records
+                            .iter()
+                            .chain(&table.unread)
+                            .filter(|record| record.selector_assumed)
+                            .count(),
+                    ),
+                    crate::rse::RecordFrameState::Unavailable(_) => None,
+                },
+                crate::rse::SegmentBulkState::Malformed(_) => None,
+            })
+            .sum::<usize>();
+        if assumed_selectors != 0 {
+            losses.push(InventorLossCode::RseRecordSelectorAssumed.note(format!(
+                "Read the type of {assumed_selectors} RSe record(s) from the selector low byte: the selector has page 0, nonzero bits 16 to 31, or a paged index past the type table."
+            )));
+        }
         if unparsed_derived_records != 0 {
             losses.push(InventorLossCode::RsePmDcRecordUnread.note(format!(
                 "Retained {unparsed_derived_records} PmDc record(s) of segment major versions 10 and 13 that do not parse without their class-offset words; their stored bytes are not read."

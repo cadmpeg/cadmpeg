@@ -595,3 +595,43 @@ fn segment_majors_come_from_metadata_that_joins_one_registry_entry() {
     assert_eq!(majors.get("old"), Some(&15));
     assert_eq!(majors.get("current"), Some(&31));
 }
+
+#[test]
+fn a_record_type_resolves_by_its_paged_index() -> TestResult {
+    let record = |type_index: u32, type_id: &str| {
+        json::from_value::<crate::native::RseRecordRecord>(cadmpeg_core::json!({
+            "id": "inventor:rse:record#segment-1", "token": "segment", "ordinal": 1,
+            "selector": 0x20c, "type_index": type_index, "type_id": type_id,
+            "payload_offset": 0, "payload_len": 0, "payload_sha256": "0",
+            "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
+        }))
+    };
+    let meta = |index: u32, type_id: &str| crate::native::MetaTypeRecord {
+        id: format!("inventor:rse:meta-type#segment-{index}"),
+        token: "segment".into(),
+        index,
+        type_id: type_id.into(),
+        fields: [(0, 0); 2],
+    };
+    let unresolved = |data: &super::NativeData| {
+        let mut findings = Vec::new();
+        super::validate_segments(data, &mut findings);
+        findings
+            .iter()
+            .filter(|finding| {
+                finding
+                    .message
+                    .contains("does not resolve in its metadata table")
+            })
+            .count()
+    };
+    let mut data = empty_data();
+    data.meta_types = vec![meta(12, "low"), meta(268, "paged")];
+    data.records = vec![record(268, "paged")?];
+    assert_eq!(unresolved(&data), 0);
+    data.records = vec![record(268, "low")?];
+    assert_eq!(unresolved(&data), 1);
+    data.records = vec![record(12, "low")?];
+    assert_eq!(unresolved(&data), 0);
+    Ok(())
+}

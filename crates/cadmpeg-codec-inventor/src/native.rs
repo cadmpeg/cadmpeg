@@ -1437,7 +1437,9 @@ struct RseRecordRecordWire {
 impl TryFrom<RseRecordRecordWire> for RseRecordRecord {
     type Error = String;
     fn try_from(wire: RseRecordRecordWire) -> Result<Self, Self::Error> {
-        if wire.type_index != crate::records::selector_type_index(wire.selector) {
+        if crate::records::paged_index(wire.selector) != Some(wire.type_index)
+            && wire.type_index != wire.selector & 0xff
+        {
             return Err("type_index disagrees with selector".into());
         }
         if wire.trailing_payload_len != 0
@@ -2010,12 +2012,15 @@ mod tests {
                 "trailing_payload_len": 0, "trailer_len": 0, "trailer_sha256": "0"
             }))
         };
+        assert_eq!(record(0x20c, 268).expect("page 2 index").type_index(), 268);
         assert_eq!(
-            record(0x20c, 268).expect("page 2 index").type_index(),
-            268
+            record(0x20c, 12).expect("assumed low byte").type_index(),
+            12
         );
-        let error = record(0x20c, 12).expect_err("the low byte is not the page 2 index");
-        assert!(error.to_string().contains("type_index disagrees with selector"));
+        let error = record(0x20c, 5).expect_err("neither reading gives index 5");
+        assert!(error
+            .to_string()
+            .contains("type_index disagrees with selector"));
     }
 
     #[test]

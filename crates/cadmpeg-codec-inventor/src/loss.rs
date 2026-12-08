@@ -383,6 +383,9 @@ pub(crate) enum InventorLossCode {
     /// no class-offset layout, or does not parse without its words; its
     /// stored bytes are retained unread.
     RsePmDcRecordUnread,
+    /// An RSe record selector is outside the paged form, and its low byte is
+    /// read as the type index.
+    RseRecordSelectorAssumed,
 }
 }
 
@@ -595,6 +598,7 @@ impl InventorLossCode {
             Self::PmiLeaderNative => "pmi.leader-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
             Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
+            Self::RseRecordSelectorAssumed => "rse.record-selector-assumed",
         }
     }
 
@@ -631,7 +635,8 @@ impl InventorLossCode {
             Self::KernelCarrierUnparseable => LossTaxonomy::RecordNotTyped,
             Self::KernelHeaderMetadataUnresolved
             | Self::ContainerNoncanonical
-            | Self::PropertySetCodePageAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
+            | Self::PropertySetCodePageAssumed
+            | Self::RseRecordSelectorAssumed => LossTaxonomy::NoncanonicalSourceSyntax,
             Self::KernelHeaderToleranceUnresolved => LossTaxonomy::GeometryNotTransferred,
             Self::FeatureOperationGraphOpen
             | Self::FeatureEdgeSelectionEmptyItemsNative
@@ -994,6 +999,7 @@ mod tests {
                 "pmi.leader-native",
                 "pmi.datum-system-unresolved",
                 "rse.pmdc-record-unread",
+                "rse.record-selector-assumed",
             ]
         );
     }

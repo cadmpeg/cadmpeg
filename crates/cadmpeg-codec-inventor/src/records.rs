@@ -151,6 +151,10 @@ pub(crate) struct MetaTables<'a> {
 pub(crate) struct RseRecordFrame<'a> {
     pub(crate) ordinal: u32,
     pub(crate) selector: u32,
+    type_index: u32,
+    /// Whether the selector is outside the paged form and its low byte was
+    /// read as the type index.
+    pub(crate) selector_assumed: bool,
     pub(crate) type_id: [u8; 16],
     pub(crate) payload_offset: u64,
     pub(crate) payload: View<'a>,
@@ -173,7 +177,7 @@ impl<'a> RseRecordFrame<'a> {
     }
 
     pub(crate) fn type_index(&self) -> u32 {
-        selector_type_index(self.selector)
+        self.type_index
     }
     pub(crate) fn payload_len(&self) -> Result<u32, CodecError> {
         u32::try_from(self.stored().window().len())
@@ -499,12 +503,42 @@ pub(crate) fn bulk_part<'a>(
     }
 }
 
-/// The section 4 type index that record selector `selector` selects: the low
-/// byte on page 0 or 1, and `(page - 1) * 256` plus the low byte on a later
-/// page, where bits 8 to 15 are the page.
-pub(crate) fn selector_type_index(selector: u32) -> u32 {
-    let page = (selector >> 8) & 0xff;
-    (selector & 0xff) + page.saturating_sub(1) * 256
+/// How a record selector selects its section 4 type descriptor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectorReading {
+    /// Bits 8 to 15 are a page from 1, bits 16 to 31 are zero, and the
+    /// index `(page - 1) * 256` plus the low byte is in the type table.
+    Paged(u32),
+    /// Any other selector: its low byte is read as the type index.
+    LowByte(u32),
+}
+
+impl SelectorReading {
+    pub(crate) const fn index(self) -> u32 {
+        match self {
+            Self::Paged(index) | Self::LowByte(index) => index,
+        }
+    }
+}
+
+/// The paged type index of `selector`: `(page - 1) * 256` plus the low byte,
+/// where bits 8 to 15 are a page from 1 and bits 16 to 31 are zero.
+pub(crate) fn paged_index(selector: u32) -> Option<u32> {
+    let page = selector >> 8;
+    (1..=0xff)
+        .contains(&page)
+        .then(|| (page - 1) * 256 + (selector & 0xff))
+}
+
+/// The reading of record selector `selector` in a type table of `type_count`
+/// descriptors.
+pub(crate) fn selector_reading(selector: u32, type_count: usize) -> SelectorReading {
+    match paged_index(selector) {
+        Some(index) if usize::try_from(index).is_ok_and(|index| index < type_count) => {
+            SelectorReading::Paged(index)
+        }
+        _ => SelectorReading::LowByte(selector & 0xff),
+    }
 }
 
 pub(crate) fn frame_bulk_records<'a>(
@@ -517,7 +551,8 @@ pub(crate) fn frame_bulk_records<'a>(
     let mut records = Vec::new();
     for block in tables.blocks.iter().filter(|block| block.stored) {
         let selector = cursor.u32("record type selector")?;
-        let type_index = selector_type_index(selector);
+        let reading = selector_reading(selector, tables.types.len());
+        let type_index = reading.index();
         let descriptor = usize::try_from(type_index)
             .ok()
             .and_then(|index| tables.types.get(index))
@@ -549,6 +584,8 @@ pub(crate) fn frame_bulk_records<'a>(
         records.push(RseRecordFrame {
             ordinal: block.ordinal,
             selector,
+            type_index,
+            selector_assumed: matches!(reading, SelectorReading::LowByte(_)),
             type_id: descriptor.id,
             payload_offset,
             payload,
@@ -892,8 +929,8 @@ mod tests {
     use cadmpeg_core::serde_erase::json;
 
     use super::{
-        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables,
-        selector_type_index, synthetic_meta_table_body, Cursor, TERMINAL_ID_LEN,
+        frame_bulk_records, parse_extended_record_trailer, parse_meta_tables, selector_reading,
+        synthetic_meta_table_body, Cursor, SelectorReading, TERMINAL_ID_LEN,
     };
     use crate::layout::meta_body_prefix as meta_prefix;
     use crate::test_support::test_fixtures::push_u32;
@@ -946,27 +983,29 @@ mod tests {
 
     #[test]
     fn selector_page_extends_the_low_byte_past_256_types() {
-        for (selector, index) in [
-            (0x05, 5),
-            (0x105, 5),
-            (0x1ff, 255),
-            (0x200, 256),
-            (0x20c, 268),
-            (0x301, 513),
-            (0x0001_0105, 5),
+        for (selector, count, reading) in [
+            (0x105, 300, SelectorReading::Paged(5)),
+            (0x1ff, 300, SelectorReading::Paged(255)),
+            (0x200, 300, SelectorReading::Paged(256)),
+            (0x20c, 300, SelectorReading::Paged(268)),
+            (0x301, 600, SelectorReading::Paged(513)),
+            (0x05, 300, SelectorReading::LowByte(5)),
+            (0x0001_0105, 300, SelectorReading::LowByte(5)),
+            (0x22c, 300, SelectorReading::LowByte(0x2c)),
+            (0x20c, 100, SelectorReading::LowByte(12)),
         ] {
-            assert_eq!(selector_type_index(selector), index, "{selector:#x}");
+            assert_eq!(selector_reading(selector, count), reading, "{selector:#x}");
         }
     }
 
     #[test]
     fn a_page_two_selector_frames_the_record_with_its_paged_type() {
         let mut meta = super::synthetic_meta_table_body_with_types(300);
-        // Forward sections 1 to 3 and the section 4 count precede the
-        // 28-byte type descriptors.
-        let descriptors = 14 + (4 + 2 * 4 + 4) + 8 + 8 + 4;
-        for (index, id) in [(0_usize, 0x10_u8), (256, 0x20)] {
-            let at = descriptors + index * 28;
+        // Forward sections 1 to 3 and the section 4 count precede the type
+        // descriptors.
+        let descriptors = meta_prefix::LEN + (4 + 2 * 4 + 4) + 8 + 8 + 4;
+        for (index, id) in [(0_usize, 0x10_u8), (0x2c, 0x30), (256, 0x20)] {
+            let at = descriptors + index * super::type_desc::LEN;
             meta[at..at + 16].fill(id);
         }
         with_view(&meta, |meta_view| {
@@ -979,17 +1018,20 @@ mod tests {
             }
             push_u32(&mut bulk, u32::MAX);
             with_view(&bulk, |bulk_view| {
-                let (records, _) = frame_bulk_records(bulk_view, &tables, 18, None)
-                    .expect("both pages frame");
+                let (records, _) =
+                    frame_bulk_records(bulk_view, &tables, 18, None).expect("both pages frame");
                 assert_eq!(records.records[0].type_id, [0x10; 16]);
                 assert_eq!(records.records[1].type_id, [0x20; 16]);
                 assert_eq!(records.records[1].type_index(), 256);
+                assert!(!records.records[1].selector_assumed);
             });
             bulk[11..15].copy_from_slice(&0x22c_u32.to_le_bytes());
             with_view(&bulk, |bulk_view| {
-                let error = frame_bulk_records(bulk_view, &tables, 18, None)
-                    .expect_err("index 300 is past the table");
-                assert!(error.to_string().contains("absent type index 300"), "{error}");
+                let (records, _) = frame_bulk_records(bulk_view, &tables, 18, None)
+                    .expect("a paged index past the table keeps the low byte");
+                assert_eq!(records.records[1].type_id, [0x30; 16]);
+                assert_eq!(records.records[1].type_index(), 0x2c);
+                assert!(records.records[1].selector_assumed);
             });
         });
     }
