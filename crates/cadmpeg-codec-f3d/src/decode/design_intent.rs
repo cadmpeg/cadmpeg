@@ -519,13 +519,20 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
     design.persistent_references = persistent_references;
     design.lost_edge_references = lost_edge_references;
     design.sketch_relations = sketch_relations;
-    design.sketch_points = sketch_points;
     let RelatedDesignOutcome {
         untyped_tracking_paths,
         losses: profile_losses,
         given_up: related_given_up,
         owner_sources,
-    } = extend_related_design_records(ctx, scan, prereqs, timelines, geometry, &mut design)?;
+    } = extend_related_design_records(
+        ctx,
+        scan,
+        prereqs,
+        timelines,
+        geometry,
+        &sketch_points,
+        &mut design,
+    )?;
     given_up.extend(related_given_up);
     losses.extend(profile_losses);
     losses.extend(
@@ -547,6 +554,7 @@ pub(super) fn decode(inputs: &DesignInputs<'_>) -> Result<DesignOutputs, CodecEr
             history.release_topologies();
         }
     }
+    design.sketch_points = sketch_points;
     design.sketch_texts = sketch_texts;
     design.sketch_curve_identities = sketch_curve_identities;
     design.sketch_surfaces = sketch_surfaces;
@@ -1390,6 +1398,7 @@ pub(super) fn bind_work_construction_inputs(
 }
 
 /// The decoded records that [`bind_work_construction_inputs`] reads.
+#[derive(Clone, Copy)]
 pub(super) struct WorkConstructionInputs<'a> {
     pub(super) headers: &'a [crate::records::decal::DesignRecordHeader],
     pub(super) recipes: &'a [crate::records::recipes::ConstructionRecipe],
@@ -1406,6 +1415,7 @@ fn extend_related_design_records(
     prereqs: &ProductPrereqs,
     timelines: &[DesignFeatureTimeline],
     geometry: &DesignGeometry<'_>,
+    sketch_points: &[crate::records::sketch_geometry::SketchPoint],
     design: &mut DesignNative,
 ) -> Result<RelatedDesignOutcome, CodecError> {
     let indices = collect_related_indices(design.sketch_relations.iter().flat_map(|relation| {
@@ -2010,7 +2020,7 @@ fn extend_related_design_records(
             headers: &design.design_record_headers,
             recipes: &prereqs.construction_recipes,
             edge_operands: &design.design_edge_operands,
-            sketch_points: &design.sketch_points,
+            sketch_points,
             tags: geometry.persistent_subentity_tags,
             timelines,
             histories: &design.asm_histories,
