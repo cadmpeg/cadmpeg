@@ -28,6 +28,7 @@ pub(crate) mod circle_parameter;
 pub(crate) mod curve;
 pub(crate) mod point_tail;
 pub(crate) mod read;
+pub(crate) mod spatial;
 pub(crate) mod text;
 
 use point_tail::PointPairedAssociation;
@@ -471,8 +472,6 @@ pub(crate) struct SketchProjection {
     /// Projected curves whose construction state is unresolved; they stay out
     /// of the sketch profile tables.
     pub(crate) unresolved_construction: usize,
-    /// Distance dimensions measured to an axis line; they stay native.
-    pub(crate) native_axis_distances: usize,
     /// Construction lines whose carrier and endpoints disagree; they stay
     /// native.
     pub(crate) native_carrier_conflicts: usize,
@@ -956,11 +955,20 @@ pub(crate) fn inventory(
     Ok(inventory)
 }
 
-fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPayload, CodecError> {
+/// The segment major version whose planar sketches store `count_value` as a
+/// u16.
+const NARROW_COUNT_SKETCH_MAJOR: u8 = 10;
+
+pub(crate) fn parse_sketch(source: View<'_>, version: u8) -> Result<PmDcSketchPayload, CodecError> {
     let mut cursor = Cursor::new(source);
     let header = state_content_header(&mut cursor, version)?;
     let state = cursor.u32("sketch state")?.cast_signed();
-    let count_value = cursor.u32("sketch count value")?;
+    // Segment major version 10 stores the count value as a u16.
+    let count_value = if version == NARROW_COUNT_SKETCH_MAJOR {
+        u32::from(cursor.u16("sketch count value")?)
+    } else {
+        cursor.u32("sketch count value")?
+    };
     let entities = reference_list(&mut cursor, 8, "sketch entity array")?;
     let transform = cursor.reference("sketch transform reference")?;
     let direction = cursor.reference("sketch direction reference")?;
@@ -2020,7 +2028,6 @@ pub(crate) fn project(
         .filter(|entity| entity.is_axis_line())
         .map(Located::id)
         .collect::<HashSet<_>>();
-    let mut native_axis_distances = 0usize;
     let mut relations = Vec::new();
     let mut projected_constraint_keys = HashSet::new();
     for constraint in &inventory.constraints {
@@ -2046,7 +2053,6 @@ pub(crate) fn project(
                     constraint.identity.segment_token.as_str(),
                     constraint.identity.record_ordinal,
                 ));
-                native_axis_distances += usize::from(projected.axis_distance);
                 relations.push(projected.relation);
             }
         }
@@ -2180,9 +2186,30 @@ pub(crate) fn project(
                 .is_some_and(|native| construction_unresolved.contains(native))
         })
         .count();
+    let raw_by_id = inventory
+        .entities
+        .iter()
+        .map(|record| (record.id(), record))
+        .collect::<HashMap<_, _>>();
+    let read_by_id = read_entities
+        .iter()
+        .map(|entity| (&entity.id, entity))
+        .collect::<HashMap<_, _>>();
     let read_constraints = relations
         .iter()
-        .map(|pending| read::design_constraint(pending, &read_entities, &parameter_kinds))
+        .map(|pending| {
+            let mut read = read::design_constraint(pending, &read_entities, &parameter_kinds);
+            read.center = read.center.filter(|binding| {
+                names_stored_center(
+                    binding,
+                    &pending.sketch,
+                    &read_by_id,
+                    &raw_by_id,
+                    &raw_entities,
+                )
+            });
+            read
+        })
         .collect();
     Ok(SketchProjection {
         reads: read::SketchReads {
@@ -2195,7 +2222,6 @@ pub(crate) fn project(
         unresolved_entities,
         unresolved_constraints,
         unresolved_construction,
-        native_axis_distances,
         native_carrier_conflicts,
         native_degenerate_lines,
         native_rounded_lines,
@@ -2266,16 +2292,6 @@ pub(crate) fn polygon_control_vertex_loss(
     })
 }
 
-/// The loss for distance dimensions that stay native because they are
-/// measured to an axis line.
-pub(crate) fn axis_distance_loss(count: usize) -> Option<cadmpeg_ir::report::loss::LossNote> {
-    (count != 0).then(|| {
-        crate::loss::InventorLossCode::SketchAxisDistanceNative.note(format!(
-            "Retained {count} Inventor sketch distance dimension(s) measured to an axis line natively: the parameter is twice the distance between the operands."
-        ))
-    })
-}
-
 /// Whether a distance dimension has an axis line as an operand. Its
 /// parameter is then twice the distance between the operands.
 fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<String>) -> bool {
@@ -2289,7 +2305,6 @@ fn measures_axis_line(members: &[&read::ReadEntity; 2], axis_lines: &HashSet<Str
 
 struct BuiltConstraint {
     relation: read::PendingConstraint,
-    axis_distance: bool,
 }
 
 pub(crate) fn constraint_maps_supported(constraint: &PmDcSketchConstraint) -> bool {
@@ -2520,7 +2535,7 @@ fn project_constraint(
             let members = [resolve(entity)?, resolve(center)?];
             (
                 native(
-                    cadmpeg_core::text::NonBlankString::new("circle_center_alignment")?,
+                    cadmpeg_core::text::NonBlankString::new(read::CIRCLE_CENTER_KIND)?,
                     members,
                     None,
                     vec![
@@ -2580,29 +2595,16 @@ fn project_constraint(
             let members = [resolve(first)?, resolve(second)?];
             let parameter =
                 resolve_parameter(constraint, constraint.header.parameter?, parameters)?;
-            let decision = if measures_axis_line(&members, axis_lines) {
-                native(
-                    cadmpeg_core::nonblank_literal!("axis_distance_dimension"),
-                    members,
-                    Some(parameter),
-                    vec![
-                        native_operand(constraint, cadmpeg_core::nonblank_literal!("first"), first),
-                        native_operand(
-                            constraint,
-                            cadmpeg_core::nonblank_literal!("second"),
-                            second,
-                        ),
-                    ],
-                    header_flags,
-                )
-            } else {
+            (
                 read::RelationDecision::Distance {
                     first: members[0].id.clone(),
                     second: members[1].id.clone(),
                     parameter,
-                }
-            };
-            (decision, None, members)
+                    doubled: measures_axis_line(&members, axis_lines),
+                },
+                None,
+                members,
+            )
         }
         PmDcSketchConstraintKind::Angle {
             first,
@@ -2766,15 +2768,7 @@ fn project_constraint(
         native_ref,
     };
     admit!(ctx.charge_entities(1, "project Inventor sketch constraint"));
-    let axis_distance = matches!(
-        &relation.decision,
-        read::RelationDecision::Native { native_kind, .. }
-            if native_kind.as_str() == "axis_distance_dimension"
-    );
-    Some(Ok(BuiltConstraint {
-        relation,
-        axis_distance,
-    }))
+    Some(Ok(BuiltConstraint { relation }))
 }
 
 /// Largest unqualified reference-map value of a tangent or perpendicular
@@ -3140,6 +3134,48 @@ fn arc_end_angle(center: [FiniteReal; 2], radius: f64, end: [FiniteReal; 2]) -> 
 
 fn neutral_point(value: [FiniteReal; 2]) -> Point2 {
     Point2::new(value[0].get() * 10.0, value[1].get() * 10.0)
+}
+
+/// Whether `binding` names the curve's stored center point, and both entities
+/// lie in `sketch`.
+fn names_stored_center(
+    binding: &read::CenterBinding,
+    sketch: &cadmpeg_ir::design::ids::SketchId,
+    read_by_id: &HashMap<&cadmpeg_ir::design::ids::SketchEntityId, &read::ReadEntity>,
+    raw_by_id: &HashMap<String, &PmDcSketchEntity>,
+    raw_entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> bool {
+    let (Some(curve), Some(point)) = (
+        read_by_id.get(&binding.curve),
+        read_by_id.get(&binding.point),
+    ) else {
+        return false;
+    };
+    if &curve.sketch != sketch || &point.sketch != sketch {
+        return false;
+    }
+    let stored = curve
+        .native_ref
+        .as_deref()
+        .and_then(|native| raw_by_id.get(native))
+        .and_then(|raw| stored_center_ref(raw, raw_entities));
+    stored.is_some() && stored.as_deref() == point.native_ref.as_deref()
+}
+
+/// The record id of the center point that a circle record names.
+fn stored_center_ref(
+    entity: &PmDcSketchEntity,
+    entities: &HashMap<(&str, u32), Option<&PmDcSketchEntity>>,
+) -> Option<String> {
+    let PmDcSketchEntityKind::Circle { center, .. } = &entity.kind else {
+        return None;
+    };
+    let ordinal = center.index().checked_sub(1)?;
+    entities
+        .get(&(entity.identity.segment_token.as_str(), ordinal))
+        .copied()
+        .flatten()
+        .map(Located::id)
 }
 
 pub(crate) fn entity_endpoint_refs(
@@ -3602,6 +3638,38 @@ impl RecordPayload for PmDcSketchEntityPayload {
     const KIND: &'static str = "sketch-entity";
 }
 
+/// A sketch entity record of the given kind. A construction record is a line
+/// with the construction flags.
+#[cfg(test)]
+pub(crate) fn test_entity(
+    header: PmDcContentHeader,
+    sketch: PmDcReference,
+    kind: PmDcSketchEntityKind,
+    construction: bool,
+    segment: cadmpeg_ir::ids::IdentityKey,
+    ordinal: u32,
+) -> PmDcSketchEntity {
+    Located::new(
+        PmDcSketchEntityPayload {
+            save_version_major: 19,
+            header,
+            entity_flags: if construction {
+                LINE_CONSTRUCTION_FLAGS
+            } else {
+                0
+            },
+            sketch,
+            kind,
+        },
+        crate::record_identity::RecordTypeId::try_from(
+            "b4d4fe0e1a1d11d0b94000a0c9a7bd4e".to_owned(),
+        )
+        .expect("test GUID"),
+        segment,
+        ordinal,
+    )
+}
+
 pub(crate) type PmDcTransform = Located<PmDcTransformPayload>;
 
 impl RecordPayload for PmDcTransformPayload {
@@ -3994,13 +4062,6 @@ pub(crate) mod tests {
                 .len(),
             1
         );
-    }
-
-    #[test]
-    fn sketch_parse_issue_is_recorded() {
-        let admitted = inventory_with_record(TRANSFORM_TYPE, &[], DecodePolicy::service())
-            .expect("truncated transform becomes an issue");
-        assert_eq!(admitted.issues.len(), 1);
     }
 
     #[test]
@@ -5584,6 +5645,7 @@ pub(crate) mod tests {
     mod axis_distance;
     mod box_member;
     mod carrier_conflict;
+    mod circle_center;
     mod circle_parameter;
     mod construction_flags;
     mod degenerate_line;

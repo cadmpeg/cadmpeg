@@ -749,6 +749,12 @@ fn extrusion_termination_admits_retained_dimension_with_an_existing_depth() {
     through_next.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0x80, 0xbf]);
     through_next.resize(anchor + 200, 0);
     assert_eq!(
+        resolve(through_next.clone().into()),
+        (Some(String::from("ThroughNext")), Some(String::from("5mm")))
+    );
+
+    through_next[anchor..anchor + 2].copy_from_slice(&[3, 0]);
+    assert_eq!(
         resolve(through_next.into()),
         (Some(String::from("ThroughNext")), Some(String::from("5mm")))
     );
@@ -1902,88 +1908,11 @@ fn sweep_section_enrichment_retains_the_general_curve_carrier() {
     assert!(!admitted[0].features[0].properties.contains_key("Path"));
 }
 
-#[test]
-fn combine_selection_enrichment_binds_target_and_tool_paths() {
-    let mut payload = vec![0; 420];
-    for (marker, local_id) in [(100usize, 1u32), (200, 2), (300, 3)] {
-        payload[marker - 12..marker - 8].copy_from_slice(&1u32.to_le_bytes());
-        payload[marker - 8..marker - 4].copy_from_slice(&[0, 3, 0, 0]);
-        payload[marker..marker + 16].copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-        payload[marker + 16..marker + 18].copy_from_slice(&[0, 0]);
-        payload[marker + 18..marker + 20].copy_from_slice(&0x8032u16.to_le_bytes());
-        payload[marker + 22..marker + 34].copy_from_slice(&[1; 12]);
-        payload[marker + 34..marker + 38].copy_from_slice(&local_id.to_le_bytes());
-    }
-    let histories = vec![FeatureHistory {
-        id: "history".into(),
-        part_name: None,
-        properties: BTreeMap::new(),
-        content: Vec::new(),
-        configurations: Vec::new(),
-        features: vec![Feature {
-            id: "combine".into(),
-            parent: "history".into(),
-            xml_tag: "Feature".into(),
-            tree_parent: None,
-            source_id: FeatureSource::from_value(119),
-            ordinal: 0,
-            name: "Combine".into(),
-            kind: "Combine".into(),
-            input_class: Some("moCombineBodies_c".into()),
-            suppressed: false,
-            parameters: BTreeMap::new(),
-            dimension_properties: BTreeMap::new(),
-            properties: BTreeMap::new(),
-            text: None,
-            content: Vec::new(),
-        }],
-    }];
-    let lanes = [FeatureInputLane {
-        id: "lane#35".into(),
-        configuration: None,
-        native_payload: payload.into(),
-        classes: Vec::new(),
-        names: vec![FeatureInputName {
-            id: "combine-name".into(),
-            parent: "lane#35".into(),
-            ordinal: 0,
-            offset: 0,
-            object_id: ObjectId::from_value(119),
-            value: "Combine".into(),
-        }],
-        scalars: Vec::new(),
-        relation_bindings: Vec::new(),
-        relation_instances: Vec::new(),
-        body_selections: Vec::new(),
-        edge_selections: Vec::new(),
-        surface_selections: Vec::new(),
-        generated_surface_identities: Vec::new(),
-        references: Vec::new(),
-        sketch_entities: Vec::new(),
-    }];
-
-    let mut admitted = histories.clone();
-    enrich_history_combine_selections(&mut admitted, &lanes).unwrap();
-    assert_eq!(
-        admitted[0].features[0]
-            .properties
-            .get("Target")
-            .map(String::as_str),
-        Some("sldprt:feature-input:body-path:35:100")
-    );
-    assert_eq!(
-        admitted[0].features[0]
-            .properties
-            .get("Tools")
-            .map(String::as_str),
-        Some("sldprt:feature-input:body-path:35:300")
-    );
-}
-
 mod combine_projection;
 mod end_spec_reversal;
 mod route_limits;
 mod surface_sweep_projection;
 mod sweep_operands;
+mod through_next;
 
 mod component_text;

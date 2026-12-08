@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::{BTreeSet, HashMap};
+
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
@@ -731,11 +733,161 @@ fn the_taper_of_a_cut_is_an_option_and_a_zero_taper_is_none() {
     assert!(!extrude(&stated(0.0)).native_options.contains_key(&key));
 }
 
+/// A wall-thickness parameter whose owner record is `owner`.
+fn wall(document: Document, role: &str, owner: u32, value: f64) -> Document {
+    let mut document = length(document, role, value);
+    let native = format!("{STREAM}:design-parameter#{}", owner - 1);
+    let index = document.parameters.len() - 1;
+    document.parameters[index].native_ref = cadmpeg_ir::native::native_record_id(native.clone());
+    document.places.insert(
+        native,
+        crate::design_v11::parameters::OwnerPlace {
+            list: (STREAM.to_owned(), crate::design_v11::body::tests::SCOPE),
+            ordinal: 0,
+            owner_index: owner,
+            evaluated: FiniteReal::new(value / 10.0).unwrap(),
+        },
+    );
+    document
+}
+
+/// An extrusion of `form` with the thin-wall block `thin` and the location
+/// and the wall owner of each side.
+fn walled(
+    form: Form,
+    thin: bool,
+    sides: [(DesignExtrudeWallLocation, Option<u32>); 2],
+) -> Document {
+    let mut stored = stored(form);
+    stored.extrude_walls = Some(DesignExtrudeWalls {
+        thin,
+        thin_offset: 0,
+        sides: sides.map(
+            |(location, owner)| crate::records::feature::extrude::DesignExtrudeWall {
+                location,
+                location_offset: 0,
+                owner,
+            },
+        ),
+    });
+    with(extrusion(stored))
+}
+
+fn body(stated: &Stated) -> Option<&BodyForm> {
+    extrude(stated).output.body.as_ref()
+}
+
+#[test]
+fn a_thin_extrusion_states_its_wall_and_keeps_the_side_of_a_native_profile() {
+    use DesignExtrudeWallLocation::{Center, Side1, Side2};
+    let one = length(
+        walled(DISTANCE, true, [(Side1, Some(20)), (Side1, None)]),
+        "AlongDistance",
+        8.0,
+    );
+    let stated = wall(one, "Side1WallThickness", 20, 1.0).stated();
+    assert!(
+        !stated.noted(F3dLossCode::FeatureDesignOperandOmitted),
+        "{:?}",
+        stated.losses
+    );
+    assert_eq!(
+        body(&stated),
+        Some(&BodyForm::Thin(ThinWall::new(Thickness::OneSide {
+            value: Some(parameter(1)),
+            side: Some(WallSide::Native(cadmpeg_core::nonblank_literal!(
+                "f3d:side1_wall_location"
+            ))),
+        })))
+    );
+    assert_eq!(
+        extrude(&stated).native_options[&cadmpeg_ir::codec_name!("f3d:side1_wall_location")],
+        NativeOption::Integer(Dimension::Literal(0))
+    );
+
+    let symmetric = length(
+        walled(
+            to(DesignExtrudeExtent::SymmetricDistance),
+            true,
+            [(Center, Some(20)), (Side1, None)],
+        ),
+        "AlongDistance",
+        8.0,
+    );
+    let stated = wall(symmetric, "Side1WallThickness", 20, 1.0).stated();
+    assert_eq!(
+        body(&stated),
+        Some(&BodyForm::Thin(ThinWall::new(Thickness::Symmetric(
+            parameter(1)
+        ))))
+    );
+
+    let two = walled(
+        to(DesignExtrudeExtent::TwoSidedDistance),
+        true,
+        [(Center, Some(20)), (Side2, Some(30))],
+    );
+    let two = length(length(two, "AlongDistance", 5.0), "AgainstDistance", 3.0);
+    let two = wall(
+        wall(two, "Side1WallThickness", 20, 1.0),
+        "Side2WallThickness",
+        30,
+        2.0,
+    );
+    let stated = two.stated();
+    let Some(BodyForm::Thin(thin)) = body(&stated) else {
+        panic!("expected a thin wall: {:?}", body(&stated))
+    };
+    assert_eq!(thin.thickness, Thickness::Symmetric(parameter(2)));
+    assert!(matches!(
+        &thin.start,
+        Some(Thickness::OneSide { value: Some(value), side: Some(WallSide::Native(_)) })
+            if *value == parameter(3)
+    ));
+}
+
+#[test]
+fn a_wall_that_its_slot_does_not_name_is_not_stated() {
+    let document = walled(
+        DISTANCE,
+        true,
+        [
+            (DesignExtrudeWallLocation::Side1, Some(21)),
+            (DesignExtrudeWallLocation::Side1, None),
+        ],
+    );
+    let document = length(document, "AlongDistance", 8.0);
+    let stated = wall(document, "Side1WallThickness", 20, 1.0).stated();
+    assert!(stated.lost("the wall thickness"));
+    assert_eq!(body(&stated), None);
+}
+
+#[test]
+fn an_extrusion_with_no_wall_is_solid_whatever_its_wall_location() {
+    let document = walled(
+        DISTANCE,
+        false,
+        [
+            (DesignExtrudeWallLocation::Center, None),
+            (DesignExtrudeWallLocation::Side2, None),
+        ],
+    );
+    let stated = length(document, "AlongDistance", 8.0).stated();
+    assert!(stated.complete(), "{:?}", stated.losses);
+    assert_eq!(body(&stated), Some(&BodyForm::Solid));
+}
+
 #[test]
 fn the_wall_thickness_is_an_option() {
     let document = length(document(DISTANCE), "AlongDistance", 8.0);
     let stated = length(document, "Side1WallThickness", 1.0).stated();
     assert!(stated.marked && stated.lost("the wall thickness"));
+    assert_eq!(
+        body(&stated),
+        Some(&BodyForm::Thin(ThinWall::new(Thickness::Native(
+            cadmpeg_core::nonblank_literal!("f3d:wall")
+        ))))
+    );
     assert!(!stated.losses.iter().any(|loss| {
         loss.code == F3dLossCode::FeatureDesignOperandNative.kind()
             && loss.message.contains("f3d:Side1WallThickness")
@@ -1163,4 +1315,196 @@ fn the_absent_bodies_of_a_boolean_are_charged() {
     let mut empty = length(document(cut), "AlongDistance", 8.0);
     empty.records.design_parameter_scopes[0].input_states = vec![state(4, Vec::new())];
     assert!(empty.stated().complete());
+}
+
+#[test]
+fn a_member_extrude_can_pick_a_synthesized_sketch_owner() {
+    use crate::design_v11::{sketch, timeline};
+    use cadmpeg_ir::design::container::{Container, OrderedKind, UnorderedKind};
+    use cadmpeg_ir::design::feature::{Feature, FeatureDefinition};
+    use cadmpeg_ir::design::ids::ContainerId;
+    use cadmpeg_ir::design::ids::FeatureId;
+    use cadmpeg_ir::design::refs::Member;
+
+    let sketch_id = SketchId::mint("f3d:member.f3d@model:sketch#profile").unwrap();
+    let mut model = crate::design::sketches::Sketches::default();
+    model.planar.push(crate::design::sketches::Sketch {
+        id: sketch_id.clone(),
+        name: None,
+        visible: None,
+        frame: crate::design::sketches::SketchFrame::new(
+            Point3::new(0.0, 0.0, 0.0),
+            UP,
+            Vector3 {
+                x: 1.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        )
+        .unwrap(),
+        profiles: Vec::new(),
+        native_ref: Some(
+            "f3d:member.f3d@FusionAssetName[Active]/Design1/BulkStream.dat:sketch#20".to_owned(),
+        ),
+    });
+    let owners = sketch::outside(&model, &[], &BTreeSet::default(), &BTreeSet::default())
+        .into_values()
+        .flatten()
+        .collect::<Vec<_>>();
+    assert_eq!(owners.len(), 1);
+    assert!(owners[0]
+        .id
+        .as_str()
+        .starts_with("f3d:member.f3d@design:sketch-owner#"));
+    let mut operation = document(DISTANCE).stated().operation;
+    let FeatureOperation::Extrude(extrude) = &mut operation else {
+        panic!("extrude")
+    };
+    extrude.profile =
+        crate::design_v11::selections::selection(vec![crate::design_v11::selections::picked(
+            PickTarget::Sketch(sketch_id.clone()),
+        )])
+        .unwrap();
+    let id = FeatureId::mint("f3d:member.f3d@model:feature#extrude").unwrap();
+    let container = ContainerId::mint("f3d:member.f3d@design:container#timeline").unwrap();
+    let mut projected = timeline::Projected::default();
+    projected.features.push(Feature {
+        id: id.clone(),
+        name: None,
+        suppressed: None,
+        unstated: None,
+        definition: FeatureDefinition {
+            operation,
+            assembly: None,
+            refine: None,
+            fuzzy_tolerance: None,
+        },
+        placement: None,
+        component: None,
+        driven_by: None,
+        native_ref: None,
+    });
+    projected.containers.push(Container::Ordered {
+        id: container.clone(),
+        name: None,
+        kind: OrderedKind::Timeline,
+        members: vec![Member::Feature(id)],
+        folders: Vec::new(),
+        rollback: None,
+        placement: None,
+    });
+    crate::test_support::with_decode_context(|ctx| {
+        sketch::hold(
+            ctx,
+            "member.f3d@",
+            owners.clone(),
+            &[],
+            &HashMap::default(),
+            &mut projected,
+            &mut Vec::new(),
+        )
+    })
+    .unwrap();
+    assert_eq!(projected.roots(), vec![container]);
+    let mut ir = cadmpeg_ir::CadIr::empty();
+    let definition = crate::tree::file_root_id();
+    ir.model
+        .product_definitions
+        .push(cadmpeg_ir::products::ProductDefinition::new(
+            definition.clone(),
+            cadmpeg_ir::products::Storage::Embedded,
+        ));
+    ir.design.scopes.push(
+        json::from_value(cadmpeg_core::json!({
+            "definition": definition, "roots": projected.roots(),
+            "active_arrangements": [], "occurrences": {}, "current": [], "unproduced": []
+        }))
+        .unwrap(),
+    );
+    ir.design.sketches.push(Sketch {
+        id: sketch_id,
+        owner: owners[0].id.clone(),
+        name: None,
+        plane: SketchPlane::Block,
+        solve: SketchSolve {
+            state: None,
+            status: EvaluationStatus::Current,
+        },
+        native_options: NativeOptions::new(),
+        source_settings: NativeOptions::new(),
+        native_ref: None,
+    });
+    ir.design.features = projected.features;
+    ir.design.containers = projected.containers;
+    let mut detached = ir.clone();
+    let Container::Ordered { members, .. } = &mut detached.design.containers[0] else {
+        unreachable!()
+    };
+    let owner = members.remove(0);
+    let group = ContainerId::mint("f3d:member.f3d@design:container#sketches").unwrap();
+    detached.design.containers.push(Container::Unordered {
+        name: None,
+        id: group.clone(),
+        kind: UnorderedKind::Group,
+        members: BTreeSet::from([owner]),
+    });
+    detached.design.scopes[0].roots.push(group);
+    let report = cadmpeg_ir::validate::validate_neutral(&detached).unwrap();
+    assert!(
+        report.findings.iter().any(|finding| finding
+            .message
+            .contains("does not depend-order before its anchor")),
+        "{:?}",
+        report.findings
+    );
+    let report = cadmpeg_ir::validate::validate_neutral(&ir).unwrap();
+    assert!(
+        !report.findings.iter().any(|finding| finding
+            .message
+            .contains("does not depend-order before its anchor")),
+        "{:?}",
+        report.findings
+    );
+}
+
+#[test]
+fn tapered_through_all_keeps_both_angles_and_reports_the_control_assumption() {
+    use crate::records::feature::extrude::{DesignExtrudeDistanceTail, DesignExtrudeMeasurement};
+    let mut stored = stored(to(DesignExtrudeExtent::TwoSidedThroughAll));
+    let Some(DesignExtrudePrologue::ReferenceAware {
+        direction_face_extend_values,
+        side_extent_discriminators,
+        distance_tail,
+        ..
+    }) = &mut stored.extrude_prologue
+    else {
+        panic!("reference-aware prologue")
+    };
+    *direction_face_extend_values = [2, 1];
+    *side_extent_discriminators = [4, 4];
+    *distance_tail = Some(DesignExtrudeDistanceTail {
+        target_option: 1,
+        target_option_offset: 9,
+        measurement: DesignExtrudeMeasurement::Sided,
+        measurement_offset: 35,
+    });
+    let document = angle(with(extrusion(stored)), "TaperAngle", 0.1);
+    let stated = angle(document, "Side2TaperAngle", 0.2).stated();
+    assert_eq!(limits(&stated), (&Limit::ThroughAll, &Limit::ThroughAll));
+    assert_eq!(
+        extrude(&stated).draft,
+        Some(ExtrudeDraft {
+            end: Some(negated(0)),
+            start: Some(negated(1)),
+            neutral: Some(DraftNeutral::Origin),
+            holes: Some(HoleDraft::WithRegion),
+        })
+    );
+    assert!(stated.noted(F3dLossCode::FeatureExtrudeThroughAllControlsAssumed));
+    assert_eq!(
+        extrude(&stated)
+            .native_options
+            .get(&cadmpeg_ir::codec_name!("f3d:through_all_target_option")),
+        Some(&NativeOption::Integer(Dimension::Literal(1)))
+    );
 }

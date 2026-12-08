@@ -11,6 +11,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use crate::layout::profile_line_side_words as side_words;
+use cadmpeg_core::decode::View;
+
 use crate::design_read::nodes::{Profile, Role};
 use crate::design_read::sketches::{SketchEntity, SketchGeometryDefinition};
 use crate::design_read::DesignRead;
@@ -44,6 +47,7 @@ pub(crate) struct SurfaceClasses {
     /// The instance cell of an end-face identity.
     pub(crate) end: u16,
     side_inline: u64,
+    pub(crate) assumed: bool,
 }
 
 /// What a path entry of an extrusion's blend names.
@@ -65,6 +69,84 @@ impl SurfaceClasses {
     /// classes and cells do not pair one to one, or that holds no side-face or
     /// no end-face class, states none.
     pub(crate) fn of(lane: &FeatureInputLane) -> Option<Self> {
+        Self::inline_classes(lane).or_else(|| Self::anchored_classes(lane))
+    }
+
+    fn anchored_classes(lane: &FeatureInputLane) -> Option<Self> {
+        let mut cells = BTreeSet::new();
+        let mut bound = BTreeSet::new();
+        let mut side = None;
+        let mut missing_end = 0;
+        for identity in &lane.generated_surface_identities {
+            if let Some(cell) = last_instance(identity) {
+                cells.insert(cell);
+            }
+        }
+        for class in &lane.classes {
+            if !class.name.ends_with("SurfIdRep_c") {
+                continue;
+            }
+            let first = class
+                .offset
+                .checked_add(DECLARATION_PREFIX)?
+                .checked_add(u64::try_from(class.name.len()).ok()?)?
+                .checked_add(INLINE_IDENTITY_GAP)?;
+            let inline = lane
+                .generated_surface_identities
+                .iter()
+                .find(|identity| identity.offset == first && last_instance(identity).is_none());
+            let Some(inline) = inline else {
+                if END_CLASSES.contains(&class.name.as_str()) {
+                    missing_end += 1;
+                } else {
+                    return None;
+                }
+                continue;
+            };
+            let matches = lane
+                .generated_surface_identities
+                .iter()
+                .filter(|identity| {
+                    identity.offset > inline.offset
+                        && identity.type_prefix == inline.type_prefix
+                        && identity.feature_source_id == inline.feature_source_id
+                        && identity.local_identity == inline.local_identity
+                        && identity.components.len() == 1
+                        && inline.components.len() == 1
+                        && identity.components[0].type_signature
+                            == inline.components[0].type_signature
+                })
+                .filter_map(last_instance)
+                .collect::<BTreeSet<_>>();
+            if matches.len() > 1 {
+                return None;
+            }
+            if let Some(&cell) = matches.first() {
+                if !bound.insert(cell) {
+                    return None;
+                }
+                if SIDE_CLASSES.contains(&class.name.as_str())
+                    && side.replace((cell, first)).is_some()
+                {
+                    return None;
+                }
+            }
+        }
+        let mut unbound = cells.difference(&bound);
+        let end = *unbound.next()?;
+        if missing_end != 1 || unbound.next().is_some() {
+            return None;
+        }
+        let (side, side_inline) = side?;
+        Some(Self {
+            side,
+            end,
+            side_inline,
+            assumed: true,
+        })
+    }
+
+    fn inline_classes(lane: &FeatureInputLane) -> Option<Self> {
         let mut inline = Vec::new();
         let mut declared = Vec::new();
         for class in &lane.classes {
@@ -126,6 +208,7 @@ impl SurfaceClasses {
             side,
             end,
             side_inline,
+            assumed: false,
         })
     }
 
@@ -157,6 +240,7 @@ impl SurfaceClasses {
             side,
             end,
             side_inline: 0,
+            assumed: false,
         }
     }
 }
@@ -256,6 +340,69 @@ fn polygon_faces(records: &[Record], sides: &BTreeSet<u32>) -> Vec<Option<u32>> 
     }
 }
 
+/// The next-side word an object-linked list reads for a record. A direct-form
+/// record, whose u32 at +84 is a selector that names no side face (§2), has
+/// none, and the list is then read without its object links.
+fn linked_next_side(stated: Option<LineSides>, word: Option<u32>) -> Option<u32> {
+    match stated {
+        Some(LineSides {
+            next_side: None, ..
+        }) => None,
+        _ => word,
+    }
+}
+
+fn linked_polygon_faces(
+    records: &[Record],
+    sides: &BTreeSet<u32>,
+    links: &[(u32, u32)],
+) -> Option<Vec<Option<u32>>> {
+    if records.len() < 3 || records.len() != links.len() {
+        return None;
+    }
+    let mut visited = vec![false; records.len()];
+    let (start, end, _) = records.first()?.read.as_ref()?;
+    let mut end = *end;
+    visited[0] = true;
+    let same = |a: [f64; 2], b: [f64; 2]| {
+        (a[0] - b[0]).abs() <= EPS_SAME_CORNER && (a[1] - b[1]).abs() <= EPS_SAME_CORNER
+    };
+    for _ in 1..records.len() {
+        let mut next = None;
+        for (index, record) in records.iter().enumerate().filter(|(i, _)| !visited[*i]) {
+            let (a, b, _) = record.read.as_ref()?;
+            let other = match (same(end, *a), same(end, *b)) {
+                (true, false) => *b,
+                (false, true) => *a,
+                (false, false) => continue,
+                (true, true) => return None,
+            };
+            if next.replace((index, other)).is_some() {
+                return None;
+            }
+        }
+        let (index, other) = next?;
+        visited[index] = true;
+        end = other;
+    }
+    if !same(end, *start)
+        || links.iter().any(|(id, _)| *id == 0)
+        || links
+            .iter()
+            .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>()
+            .len()
+            != links.len()
+        || links.windows(2).any(|pair| pair[0].1 != pair[1].0)
+        || links.last()?.1 != 0
+        || records.iter().any(|record| record.sides.state != 0)
+    {
+        return None;
+    }
+    let faces = join(records, sides);
+    faces.iter().all(Option::is_some).then_some(faces)
+}
+
 /// The sketch whose profile each record of `read` names.
 fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
     let nodes = read
@@ -290,7 +437,7 @@ fn profile_sketches(read: &DesignRead) -> HashMap<&str, &SketchId> {
 /// The sketch entity that generates each side face the join settles, by the
 /// source identifier of the extruding feature and the face's local
 /// identifier.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct SideGenerators {
     by_face: HashMap<(u32, u32), Vec<SketchEntityId>>,
 }
@@ -377,7 +524,13 @@ impl SideGenerators {
             .filter(|marker| {
                 marker.feature_ref.as_deref() == Some(owner)
                     && marker.kind() == SketchInputKind::LineOrCircle
-                    && marker.line_sides().is_some()
+                    && (marker.line_sides().is_some()
+                        || usize::try_from(marker.offset()).ok().is_some_and(|offset| {
+                            super::endpoints::current_extended_zero_tail_92_profile_curve(
+                                &lane.native_payload,
+                                offset,
+                            )
+                        }))
                     && !by_marker
                         .get(marker.id())
                         .is_some_and(|entity| entity.construction)
@@ -400,10 +553,13 @@ impl SideGenerators {
                 return;
             }
         }
-        let records = stream
+        let mut records = stream
             .iter()
-            .filter_map(|marker| {
-                let sides = marker.line_sides()?;
+            .map(|marker| {
+                let sides = marker.line_sides().unwrap_or(LineSides {
+                    state: 0,
+                    next_side: Some(0),
+                });
                 let entity = by_marker.get(marker.id()).copied();
                 let read = entity.and_then(|entity| {
                     let SketchGeometryDefinition::Line { start, end } =
@@ -414,10 +570,58 @@ impl SideGenerators {
                     let (start, end) = (start.get(), end.get());
                     Some(([start.u, start.v], [end.u, end.v], entity.id().clone()))
                 });
-                Some(Record { sides, read })
+                Record { sides, read }
             })
             .collect::<Vec<_>>();
-        for (record, face) in records.iter().zip(polygon_faces(&records, &sides)) {
+        let linked = stream
+            .iter()
+            .map(|marker| {
+                let offset = usize::try_from(marker.offset()).ok()?;
+                Some((
+                    marker.object_index()?,
+                    View::u32_le_at(
+                        &lane.native_payload,
+                        offset.checked_add(side_words::IDENTITY)?,
+                    )?,
+                ))
+            })
+            .collect::<Option<Vec<_>>>();
+        let linked_faces = linked.and_then(|links| {
+            let mut linked_records = records.clone();
+            for (record, marker) in linked_records.iter_mut().zip(&stream) {
+                let offset = usize::try_from(marker.offset()).ok()?;
+                record.sides.next_side = Some(linked_next_side(
+                    marker.line_sides(),
+                    View::u32_le_at(
+                        &lane.native_payload,
+                        offset.checked_add(side_words::NEXT_SIDE)?,
+                    ),
+                )?);
+            }
+            let faces = linked_polygon_faces(&linked_records, &sides, &links)?;
+            records = linked_records;
+            Some(faces)
+        });
+        let faces = linked_faces.unwrap_or_else(|| {
+            let original = records
+                .iter()
+                .zip(&stream)
+                .filter(|(_, marker)| marker.line_sides().is_some())
+                .map(|(record, _)| record.clone())
+                .collect::<Vec<_>>();
+            let mut faces = polygon_faces(&original, &sides).into_iter();
+            stream
+                .iter()
+                .map(|marker| {
+                    if marker.line_sides().is_some() {
+                        faces.next().flatten()
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        });
+        for (record, face) in records.iter().zip(faces) {
             if let (Some(face), Some((_, _, entity))) = (face, &record.read) {
                 self.by_face
                     .entry((source, face))
@@ -442,6 +646,12 @@ impl SideGenerators {
             .collect()
     }
 
+    pub(crate) fn retain_stated(mut self, stated: impl Fn(&SketchEntityId) -> bool) -> Self {
+        self.by_face
+            .retain(|_, entities| matches!(entities.as_slice(), [one] if stated(one)));
+        self
+    }
+
     /// The one sketch entity that generates the side face with local
     /// identifier `face` of the feature with source identifier `source`.
     pub(crate) fn generator(&self, source: u32, face: u32) -> Option<&SketchEntityId> {
@@ -451,25 +661,35 @@ impl SideGenerators {
         }
     }
 
-    /// Whether every side face that the path of `selection` names has a
-    /// generator, where the path lists its four entries and each names a
-    /// side face or an end face of `classes`. `source` is the source
-    /// identifier of the feature that holds the terminal component.
-    pub(crate) fn settle(
+    pub(crate) fn unresolved_components(
         &self,
         selection: &FeatureInputEdgeSelection,
         classes: &SurfaceClasses,
         source: u32,
-    ) -> bool {
-        selection.references.is_empty()
-            && selection.components.len() == 4
-            && selection.components.iter().all(|entry| {
-                match classes.face(entry.instance, entry.local_id) {
-                    Some(PathFace::Side(face)) => self.generator(source, face).is_some(),
-                    Some(PathFace::End) => true,
-                    None => false,
+    ) -> Vec<String> {
+        let mut reasons = Vec::new();
+        if !selection.references.is_empty() {
+            reasons.push("component path carries edge references".into());
+        }
+        if selection.components.len() != 4 {
+            reasons.push("component path does not have four face entries".into());
+        }
+        for (index, entry) in selection.components.iter().enumerate() {
+            let reason = match classes.face(entry.instance, entry.local_id) {
+                Some(PathFace::Side(face)) if self.generator(source, face).is_none() => {
+                    Some(format!("side face {face} has no unique sketch generator"))
                 }
-            })
+                None => Some(format!(
+                    "unresolved face class or local identifier (instance {:?}, local {:?})",
+                    entry.instance, entry.local_id
+                )),
+                _ => None,
+            };
+            if let Some(reason) = reason {
+                reasons.push(format!("component {index}: {reason}"));
+            }
+        }
+        reasons
     }
 
     #[cfg(test)]
