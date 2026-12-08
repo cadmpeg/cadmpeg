@@ -590,6 +590,14 @@ later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
 
+An `assignVariable` feature with `mode` `ASSIGNED` stores its identifier in
+`name`. `variableType` selects `lengthValue` for `LENGTH`, `angleValue` for
+`ANGLE`, `numberValue` for `NUMBER`, and `anyValue` for `ANY`. Each selected
+quantity stores an `expression`; a numeric cache uses `value` and `units`.
+`ANY` can state a scalar, a length, an angle, or a value of another type.
+A `#name` term reads the preceding assignment of that name. Arithmetic
+operators `+`, `-`, `*`, and `/` and parentheses compose quantity expressions.
+
 ### Face edit controls
 
 `moveFace` stores `outputType` (`MOVE`, default; `CREATE`) and
