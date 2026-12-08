@@ -377,6 +377,15 @@ fn faces_of<'t>(topology: &'t Topology, bodies: &[BodyId]) -> Vec<&'t FaceId> {
 mod tests {
     use super::*;
 
+    fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
+        Names {
+            faces: faces.into_iter().collect(),
+            bodies: HashMap::new(),
+            producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
+            generators: HashMap::new(),
+        }
+    }
+
     #[test]
     fn resolved_and_unresolved_sides_keep_their_name_fields() {
         let feature = FeatureId::mint("synthetic:test:feature#boss").unwrap();
@@ -404,14 +413,6 @@ mod tests {
         let b = [83, 45, 0, 0, 5, 1, 1];
         let c = [83, 45, 0, 0, 5, 1, 2];
         let d = [74, 45, 0, 0, 0];
-        fn names<'a>(feature: &FeatureId, faces: Vec<(&'a str, &'a [u32])>) -> Names<'a> {
-            Names {
-                faces: faces.into_iter().collect(),
-                bodies: HashMap::new(),
-                producers: HashMap::from([(45, Producer::Feature(feature.clone()))]),
-                generators: HashMap::new(),
-            }
-        }
         let current = names(
             &feature,
             vec![
