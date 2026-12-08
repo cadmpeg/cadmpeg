@@ -1860,6 +1860,22 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** For each edit kind that the patch refuses, a write of the decoded source with that edit only and every other edit restored to its stored state, which shows whether the patch writes the other edits. A refusal that names the record which causes it lets the writer restore that record and write the rest.
 
+### EV-145. Addressed Draft wrapper roles
+
+**Question.** Which wrapper fields distinguish step and parting-line Draft operands from neutral-plane operands?
+
+**Known.** The addressed face-reference prefix contains a duplicated identity, a nonzero address, a component selector, and a component path. A bounded plane frame between the first two wrappers carries bounds, origin, and normal. Incomplete operands retain the named `design.operand-unread` loss. The decoder reads the first addressed wrapper as the neutral plane, the following wrappers as the drafted faces, and the frame between the first two wrappers as the pull direction, and charges `feature.draft-addressed-roles-assumed` for each such Draft; a step or parting-line Draft that stores its wrappers in the same order reads the same way.
+
+**Need.** Save neutral-plane, parting-line, and step drafts with the same face selections. Change each mode independently and compare wrapper roles and plane frames.
+
+### EV-146. Draft component paths without surface identity hops
+
+**Question.** Which identity records bind a Draft component path to a face when no surface selection with the same path supplies a face-identity hop?
+
+**Known.** The addressed neutral-plane form stores separate neutral and drafted component paths. Each component stores an instance, a twelve-byte type signature, and a local identifier. A surface selection with the same complete path supplies a face-identity hop. Conflicting hops leave the path native.
+
+**Need.** Save a neutral-plane Draft on each face of a rectangular extrusion. Change the neutral face and drafted face separately. Compare the component paths, surface selections, and face identity records before and after each change.
+
 ### EV-105. Detail cabinet scalar and link semantics
 
 **Question.** Which annotation controls do the selector, two f64 values, and link word of `moDetailCabinet_c` represent?
