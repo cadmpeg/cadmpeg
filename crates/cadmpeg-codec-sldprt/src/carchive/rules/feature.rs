@@ -2575,7 +2575,8 @@ pub(crate) fn extrusion(reader: &mut Reader<'_>, class: &str) -> Res<V> {
         joined.extend_from_slice(reader.slice(reader.p + 6, 74));
         if reader.eq(reader.p + 4, &[0, 0]) && is76_bytes(&joined) && objat(reader, reader.p + 78) {
             reader.skip(78);
-        } else if drafted_block_behind(reader)? || short_block_behind(reader) || block74_at(reader) {
+        } else if drafted_block_behind(reader)? || short_block_behind(reader) || block74_at(reader)
+        {
             // The reader stands inside the block's first bytes.
         } else {
             return Err(bad("extrusion 76-byte block"));
