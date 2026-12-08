@@ -192,21 +192,25 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
             .into_iter()
             .map(|producer| {
                 let placed = placed.remove(producer.scope.id.as_str());
-                let consumed = consumed_bodies(native, producer.scope);
                 let stored = producer
                     .results
                     .unwrap_or_else(|| producer.scope.output_bodies.clone());
-                let outputs = stored
-                    .iter()
-                    .filter(|body| !consumed.contains(body))
-                    .cloned()
-                    .collect::<Vec<_>>();
+                let kept = consumed_body(native, producer.scope)
+                    .map(|consumed| {
+                        stored
+                            .iter()
+                            .filter(|body| *body != consumed)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|kept| !kept.is_empty());
+                let partial = kept.as_ref().is_some_and(|kept| kept.len() != stored.len());
                 Owned {
                     scope: positions[producer.scope.id.as_str()],
                     id: producer.id,
                     owner: None,
-                    partial: outputs.len() != stored.len(),
-                    outputs,
+                    partial,
+                    outputs: kept.unwrap_or(stored),
                     sketch: placed.clone().filter(|sketch| planar.contains(sketch)),
                     placed,
                 }
@@ -216,25 +220,39 @@ fn features(native: &F3dNative, sketches: &Sketches) -> Vec<Owned> {
     features
 }
 
-/// The bodies of the browser-node records that the source run of an
-/// `UnStitch` scope names in its stream.
-fn consumed_bodies<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> HashSet<&'a BodyId> {
-    let Some(operation) = scope.unstitch_operation() else {
-        return HashSet::new();
+/// The body whose body-visibility browser-node member the source run of an
+/// `UnStitch` scope names in its stream. The run holds one record, which
+/// differs from the face group, every separated body, and every member of the
+/// ordered-reference table, and every visibility of that member binds one body.
+fn consumed_body<'a>(native: &'a F3dNative, scope: &DesignParameterScope) -> Option<&'a BodyId> {
+    let operation = scope.unstitch_operation()?;
+    let [consumed] = operation.consumed_bodies.as_slice() else {
+        return None;
     };
-    let stream = native_stream(&scope.id);
-    native
+    let record = consumed.value;
+    let shared = record == operation.face_group.value
+        || operation
+            .separated_bodies
+            .iter()
+            .any(|body| body.value == record)
+        || scope
+            .reference_members()
+            .values()
+            .any(|member| *member == record);
+    if shared {
+        return None;
+    }
+    let stream = native_stream(&scope.id)?;
+    let mut bodies = native
         .body_visibilities
         .iter()
         .filter(|visibility| {
-            stream.is_some_and(|stream| native_scope_matches(stream, visibility.stream()))
-                && operation
-                    .consumed_bodies
-                    .iter()
-                    .any(|body| u64::from(body.value) == visibility.browser_node_entity)
+            visibility.browser_node_entity == u64::from(record)
+                && native_scope_matches(stream, visibility.stream())
         })
-        .map(|visibility| &visibility.body)
-        .collect()
+        .map(|visibility| &visibility.body);
+    let body = bodies.next()?;
+    bodies.all(|other| other == body).then_some(body)
 }
 
 /// The features of `native` with their owners.
@@ -315,8 +333,13 @@ fn read(
             } else if retained.len() != outputs.len()
                 && outputs.iter().any(|body| unadmitted.contains(body))
             {
+                let links = if feature.partial {
+                    "its remaining"
+                } else {
+                    "all"
+                };
                 losses.push(F3dLossCode::ScopeOutputOwnerUnresolved.note(format!(
-                    "Feature {} retains all output body links; its product ownership is unresolved because output body membership is unadmitted.",
+                    "Feature {} retains {links} output body links; its product ownership is unresolved because output body membership is unadmitted.",
                     feature.id
                 )));
                 feature.owner = None;

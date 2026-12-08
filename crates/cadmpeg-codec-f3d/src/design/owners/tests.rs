@@ -327,10 +327,26 @@ fn unadmitted_output_membership_retains_every_output_and_releases_the_owner() {
     );
 }
 
-/// A document whose `UnStitch` scope 20 consumes the body of browser node 281,
-/// with a visibility of `stream` that binds `node` to the unadmitted body,
-/// and whose history outputs are an owned body and that body.
-fn unstitch(stream: &str, node: u64) -> (Document, BodyId, BodyId) {
+/// A design body binding at `offset` of `body`, which no component owns.
+fn unadmitted_binding(body: &BodyId, offset: u64) -> crate::records::bodies::DesignBodyBinding {
+    json::from_value(cadmpeg_core::json!({
+        "id": format!("f3d:Design/BulkStream.dat:design-body-binding#{offset}"),
+        "stream": "Design/BulkStream.dat",
+        "pair_count": 2, "pair_ordinal": 0,
+        "asm_body_key": 10, "asm_body_key_offset": offset,
+        "entity_suffix": 275, "entity_suffix_offset": offset + 8,
+        "blob_name": "BREP.", "blob_name_offset": offset + 32,
+        "body": body,
+    }))
+    .unwrap()
+}
+
+/// A document whose `UnStitch` scope 20 separates one face into the surface
+/// body of record 467 in face group 329, and whose source run holds `source`.
+/// A visibility of `stream` binds the browser node `node` to an unadmitted
+/// body, and the history outputs are that body and a body of the first
+/// component.
+fn unstitch(stream: &str, node: u64, source: &[u32]) -> (Document, BodyId, BodyId) {
     use crate::records::bodies::{BodyVisibility, BodyVisibilityWire};
     use crate::records::feature::scope::DesignScopePayloadMut;
     use crate::records::feature::unstitch::DesignUnstitchOperation;
@@ -339,18 +355,10 @@ fn unstitch(stream: &str, node: u64) -> (Document, BodyId, BodyId) {
     let owned: BodyId = "f3d:brep/owned.smbh/brep:entity#2".try_into().unwrap();
     let consumed: BodyId = "f3d:brep/owned.smbh/brep:entity#1".try_into().unwrap();
     document.definitions[0].bodies = vec![owned.clone()];
-    document.native.design_body_bindings.push(
-        json::from_value(cadmpeg_core::json!({
-            "id": "f3d:Design/BulkStream.dat:design-body-binding#1000",
-            "stream": "Design/BulkStream.dat",
-            "pair_count": 2, "pair_ordinal": 0,
-            "asm_body_key": 10, "asm_body_key_offset": 1000,
-            "entity_suffix": 275, "entity_suffix_offset": 1008,
-            "blob_name": "BREP.", "blob_name_offset": 1032,
-            "body": consumed,
-        }))
-        .unwrap(),
-    );
+    document
+        .native
+        .design_body_bindings
+        .push(unadmitted_binding(&consumed, 1000));
     document.native.body_visibilities.push(
         BodyVisibility::try_from(BodyVisibilityWire {
             id: "f3d:Breps/BREP.owned.smbh:body-visibility#10".into(),
@@ -374,7 +382,7 @@ fn unstitch(stream: &str, node: u64) -> (Document, BodyId, BodyId) {
                 offset: 0,
             },
             separated_bodies: vec![located(467)],
-            consumed_bodies: vec![located(281)],
+            consumed_bodies: source.iter().copied().map(located).collect(),
             face_group: located(329),
         });
     }
@@ -384,7 +392,7 @@ fn unstitch(stream: &str, node: u64) -> (Document, BodyId, BodyId) {
 
 #[test]
 fn an_unstitch_feature_drops_the_body_that_its_source_run_consumes() {
-    let (mut document, owned, _) = unstitch("Design/BulkStream.dat", 281);
+    let (mut document, owned, _) = unstitch("Design/BulkStream.dat", 281, &[281]);
     let (rows, losses) = document.read();
     assert!(losses.is_empty(), "{losses:?}");
     assert_eq!(
@@ -398,23 +406,89 @@ fn an_unstitch_feature_drops_the_body_that_its_source_run_consumes() {
 
 #[test]
 fn an_unstitch_feature_keeps_a_body_that_its_source_run_does_not_name() {
-    for (stream, node) in [
-        ("Design/BulkStream.dat", 282),
-        ("Other/BulkStream.dat", 281),
+    for (stream, node, source) in [
+        ("Design/BulkStream.dat", 282, &[281][..]),
+        ("Other/BulkStream.dat", 281, &[281]),
+        ("Design/BulkStream.dat", 281, &[281, 300]),
+        ("Design/BulkStream.dat", 467, &[467]),
+        ("Design/BulkStream.dat", 329, &[329]),
     ] {
-        let (document, owned, consumed) = unstitch(stream, node);
+        let (document, owned, consumed) = unstitch(stream, node, source);
         let (rows, losses) = document.read();
         assert_eq!(
             document.feature(&rows, 20).outputs,
             [consumed, owned],
-            "{stream} {node}"
+            "{stream} {node} {source:?}"
         );
-        assert_eq!(losses.len(), 1, "{stream} {node}");
+        assert_eq!(losses.len(), 1, "{stream} {node} {source:?}");
         assert_eq!(
             losses[0].code,
             F3dLossCode::ScopeOutputOwnerUnresolved.kind()
         );
     }
+}
+
+#[test]
+fn an_unstitch_feature_keeps_its_outputs_when_two_bodies_share_the_source_node() {
+    use crate::records::bodies::{BodyVisibility, BodyVisibilityWire};
+    let (mut document, owned, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    document.native.body_visibilities.push(
+        BodyVisibility::try_from(BodyVisibilityWire {
+            id: "f3d:Breps/BREP.owned.smbh:body-visibility#20".into(),
+            body: owned.clone(),
+            stream: "Design/BulkStream.dat".into(),
+            byte_offset: 20,
+            asm_body_key_offset: 2000,
+            asm_body_key: 20,
+            entity_suffix: 276,
+            browser_node_entity: 281,
+            visible: true,
+        })
+        .unwrap(),
+    );
+    let (rows, losses) = document.read();
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed, owned]);
+    assert_eq!(losses.len(), 1);
+}
+
+#[test]
+fn an_unstitch_feature_keeps_a_consumed_body_that_is_its_only_output() {
+    let (mut document, _, consumed) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    document.scope(20).output_bodies = vec![consumed.clone()];
+    let (rows, losses) = document.read();
+    assert_eq!(document.feature(&rows, 20).outputs, [consumed]);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind()
+    );
+}
+
+#[test]
+fn an_unstitch_feature_names_the_links_it_keeps_after_the_consumed_body() {
+    let (mut document, owned, _) = unstitch("Design/BulkStream.dat", 281, &[281]);
+    document.definitions[0].bodies.clear();
+    document
+        .native
+        .design_body_bindings
+        .push(unadmitted_binding(&owned, 2000));
+    let (rows, losses) = document.read();
+    assert_eq!(
+        document.feature(&rows, 20).outputs,
+        std::slice::from_ref(&owned)
+    );
+    assert_eq!(losses.len(), 1);
+    assert_eq!(
+        losses[0].code,
+        F3dLossCode::ScopeOutputOwnerUnresolved.kind()
+    );
+    assert!(
+        losses[0]
+            .message
+            .contains("retains its remaining output body links"),
+        "{}",
+        losses[0].message
+    );
 }
 
 #[test]
