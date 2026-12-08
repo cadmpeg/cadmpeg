@@ -9054,7 +9054,6 @@ pub(crate) mod assembly_as_built_scope_381_403_prefix {
     /// Stated value of `property_presence` (`u8`). Spec §Assembly operands.
     pub(crate) const PROPERTY_PRESENCE_VALUE: u8 = 1;
     /// Offset of `property_count` (`u32`, little-endian). Spec §Assembly operands.
-    #[cfg(test)]
     pub(crate) const PROPERTY_COUNT: usize = 21;
     /// Stated value of `property_count` (`u32`). Spec §Assembly operands.
     pub(crate) const PROPERTY_COUNT_VALUE: u32 = 0x0000_0000;
@@ -11059,6 +11058,10 @@ pub(crate) mod assembly_version_five_scope {
 /// Byte offsets for the `assembly_wide_null_matrix_locator` record.
 ///
 /// Spec §Assembly operands. Record length 215 B.
+///
+/// ```text
+/// Registered locator versions 4 and 5 share the suffix. Version-four admission leaves bytes 22 through 55 unconstrained.
+/// ```
 pub(crate) mod assembly_wide_null_matrix_locator {
     /// Record length in bytes. Spec §Assembly operands.
     pub(crate) const LEN: usize = 215;
@@ -14517,6 +14520,63 @@ pub(crate) mod circular_pattern_linked_axis_record {
     pub(crate) const SELECTION_LINK_TWO: usize = 144;
     /// Offset of `auxiliary_count` (`u32`, little-endian). Spec §Assembly operands.
     pub(crate) const AUXILIARY_COUNT: usize = 155;
+}
+
+/// Byte offsets for the `assembly_ownerless_as_built_scope` record.
+///
+/// Spec §Assembly operands. Record length 334 B.
+pub(crate) mod assembly_ownerless_as_built_scope {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 334;
+    /// Offset of `first_leading_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LEADING_REFERENCE: usize = 21;
+    /// Offset of `second_leading_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LEADING_REFERENCE: usize = 32;
+    /// Offset of `additional_owner_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const ADDITIONAL_OWNER_COUNT: usize = 43;
+    /// Offset of `first_locator_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const FIRST_LOCATOR_REFERENCE: usize = 51;
+    /// Offset of `second_locator_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const SECOND_LOCATOR_REFERENCE: usize = 62;
+    /// Offset of `joint_reference` (`bytes[11]`). Spec §Assembly operands.
+    pub(crate) const JOINT_REFERENCE: usize = 73;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_COUNT: usize = 163;
+}
+
+/// Byte offsets for the `joint_origin_direct_carrier_399` record.
+///
+/// Spec §3.1. Record length 399 B.
+pub(crate) mod joint_origin_direct_carrier_399 {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 399;
+    /// Offset of `prefix_marker` (`u8`). Spec §3.1.
+    pub(crate) const PREFIX_MARKER: usize = 48;
+    /// Offset of `construction_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const CONSTRUCTION_REFERENCE: usize = 49;
+    /// Stated value of `reference_suffix` (`bytes[9]`). Spec §3.1.
+    pub(crate) const REFERENCE_SUFFIX_VALUE: [u8; 9] =
+        [0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+    /// Offset of `matrix` (`f64[16]`, little-endian). Spec §3.1.
+    pub(crate) const MATRIX: usize = 69;
+    /// Offset of `scope_backlink` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_BACKLINK: usize = 388;
+}
+
+/// Byte offsets for the `assembly_version_four_guid_scope` record.
+///
+/// Spec §Assembly operands. Record length 810 B.
+pub(crate) mod assembly_version_four_guid_scope {
+    /// Record length in bytes. Spec §Assembly operands.
+    pub(crate) const LEN: usize = 810;
+    /// Offset of `reference_count` (`u32`, little-endian). Spec §Assembly operands.
+    pub(crate) const REFERENCE_COUNT: usize = 650;
+    /// Offset of `first_connector_guid` (`bytes[76]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const FIRST_CONNECTOR_GUID: usize = 182;
+    /// Offset of `second_connector_guid` (`bytes[76]`). Spec §Assembly operands.
+    #[cfg(test)]
+    pub(crate) const SECOND_CONNECTOR_GUID: usize = 404;
 }
 
 /// Byte offsets for the `coil_matrix_boolean_section` record.
