@@ -647,6 +647,8 @@ pub(crate) enum SldprtLossCode {
     /// Sketch entities with no planar curve, stated by their native kind
     /// with no solved curve.
     DesignSketchEntityNative,
+    /// A block instance has no complete sketch entity projection.
+    DesignSketchBlockInstanceNative,
     /// Sketch dimensions that bind no parameter of the design: they state
     /// the value their parameter record stores, or no value.
     DesignSketchDimensionUnbound,
@@ -961,6 +963,7 @@ impl SldprtLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignSketchBlockInstanceNative => "design.sketch-block-instance-native",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
         }
     }
@@ -1190,6 +1193,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisDerived
@@ -1325,6 +1329,7 @@ impl SldprtLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignSketchBlockInstanceNative
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignRevolveAxisLineInferred
@@ -1878,6 +1883,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.sketch-block-instance-native",
                 "design.sketch-dimension-unbound",
                 "design.revolve-axis-line-inferred",
                 "design.revolve-axis-derived",
