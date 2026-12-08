@@ -502,6 +502,24 @@ fn thread_scope_decodes_compact_preamble_and_localized_profile() {
         parse_thread_payload(&referenced, 38, &ThreadPrefix::Compact, vec![988]),
         &referenced_expected,
     );
+    // Without the extended prefix, the owner trailer admits only the
+    // right-handed flag.
+    let owners_trailer = |flag: u8| {
+        let mut owned = bytes[..after_profile + 38].to_vec();
+        owned[after_profile] = 0;
+        for reference in [90u32, 104, 101] {
+            owned.push(1);
+            owned.extend_from_slice(&reference.to_le_bytes());
+            owned.extend_from_slice(&[0; 6]);
+        }
+        owned.push(flag);
+        parse_thread_payload(&owned, 38, &ThreadPrefix::Compact, vec![988])
+    };
+    assert!(matches!(
+        owners_trailer(1).map(|construction| construction.form),
+        Some(DesignThreadForm::CompactExtended(_))
+    ));
+    assert_eq!(owners_trailer(0), None);
 
     let mut scope = DesignParameterScope::empty(
         "f3d:scope#compact-thread",
@@ -847,6 +865,16 @@ fn extended_thread_prefix_checks_standard_owner_references_and_compact_tail() {
             construction.face_group_record_indices,
             if standard { vec![101] } else { vec![109] }
         );
+        let hand = |bytes: &[u8]| {
+            exact_thread_construction(bytes, &scope, &owners)
+                .and_then(|construction| construction.extended?.right_handed)
+        };
+        let flag_at = if standard { trailer + 23 } else { trailer + 33 };
+        let mut left = bytes.clone();
+        left[flag_at] = 0;
+        assert_eq!((hand(&bytes), hand(&left)), (Some(true), Some(false)));
+        left[flag_at] = 2;
+        assert!(exact_thread_construction(&left, &scope, &owners).is_none());
         for offset in [30, 34, 42] {
             let mut mutated = bytes.clone();
             mutated[offset] = 9;

@@ -54,7 +54,9 @@ fn schema_configuration_row_chain_coverage(native: &CatiaNative) -> (usize, usiz
 /// Otherwise each route in [`crate::families::ROUTES`] whose applicability
 /// predicate accepts the scanned variant is tried in table order; the first to
 /// return a model wins, a `None` falls through to the next applicable route, and
-/// exhausting the table yields the metadata-only fallback.
+/// exhausting the table yields the metadata-only fallback. A standard result
+/// with no faces, edges, or surfaces can be merged with a wire result. The
+/// standard points remain unlinked to the wire edges.
 pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded, CodecError> {
     // The sink outlives every route exit: a route that answers `None` after a
     // refusal has already stated the refusal here, and `finish_decode` drains
@@ -64,6 +66,177 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
     // the report by name.
     let mut refusal = crate::nurbs::LaneRefusals::new();
     decode_over_routes(ctx, root, families::ROUTES, &mut refusal)
+}
+
+struct MergeIdentityCollector<'a, 'b, 'c> {
+    ctx: &'a DecodeContext<'b>,
+    map: &'c mut dyn FnMut(&str) -> Result<String, CodecError>,
+}
+
+impl cadmpeg_ir::document::EntityRewrite for MergeIdentityCollector<'_, '_, '_> {
+    type Error = CodecError;
+
+    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
+        &mut self,
+        entity: T,
+    ) -> Result<T, Self::Error> {
+        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, &mut self.map)
+    }
+}
+
+struct WireMergeRewrite<'a, 'b> {
+    ctx: &'a DecodeContext<'b>,
+    ids: std::collections::BTreeMap<String, String>,
+}
+
+impl cadmpeg_ir::document::EntityRewrite for WireMergeRewrite<'_, '_> {
+    type Error = CodecError;
+
+    fn rewrite<T: cadmpeg_ir::schema::rewrite::typed::RewriteIdentities>(
+        &mut self,
+        entity: T,
+    ) -> Result<T, Self::Error> {
+        cadmpeg_ir::schema::rewrite::identities(self.ctx, entity, |id| {
+            Ok(self.ids.get(id).cloned().unwrap_or_else(|| id.to_owned()))
+        })
+    }
+}
+
+fn merge_standard_with_wire(
+    ctx: &DecodeContext<'_>,
+    mut standard: families::FamilyOutput,
+    mut fallback: families::FamilyOutput,
+) -> Result<families::FamilyOutput, CodecError> {
+    let vertices = standard.ir.geometry.vertices.len();
+    let points = standard.ir.geometry.points.len();
+    let mut occupied = BTreeSet::new();
+    let mut collect = |id: &str| {
+        occupied.insert(id.to_owned());
+        Ok(id.to_owned())
+    };
+    cadmpeg_ir::schema::rewrite::identities(ctx, standard.ir.geometry.clone(), &mut collect)?;
+    cadmpeg_ir::document::Model::default().extend_rewritten(
+        standard.ir.model.clone(),
+        &mut MergeIdentityCollector {
+            ctx,
+            map: &mut collect,
+        },
+    )?;
+    for unknown in &standard.unknowns {
+        cadmpeg_ir::schema::rewrite::identities(ctx, unknown.clone(), &mut collect)?;
+    }
+    standard
+        .annotations
+        .clone()
+        .map_ids(&mut collect)?
+        .map_err(CodecError::malformed)?;
+    let mut ids = std::collections::BTreeMap::new();
+    fallback.ir.geometry.curves.retain(|curve| {
+        if let Some(existing) = standard
+            .ir
+            .geometry
+            .curves
+            .iter()
+            .find(|existing| existing.id == curve.id && *existing == curve)
+        {
+            ids.insert(curve.id.to_string(), existing.id.to_string());
+            false
+        } else {
+            true
+        }
+    });
+    let shared_curves: BTreeSet<_> = ids.keys().cloned().collect();
+    fallback
+        .annotations
+        .retain_provenance(|id| !shared_curves.contains(id));
+    let mut annotations = cadmpeg_ir::annotations::AnnotationBuilder::resume(fallback.annotations);
+    annotations.retain_exactness(|id| !shared_curves.contains(id));
+    fallback.annotations = annotations.build();
+    let mut allocate = |id: &str| {
+        if let Some(target) = ids.get(id) {
+            return Ok(target.clone());
+        }
+        let mut target = id.to_owned();
+        let mut serial = 0u64;
+        while occupied.contains(&target) {
+            serial += 1;
+            let (namespace, key) = id
+                .split_once('#')
+                .ok_or_else(|| CodecError::malformed("wire identity has no key"))?;
+            target = format!("{namespace}#wire-merge-{serial}/{key}");
+        }
+        occupied.insert(target.clone());
+        ids.insert(id.to_owned(), target.clone());
+        Ok(target)
+    };
+    cadmpeg_ir::schema::rewrite::identities(ctx, fallback.ir.geometry.clone(), &mut allocate)?;
+    cadmpeg_ir::document::Model::default().extend_rewritten(
+        fallback.ir.model.clone(),
+        &mut MergeIdentityCollector {
+            ctx,
+            map: &mut allocate,
+        },
+    )?;
+    for unknown in &fallback.unknowns {
+        cadmpeg_ir::schema::rewrite::identities(ctx, unknown.clone(), &mut allocate)?;
+    }
+    fallback
+        .annotations
+        .clone()
+        .map_ids(&mut allocate)?
+        .map_err(CodecError::malformed)?;
+    let mut rewrite = WireMergeRewrite { ctx, ids };
+    standard
+        .ir
+        .geometry
+        .extend_rewritten(fallback.ir.geometry, &mut rewrite)?;
+    standard
+        .ir
+        .model
+        .extend_rewritten(fallback.ir.model, &mut rewrite)?;
+    fallback
+        .annotations
+        .map_ids(|id| {
+            Ok(rewrite
+                .ids
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.to_owned()))
+        })?
+        .map_err(CodecError::malformed)?;
+    standard
+        .annotations
+        .append(fallback.annotations)
+        .map_err(CodecError::malformed)?;
+    standard.report.losses.extend(fallback.report.losses);
+    standard.report.notes.extend(fallback.report.notes);
+
+    standard.report.transfer = fallback.report.transfer;
+    for unknown in fallback.unknowns {
+        standard
+            .unknowns
+            .push(cadmpeg_ir::schema::rewrite::identities(
+                ctx,
+                unknown,
+                |id| {
+                    Ok(rewrite
+                        .ids
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_else(|| id.to_owned()))
+                },
+            )?);
+    }
+    standard.given_up.extend(fallback.given_up);
+    standard.admitted_model_entities += fallback.admitted_model_entities;
+    if vertices > 0 || points > 0 {
+        standard.report.losses.push(
+            CatiaLossCode::TopologyStandardPointsUnlinked
+                .note("Standard vertices and points remain unlinked to the wire edges."),
+        );
+    }
+    standard.ir.finalize();
+    Ok(standard)
 }
 
 /// Decodes `root` over `routes`, the ordered fall-back table.
@@ -101,7 +274,24 @@ fn decode_over_routes(
     let mut fell_through = Vec::new();
     for (index, route) in applicable.iter().enumerate() {
         let stated = refusal.note_count();
-        let output = (route.decode)(ctx, &scan, refusal)?;
+        let mut output = (route.decode)(ctx, &scan, refusal)?;
+        let mut standard_face_population = route.standard_face_population;
+        if let Some(standard) = output.take_if(|out| {
+            route.standard_face_population
+                && out.ir.geometry.faces.is_empty()
+                && out.ir.geometry.edges.is_empty()
+                && out.ir.geometry.surfaces.is_empty()
+        }) {
+            let mut fallback_refusal = refusal.clone();
+            output = match families::try_decode_wire_fallback(ctx, &scan, &mut fallback_refusal)? {
+                Some(fallback) if !fallback.ir.geometry.edges.is_empty() => {
+                    *refusal = fallback_refusal;
+                    standard_face_population = false;
+                    Some(merge_standard_with_wire(ctx, standard, fallback)?)
+                }
+                _ => Some(standard),
+            };
+        }
         if let Some(out) = output {
             return finish_decode(
                 ctx,
@@ -115,7 +305,7 @@ fn decode_over_routes(
                     given_up: out.given_up,
                     untyped: BTreeSet::new(),
                     admitted_model_entities: out.admitted_model_entities,
-                    standard_face_population: route.standard_face_population,
+                    standard_face_population,
                     fell_through: &fell_through,
                     refusal,
                 },
@@ -3878,6 +4068,13 @@ fn decode_result(
     crate::assemble::state_loopless_faces(&mut ir, &mut body.losses);
     ir.source = Some(crate::assemble::source_meta(scan, matched)?);
     body.notes = crate::container::notes(scan);
+    if scan.document_kind.is_non_part() {
+        body.losses
+            .push(CatiaLossCode::SourceNonPartDocumentKind.note(format!(
+                "document kind is {}; the container is not a CATPart",
+                scan.document_kind.as_str()
+            )));
+    }
     if let Some(loss) = crate::dialect::dialect_loss(matched) {
         body.losses.push(loss);
     }
