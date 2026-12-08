@@ -682,6 +682,14 @@ option `2`, and side extents `[1, 0]`.
 
 **Conflict.** The tail values alone do not assign a new selected entity or an additional member.
 
+### DR-1243. Fields of a conic sketch curve
+
+**Question.** What do the marked reference after `rho`, the bytes `01 00`, the f64 and the two Boolean bytes after the control points, and the three marked references after the curve block of a conic sketch curve encode?
+
+**Known.** `f3d.md` §3.1 "Type GUID `111A78C2-801B-4D1D-B92D-05E2B34D991F`" gives the conic payload. In one conic, the weights are `1`, `rho / (1 - rho)`, and `1`, the first reference names a record of type `D91D429C`, the f64 is `1e-12`, both Boolean bytes are `1`, and the three trailing references name the apex, end, and start points in that order. Conics with `rho` `0.6` and `0.3`, and a conic set to construction geometry, store the same values in these fields. The construction conic's record and Design stream differ from those of the plain conic only in class tags, timestamps, and identifiers. The decoder reads the shape ratio and the curve block, leaves these fields unread, and reads each conic as profile geometry with `sketch.conic-construction-assumed`.
+
+**Need.** A conic whose shape ratio a parameter drives, and a conic edited after its creation, would name the reference and the Boolean bytes, and a save that changes the construction state together with another record would locate where that state is stored.
+
 ### DR-99. Sketch ordinal collection frame tail
 
 **Question.** What fields follow the counted sketch-member run in a Geometry ordinal collection frame?
