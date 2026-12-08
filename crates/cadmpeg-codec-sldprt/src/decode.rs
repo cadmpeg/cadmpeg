@@ -2376,7 +2376,13 @@ fn build_ir(
     )?;
     retention.give_up(history_given_up);
     let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(ctx, scan, &mut annotations, &mut pmi_losses)?;
+        crate::resolved_features::assembly::lanes(
+            ctx,
+            scan,
+            &mut annotations,
+            &mut pmi_losses,
+            &mut histories,
+        )?;
     let stored_marks = if part && !geometry_only {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
     } else {
@@ -2413,6 +2419,7 @@ fn build_ir(
         DesignHistoryInput {
             histories: &histories,
             lanes: &lanes,
+            supplemental_lanes: &supplemental_config_lanes,
             pmi_dimensions: &pmi_dimensions,
         },
         scan,
@@ -2499,6 +2506,7 @@ fn build_ir(
     // geometry and constraints must use the same complete lane set.
     lanes.extend(supplemental_config_lanes);
     let all_lanes = lanes;
+    crate::resolved_features::split_body::enrich(ctx, &mut histories, &all_lanes, &mut pmi_losses)?;
     let sketch_lanes = all_lanes.as_slice();
     let lane_cache =
         crate::resolved_features::lane_cache::LaneScanCache::new(&histories, sketch_lanes);
@@ -3863,6 +3871,7 @@ fn build_container_ir(
 struct DesignHistoryInput<'a> {
     histories: &'a [crate::records::FeatureHistory],
     lanes: &'a [crate::records::FeatureInputLane],
+    supplemental_lanes: &'a [crate::records::FeatureInputLane],
     pmi_dimensions: &'a [crate::records::PmiDimension],
 }
 
@@ -3889,6 +3898,7 @@ fn project_design_history(
     let DesignHistoryInput {
         histories,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
     } = input;
     let length_unit = crate::design_v11::length_unit(scan);
@@ -3899,6 +3909,7 @@ fn project_design_history(
         ctx,
         &mut semantic_projection,
         lanes,
+        supplemental_lanes,
         pmi_dimensions,
         crate::history::configuration::HistoryEnrichment::Read,
         length_unit,

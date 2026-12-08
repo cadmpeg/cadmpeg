@@ -1839,3 +1839,4 @@ mod local_path_closure;
 mod partial_tables;
 
 mod component_insert_selection;
+mod legacy_moved_carrier;

@@ -22,6 +22,7 @@ enum Input {
     Plain(u32),
     Typed(u32),
     CrossSegment(u32),
+    Null,
 }
 
 struct Carrier {
@@ -70,6 +71,10 @@ impl Carrier {
                 .to_le_bytes(),
         );
         for input in &self.inputs {
+            if matches!(input, Input::Null) {
+                bytes.push(0);
+                continue;
+            }
             bytes.push(1);
             match input {
                 Input::Plain(target) => {
@@ -86,6 +91,7 @@ impl Carrier {
                     bytes.extend_from_slice(&7u32.to_le_bytes());
                     continue;
                 }
+                Input::Null => unreachable!("written above"),
             }
             bytes.extend_from_slice(&[0, 0]);
         }
@@ -245,7 +251,7 @@ fn point_direction_carrier_supplies_the_solved_axis_of_an_unassigned_rule() {
         let mut bytes = Vec::new();
         Carrier {
             class_tag,
-            ..Carrier::new(unassigned_rule_values(), 18)
+            ..Carrier::new(unassigned_rule_values(), 19)
         }
         .write(&mut bytes);
         let read = read(&bytes, &carrier_types(1));
@@ -261,8 +267,109 @@ fn point_direction_carrier_supplies_the_solved_axis_of_an_unassigned_rule() {
         assert!(axis.inputs().iter().all(|input| input.role.is_none()));
         let source = &read.evidence.candidates[0].source;
         assert!(
-            matches!(source, Some(DesignWorkAxisSource::PointDirection {reference_type: ReadField::Value(18), inputs, ..}) if inputs.references.len() == 2 && inputs.references[0].local().unwrap().0 == u64::from(FIRST_INPUT))
+            matches!(source, Some(DesignWorkAxisSource::PointDirection {reference_type: ReadField::Value(19), inputs, ..}) if inputs.references.len() == 2 && inputs.references[0].local().unwrap().0 == u64::from(FIRST_INPUT))
         );
+    }
+}
+
+const NORMAL_AT_POINT_LINE: [f64; 8] = [2.0, 2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// The axis that a `refType` 18 carrier of `version` with `inputs` states,
+/// where `points` gives the point-data records that the inputs name.
+fn normal_at_point(version: u32, inputs: Vec<Input>, points: &[(u32, [f64; 3])]) -> ReadAxis {
+    let mut bytes = Vec::new();
+    Carrier {
+        version,
+        inputs,
+        ..Carrier::new(NORMAL_AT_POINT_LINE, 18)
+    }
+    .write(&mut bytes);
+    let mut types = carrier_types(version);
+    for (record, point) in points {
+        write_point_data(&mut bytes, *record, *point);
+        types.insert(u64::from(*record), (POINT_DATA_TYPE_GUID, 1));
+    }
+    read(&bytes, &types)
+}
+
+#[test]
+fn normal_to_face_at_point_rule_states_the_face_perpendicular_and_the_point_coincident() {
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
+    for (version, inputs, points) in [
+        (
+            1,
+            vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+            vec![],
+        ),
+        (
+            4,
+            vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+            vec![],
+        ),
+        (
+            4,
+            vec![Input::Typed(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+            vec![],
+        ),
+        (
+            4,
+            vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+            vec![(SECOND_INPUT, [2.0, 2.0, 1.0])],
+        ),
+    ] {
+        let read = normal_at_point(version, inputs, &points);
+        let axis = read.axis().unwrap();
+        assert!((axis.origin().unwrap().get().z - 10.0).abs() < 1.0e-12);
+        assert!((axis.direction().unwrap().z - 1.0).abs() < 1.0e-12);
+        let roles = axis
+            .inputs()
+            .iter()
+            .map(|input| input.role.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            roles,
+            [Relation::Perpendicular, Relation::Coincident].map(|relation| Some(InputRole {
+                subject: Subject::Whole,
+                relation,
+            }))
+        );
+        assert!(read.has_loss(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed));
+        assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
+    }
+}
+
+#[test]
+fn normal_to_face_at_point_rule_with_contradicting_inputs_keeps_unknown_roles() {
+    for (inputs, points) in [
+        (vec![Input::Plain(FIRST_INPUT)], vec![]),
+        (
+            vec![
+                Input::Plain(FIRST_INPUT),
+                Input::Plain(SECOND_INPUT),
+                Input::Plain(FIRST_INPUT),
+            ],
+            vec![],
+        ),
+        (vec![Input::Null, Input::Plain(SECOND_INPUT)], vec![]),
+        (vec![Input::Plain(FIRST_INPUT), Input::Null], vec![]),
+        (
+            vec![Input::Plain(FIRST_INPUT), Input::Typed(SECOND_INPUT)],
+            vec![],
+        ),
+        (
+            vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+            vec![(FIRST_INPUT, [2.0, 2.0, 1.0])],
+        ),
+        (
+            vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+            vec![(SECOND_INPUT, [5.0, 5.0, 5.0])],
+        ),
+    ] {
+        let read = normal_at_point(4, inputs, &points);
+        let axis = read.axis().unwrap();
+        assert!(axis.inputs().iter().all(|input| input.role.is_none()));
+        assert!(read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
+        assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisNormalAtPointRolesAssumed));
     }
 }
 
@@ -407,7 +514,7 @@ fn two_point_rule_reads_the_point_data_endpoints() {
 
 #[test]
 fn qualified_axis_input_keeps_the_solved_axis_and_is_named_by_its_stored_reference() {
-    for reference_type in [12, 18] {
+    for reference_type in [12, 19] {
         let mut bytes = Vec::new();
         Carrier {
             inputs: vec![Input::Plain(FIRST_INPUT), Input::CrossSegment(SECOND_INPUT)],
@@ -899,5 +1006,112 @@ fn work_axis_damaged_counts_keep_neutral_input_occurrences_and_native_fields() {
         assert!(!inputs.complete());
         assert!(result.has_loss(F3dLossCode::FeatureWorkAxisPartialCarrierSolvedAssumed));
         assert_eq!(result.ir.native_unknowns("f3d").unwrap().len(), 1);
+    }
+}
+
+mod rule_roles {
+    use super::*;
+    use cadmpeg_ir::design::construction::{InputRole, Relation, Subject};
+
+    fn roles(read: &ReadAxis) -> Vec<Option<InputRole>> {
+        read.axis()
+            .unwrap()
+            .inputs()
+            .iter()
+            .map(|input| input.role.clone())
+            .collect()
+    }
+
+    #[test]
+    fn two_planes_edge_and_revolution_rules_state_their_roles() {
+        for (reference_type, inputs, relations) in [
+            (
+                16,
+                vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+                vec![Relation::Coincident, Relation::Coincident],
+            ),
+            (
+                16,
+                vec![Input::Typed(FIRST_INPUT), Input::Plain(SECOND_INPUT)],
+                vec![Relation::Coincident, Relation::Coincident],
+            ),
+            (
+                8,
+                vec![Input::Plain(FIRST_INPUT)],
+                vec![Relation::Coincident],
+            ),
+            (
+                8,
+                vec![Input::Typed(FIRST_INPUT)],
+                vec![Relation::Coincident],
+            ),
+            (6, vec![Input::Plain(FIRST_INPUT)], vec![Relation::AxisOf]),
+            (6, vec![Input::Typed(FIRST_INPUT)], vec![Relation::AxisOf]),
+        ] {
+            let mut bytes = Vec::new();
+            Carrier {
+                version: 4,
+                inputs,
+                ..Carrier::new([4.0, 1.5, 1.0, 0.0, -1.0, 0.0, 0.0, 0.0], reference_type)
+            }
+            .write(&mut bytes);
+            let read = read(&bytes, &carrier_types(4));
+            assert!(read.axis().unwrap().geometry().is_some());
+            assert_eq!(
+                roles(&read),
+                relations
+                    .into_iter()
+                    .map(|relation| Some(InputRole {
+                        subject: Subject::Whole,
+                        relation,
+                    }))
+                    .collect::<Vec<_>>()
+            );
+            assert!(read.has_loss(F3dLossCode::FeatureWorkAxisInputRolesUnchecked));
+            assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
+        }
+    }
+
+    #[test]
+    fn a_rule_run_that_does_not_fit_its_rule_keeps_unknown_roles() {
+        let line = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.0];
+        let shifted = [2.0, 1.0, -4.0, 0.0, -0.4, 0.0, 0.0, 0.5];
+        let two = || vec![Input::Plain(FIRST_INPUT), Input::Plain(SECOND_INPUT)];
+        for (reference_type, inputs, point, leading, values) in [
+            (6, vec![Input::Plain(FIRST_INPUT)], Some(5), 0, line),
+            (16, vec![Input::Plain(FIRST_INPUT)], None, 0, line),
+            (
+                16,
+                vec![Input::Plain(FIRST_INPUT), Input::Plain(FIRST_INPUT)],
+                None,
+                0,
+                line,
+            ),
+            (16, two(), Some(1), 0, line),
+            (16, two(), None, 1, line),
+            (16, two(), None, 0, shifted),
+            (8, two(), None, 0, line),
+            (8, vec![Input::CrossSegment(FIRST_INPUT)], None, 0, line),
+            (6, vec![Input::Plain(FIRST_INPUT)], Some(1), 0, line),
+            (19, vec![Input::Plain(FIRST_INPUT)], None, 0, line),
+        ] {
+            let mut bytes = Vec::new();
+            Carrier {
+                version: 4,
+                leading,
+                inputs,
+                ..Carrier::new(values, reference_type)
+            }
+            .write(&mut bytes);
+            let mut types = carrier_types(4);
+            if let Some(version) = point {
+                write_point_data(&mut bytes, FIRST_INPUT, [2.0, 1.0, -4.0]);
+                types.insert(u64::from(FIRST_INPUT), (POINT_DATA_TYPE_GUID, version));
+            }
+            let read = read(&bytes, &types);
+            assert!(roles(&read).iter().all(Option::is_none));
+            assert!(read.has_loss(F3dLossCode::FeatureWorkAxisRuleUnassigned));
+            assert!(!read.has_loss(F3dLossCode::FeatureWorkAxisInputRolesUnchecked));
+        }
     }
 }
