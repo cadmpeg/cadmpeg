@@ -1993,7 +1993,7 @@ impl<'a> Projector<'a> {
         }
         if fallback_owners != 0 {
             losses.push(F3dLossCode::ComponentBodyOwnerFallback.note(format!(
-                "{fallback_owners} solved body binding(s) keep their stored frames in uninstanced definitions because their Body-container component ownership is unadmitted."
+                "{fallback_owners} solved body binding(s) keep their stored frames because their Body-container component ownership is unadmitted."
             )));
         }
         if native_poses != 0 {

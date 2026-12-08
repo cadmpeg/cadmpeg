@@ -2359,7 +2359,7 @@ A reference surface (`moRefSurface_c`, a surface derived from faces; `swVersion`
 
 A hole's start face can be the support face of its placement sketch. The decoder uses a single surface selection owned by that sketch when the hole has no explicit `Face` property. This reading carries `design.hole-start-assumed`. The selection retains its persistent face name or its native component path; an unresolved native path carries `design.operand-native`. Multiple placement-sketch selections leave the start face unread. The profile sketch supplies the bore shape. The selection role for multiple supports is open item EV-240.
 
-A hole-wizard feature (`moHoleWzd_c` in files of `swVersion` 16000) writes the feature, whose block holds two profile features (the placement and profile sketches), and an extrusion-style body head whose block after *x* `0` is u16 `1`, fourteen zero bytes and u32 `1`. Then come a little-endian u16 count and that many bodies it cuts (`moCompSolidBody_c`), a little-endian u32 count and that many identifiers, four u32, its `moPMarkRecord_c`, and the hole's data: the data header, two parameter names (`Hole Dia.`, `Hole Depth`), u32 `200`, u32 `1`, u32 `0`, the standard, the fastener type and the size as Unicode `CString` values (`ANSI Metric`, `Hex Bolt - ANSI B18.2.3.5M`, `M5`), five f64 (`0`, `1`, `0`, `0`, `0`), a `CString`, two u32, the description (`CBORE for M5 Hex Head Bolt`), a `CString`, two u32, a `CString`, u32 `0`, a little-endian u32 count *n* and *n* entries of a u32 index and an f64, 52 zero bytes, a `CString`, twelve zero bytes, the catalogue tail prefix, two `CString` values, u32 `0`, an f64 (`0.01`), twelve zero bytes, a u32 (`0` or `1`) and ten zero bytes; a file of `swVersion` 14000 writes the u32 `1` before the twelve zero bytes. A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own.
+A hole-wizard feature (`moHoleWzd_c` in files of `swVersion` 16000) writes the feature, whose block holds two profile features (the placement and profile sketches), and an extrusion-style body head whose block after *x* `0` is u16 `1`, fourteen zero bytes and u32 `1`. Then come a little-endian u16 count and that many bodies it cuts (`moCompSolidBody_c`), a little-endian u32 count and that many identifiers, four u32, its `moPMarkRecord_c`, and the hole's data: the data header, two parameter names (`Hole Dia.`, `Hole Depth`), u32 `200`, u32 `1`, u32 `0`, the standard, the fastener type and the size as Unicode `CString` values (`ANSI Metric`, `Hex Bolt - ANSI B18.2.3.5M`, `M5`), five f64 (`0`, `1`, `0`, `0`, `0`), a `CString`, two u32, the description (`CBORE for M5 Hex Head Bolt`), a `CString`, two u32, a `CString`, u32 `0`, a little-endian u32 count *n* and *n* entries of a u32 index and an f64, 52 zero bytes, a `CString`, twelve zero bytes, the catalogue tail prefix, two `CString` values, u32 `0`, an f64 (`0.01`), twelve zero bytes, a u32 (`0` or `1`) and ten zero bytes; a file of `swVersion` 14000 writes the u32 `1` before the twelve zero bytes. A `moWzdHoleSurfIdRep_c` identity hop has eight bytes of its own. A generated profile depth is a length operand; it does not identify the operation's end condition. The position-sketch frame locates positions and directions; a start-face selection requires a face reference. The catalogue designation consists of the standard, fastener type and size strings after the two parameter names and the three control words. These strings map to the hole operation's standard, kind and literal size. The parameter names and control words identify the catalogue group. Conflicting catalogue groups leave the designation unread.
 
 The 18-byte Hole Wizard data header writes six native bytes, a little-endian f64 diameter slot, and little-endian u32 `1`. The diameter slot can hold zero. The native-cell field widths and types and the diameter source for a zero slot remain open (DI-111). The 20-byte Hole Wizard catalogue tail prefix writes little-endian u32 `1`, u32 `1`, u32 `0xffffffff`, and eight native bytes. A Hole Wizard record ends with a zero-byte suffix before the next declared or class-tagged object or the end of the stream.
 
@@ -2796,6 +2796,9 @@ four bytes for a larger value. Values `0` and `1` are null-like sentinels where
 a field permits them.
 
 - **Bridge `00 0e`:** `attr` is a pointer cell at body +0, `sequence` is u32 BE after it, and the ATTRIBUTE-chain head (`attributes_groups`) is the pointer cell after `sequence`. `sequence` is the active-partition face identity used by SWIFT `CadIdentifier` suffixes; it is distinct from `attr`, and sequence values are unique within one partition stream. `refs[2]` = owning loop-head, `refs[4]` = primary surface carrier (compact analytic or `00 7c`), `marker` = face orientation versus the surface natural normal (`0x2b` forward / `0x2d` reversed), which the carrier's own marker orients (§7.1). `refs[0]` and `refs[1]` are the next and previous FACE pointers; `refs[3]` is the SHELL pointer. The five references are either adjacent big-endian u16 cells followed by the marker at body +26 or `[hi][lo][01]` cells followed by the marker at body +31.
+
+The FACE sense is local to each FACE. The bridge sense takes precedence over a different typed ownership FACE sense; `topology.face-sense-conflict` records the disagreement. An invalid sense byte retains the FACE with forward sense and records `topology.face-sense-invalid` with the FACE identity. The support surface orientation and the FACE sense compose as §7.1 states: a reversed support orientation reverses the FACE sense in the neutral surface frame when every loop of the face is forward linked (§4.2), and on a FACE that stores no loop.
+
 - **Loop head `00 0f`:** `refs[1]` = first coedge, `refs[2]` = owning bridge, `refs[3]` = next sibling loop head.
 - **Edge-use `00 10`:** `sequence` is u32 BE at body +2. Bare `refs[0]` = canonical forward coedge (`0x2b`) when the reference is not a sentinel, `refs[3]` = support curve (compact analytic or `00 86`), or the null `1` on a tolerant edge, whose geometry its fins carry (§7.6). The complete tripled form has the same seven post-magic pointer fields, including its canonical-fin and owner pointers.
 - **Coedge `00 11`:** `refs[1]` owning loop, `refs[2]`/`refs[3]` reciprocal FIN links (forward/backward) in a forward-linked loop (§4.2), `refs[4]` the vertex-use at the coedge's end in a forward-linked loop and at its start in another loop, `refs[5]` next fin around the edge, `refs[6]` edge-use, `refs[7]` the fin's own curve, which a tolerant edge's geometry is read from (§7.6), `marker` sense vs canonical (`0x2b` forward, `0x2d` reversed). A FIN with `marker` `0x3f` is the sole fin of a vertex loop: `refs[2]` and `refs[3]` name its own attribute, `refs[5]` and `refs[6]` are null, and `refs[4]` names the loop's vertex-use. It bounds no edge.
@@ -3989,3 +3992,78 @@ The `SourceFidelity.codec_digests` of a SLDPRT decode (CADIR §3.1, Rule B) hold
 | `sldprt_swobjects_local_sha256` | The metadata attributes and the materials of the `swObjects` stream. |
 | `sldprt_swobjects_material_local_sha256` | The materials of the `swObjects` stream. |
 | `sldprt_swobjects_metadata_identity_local_sha256` | The ids and names of the metadata attributes of the `swObjects` stream. |
+
+## 13. SOLIDWORKS CAM
+
+The CAM member names are `ThirdPty/GSSLMachineWorks` and
+`ThirdPty/GSSLCAMWorksPDM`. These names select distinct payload readers.
+
+`MWBoundingBoxGeometry` schema 1 has six little-endian f64 bounds after its
+class name: x minimum, x maximum, y minimum, y maximum, z minimum, and z
+maximum. Each maximum exceeds its minimum. The bounds use metres.
+
+`CToolCribStruct` schema 4 starts with a u32 identity and an MFC Unicode
+`CString` name. The name uses the archive string length encoding.
+
+`MWWorkpieceOffset` schema 1 starts with an archive reference word followed
+by six little-endian f64 face offsets in metres. The first four values are
+side-face offsets; the last two values are the top and bottom offsets.
+
+The decoder applies the side-face offsets in +x, -x, +y, -y order with loss
+`cam.stock-side-order-assumed`. The top and bottom offsets map to +z and -z.
+The offsets map to `StockRule::Relative`. The decoder keeps the evaluated
+box bounds in a native note. The setup remains unstated for its unread frame,
+workpieces, and steps.
+
+`MWBaseMachine` schema 8 carries the machine name as a counted Unicode string.
+The label `CString` begins with `ff fe ff` within the
+first 32 bytes of the declared body. The decoder reads this name for `Machine`
+and uses the first `MWConfiguration` label when the machine name is unread. The partial setup
+selects the first declared machine with loss `cam.machine-selection-assumed`.
+When no label is found in that window, the machine is still emitted with no
+name and the same loss names the declaration whose label was unread.
+
+A setup that declares `MWSetup` schema 5 stays in the decode when its
+`MWWorkpieceOffset` schema 1 record is absent, cut short, or holds a
+non-finite offset. It then has no stock and carries loss
+`cam.stock-record-unread`.
+The crib identity and name remain native with loss `cam.crib-native`.
+Tool, operation, and toolpath class declarations remain native notes with
+losses `cam.tools-native`, `cam.operations-native`, and `cam.toolpaths-native`.
+Class declarations state class schemas; object references state repeated
+instances. The partial reader uses declaration anchors with loss
+`cam.class-anchor-assumed`.
+
+The 6-byte declaration prefix has a u16 declaration tag (`0xffff`), a u16
+schema, and a u16 name length. ASCII name bytes follow. The crib identity
+prefix is one u32; its counted name follows that prefix.
+
+`MWOpSetupOrigin` schema 6 and `MWOpSetupAxis` schema 4 declare setup
+placement records. Class declarations identify classes and schemas; setup
+references select evaluated instances. These records remain native with
+loss `cam.setup-frame-native`; `Setup.wcs` remains unset. The rotation
+about the axis remains unread.
+
+`MWPost` schema 5 declares post data. Its selector and its machine or program
+references remain native with loss `cam.post-native`; `Program.post` remains
+unset. Crib membership, pocket numbers, operation order, tool links, and motion
+record extents remain unread. The reader keeps class declarations in native
+notes. Instance counts and motion coordinates remain unread.
+
+`MWActiveToolSet` schema 3, `MWToolStation` schema 18, and `MWTool`
+schema 13 select `cam.tools-native` even when a cutter class declaration is
+absent. Their declarations identify tool membership records. The list count,
+station assignment, and cutter parameters remain unread.
+
+`CMillcStruct` schema 15 starts with a u32 selector and a counted
+`CString` label, then three little-endian f64 values. The partial reader
+keeps finite positive values in `cam.tools-native`. It reads the first
+class-declared prefix. Field roles, repeated instances, and station links
+remain unresolved; the prefix does not create a typed tool.
+
+The mill prefix continues with a u32 selector, a counted `CString`,
+two u32 selectors, one f64 scalar, a counted `CString`, and three f64
+scalars. The reader keeps the three selectors and four finite scalars in
+`cam.tools-native`, in stream order. Zero and signed scalar values are
+retained. The prefix and continuation are read independently; a truncated
+continuation does not discard the prefix.
