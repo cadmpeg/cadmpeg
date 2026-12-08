@@ -1231,7 +1231,7 @@ fn full_decode_states_the_document_unit_system() {
     let units = definitions[0].units.as_ref().unwrap();
     assert_eq!(
         (units.length, units.angle),
-        (UnitSymbol::In, UnitSymbol::Deg)
+        (UnitSymbol::In, Some(UnitSymbol::Deg))
     );
 }
 

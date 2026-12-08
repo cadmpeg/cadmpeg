@@ -78,7 +78,7 @@ fn length_and_angle_codes_select_the_unit_system() {
             let system =
                 unit_system(&sets(&units(code, angle)), &mut losses).expect("valid property set");
             assert_eq!(system.length, unit);
-            assert_eq!(system.angle, angle_unit);
+            assert_eq!(system.angle, Some(angle_unit));
             assert_eq!(losses.len(), 1);
             assert_eq!(
                 losses[0].code,
@@ -107,6 +107,27 @@ fn unknown_unit_code_is_a_loss() {
 }
 
 #[test]
+fn an_unread_angle_unit_keeps_the_length_unit() {
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&units(61, 1000)), &mut losses).expect("length unit transfers");
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, None);
+    assert_eq!(losses.len(), 2);
+    assert_eq!(losses[1].code.local_code(), "units.code-unknown");
+}
+
+#[test]
+fn an_absent_angle_record_keeps_the_length_unit() {
+    let bytes = property_set(2, &[("DefaultDistancePrimary", RecordValue::Word(2, 61))]);
+    let mut losses = Vec::new();
+    let system = unit_system(&sets(&bytes), &mut losses).expect("length unit transfers");
+    assert_eq!(system.length, UnitSymbol::Mm);
+    assert_eq!(system.angle, None);
+    assert_eq!(losses.len(), 1);
+    assert_eq!(losses[0].code.local_code(), "units.unread");
+}
+
+#[test]
 fn malformed_set_is_skipped_and_a_later_set_is_read() {
     // A set whose second record has an unknown value type does not walk;
     // the following set still yields the unit system.
@@ -124,7 +145,7 @@ fn malformed_set_is_skipped_and_a_later_set_is_read() {
     let system = unit_system(&found, &mut losses).expect("valid property set");
     assert_eq!(
         (system.length, system.angle),
-        (UnitSymbol::In, UnitSymbol::Rad)
+        (UnitSymbol::In, Some(UnitSymbol::Rad))
     );
 }
 
@@ -146,7 +167,7 @@ fn only_the_set_with_index_2_states_the_document_units() {
     let system = unit_system(&found, &mut losses).expect("valid property set");
     assert_eq!(
         (system.length, system.angle),
-        (UnitSymbol::Mm, UnitSymbol::Deg)
+        (UnitSymbol::Mm, Some(UnitSymbol::Deg))
     );
     assert_eq!(losses.len(), 1);
     assert_eq!(
@@ -229,7 +250,7 @@ fn omitted_unit_settings_have_one_loss_per_set() {
         let system = unit_system(&sets(&property_set(2, &records)), &mut losses)
             .expect("primary units transfer");
         assert_eq!(system.length, UnitSymbol::Mm);
-        assert_eq!(system.angle, UnitSymbol::Deg);
+        assert_eq!(system.angle, Some(UnitSymbol::Deg));
         assert_eq!(losses.len(), 1);
         assert_eq!(
             losses[0].code,

@@ -170,7 +170,7 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
     };
     let length = set
         .word(LENGTH_PROPERTY)
-        .and_then(|code| resolve(LENGTH_PROPERTY, "length", code, length_code(code), losses));
+        .and_then(|code| resolve(LENGTH_PROPERTY, "length", code, length_code(code), losses))?;
     let angle = match set.word(ANGLE_PROPERTY) {
         Some(code) => resolve(ANGLE_PROPERTY, "angle", code, angle_code(code), losses),
         None => {
@@ -181,8 +181,8 @@ pub(crate) fn unit_system(sets: &[PropertySet], losses: &mut Vec<LossNote>) -> O
         }
     };
     Some(UnitSystem {
-        length: length?,
-        angle: angle?,
+        length,
+        angle,
         mass: None,
         time: None,
     })
