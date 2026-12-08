@@ -292,6 +292,30 @@ fn point_display_symbol_type_allowed(entity_type: i64, global_table: GlobalTable
     }
 }
 
+fn flash_shape_valid(
+    form: i64,
+    dimension_1: Option<f64>,
+    dimension_2: Option<f64>,
+    rotation: Option<f64>,
+) -> bool {
+    if form == 0 {
+        return true;
+    }
+    let (Some(length), Some(width), Some(angle)) = (dimension_1, dimension_2, rotation) else {
+        return false;
+    };
+    if !length.is_finite() || !width.is_finite() || !angle.is_finite() {
+        return false;
+    }
+    match form {
+        1 => length > 0.0 && width == 0.0 && angle == 0.0,
+        2 => length > 0.0 && width > 0.0,
+        3 => length > width && width > 0.0 && angle == 0.0,
+        4 => length >= width && width > 0.0,
+        _ => false,
+    }
+}
+
 fn point_display_symbol_valid(
     record: &ParameterRecord,
     entries: &BTreeMap<u32, &DirectoryEntry>,
@@ -2002,30 +2026,42 @@ pub(crate) fn project_geometry(
             );
             continue;
         };
-        let required_real = |index| record.number(index).is_some();
-        let optional_real = |index| record.number_or(index, 0.0).is_some();
-        let shape_parameters_valid = match entry.form {
-            0 => true,
-            1 => required_real(3) && optional_real(4) && optional_real(5),
-            2 => required_real(3) && required_real(4) && required_real(5),
-            3 => required_real(3) && required_real(4) && optional_real(5),
-            4 => required_real(3) && required_real(4) && required_real(5),
-            _ => false,
-        };
+        let shape_parameters_valid = flash_shape_valid(
+            entry.form,
+            record.number(3),
+            if entry.form == 1 {
+                record.number_or(4, 0.0)
+            } else {
+                record.number(4)
+            },
+            if matches!(entry.form, 1 | 3) {
+                record.number_or(5, 0.0)
+            } else {
+                record.number(5)
+            },
+        );
         if !shape_parameters_valid {
             super::push_attributed_loss(
                 &mut losses,
                 entry,
                 IgesLossCode::DisplayDataNotProjected,
-                format_args!("Type 125 flash shape parameters are incomplete or non-finite"),
+                format_args!(
+                    "Type 125 flash shape parameters are incomplete or outside the shape domain"
+                ),
             );
         }
-        if entry.form == 0 && record.integer_or(6, 0).is_none_or(|pointer| pointer == 0) {
+        if entry.form == 0
+            && !record.integer(6).is_some_and(|pointer| {
+                u32::try_from(pointer)
+                    .ok()
+                    .is_some_and(|pointer| pointer % 2 == 1 && entries.contains_key(&pointer))
+            })
+        {
             super::push_attributed_loss(
                 &mut losses,
                 entry,
                 IgesLossCode::DisplayDataNotProjected,
-                format_args!("Type 125 Form 0 has no defining entity pointer"),
+                format_args!("Type 125 Form 0 has no defining entity pointer that resolves to a live Directory entry"),
             );
         }
         let transform = match resolve_transform(

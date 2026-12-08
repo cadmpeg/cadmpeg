@@ -991,3 +991,9 @@ record quarantines. It does not cover a loss that only a semantic projection
 produces, and it does not cover an unresolved pointer, which the inspection
 reports through its reference-resolution census instead. A complete loss report
 needs a decode.
+
+### Display-data disposition
+
+Type 116 retains its point coordinates when its optional display pointer is invalid. Type 125 retains its reference point when its display shape is defective. These defects charge `iges/presentation.display-data-not-projected`; the native entity tokens retain each supplied value. A Form 0 defining pointer must be positive, odd, and resolve to a Directory entry. Its target defines a closed area in the definition plane. The native flash retains the resolved target identity.
+
+Under IGES 5.3 §4.22 Figure 36, Form 1 uses a positive circle diameter and null or zero second dimension and rotation. Form 2 uses positive rectangle lengths and a finite rotation in radians. Form 3 uses positive outer and inner diameters with inner less than outer, and null or zero rotation. Form 4 uses positive overall length and width with length at least width, and a finite rotation in radians. Form 0 ignores the three shape parameters. The neutral projection carries the reference point; the native flash arena carries the shape. A defective display does not remove a readable reference point.

@@ -105,14 +105,6 @@ from a conformant file.
 
 **Need.** Files with degenerate attribute counts must establish the correct disposition.
 
-### DIS-01. Unprojected display data
-
-**Question.** Which display data has no neutral projection, and what disposition applies to it?
-
-**Known.** The decoder charges `iges/presentation.display-data-not-projected` for an invalid Type 116 display symbol pointer, for incomplete or non-finite Type 125 flash shape parameters, and for a Type 125 Form 0 record with no defining entity pointer (`geometry.rs:1812,1918,1926`).
-
-**Need.** Producer display data variants must establish the projection for each valid form and the disposition for each defect.
-
 ### BNA-01. Conflicting body names
 
 **Question.** Which name applies when one body owner has conflicting valid Type 406 Form 15 names?

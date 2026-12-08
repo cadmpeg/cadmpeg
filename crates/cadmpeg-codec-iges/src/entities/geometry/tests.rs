@@ -1474,3 +1474,38 @@ fn consumed_support_includes_a_referenced_transform() {
         [1].into()
     );
 }
+
+#[test]
+fn flash_shape_domains_follow_the_defined_dimensions() {
+    let valid = super::flash_shape_valid;
+    assert!(valid(0, None, None, None));
+    for (form, length, width, angle) in [
+        (1, 4.0, 0.0, 0.0),
+        (2, 4.0, 2.0, -0.5),
+        (3, 4.0, 2.0, 0.0),
+        (4, 4.0, 2.0, 0.5),
+        (4, 2.0, 2.0, 0.0),
+    ] {
+        assert!(valid(form, Some(length), Some(width), Some(angle)));
+    }
+    for (form, length, width, angle) in [
+        (1, 0.0, 0.0, 0.0),
+        (1, 4.0, 1.0, 0.0),
+        (1, 4.0, 0.0, 1.0),
+        (2, 4.0, 0.0, 0.0),
+        (3, 2.0, 2.0, 0.0),
+        (3, 4.0, 2.0, 1.0),
+        (4, 1.0, 2.0, 0.0),
+        (5, 4.0, 2.0, 0.0),
+        (2, f64::INFINITY, 2.0, 0.0),
+        (2, 4.0, f64::NAN, 0.0),
+        (2, 4.0, 2.0, f64::INFINITY),
+    ] {
+        assert!(!valid(form, Some(length), Some(width), Some(angle)));
+    }
+    for form in 1..=4 {
+        assert!(!valid(form, None, Some(2.0), Some(0.0)));
+        assert!(!valid(form, Some(4.0), None, Some(0.0)));
+        assert!(!valid(form, Some(4.0), Some(2.0), None));
+    }
+}
