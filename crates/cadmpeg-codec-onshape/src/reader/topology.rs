@@ -71,6 +71,8 @@ pub(in crate::reader) struct EdgeSample {
     pub(in crate::reader) start: [f64; 3],
     pub(in crate::reader) end: [f64; 3],
     pub(in crate::reader) tangent: [f64; 3],
+    /// The start and end vertex ids of the edge, where it states exactly two.
+    pub(in crate::reader) vertices: Option<[String; 2]>,
 }
 
 /// The stored state before one feature.
@@ -791,6 +793,17 @@ fn sample(edge: &Value) -> Mapping<EdgeSample> {
         start,
         end,
         tangent,
+        vertices: match edge
+            .get("vertices")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+        {
+            Some([start, end]) => start
+                .as_str()
+                .zip(end.as_str())
+                .map(|(start, end)| [start.to_owned(), end.to_owned()]),
+            _ => None,
+        },
     })
 }
 
