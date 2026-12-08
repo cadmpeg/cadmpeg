@@ -838,7 +838,7 @@ fn body_split_names_its_plane_or_its_tool_records() {
 }
 
 #[test]
-fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_is_unresolved() {
+fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_or_cached_is_unresolved() {
     use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
     let sketch = cadmpeg_ir::design::ids::SketchId::mint("synthetic:test:sketch#one").unwrap();
     let curve =
@@ -860,6 +860,12 @@ fn a_split_tool_that_selects_a_sketch_curve_or_nothing_named_is_unresolved() {
         reason.contains("name no face, Work Plane or Sketch curve"),
         "{reason}"
     );
+    let face = cadmpeg_ir::ids::FaceId::mint("synthetic:test:face#tool").unwrap();
+    let resolved_face = cadmpeg_ir::design::selection::Picked {
+        resolved: Some(vec![cadmpeg_ir::design::refs::EntityRef::Face(face)]),
+        ..pick(PickTarget::Native { within: None })
+    };
+    assert_eq!(super::unresolved_split_tool(&[resolved_face]), None);
     assert_eq!(
         super::unresolved_split_tool(&[pick(PickTarget::Principal {
             entity: cadmpeg_ir::design::selection::PrincipalEntity::XyPlane,

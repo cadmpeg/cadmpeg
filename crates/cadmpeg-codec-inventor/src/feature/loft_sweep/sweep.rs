@@ -128,11 +128,7 @@ pub(crate) fn operands<'a>(
         _ => return Err(NativeReason::Slot(2)),
     };
     let extent = property(slots[4]).ok_or(NativeReason::Slot(4))?;
-    let extent_type = if source.save_version_major >= crate::feature::EXTENT_TYPE_12_FIRST_MAJOR {
-        12
-    } else {
-        11
-    };
+    let extent_type = crate::feature::extent_type_value(source.save_version_major);
     if extent.identity.type_id.as_str() != type_id_string(crate::feature::EXTENT_TYPE)
         || !matches!(extent.kind, PmDcFeaturePropertyKind::Enumeration { family: PmDcFeatureEnumFamily::Extent, type_value, value: 3 }
             if type_value == extent_type)
