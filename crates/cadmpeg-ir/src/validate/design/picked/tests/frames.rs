@@ -17,10 +17,10 @@ use crate::design::selection::{
     Anchor, Members, PickTarget, Picked, Picks, PrincipalEntity, Selection,
 };
 use crate::document::CadIr;
-use crate::features::geometry::FinitePoint3;
 use crate::math::{Point3, Vector3};
 use crate::products::Occurrence;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::UnitVector3;
 use crate::validate::design::fixture;
 
@@ -261,6 +261,7 @@ fn a_container_of_a_definition_that_an_occurrence_places_reads_the_definition_s_
         ]),
         suppressed: None,
         visible: None,
+        excluded_from_bom: None,
         representation: None,
         overrides: Vec::new(),
         name: None,

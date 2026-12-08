@@ -367,6 +367,8 @@ mod tests {
     use super::{BlendCarrier, BlendSupportRef, SupportPairCarrier};
     use std::collections::HashMap;
 
+    const EPS_RADIUS: f64 = 1.0e-12;
+
     fn scan_pairs(bytes: &[u8]) -> (HashMap<u32, BlendCarrier>, HashMap<u32, SupportPairCarrier>) {
         let super::BlendCarriers { blends, pairs, .. } = super::scan(bytes);
         (blends, pairs)
@@ -563,7 +565,7 @@ mod tests {
             [BlendSupportRef::Surface(20), BlendSupportRef::Surface(21)]
         );
         assert_eq!(blend.spine, 30);
-        assert!((blend.signed_radius - 2.0).abs() < 1.0e-12);
+        assert!((blend.signed_radius - 2.0).abs() < EPS_RADIUS);
         assert_eq!(blend.reversed, [false, false]);
         assert_eq!(carriers.pairs[&4].supports, [22, 23]);
         assert!(!carriers.blends.contains_key(&5));

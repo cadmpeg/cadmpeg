@@ -12,6 +12,7 @@ use super::scalars::FeatureObjectNames;
 use super::transforms::{frame_marker_transform, Frame, MarkerTransform};
 use super::turn_sense::{turn_sense, TurnSense};
 use super::{is_class_token, CLASS_MARKER, SKETCH_MARKER};
+use crate::layout::revolution_line_reference_addressed_prefix as addressed;
 use crate::layout::revolution_line_reference_nested_end as nested_end;
 use crate::layout::revolution_line_reference_record_tail as record_tail;
 use crate::layout::temporary_axis_compact_boundary as axis_compact_end;
@@ -25,10 +26,10 @@ use cadmpeg_core::decode::index_from_u64;
 use cadmpeg_core::decode::u64_from_index;
 use cadmpeg_core::decode::View;
 use cadmpeg_ir::design::construction::AxisValue;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::PositiveLength;
-use cadmpeg_ir::sketches::SketchId;
 use cadmpeg_ir::units::{SumSquaresUnitVector3, UnitVector3};
 use std::collections::{HashMap, HashSet};
 
@@ -73,7 +74,7 @@ fn stored_unit_direction(values: [f64; 3]) -> Option<UnitVector3> {
 fn line_reference_tail_axis(
     payload: &[u8],
     tail: usize,
-) -> Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)> {
+) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const NATIVE_TO_IR: f64 = 1000.0;
     let value = |offset: usize| {
         let value = View::f64_le_at(payload, tail.checked_add(offset)?)?;
@@ -85,7 +86,7 @@ fn line_reference_tail_axis(
     let point = record_tail::POINT;
     let direction = record_tail::DIRECTION;
     Some((
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             value(point)? * NATIVE_TO_IR,
             value(point + 8)? * NATIVE_TO_IR,
             value(point + 16)? * NATIVE_TO_IR,
@@ -108,7 +109,7 @@ fn line_reference_tail_axes(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
-) -> Vec<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)> {
+) -> Vec<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
     const ADDRESS: std::ops::Range<usize> = 4..8;
     const GAPS: std::ops::RangeInclusive<usize> = 8..=40;
@@ -164,7 +165,18 @@ fn line_reference_tail_axes(
                     == Some(CLASS_MARKER)
                     || View::u16_le_at(payload, tail + record_tail::LEN)
                         .is_some_and(is_class_token));
-            if !zero_gap || !terminated {
+            let field = |offset: usize, value: &[u8]| {
+                payload.get(handles_end + offset..handles_end + offset + value.len()) == Some(value)
+            };
+            let addressed_gap = gap == addressed::LEN
+                && handle_count == 3
+                && field(addressed::ZERO_WORD, &addressed::ZERO_WORD_VALUE)
+                && View::u32_le_at(payload, handles_end + addressed::ADDRESS)
+                    .is_some_and(|address| address != 0)
+                && field(addressed::ZERO_RUN, &addressed::ZERO_RUN_VALUE)
+                && field(addressed::MARKER, &addressed::MARKER_VALUE)
+                && field(addressed::ZERO_SCALAR, &addressed::ZERO_SCALAR_VALUE);
+            if !(zero_gap || addressed_gap) || !terminated {
                 continue;
             }
             if let Some(axis) = line_reference_tail_axis(payload, tail) {
@@ -564,15 +576,13 @@ fn revolution_line_reference_inputs(
     object_start: usize,
     object_end: usize,
     profile_sources: &HashSet<u32>,
-) -> Option<(
-    u32,
-    cadmpeg_ir::features::geometry::FinitePoint3,
-    UnitVector3,
-)> {
+) -> Option<(u32, cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const HANDLE: [u8; 4] = [0xc7, 0xcf, 0xff, 0xff];
 
     let search_end = super::DeclaredEnd::of(object_end, payload.len())?;
     let search_end = search_end.get();
+    let lookahead = payload;
+    let payload = &payload[..search_end];
     let scalar = |offset: usize| {
         let value = View::f64_le_at(payload, offset)?;
         (value.is_finite() && value.abs() <= 1.0e6).then_some(value)
@@ -600,15 +610,23 @@ fn revolution_line_reference_inputs(
     };
     let next_boundary_after_zeros = |record_end: usize, maximum_padding: usize| {
         (record_end..=record_end + maximum_padding).find(|offset| {
-            payload.get(record_end..*offset).is_some_and(|padding| {
+            lookahead.get(record_end..*offset).is_some_and(|padding| {
                 padding.iter().all(|byte| *byte == 0)
-                    && (payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                        || View::u16_le_at(payload, *offset).is_some_and(is_class_token))
+                    && (lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
+                        || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token))
             })
         })
     };
+    let leading_values_are_zero = |frame: usize, scalar_count: usize| {
+        (7..scalar_count)
+            .enumerate()
+            .all(|(index, _)| scalar(frame + index * 8) == Some(0.0))
+    };
     let longest_terminated = |frame: usize, scalar_counts: &[usize]| {
         scalar_counts.iter().rev().find_map(|&scalar_count| {
+            if !leading_values_are_zero(frame, scalar_count) {
+                return None;
+            }
             next_boundary_after_zeros(frame + scalar_count * 8, 24)?;
             Some((scalar_count, axis_record(frame, scalar_count)?))
         })
@@ -702,7 +720,7 @@ fn revolution_line_reference_inputs(
             && payload.get(handle_start + 8..handle_start + 12) == Some(&[0; 4])
             && View::u32_le_at(payload, handle_start + 12).is_some_and(|address| address != 0)
             && payload.get(handle_start + 16..handle_start + 24) == Some(&[0; 8])
-            && payload
+            && lookahead
                 .get(handle_start + 80..handle_start + 80 + nested_end::LEN)
                 .is_some_and(|record_end| {
                     record_end[nested_end::ZERO..nested_end::SELECTOR] == nested_end::ZERO_VALUE
@@ -798,18 +816,21 @@ fn revolution_line_reference_inputs(
                     continue;
                 }
                 let frame = handles_end + 8 + frame_gap;
-                for scalar_count in [7usize, 8, 9] {
+                for scalar_count in [7usize, 8, 9, 10] {
                     let record_end = frame + scalar_count * 8;
                     let Some(next_record) = (record_end..=record_end + 24).find(|offset| {
-                        payload.get(*offset..*offset + 4) == Some(CLASS_MARKER)
-                            || View::u16_le_at(payload, *offset).is_some_and(is_class_token)
+                        lookahead.get(*offset..*offset + 4) == Some(CLASS_MARKER)
+                            || View::u16_le_at(lookahead, *offset).is_some_and(is_class_token)
                     }) else {
                         continue;
                     };
-                    if payload
+                    if lookahead
                         .get(record_end..next_record)
                         .is_some_and(|bytes| bytes.iter().any(|byte| *byte != 0))
                     {
+                        continue;
+                    }
+                    if !leading_values_are_zero(frame, scalar_count) {
                         continue;
                     }
                     let Some((origin, direction)) = axis_record(frame, scalar_count) else {
@@ -874,7 +895,7 @@ pub(super) fn temporary_axis_reference(
     payload: &[u8],
     object_start: usize,
     object_end: usize,
-) -> Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)> {
+) -> Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)> {
     const NATIVE_TO_IR: f64 = 1000.0;
 
     let end = super::DeclaredEnd::of(object_end, payload.len())?.get();
@@ -914,7 +935,7 @@ pub(super) fn temporary_axis_reference(
             }
             *scalar = value;
         }
-        let origin = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        let origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             frame[3] * NATIVE_TO_IR,
             frame[4] * NATIVE_TO_IR,
             frame[5] * NATIVE_TO_IR,
@@ -1068,10 +1089,8 @@ pub(crate) fn revolution_inputs<'a>(
         }
     }
     let mut profiles = HashMap::<String, Vec<Option<u32>>>::new();
-    let mut inputs = HashMap::<
-        String,
-        Vec<Option<(cadmpeg_ir::features::geometry::FinitePoint3, UnitVector3)>>,
-    >::new();
+    let mut inputs =
+        HashMap::<String, Vec<Option<(cadmpeg_ir::units::FinitePoint3, UnitVector3)>>>::new();
     let mut senses = HashMap::<String, Vec<Option<TurnSense>>>::new();
     let mut tail_read = HashSet::<String>::new();
     let mut tail_conflict = HashSet::<String>::new();
@@ -1302,8 +1321,8 @@ pub(crate) fn profile_axis<'a>(
 pub(crate) fn axis_in_plane(
     point: Point3,
     direction: Vector3,
-    origin: cadmpeg_ir::features::geometry::FinitePoint3,
-    normal: cadmpeg_ir::features::geometry::FiniteVector3,
+    origin: cadmpeg_ir::units::FinitePoint3,
+    normal: cadmpeg_ir::units::FiniteVector3,
 ) -> Option<bool> {
     let normal = normal.get();
     let length = normal.norm();
@@ -1417,7 +1436,7 @@ fn profile_roster_construction_axis(
         return None;
     }
     let (Some(origin), Some(direction)) = (
-        cadmpeg_ir::features::geometry::FinitePoint3::new(start),
+        cadmpeg_ir::units::FinitePoint3::new(start),
         UnitVector3::normalized_by_square_sum_division(delta),
     ) else {
         return None;
@@ -1461,7 +1480,7 @@ fn profile_generated_surface_axis(
         axis.origin = origin;
     } else {
         let projection = origin_offset.dot(direction);
-        let projected_origin = cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
+        let projected_origin = cadmpeg_ir::units::FinitePoint3::new(Point3::new(
             axis.origin.x + projection * direction.x,
             axis.origin.y + projection * direction.y,
             axis.origin.z + projection * direction.z,
@@ -1578,7 +1597,7 @@ fn common_generated_surface_axis(surfaces: &[Surface]) -> Option<AxisValue> {
         origin.z - origin_projection * direction_raw.z,
     );
     Some(AxisValue {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
+        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
         direction,
     })
 }
@@ -1942,3 +1961,6 @@ fn bounded_profile_axis_coordinates(
 
 #[cfg(test)]
 mod axes_tests;
+
+#[cfg(test)]
+mod addressed_reference_tests;

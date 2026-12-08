@@ -4,10 +4,10 @@
 use crate::records::identity::Located;
 use crate::records::mesh::{DesignOccurrenceKey, DesignRelaxedGuidText};
 use crate::records::sketch_placement::SketchPlacementMatrix;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::units::UnitVector3;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
 
@@ -152,7 +152,7 @@ pub(crate) enum DesignCircularPatternAxis {
     /// Axis selected through wrappers of one persistent historical topology identity.
     HistoricalEdge {
         /// Referenced wrappers and the offsets of their shared identity.
-        wrappers: cadmpeg_ir::features::selections::NonEmptyMembers<DesignPatternAxisWrapper>,
+        wrappers: cadmpeg_ir::members::NonEmptyMembers<DesignPatternAxisWrapper>,
         /// Persistent ASM identity shared by the wrappers.
         persistent_identity: u64,
         /// Resolved model-space axis, when exact.
@@ -574,7 +574,21 @@ pub(crate) struct DesignRectangularPatternDirection {
     pub(crate) displacement: [FiniteReal; 3],
     /// Byte offset of the first displacement coordinate.
     pub(crate) displacement_offset: u64,
+    /// The entity identity that the tracked entity identity of the selection
+    /// operand stores.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_selection_identity"
+    )]
+    pub(crate) selection_identity: Option<Located<u64>>,
 }
+
+cadmpeg_core::named_optional_field!(
+    deserialize_selection_identity,
+    Located<u64>,
+    "selection_identity"
+);
 
 impl DesignRectangularPatternDirection {
     /// The unit direction of the displacement, before the extent sign applies.
@@ -1261,9 +1275,9 @@ mod tests {
             .unwrap(),
             persistent_identity: 7,
             resolved: resolved.then(|| DesignAxis {
-                origin: cadmpeg_ir::features::geometry::FinitePoint3::new(
-                    cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
-                )
+                origin: cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                    0.0, 0.0, 0.0,
+                ))
                 .unwrap(),
                 direction: cadmpeg_ir::units::UnitVector3::new(cadmpeg_ir::math::Vector3::new(
                     0.0, 0.0, 1.0,
@@ -1497,6 +1511,7 @@ mod tests {
             origin_offset: 0,
             displacement: crate::test_support::reals(displacement),
             displacement_offset: 24,
+            selection_identity: None,
         };
         let wire = |directions| DesignRectangularPatternConstructionWire {
             directions,
@@ -1528,6 +1543,7 @@ mod tests {
                 origin_offset: 0,
                 displacement: crate::test_support::reals(displacement),
                 displacement_offset: 24,
+                selection_identity: None,
             };
         let wire = |directions| {
             let mut wire = DesignRectangularPatternConstructionWire {
@@ -1569,6 +1585,7 @@ mod tests {
             origin_offset: 25,
             displacement: crate::test_support::reals([2.0, 0.0, 0.0]),
             displacement_offset: 49,
+            selection_identity: None,
         }];
         wire.secondary_direction = Some(crate::records::identity::Located {
             value: crate::test_support::reals([0.0, -3.0, 0.0]),

@@ -6,8 +6,8 @@ use crate::design::sketches::{SketchEntity, SketchGeometry};
 use crate::loss::F3dLossCode;
 use crate::records::feature::scope::{DesignParameterScope, DesignScopePayload};
 use crate::records::sketch_geometry::SketchText;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::Point2;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 const STREAM: &str = "f3d:Design/BulkStream.dat";
 const SCOPE: &str = "f3d:Design/BulkStream.dat:scope#12";

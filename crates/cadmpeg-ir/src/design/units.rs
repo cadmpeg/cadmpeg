@@ -17,12 +17,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(transparent)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Unit(pub Vec<UnitFactor>);
 
 /// One factor of a unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct UnitFactor {
     /// The unit symbol.
     pub symbol: UnitSymbol,
@@ -84,7 +86,7 @@ pub enum UnitSymbol {
 
 impl UnitSymbol {
     /// Every unit symbol, in declared order.
-    pub const ALL: [Self; 22] = [
+    pub const ALL: &'static [Self] = &[
         Self::Nm,
         Self::Um,
         Self::Mm,
@@ -213,6 +215,7 @@ pub struct UnitSystem {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ValueKind {
     /// A quantity.
     Quantity(Quantity),
@@ -286,6 +289,7 @@ macro_rules! checked_quantity {
         #[cfg_attr(feature = "schema", derive(JsonSchema))]
         #[serde(into = "f64", try_from = "f64")]
         pub struct $name(f64);
+        one_zero_wrapper!($name);
 
         impl $name {
             /// Admits a value within the quantity's domain. A number has one

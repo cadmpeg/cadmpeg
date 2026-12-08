@@ -8,7 +8,7 @@ use crate::decode::sketch::coordinates::resolved_section_points;
 use crate::feature::definitions::test_support::append_points;
 use crate::feature::definitions::{ScalarLane, VariableType};
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 
 #[test]
 fn section_solver_skamp_identity_and_native_state_preserve_source_semantics() {

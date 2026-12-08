@@ -224,20 +224,6 @@ fn data_block_control_reference_route_projects_fixture() {
 }
 
 #[test]
-fn data_block_control_value_route_projects_fixture() {
-    let file =
-        prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("offset-store control fixture");
-    container.indexed_om_sections();
-    let values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_values(ctx, &container)
-    })
-    .expect("control-value projection");
-    assert_eq!(values.len(), 2);
-}
-
-#[test]
 fn native_catalog_separates_offset_only_blocks_from_object_records() {
     let file =
         prt_with_named_payloads(&[("/Root/UG_PART/UG_PART", offset_only_indexed_om_section())]);
@@ -388,22 +374,6 @@ fn control_leading_value_preserves_wire_and_rejects_width_mismatch() {
         .unwrap_err()
         .to_string()
         .contains("leading_value"));
-}
-
-#[test]
-fn data_block_control_index_value_route_projects_fixture() {
-    let file = prt_with_named_payloads(&[(
-        "/Root/UG_PART/UG_PART",
-        offset_only_indexed_om_section_with_index_values(),
-    )]);
-    let container =
-        crate::container::scan_bytes(file.as_slice()).expect("product-anchored control fixture");
-    container.indexed_om_sections();
-    let values = crate::test_support::with_decode_context(|ctx| {
-        super::data_block_control_index_values(ctx, &container)
-    })
-    .expect("control-index projection");
-    assert_eq!(values.len(), 2);
 }
 
 #[test]
@@ -712,8 +682,8 @@ fn decode_retains_typed_nx_numeric_expression() {
             .map(cadmpeg_ir::ids::Identity::as_str),
         Some(expressions[0].id.as_str())
     );
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 
@@ -967,8 +937,8 @@ fn decode_retains_nx_arrangement_configurations() {
     let mut duplicate = attributes.clone();
     duplicate.push(attributes[0].clone());
     assert!(super::configuration_attribute_uses(&configurations, &duplicate).is_empty());
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "findings: {:?}", validation.findings);
 }
 

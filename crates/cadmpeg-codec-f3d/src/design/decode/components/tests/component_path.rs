@@ -273,3 +273,66 @@ fn a_tag_byte_of_zero_or_one_after_the_counted_references_is_not_the_tagged_run(
         assert!(crate::xref::local_component_path_unadmitted(&bytes, modern));
     }
 }
+
+/// `bytes` with the first untyped reference to `target` replaced by the
+/// typed reference of `type_guid`.
+fn retype(bytes: &[u8], target: u64, type_guid: &str) -> Vec<u8> {
+    let untyped = local_reference(target);
+    let at = bytes
+        .windows(untyped.len())
+        .position(|window| window == untyped.as_slice())
+        .unwrap();
+    let mut typed_reference = vec![1];
+    typed_reference.extend_from_slice(&target.to_le_bytes());
+    typed_reference.extend_from_slice(&36_u32.to_le_bytes());
+    typed_reference.extend_from_slice(type_guid.as_bytes());
+    typed_reference.extend_from_slice(&[0, 0]);
+    let mut typed = bytes.to_vec();
+    typed.splice(at..at + untyped.len(), typed_reference);
+    typed
+}
+
+#[test]
+fn a_typed_element_whose_type_names_the_other_kind_stays_unclassified() {
+    const COMPONENT_TYPE: &str = "E03784ED-5E19-4E14-B9F2-3B07017018CD";
+    const OCCURRENCE_TYPE: &str = "CE2913AA-CFE0-4F04-9102-24424ED3BCFA";
+    let magic = Some(crate::metastream::MODERN_SERIALIZER_MAGIC);
+    let plain = path_carrier(11, &[(10, 1), (11, 2)], translation(0.5));
+    let agreeing = retype(&retype(&plain, 10, COMPONENT_TYPE), 11, OCCURRENCE_TYPE);
+    let disagreeing = retype(&retype(&plain, 10, OCCURRENCE_TYPE), 11, COMPONENT_TYPE);
+    let guid = || {
+        crate::records::mesh::DesignRelaxedGuidText::try_from(
+            "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
+        )
+        .unwrap()
+    };
+    let occurrences = [
+        crate::records::feature::assembly_features::DesignComponentOccurrence::try_new(
+            crate::records::feature::assembly_features::DesignComponentOccurrenceDraft {
+                id: "f3d:Design/BulkStream.dat:design-component-occurrence#0".to_owned(),
+                class_tag: "256".to_owned().try_into().unwrap(),
+                record_index: 11,
+                byte_offset: 0,
+                component_record_index: 10,
+                component_guid: guid(),
+                occurrence_guid: guid().into(),
+                placement:
+                    crate::records::feature::assembly_features::DesignComponentOccurrencePlacement::Base,
+                owner_entity: 4,
+            },
+        )
+        .unwrap(),
+    ];
+    let kinds = |bytes: &[u8]| {
+        let carrier = crate::xref::component_path_carrier(bytes, magic).expect("typed path");
+        let paths = super::super::component_paths("f3d:Design", &occurrences, vec![carrier]);
+        paths[0]
+            .elements
+            .iter()
+            .map(|element| element.kind)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(&plain), [Kind::Component, Kind::Occurrence]);
+    assert_eq!(kinds(&agreeing), [Kind::Component, Kind::Occurrence]);
+    assert_eq!(kinds(&disagreeing), [Kind::Other, Kind::Other]);
+}

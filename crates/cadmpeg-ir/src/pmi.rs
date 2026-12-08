@@ -12,12 +12,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::AssetId;
 use crate::design::dimension::Dimension;
+use crate::design::ids::FeatureId;
 use crate::design::names::NativeName;
 use crate::design::options::NativeOptions;
 use crate::design::parameter::Tolerance;
 use crate::drawings::DrawingId;
-use crate::features::geometry::FinitePoint3;
-use crate::features::FeatureId;
 use crate::ids::{
     BodyId, CurveId, EdgeId, FaceId, Identity, OccurrenceId, PmiId, PointId, ProductDefinitionId,
     SubdId, SurfaceId, VertexId,
@@ -26,6 +25,7 @@ use crate::references::InstanceTarget;
 use crate::scalar::{Angle, Length, NonNegativeLength, PositiveLength};
 use crate::tessellation::TessellationId;
 use crate::transform::Transform;
+use crate::units::FinitePoint3;
 use crate::units::{FiniteVector, NonzeroVector};
 
 pub mod display;

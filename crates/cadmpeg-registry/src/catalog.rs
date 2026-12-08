@@ -587,7 +587,7 @@ mod tests {
     #[cfg(feature = "fcstd")]
     #[test]
     fn an_io_or_resource_error_in_detection_ends_detection() {
-        use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceFailure, ResourceLimit};
+        use cadmpeg_core::decode::{LimitScope, ResourceDimension, ResourceLimit};
         use cadmpeg_core::CodecError;
 
         let catalog = InputCatalog::with_builtins();
@@ -596,15 +596,9 @@ mod tests {
             .err()
             .expect("I/O ends detection");
         assert!(matches!(error, CodecError::Io(_)));
-        let limit = ResourceLimit {
-            scope: LimitScope::Session,
-            dimension: ResourceDimension::InputBytes,
-            reason: ResourceFailure::BudgetExceeded,
-            limit: 4,
-            used: 4,
-            additional: 1,
-            operation: "detect",
-        };
+        let limit =
+            ResourceLimit::budget_exceeded(ResourceDimension::InputBytes, 4, 4, 1, "detect")
+                .with_scope(LimitScope::Session);
         let error = catalog
             .ranked(|_| Err(CodecError::ResourceLimit(limit)))
             .err()

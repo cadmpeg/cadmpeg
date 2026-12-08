@@ -25,6 +25,7 @@ use crate::transform::Transform;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Setup {
     /// The setup's identity.
     pub id: SetupId,
@@ -106,6 +107,7 @@ pub struct Setup {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum JobKind {
     /// Milling.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -130,6 +132,7 @@ pub enum JobKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum AxisClass {
     /// Planar motion.
     Planar,
@@ -148,6 +151,7 @@ pub enum AxisClass {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct WorkpieceSetup {
     /// The design bodies or occurrences of the workpiece.
     pub workpiece: SetSelection,
@@ -171,6 +175,7 @@ pub struct WorkpieceSetup {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum WorkOffset {
     /// The source's explicit default offset.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -188,6 +193,7 @@ pub enum WorkOffset {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum Step {
     /// An operation.
     Operation(OperationId),
@@ -212,6 +218,7 @@ pub enum Step {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct FunctionStep {
     /// The function.
     pub function: NcFunction,
@@ -240,6 +247,7 @@ pub struct FunctionStep {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum NcFunction {
     /// A program stop.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::refuse_value")]
@@ -261,6 +269,7 @@ pub enum NcFunction {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Program {
     /// The program's identity.
     pub id: ProgramId,
@@ -315,6 +324,7 @@ pub struct Program {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ProgramStep {
     /// All of a setup's steps, in their order.
     Setup(SetupId),
@@ -341,6 +351,7 @@ pub enum ProgramStep {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ProgramOutput {
     /// The output file's name.
     #[serde(

@@ -456,7 +456,7 @@ fn operand_list_combine_requires_its_own_offsets() {
         if let DesignScopePayloadMut::Combine(slot) = scope.payload_mut() {
             slot.operation = Some(DesignCombineOperation {
                 form: DesignCombineForm::OperandLists,
-                operation: cadmpeg_ir::features::operation_settings::BooleanKind::Join,
+                operation: crate::records::feature::combine::BooleanKind::Join,
                 operation_offset,
                 keep_tools,
                 keep_tools_offset,
@@ -548,6 +548,7 @@ fn validation_accepts_malformed_rest_with_retained_limits() {
         .design_joint_motions
         .push(DesignJointMotion {
             id: "f3d:Design/BulkStream.dat:design-joint-motion#12".into(),
+            activation: None,
             joint_record_index: 10,
             joint_byte_offset: 0,
             motion_record_index: 12,

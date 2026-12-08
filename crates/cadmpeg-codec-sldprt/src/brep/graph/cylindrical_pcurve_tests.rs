@@ -4,6 +4,11 @@ use super::*;
 use cadmpeg_ir::geometry::analytic::{CylinderSurface, LineCurve};
 use cadmpeg_ir::math::Vector3;
 
+const EPS_PARAMETER: f64 = 1.0e-12;
+const EPS_DERIVATIVE: f64 = 1.0e-12;
+const EPS_COORD: f64 = 1.0e-12;
+const EPS_ANGLE: f64 = 1.0e-12;
+
 fn axial_line_fixture(
     cylinder_origin: Point3,
     radius: f64,
@@ -96,13 +101,13 @@ fn axial_line_fixture(
         points: vec![
             Point::new(
                 start_point,
-                cadmpeg_ir::features::geometry::FinitePoint3::new(trim_start)
+                cadmpeg_ir::units::FinitePoint3::new(trim_start)
                     .expect("a finite position is a point"),
                 None,
             ),
             Point::new(
                 end_point,
-                cadmpeg_ir::features::geometry::FinitePoint3::new(trim_end)
+                cadmpeg_ir::units::FinitePoint3::new(trim_end)
                     .expect("a finite position is a point"),
                 None,
             ),
@@ -120,7 +125,7 @@ fn derive_axial(brep: &mut Brep) {
     )
     .unwrap();
     let mut annotations = AnnotationBuilder::new();
-    derive_cylindrical_pcurves(&ctx, brep, &mut annotations)
+    derive_cylindrical_pcurves(&ctx, None, brep, &mut annotations)
         .expect("cylindrical pcurve derivation");
 }
 
@@ -146,15 +151,15 @@ fn axial_line_pcurve_shares_the_carrier_parameterization() {
     );
     derive_axial(&mut brep);
     let (u, v, du, dv) = line_pcurve(&brep);
-    assert!((u - 0.0).abs() <= 1.0e-12);
-    assert!((v - 2.0).abs() <= 1.0e-12);
-    assert!(du.abs() <= 1.0e-12);
-    assert!((dv - 1.0).abs() <= 1.0e-12);
+    assert!((u - 0.0).abs() <= EPS_PARAMETER);
+    assert!((v - 2.0).abs() <= EPS_PARAMETER);
+    assert!(du.abs() <= EPS_DERIVATIVE);
+    assert!((dv - 1.0).abs() <= EPS_DERIVATIVE);
     for t in [0.0, 0.5, 3.0] {
         let curve_point = Point3::new(5.0, 0.0, 2.0 + t);
         let observed_u = curve_point.y.atan2(curve_point.x);
-        assert!((u + t * du - observed_u).abs() <= 1.0e-12);
-        assert!((v + t * dv - curve_point.z).abs() <= 1.0e-12);
+        assert!((u + t * du - observed_u).abs() <= EPS_PARAMETER);
+        assert!((v + t * dv - curve_point.z).abs() <= EPS_COORD);
     }
 }
 
@@ -171,11 +176,11 @@ fn axial_line_pcurve_keeps_direction_magnitude_and_sign() {
     );
     derive_axial(&mut brep);
     let (u, v, du, dv) = line_pcurve(&brep);
-    assert!((u - std::f64::consts::FRAC_PI_2).abs() <= 1.0e-12);
-    assert!((v - 3.0).abs() <= 1.0e-12);
-    assert!(du.abs() <= 1.0e-12);
+    assert!((u - std::f64::consts::FRAC_PI_2).abs() <= EPS_ANGLE);
+    assert!((v - 3.0).abs() <= EPS_PARAMETER);
+    assert!(du.abs() <= EPS_DERIVATIVE);
     assert!((dv - rate).abs() <= 1.0e-15);
-    assert!((dv + 1.0).abs() > 1.0e-12);
+    assert!((dv + 1.0).abs() > EPS_DERIVATIVE);
 }
 
 #[test]

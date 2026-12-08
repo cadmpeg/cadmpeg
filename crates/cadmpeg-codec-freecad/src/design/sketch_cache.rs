@@ -10,7 +10,7 @@ use super::{
 };
 use crate::native::{ObjectRecord, PropertyRecord};
 use cadmpeg_core::{decode::DecodeContext, CodecError};
-use cadmpeg_ir::{report::loss::LossNote, sketches::SketchEntityId};
+use cadmpeg_ir::{design::ids::SketchEntityId, report::loss::LossNote};
 use std::collections::BTreeSet;
 
 pub(super) struct CachedSketchGeometry {
