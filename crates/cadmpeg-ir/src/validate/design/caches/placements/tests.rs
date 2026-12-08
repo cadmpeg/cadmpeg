@@ -282,6 +282,19 @@ fn a_mirror_result_is_its_seed_reflected_across_the_plane() {
     );
 }
 
+#[test]
+fn an_opposite_hand_result_of_another_definition_is_not_checked() {
+    let mut ir = mirrored(None, translation(9.0, 3.0, 0.0));
+    let mut other = ir.model.product_definitions[0].clone();
+    other.id = id("definition", "opposite");
+    let opposite = other.id.clone();
+    ir.model.product_definitions.push(other);
+    assert_eq!(warnings(&ir, MIRROR), 1);
+    let image = ir.model.occurrences.last_mut().unwrap();
+    image.prototype = opposite;
+    assert_eq!(warnings(&ir, MIRROR), 0);
+}
+
 fn contained(body: Option<Transform>) -> CadIr {
     let mut ir = fixture();
     let part = ir.model.product_definitions[0].id.clone();

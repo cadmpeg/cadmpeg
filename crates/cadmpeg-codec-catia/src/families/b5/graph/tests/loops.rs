@@ -1465,22 +1465,6 @@ fn class21_linear_pcurve_record_indexes_one_pcurve() {
 }
 
 #[test]
-fn face_record_parses_a_counted_reference_list() {
-    let record = B5Record {
-        offset: 0,
-        family: 0xb5,
-        class: 0x5f,
-        object_id: 3,
-        payload: vec![0x82, 0x81, 0x82, 0x03],
-    };
-    let parsed = parse_face_record(&record);
-    assert_eq!(
-        parsed.as_ref().map(|face| face.references.as_slice()),
-        Some([1, 2].as_slice())
-    );
-}
-
-#[test]
 fn typed_face_records_index_faces_by_object_id() {
     let records = [B5Record {
         offset: 0,

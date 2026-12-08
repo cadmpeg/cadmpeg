@@ -28,6 +28,8 @@ use crate::test_support::history::{
     resolved_feature_classes_with_ids, resolved_features_payload_with_names_relation_and_scalar,
 };
 
+const EPS_VALUE: f64 = 1.0e-9;
+
 /// A `Contents/SolidWorks` block whose active configuration is `active`.
 fn active_configuration(active: &str) -> Vec<u8> {
     make_block(
@@ -198,7 +200,7 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
     else {
         panic!("a literal: {literal:#?}");
     };
-    assert!((value.get() - 50.0).abs() < 1e-9);
+    assert!((value.get() - 50.0).abs() < EPS_VALUE);
     assert_eq!(
         *unit,
         Unit(vec![UnitFactor {
@@ -209,7 +211,7 @@ fn a_dimension_another_configuration_stores_apart_is_an_override_of_it() {
     let Some(ParameterValue::Number(cached)) = &literal.value else {
         panic!("a number: {literal:#?}");
     };
-    assert!((cached.get() - 50.0).abs() < 1e-9);
+    assert!((cached.get() - 50.0).abs() < EPS_VALUE);
 
     assert!(!overrides.contains_key(&doubled.id));
     assert_eq!(
@@ -912,6 +914,62 @@ fn a_definition_that_a_lane_states_otherwise_is_named_and_not_stated() {
             "{message}"
         );
     }
+}
+
+/// A block instance restated as entities of its host sketch leaves the timeline and every lane
+/// list built from it: with the instance before `Round1` in each lane, the lanes stay aligned with
+/// the timeline, so the definitions are compared feature by feature (before, a lane one longer
+/// than the timeline indexed past its end).
+#[test]
+fn a_restated_block_instance_leaves_every_lane_with_the_timeline() {
+    use cadmpeg_ir::design::feature::FeatureDefinition;
+    use cadmpeg_ir::design::ids::FeatureId;
+
+    let ir = with_configured_radius("30mm", &[0.025, 0.050, 0.025]);
+    let round = feature_named(&ir, "Round1").clone();
+    let instance = Feature {
+        id: FeatureId::mint("sldprt:model:feature#block-instance").unwrap(),
+        ..round.clone()
+    };
+    let other = Feature {
+        definition: FeatureDefinition {
+            refine: Some(true),
+            ..round.definition.clone()
+        },
+        ..round.clone()
+    };
+    let mut features = vec![instance.clone(), round.clone()];
+    let mut stated =
+        [("Default", &round), ("Large", &other), ("Twin", &round)].map(|(name, feature)| Stated {
+            features: vec![instance.clone(), feature.clone()],
+            ..stated(&ir, name, feature)
+        });
+    let mut active = vec![instance.clone(), round.clone()];
+    let mut inferred = vec![
+        (instance.id.clone(), "definition"),
+        (round.id.clone(), "definition"),
+    ];
+    crate::design_v11::leave_timeline(
+        |feature| feature == &instance.id,
+        &mut features,
+        &mut stated,
+        &mut active,
+        &mut inferred,
+    );
+    assert_eq!(features, std::slice::from_ref(&round));
+    assert!(stated.iter().all(|lane| lane.features.len() == 1));
+    assert_eq!(active, std::slice::from_ref(&round));
+    assert_eq!(inferred, [(round.id.clone(), "definition")]);
+    let message = definitions(&ir, &stated, &crate::design_read::DesignRead::default()).unwrap();
+    let large = format!(
+        "{} in {}",
+        round.id.as_str(),
+        named(&ir, "Large").id.as_str()
+    );
+    assert!(
+        message.starts_with("1 features") && message.ends_with(&large),
+        "{message}"
+    );
 }
 
 /// The message of the note of the features of `ir` that its configurations,

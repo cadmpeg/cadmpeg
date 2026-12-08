@@ -163,6 +163,7 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
             sets
         }
     };
+    lost_groups(source);
     let corner_style = stored
         .sets
         .as_ref()
@@ -180,6 +181,33 @@ pub(super) fn fillet(stored: &DesignFilletScope, source: &mut Source<'_>) -> Fea
         native_options,
         source_settings: NativeOptions::new(),
     }))
+}
+
+/// Reports each group whose every member is a lost edge reference and whose
+/// selection states no edge, so the group selects nothing.
+fn lost_groups(source: &mut Source<'_>) {
+    let lost = source
+        .read
+        .groups(source.scope)
+        .iter()
+        .enumerate()
+        .filter(|(_, group)| {
+            !group.members().is_empty()
+                && group.lost_edge_references.len() == group.members().len()
+                && group.selected.as_ref().is_none_or(|selected| {
+                    selected.slots.is_empty() && selected.member_slots.iter().all(Option::is_none)
+                })
+        })
+        .map(|(ordinal, _)| ordinal)
+        .collect::<Vec<_>>();
+    for ordinal in lost {
+        source.assume(
+            F3dLossCode::FeatureEdgeGroupMembersLost,
+            format!(
+                "Fillet group {ordinal} selects no edge: every member is a lost edge reference"
+            ),
+        );
+    }
 }
 
 /// The weights of the scope that no set names go to its short sets by order.
@@ -376,22 +404,27 @@ fn assume_bevels(stored: &DesignChamferScope, sets: &[BevelSet<'_>], source: &mu
         );
     }
     for set in stored.sets.iter().flat_map(|list| &list.sets) {
-        let chained = sets.iter().any(|bevel| {
-            bevel.chain.is_some()
-                && bevel
-                    .group
-                    .is_some_and(|group| group.record_index == set.group_record_index)
-        });
-        match (set.tangent_chain, chained) {
-            (true, true) => source.assume(
+        let members = sets
+            .iter()
+            .filter_map(|bevel| bevel.group)
+            .find(|group| group.record_index == set.group_record_index)
+            .map(|group| group.members().len());
+        if !treatment_sets::tangent_chain_byte(set) {
+            source.assume(
                 F3dLossCode::ChamferTangentChainAssumed,
                 format_args!(
-                    "the group of set {} is read as the start of the edges that its tangent-chain flag adds (DR-460)",
+                    "the flag byte of set {} is read as its tangent-chain flag and its group as the edges that it treats (DR-460)",
                     set.record_index
                 ),
-            ),
-            (true, false) => source.unstated("the tangent-chain flag of a set"),
-            (false, _) => {}
+            );
+        } else if members.is_some_and(|members| u32::try_from(members) != Ok(set.entry_count)) {
+            source.assume(
+                F3dLossCode::ChamferTangentChainAssumed,
+                format_args!(
+                    "the group of set {} has a member count other than its entry count and is read as the edges that the set treats (DR-460)",
+                    set.record_index
+                ),
+            );
         }
     }
 }

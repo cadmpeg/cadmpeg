@@ -122,6 +122,10 @@ The shell scripts (`*.sh`) need Git Bash and the commands that each script check
 
 ---
 
+## Claiming work
+
+Claim a fix before most of the work is done: open a draft pull request titled with the feature it touches, or comment on the issue. Check open pull requests and issues for the same feature or files first. If one exists, build on it or leave it. When two claims overlap, the lower pull request number wins; the other closes with a link, or folds its extra cases into the first.
+
 ## Pull request checklist
 
 Follow the [pull request template](.github/PULL_REQUEST_TEMPLATE.md) and the local CI gate above. Classify decoder exactness accurately and add CAD fixtures through the corpus donation pipeline or generated fuzz seeds.

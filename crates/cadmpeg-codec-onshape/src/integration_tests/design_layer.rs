@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::reader::id;
 use crate::test_support::fixture;
+use crate::test_support::projection::changed_fixture;
 use crate::test_support::review::{
     cadir_round_trip, decode, design_operation, omitted, validate, wire,
 };
@@ -604,6 +605,121 @@ fn a_tapped_major_diameter_binds_its_owned_parameter() {
 }
 
 #[test]
+fn linear_and_circular_pattern_seed_kinds() {
+    use crate::test_support::review::edit;
+    for (kind, seed, expected) in [
+        ("linearPattern", "PART", "bodies"),
+        ("linearPattern", "FEATURE", "features"),
+        ("linearPattern", "FACE", "faces"),
+        ("circularPattern", "PART", "bodies"),
+        ("circularPattern", "FEATURE", "features"),
+        ("circularPattern", "FACE", "faces"),
+    ] {
+        let bundle = crate::test_support::review::members(&fixture("revolve"), |members| {
+            let state = members["partstudios/studio/bodydetails/1.json"].clone();
+            members.insert("partstudios/studio/bodydetails/2.json".into(), state);
+        });
+        let bytes = edit(&bundle, |path, value| {
+            if path.ends_with("bodydetails/index.json") {
+                value.as_array_mut().unwrap().push(json!(2));
+            }
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMFeature-134", "featureId":"Pattern", "name":"Pattern",
+            "featureType":kind, "parameters":[
+                {"parameterId":"patternType","value":seed},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"entities","queries":[{"deterministicIds":["body"]}]},
+                {"parameterId":"faces","queries":[{"deterministicIds":["face"]}]},
+                {"parameterId":"instanceFunction","featureIds":["Ring"]},
+                {"parameterId":"axis","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"direction","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"distance","expression":"8 mm"},
+                {"parameterId":"angle","expression":"360 deg"},
+                {"parameterId":"equalSpace","value":true},
+                {"parameterId":"instanceCount","expression":"3"}
+            ]}));
+            value["rollbackIndex"] = json!(3);
+        });
+        let result = decode(&bytes);
+        let op = design_operation(result.ir(), "Pattern");
+        assert_eq!(
+            op["kind"],
+            "pattern",
+            "{kind} {seed}: {:?}",
+            result.report().losses
+        );
+        assert_eq!(op["value"]["seeds"]["kind"], expected);
+        if kind == "circularPattern" {
+            assert_eq!(
+                op["value"]["layout"]["value"]["angular"]["spacing"]["kind"],
+                "fit"
+            );
+        }
+        validate(result);
+    }
+}
+
+#[test]
+fn horizontal_and_vertical_between_points_state_two_points_and_never_invalidate_the_model() {
+    let bytes = changed_fixture(&fixture("plate-fillet"), |response| {
+        response["features"][0]["entities"]
+            .as_array_mut()
+            .unwrap()
+            .extend([
+                json!({"btType":"BTMSketchPoint-158","entityId":"mid","x":0.010,"y":0.004}),
+                json!({"btType":"BTMSketchPoint-158","entityId":"peer","x":0.010,"y":0.020}),
+            ]);
+        let origin =
+            json!([{"btType":"BTMIndividualQuery-138","queryString":"","deterministicIds":["IB"]}]);
+        response["features"][0]["constraints"] = json!([
+            {"constraintType":"HORIZONTAL","entityId":"mid.snap-origin","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"externalSecond","queries":origin}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-peer","parameters":[
+                {"parameterId":"localFirst","value":"mid"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"VERTICAL","entityId":"mid.snap-lone","parameters":[
+                {"parameterId":"localFirst","value":"mid"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-and-point","parameters":[
+                {"parameterId":"localFirst","value":"line0"},
+                {"parameterId":"localSecond","value":"peer"}]},
+            {"constraintType":"HORIZONTAL","entityId":"line-only","parameters":[
+                {"parameterId":"localFirst","value":"line0"}]}
+        ]);
+    });
+    let result = decode(&bytes);
+    let wire = wire(&result);
+    let relation = |native: &str| {
+        wire["design"]["sketch_constraints"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["id"] == id("constraint", &format!("Base sketch/{native}")))
+            .unwrap()["relation"]
+            .clone()
+    };
+    let mid = id("entity", "Base sketch/mid");
+    let peer = id("entity", "Base sketch/peer");
+    assert_eq!(
+        relation("mid.snap-origin"),
+        json!({"kind":"horizontal","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"frame","value":"origin"}}})
+    );
+    assert_eq!(
+        relation("mid.snap-peer"),
+        json!({"kind":"vertical","value":{"a":{"kind":"entity","value":mid},
+            "b":{"kind":"entity","value":peer}}})
+    );
+    assert_eq!(relation("mid.snap-lone")["kind"], "native");
+    assert_eq!(relation("line-and-point")["kind"], "native");
+    assert_eq!(relation("line-only")["kind"], "horizontal");
+    validate(result);
+}
+
+#[test]
 fn a_variable_value_no_parameter_drives_is_a_named_loss() {
     let bytes = crate::test_support::projection::with_variables(
         &fixture("plate-fillet"),
@@ -639,4 +755,103 @@ fn a_variable_value_no_parameter_drives_is_a_named_loss() {
         .message
         .starts_with("spacing uses Part Studio variables"));
     validate(result);
+}
+
+#[test]
+fn linear_pattern_directions_and_unprojected_controls() {
+    use crate::test_support::review::edit;
+    for (direction, both, extra) in [
+        ("directionOne", false, None),
+        ("direction", false, None),
+        ("directionOne", true, None),
+        (
+            "directionOne",
+            false,
+            Some(json!({"parameterId":"skipInstances","value":true})),
+        ),
+        (
+            "directionOne",
+            false,
+            Some(json!({"parameterId":"skippedInstances","value":[[1,0]]})),
+        ),
+        (
+            "directionOne",
+            false,
+            Some(json!({"parameterId":"fullFeaturePattern","value":true})),
+        ),
+    ] {
+        let bundle = crate::test_support::review::members(&fixture("revolve"), |members| {
+            let state = members["partstudios/studio/bodydetails/1.json"].clone();
+            members.insert("partstudios/studio/bodydetails/2.json".into(), state);
+        });
+        let bytes = edit(&bundle, |path, value| {
+            if path.ends_with("bodydetails/index.json") {
+                value.as_array_mut().unwrap().push(json!(2));
+            }
+            if !path.ends_with("features.json") {
+                return;
+            }
+            value["features"].as_array_mut().unwrap().push(json!({
+            "btType":"BTMFeature-134", "featureId":"Pattern", "name":"Pattern",
+            "featureType":"linearPattern", "parameters":[
+                {"parameterId":"patternType","value":"PART"},
+                {"parameterId":"operationType","value":"NEW"},
+                {"parameterId":"entities","queries":[{"deterministicIds":["body"]}]},
+                {"parameterId":"faces","queries":[{"deterministicIds":["face"]}]},
+                {"parameterId":"instanceFunction","featureIds":["Ring"]},
+                {"parameterId":"axis","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":direction,"queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"hasSecondDir","value":true},
+                {"parameterId":"directionTwo","queries":[{"deterministicIds":["axis"]}]},
+                {"parameterId":"distanceTwo","expression":"12 mm"},
+                {"parameterId":"instanceCountTwo","expression":"2"},
+                {"parameterId":"distance","expression":"8 mm"},
+                {"parameterId":"angle","expression":"360 deg"},
+                {"parameterId":"equalSpace","value":true},
+                {"parameterId":"instanceCount","expression":"3"}
+            ]}));
+            let parameters = value["features"][2]["parameters"].as_array_mut().unwrap();
+            if both {
+                parameters.push(
+                    json!({"parameterId":"direction","queries":[{"deterministicIds":["missing"]}]}),
+                );
+            }
+            if let Some(parameter) = extra.clone() {
+                parameters.push(parameter);
+            }
+            value["rollbackIndex"] = json!(3);
+        });
+        let result = decode(&bytes);
+        let op = design_operation(result.ir(), "Pattern");
+        assert_eq!(op["kind"], "pattern", "{:?}", result.report().losses);
+        let layout = &op["value"]["layout"]["value"];
+        for (key, count, pitch) in [("first", 3, 8.0), ("second", 2, 12.0)] {
+            assert_eq!(
+                layout[key]["direction"]["resolved"],
+                json!({"x":0.0,"y":1.0,"z":0.0})
+            );
+            assert_eq!(
+                layout[key]["run"]["spacing"],
+                json!({
+                    "kind":"pitch",
+                    "value":{
+                        "count":{"kind":"literal","value":count},
+                        "pitch":{"kind":"literal","value":pitch}
+                    }
+                })
+            );
+        }
+        assert!(!result.report().losses.iter().any(|loss| {
+            crate::loss::OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                && loss.message.starts_with(&format!("parameter {direction} "))
+        }));
+        if let Some(parameter) = extra {
+            let key = parameter["parameterId"].as_str().unwrap();
+            assert!(result.report().losses.iter().any(|loss| {
+                crate::loss::OnshapeLossCode::DesignParameterUnprojected.matches(loss)
+                    && loss.message.starts_with(&format!("parameter {key} "))
+            }));
+        }
+        validate(result);
+    }
 }

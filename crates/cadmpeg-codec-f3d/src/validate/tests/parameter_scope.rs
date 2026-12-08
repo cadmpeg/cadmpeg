@@ -548,6 +548,7 @@ fn validation_accepts_malformed_rest_with_retained_limits() {
         .design_joint_motions
         .push(DesignJointMotion {
             id: "f3d:Design/BulkStream.dat:design-joint-motion#12".into(),
+            activation: None,
             joint_record_index: 10,
             joint_byte_offset: 0,
             motion_record_index: 12,
@@ -557,6 +558,8 @@ fn validation_accepts_malformed_rest_with_retained_limits() {
                 offset: 150,
             }],
             entry_words: Vec::new(),
+            lane_limits: Vec::new(),
+            lanes_malformed: false,
             limits: Some(DesignJointLimitLanes {
                 flags_offset: 42,
                 first_flag: 1,
