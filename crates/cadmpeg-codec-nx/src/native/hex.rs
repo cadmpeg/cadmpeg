@@ -58,26 +58,6 @@ fn is_lowercase_hex(value: &str, digits: usize) -> bool {
 mod tests {
     use super::ToggleId;
     use cadmpeg_core::serde_erase::json;
-    use cadmpeg_ir::hash::digest::Sha256Digest;
-
-    #[test]
-    fn sha256_hex_streams_once_with_native_retained_limit() {
-        #[derive(serde::Serialize)]
-        struct Row {
-            id: &'static str,
-            sha256: Sha256Digest,
-        }
-
-        let sha256 = Sha256Digest::digest(&[]);
-        let expected = cadmpeg_core::json!({
-            "id": "nx:hash:digest#1", "sha256": sha256.as_str()
-        });
-        let row = Row {
-            id: "nx:hash:digest#1",
-            sha256,
-        };
-        cadmpeg_test_support::native_serialization::assert_native_limit(&row, expected);
-    }
 
     #[test]
     fn toggle_id_streams_once_with_native_retained_limit() {

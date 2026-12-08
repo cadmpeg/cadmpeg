@@ -37,7 +37,10 @@ const ORIGIN_TOLERANCE: f64 = 1e-9;
 const ASSEMBLY_DATUMS: usize = 1;
 const ASSEMBLY_PRODUCT: usize = 18;
 const ASSEMBLY_INCLUSIONS: usize = 20;
-const ASSEMBLY_RELATION_LISTS: [usize; 3] = [21, 22, 23];
+/// The list of `DESIGNMATING` entities, the assembly constraints.
+const ASSEMBLY_CONSTRAINTS: usize = 21;
+/// The two lists after the constraints, which no specimen fills.
+const ASSEMBLY_RELATION_LISTS: [usize; 2] = [22, 23];
 const ASSEMBLY_CONFIGURATIONS: usize = 25;
 const ASSEMBLY_ACTIVE: usize = 26;
 
@@ -93,6 +96,8 @@ impl Usual {
 /// profile, the origin datums, and the approval records. An entity of another
 /// name is reported as unread.
 const KNOWN_ENTITIES: &[&str] = &[
+    "ANGLEMATEOPERATION",
+    "ANGLEPARAMETER",
     "ANGLEUV",
     "APPLICATION_CONTEXT",
     "APPLICATION_PROTOCOL_DEFINITION",
@@ -111,6 +116,8 @@ const KNOWN_ENTITIES: &[&str] = &[
     "CC_DESIGN_DATE_AND_TIME_ASSIGNMENT",
     "CC_DESIGN_PERSON_AND_ORGANIZATION_ASSIGNMENT",
     "CC_DESIGN_SECURITY_CLASSIFICATION",
+    "COINCIDENTMATEOPERATION",
+    "CONCENTRICMATEOPERATION",
     "COORDINATED_UNIVERSAL_TIME_OFFSET",
     "DATE_AND_TIME",
     "DATE_TIME_ROLE",
@@ -119,6 +126,7 @@ const KNOWN_ENTITIES: &[&str] = &[
     "DESIGNASSEMBLYSTATECONTEXT",
     "DESIGNAXISOPERATION",
     "DESIGNINCLUSION",
+    "DESIGNMATING",
     "DESIGNMEMBER",
     "DESIGNPLANEOPERATION",
     "DESIGNPOINTOPERATION",
@@ -129,6 +137,8 @@ const KNOWN_ENTITIES: &[&str] = &[
     "DESIGNWORKSPACE",
     "DESIGN_CONTEXT",
     "DIRECTION",
+    "DISTANCEMATEOPERATION",
+    "DOUBLEPARAMETER",
     "FONTDESCRIPTION",
     "FONTDESCRIPTIONPAIR",
     "HATCHPATTERN",
@@ -141,6 +151,7 @@ const KNOWN_ENTITIES: &[&str] = &[
     "MEASUREMENTFORMATPAIR",
     "MEASUREMENTSEGMENTFORMAT",
     "MECHANICAL_CONTEXT",
+    "OPERATIONTARGETPROXY",
     "ORGANIZATION",
     "PARAMETERTABLE",
     "PERSON",
@@ -159,6 +170,7 @@ const KNOWN_ENTITIES: &[&str] = &[
     "SECURITY_CLASSIFICATION",
     "SECURITY_CLASSIFICATION_LEVEL",
     "STRINGVALUEPAIR",
+    "TOPOLOGYSIGNATURE",
     "VECTOR",
 ];
 
@@ -222,12 +234,121 @@ pub(crate) struct Inclusion {
 /// One `DESIGNASSEMBLYCONFIGURATION`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Configuration {
+    pub(crate) id: u32,
     pub(crate) name: String,
+    /// The position that attribute 1 states, or `None` where it is no
+    /// non-negative integer.
+    pub(crate) position: Option<u32>,
     /// The suppressed inclusions.
     pub(crate) suppressed: BTreeSet<u32>,
     /// The hidden members.
     pub(crate) hidden: BTreeSet<u32>,
 }
+
+/// The kinds of mate operation that the reader maps, each named by its entity
+/// and stating its own integer at attribute 7.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MateKind {
+    /// `COINCIDENTMATEOPERATION`, the integer 1.
+    Coincident,
+    /// `DISTANCEMATEOPERATION`, the integer 2.
+    Distance,
+    /// `CONCENTRICMATEOPERATION`, the integer 4.
+    Concentric,
+    /// `ANGLEMATEOPERATION`, the integer 8.
+    Angle,
+}
+
+impl MateKind {
+    /// The kind that an entity name states, and the integer it states.
+    fn of(entity: &str) -> Option<(Self, i64)> {
+        Some(match entity {
+            "COINCIDENTMATEOPERATION" => (Self::Coincident, 1),
+            "DISTANCEMATEOPERATION" => (Self::Distance, 2),
+            "CONCENTRICMATEOPERATION" => (Self::Concentric, 4),
+            "ANGLEMATEOPERATION" => (Self::Angle, 8),
+            _ => return None,
+        })
+    }
+
+    /// The word for the kind in a loss.
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Coincident => "coincident",
+            Self::Distance => "distance",
+            Self::Concentric => "concentric",
+            Self::Angle => "angle",
+        }
+    }
+}
+
+/// One operand of a constraint: an `OPERATIONTARGETPROXY`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Target {
+    /// The `DESIGNMEMBER` that holds the referenced component (attribute 0).
+    pub(crate) member: u32,
+    /// The text of the `TOPOLOGYSIGNATURE` (attribute 1): the GUID of a datum
+    /// of the component, or the face record of a face.
+    pub(crate) signature: String,
+}
+
+/// One `DESIGNMATING` and the mate operation it names.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Constraint {
+    pub(crate) id: u32,
+    /// The name of the constraint (attribute 0 of the `DESIGNMATING`).
+    pub(crate) name: String,
+    pub(crate) kind: MateKind,
+    /// The first operand (attribute 1 of the operation).
+    pub(crate) first: Target,
+    /// The operands of the list at attribute 2 of the operation.
+    pub(crate) others: Vec<Target>,
+    /// The logicals at attributes 3 to 6 and 8 of the operation, which the
+    /// joint does not carry.
+    pub(crate) flags: [bool; 5],
+    /// The integer at attribute 7 when it is not the one the entity name
+    /// states.
+    pub(crate) odd_code: Option<i64>,
+    /// The stated value: the distance in millimetres of a distance mate, the
+    /// angle in radians of an angle mate.
+    pub(crate) value: Option<f64>,
+}
+
+/// The kinds of datum that a component names by GUID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DatumKind {
+    Axis,
+    Plane,
+    Point,
+}
+
+impl DatumKind {
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Self::Axis => "axis",
+            Self::Plane => "plane",
+            Self::Point => "point",
+        }
+    }
+}
+
+/// One origin datum of a component, in the frame of the component.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Datum {
+    pub(crate) kind: DatumKind,
+    /// The point of an axis or a point, a point of a plane, in millimetres.
+    pub(crate) origin: [f64; 3],
+    /// The direction of an axis, the normal of a plane.
+    pub(crate) direction: [f64; 3],
+    /// The reference direction of a plane, when the entity states one.
+    pub(crate) reference: Option<[f64; 3]>,
+    /// The name of the face of the part that the datum is, where the part
+    /// names it. An origin datum has none.
+    pub(crate) name: Option<cadmpeg_ir::design::names::TopoName>,
+}
+
+/// The datums of a component, by upper-case GUID.
+pub(crate) type Datums = BTreeMap<String, Datum>;
 
 /// The assembly records of one `STEP_DATA` stream.
 #[derive(Debug, Default)]
@@ -238,6 +359,8 @@ pub(crate) struct Assembly {
     pub(crate) product_version: Option<String>,
     pub(crate) inclusions: Vec<Inclusion>,
     pub(crate) configurations: Vec<Configuration>,
+    /// The constraints of the assembly, in list order.
+    pub(crate) constraints: Vec<Constraint>,
     /// The index of the active configuration.
     pub(crate) active: Option<usize>,
     /// The instances of each entity name that the reader does not know.
@@ -378,10 +501,184 @@ fn configuration(part: &Part21, id: u32) -> Option<Configuration> {
         Some(record.arg(index)?.refs()?.into_iter().collect())
     };
     Some(Configuration {
+        id,
         name: record.arg(0)?.as_str()?.to_owned(),
+        position: record
+            .arg(1)
+            .and_then(Value::as_int)
+            .and_then(|position| u32::try_from(position).ok()),
         suppressed: set(8)?,
         hidden: set(9)?,
     })
+}
+
+fn target(part: &Part21, id: u32) -> Option<Target> {
+    let proxy = part.of(id, "OPERATIONTARGETPROXY")?;
+    let member = proxy.arg(0)?.as_ref()?;
+    part.of(member, "DESIGNMEMBER")?;
+    let signature = part
+        .of(proxy.arg(1)?.as_ref()?, "TOPOLOGYSIGNATURE")?
+        .arg(0)?
+        .as_str()?
+        .to_owned();
+    Some(Target { member, signature })
+}
+
+/// The mate that a `DESIGNMATING` names, or why it does not read.
+fn constraint(part: &Part21, id: u32) -> Result<Constraint, String> {
+    let unread = |what: &str| format!("#{id} is not a DESIGNMATING with {what}");
+    let mating = part
+        .of(id, "DESIGNMATING")
+        .ok_or_else(|| format!("#{id} is not a DESIGNMATING"))?;
+    let name = mating
+        .arg(0)
+        .and_then(Value::as_str)
+        .ok_or_else(|| unread("a name"))?
+        .to_owned();
+    let operation = mating
+        .arg(1)
+        .and_then(Value::as_ref)
+        .and_then(|operation| part.get(operation))
+        .ok_or_else(|| unread("an operation"))?;
+    let (kind, code) = MateKind::of(&operation.name).ok_or_else(|| {
+        format!(
+            "#{id} names the operation {}, which is no mate operation of the specimens",
+            operation.name
+        )
+    })?;
+    let first = operation
+        .arg(1)
+        .and_then(Value::as_ref)
+        .and_then(|target_id| target(part, target_id))
+        .ok_or_else(|| unread("a first operand"))?;
+    let others = operation
+        .arg(2)
+        .and_then(Value::refs)
+        .and_then(|ids| {
+            ids.into_iter()
+                .map(|target_id| target(part, target_id))
+                .collect::<Option<Vec<_>>>()
+        })
+        .ok_or_else(|| unread("a list of operands"))?;
+    let mut flags = [false; 5];
+    for (flag, index) in flags.iter_mut().zip([3, 4, 5, 6, 8]) {
+        *flag = operation
+            .arg(index)
+            .and_then(Value::as_logical)
+            .ok_or_else(|| unread("the logicals of a mate operation"))?;
+    }
+    let stated = operation.arg(7).and_then(Value::as_int);
+    let odd_code = match stated {
+        Some(stated) if stated == code => None,
+        Some(stated) => Some(stated),
+        None => return Err(unread("an integer at attribute 7")),
+    };
+    let value = match kind {
+        MateKind::Distance => Some(
+            operation
+                .arg(9)
+                .and_then(Value::as_ref)
+                .and_then(|parameter| part.of(parameter, "DOUBLEPARAMETER"))
+                .and_then(|parameter| parameter.arg(11))
+                .and_then(Value::as_real)
+                .filter(|value| value.is_finite())
+                .map(|value| value * MM_PER_UNIT)
+                .ok_or_else(|| unread("a DOUBLEPARAMETER at attribute 9"))?,
+        ),
+        MateKind::Angle => Some(
+            operation
+                .arg(9)
+                .and_then(Value::as_ref)
+                .and_then(|parameter| part.of(parameter, "ANGLEPARAMETER"))
+                .and_then(|parameter| parameter.arg(11))
+                .and_then(Value::as_ref)
+                .and_then(|angle| part.of(angle, "ANGLEUV"))
+                .and_then(|angle| angle.arg(0))
+                .and_then(Value::as_real)
+                .filter(|value| value.is_finite())
+                .ok_or_else(|| unread("an ANGLEPARAMETER at attribute 9"))?,
+        ),
+        MateKind::Coincident | MateKind::Concentric => None,
+    };
+    Ok(Constraint {
+        id,
+        name,
+        kind,
+        first,
+        others,
+        flags,
+        odd_code,
+        value,
+    })
+}
+
+/// The origin datums of a component: the entities that attribute 1 of its
+/// `DESIGNPART` or `DESIGNASSEMBLY` lists, named by the GUIDs of the list at
+/// attribute 2, which hold the same positions.
+pub(crate) fn datums(part: &Part21) -> Datums {
+    let mut out = Datums::new();
+    let Some(root) = part
+        .instances
+        .values()
+        .find(|instance| instance.name == "DESIGNPART" || instance.name == "DESIGNASSEMBLY")
+    else {
+        return out;
+    };
+    let (Some(ids), Some(guids)) = (
+        root.arg(ASSEMBLY_DATUMS).and_then(Value::refs),
+        root.arg(2).and_then(Value::as_list),
+    ) else {
+        return out;
+    };
+    for (id, guid) in ids.into_iter().zip(guids) {
+        let Some(guid) = guid.as_str().filter(|guid| !guid.is_empty()) else {
+            continue;
+        };
+        let Some(datum) = datum(part, id) else {
+            continue;
+        };
+        out.insert(guid.to_ascii_uppercase(), datum);
+    }
+    out
+}
+
+fn datum(part: &Part21, id: u32) -> Option<Datum> {
+    let record = part.get(id)?;
+    let point = |id: u32| {
+        vector(part, id, "CARTESIAN_POINT").map(|point| point.map(|value| value * MM_PER_UNIT))
+    };
+    let direction = |id: u32| vector(part, id, "DIRECTION");
+    match record.name.as_str() {
+        "DESIGNPRIMARYAXIS" => {
+            let axis = part.of(record.arg(2)?.as_ref()?, "AXIS1_PLACEMENT")?;
+            Some(Datum {
+                kind: DatumKind::Axis,
+                origin: point(axis.arg(1)?.as_ref()?)?,
+                direction: direction(axis.arg(2)?.as_ref()?)?,
+                reference: None,
+                name: None,
+            })
+        }
+        "DESIGNPRIMARYPLANE" => {
+            let plane = part.of(record.arg(2)?.as_ref()?, "PLANE")?;
+            let frame = part.of(plane.arg(1)?.as_ref()?, "AXIS2_PLACEMENT_3D")?;
+            Some(Datum {
+                kind: DatumKind::Plane,
+                origin: point(frame.arg(1)?.as_ref()?)?,
+                direction: direction(frame.arg(2)?.as_ref()?)?,
+                reference: frame.arg(3).and_then(Value::as_ref).and_then(direction),
+                name: None,
+            })
+        }
+        "DESIGNPRIMARYPOINT" => Some(Datum {
+            kind: DatumKind::Point,
+            origin: point(record.arg(2)?.as_ref()?)?,
+            direction: [0.0; 3],
+            reference: None,
+            name: None,
+        }),
+        _ => None,
+    }
 }
 
 /// The `Default Units` string of the profile of the workspace.
@@ -547,6 +844,27 @@ pub(crate) fn read(part: &Part21) -> Result<Assembly, CodecError> {
                 "inclusion #{} lists {} member(s) that are not a DESIGNMEMBER of the Alibre schema",
                 inclusion.id, inclusion.unreadable_members
             ));
+        }
+    }
+    // A list that is missing or null states no constraint.
+    if let Some(list) = root
+        .arg(ASSEMBLY_CONSTRAINTS)
+        .filter(|value| value.as_list().is_some())
+    {
+        match list.refs() {
+            Some(ids) => {
+                for id in ids {
+                    match constraint(part, id) {
+                        Ok(constraint) => assembly.constraints.push(constraint),
+                        Err(reason) => assembly
+                            .unreadable
+                            .push(format!("{reason}; it states no joint")),
+                    }
+                }
+            }
+            None => assembly.unreadable.push(
+                "the constraint list of the DESIGNASSEMBLY entity holds a non-reference".to_owned(),
+            ),
         }
     }
     assembly.default_units = default_units(part);
