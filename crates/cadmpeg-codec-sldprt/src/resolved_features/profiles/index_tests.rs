@@ -1,7 +1,7 @@
 use super::{markers_by_owner, only_enclosed, NodePositions};
 use crate::design_read::nodes::{Node, Role};
 use crate::records::{SketchInputEntity, SketchInputKind};
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 
 fn feature(position: usize, native_ref: Option<String>) -> Node {
     Node {

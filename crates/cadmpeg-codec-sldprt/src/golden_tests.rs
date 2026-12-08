@@ -24,6 +24,8 @@ use cadmpeg_test_support::roundtrip::{
 
 use super::SldprtCodec;
 
+const EPS_SAME_POINT: f64 = 1.0e-9;
+
 /// Extension of the committed fixture inputs.
 const FIXTURE_EXTENSION: &str = "sldprt";
 
@@ -494,7 +496,7 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
                         returned.iter().zip(&moved).enumerate()
                     {
                         assert!(
-                            (returned - moved).abs() <= 1.0e-9,
+                            (returned - moved).abs() <= EPS_SAME_POINT,
                             "fixture `{name}`: blind depth {index} came back as {returned} rather than \
                              {moved}; the edit was dropped"
                         );
@@ -532,7 +534,7 @@ fn edited_blind_depth_is_written_over_the_stored_brep_and_named() {
 }
 
 /// Every design parameter `Depth` of `ir`, with its value.
-fn depths(ir: &cadmpeg_ir::CadIr) -> Vec<(cadmpeg_ir::features::ParameterId, f64)> {
+fn depths(ir: &cadmpeg_ir::CadIr) -> Vec<(cadmpeg_ir::design::ids::ParameterId, f64)> {
     ir.design
         .parameters
         .iter()

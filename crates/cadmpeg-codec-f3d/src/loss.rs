@@ -30,10 +30,12 @@ pub(crate) enum F3dLossCode {
     /// The `AssetSettings` direction pair is neither the Y-up nor the Z-up
     /// form, or its two copies differ; the document states no up axis.
     SettingsUpAxisUnrecognized,
-    /// Record 0 is present in a design stream but is not a whole
-    /// `AssetSettings` record of the 494-byte type-17 form, or holds another
-    /// key; the document states no up axis.
+    /// Record 0 is present in a design stream but closes no `AssetSettings`
+    /// form and holds no agreeing stored pairs at the offsets of the 494-byte
+    /// form, or holds another key; the document states no up axis.
     SettingsUpAxisRecordUnreadable,
+    /// Saved scene visibility names retain their native display state.
+    SceneVisibilityNative,
     DraftPartingControlsPartial,
     DraftNeutralAnchorAssumed,
     ContourVectorOwnerDistanceRoleAssumed,
@@ -110,6 +112,9 @@ pub(crate) enum F3dLossCode {
     /// Planar sketch-curve tails with two opaque bytes read a u32 lane of `1`
     /// as construction geometry.
     SketchCurveTailConstructionAssumed,
+    /// Elliptical sketch curves keep their tail unread and are read as
+    /// profile geometry.
+    SketchEllipseConstructionAssumed,
     /// A Chamfer's non-face group is read as its edge group despite its role.
     ChamferEdgeRoleAssumed,
     /// A fixed Chamfer scalar is applied to the face-role groups beside the
@@ -183,6 +188,8 @@ pub(crate) enum F3dLossCode {
     LocalOccurrenceEnvelopeSuperseded,
     /// A registered unnamed local occurrence has an unresolved envelope.
     LocalOccurrenceEnvelopeNative,
+    /// A hidden path retains carriers without neutral occurrence bindings.
+    OccurrenceVisibilityNative,
     /// A component-path record with only local elements matches no admitted
     /// local path form.
     LocalComponentPathNative,
@@ -273,6 +280,8 @@ pub(crate) enum F3dLossCode {
     DecalPlacementLayoutAssumed,
     /// A Decal placement record stores a normal outside the direction of `U x V` and its opposite.
     DecalPlacementNormalAssumed,
+    /// A Decal placement is read with its image unreflected from the side that the stored normal points away from, or with a set flag byte after `V` as a reversed image axis.
+    DecalPlacementOrientationAssumed,
     DecalImageUnresolved,
     DecalDefinitionUnresolved,
     /// A body-override appearance replaced a different appearance that the body's material assignment names; the override is assumed to take precedence.
@@ -359,7 +368,7 @@ pub(crate) enum F3dLossCode {
     FeatureBoxSupportFrameAssumed,
     FeatureBoxSupportFlagsAssumed,
     /// Sheet-metal base flanges projected with their stored thickness copy because
-    /// their rule states no thickness.
+    /// no resolved rule states a thickness that gives a finite length.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
     /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
@@ -457,6 +466,8 @@ pub(crate) enum F3dLossCode {
     DesignSketchRelationNative,
     /// Sketch entities with no planar curve state their native kind.
     DesignSketchEntityNative,
+    /// Body ownership outside a sketch group scope stays in the model.
+    DesignScopeBodyUnspanned,
     /// Sketch dimensions that bind no design parameter of their scope state
     /// the stored value of their parameter record, or no value.
     DesignSketchDimensionUnbound,
@@ -495,6 +506,9 @@ pub(crate) enum F3dLossCode {
     /// The evaluations of a timeline's states hold a current body that lies
     /// in no model blob with a history as the current geometry does.
     HistoryStateBodyInherited,
+    /// The evaluations of the root timeline's states of a `.f3z` archive hold
+    /// a current body of another member as the current geometry does.
+    HistoryStateMemberBodyInherited,
     /// An evaluation keeps the current state's name of an entity whose
     /// record it changes.
     HistoryStateNameInherited,
@@ -560,6 +574,9 @@ pub(crate) enum F3dLossCode {
     SketchOwnerConflict,
     /// One sketch relation has an unresolved owning Design entity.
     SketchRelationOwnerUnresolved,
+    /// Sketch relations store `1` in their final byte; their members, mask
+    /// and return order are read as for `0`.
+    SketchRelationFinalByteAssumed,
     /// Decoded sketch curves have no neutral sketch entity.
     SketchCurveUnprojected,
     /// Decoded sketch surfaces have no neutral spatial sketch entity.
@@ -580,6 +597,9 @@ pub(crate) enum F3dLossCode {
     SketchCurveUnprofiled,
     /// A sketch curve outside every closed profile loop bounds a region an Extrude selects.
     SketchCurveUnprofiledSelected,
+    /// Conic sketch curves keep their construction state unread and are read as
+    /// profile geometry.
+    SketchConicConstructionAssumed,
     /// A sketch curve outside whole-entity loops bounds a closed planar region.
     SketchCurveRegionBoundary,
     /// Design dimension parameters have no parameter-backed sketch constraint.
@@ -639,6 +659,7 @@ pub(crate) enum F3dLossCode {
     FeatureProfileCoincidentBoundaryAssumed,
     FeatureProfileCrossingRunsAssumed,
     FeatureProfilePartialEntryAssumed,
+    FeatureProfileArcBridgeAssumed,
     /// Extrude profile selections matched a counted member to an edge of
     /// coincident curves by the direction of the curve it names.
     /// Extrude profile selections joined stored loops to faces through the assumed reading of their first entry operand.
@@ -708,6 +729,7 @@ pub(crate) enum F3dLossCode {
     FeatureScaleMatrixWordAssumed,
     FeatureScaleUnlistedGroupsAssumed,
     FeatureWorkAxisRuleUnassigned,
+    FeatureWorkAxisNormalAtPointRolesAssumed,
     FeatureWorkAxisEndpointToleranceAssumed,
     FeatureWorkAxisNonzeroParametersSolvedAssumed,
     FeatureWorkAxisPartialCarrierSolvedAssumed,
@@ -884,6 +906,8 @@ pub(crate) enum F3dLossCode {
 
     /// A typed occurrence placement failed its frame grammar.
     XrefPlacementUndecoded,
+    /// A compact legacy carrier states only the insertion frame, which is taken as its pose.
+    XrefPlacementPoseUnstated,
     /// An external reference has no admitted occurrence placement.
     XrefOccurrenceUnplaced,
     /// An external reference keeps the identity fallback without placement proof.
@@ -933,6 +957,10 @@ pub(crate) enum F3dLossCode {
     /// carriers all name an expanded occurrence and none names this carrier;
     /// the reference frame of that matrix is assumed.
     LocalOccurrenceObjectPreludeAssumed,
+    /// An object-prelude carrier with the one-byte ordinal prefix value `1`
+    /// is placed by the rules of the zero prefix; the meaning of that value
+    /// is assumed.
+    LocalOccurrenceOrdinalPrefixOneAssumed,
     /// A nested occurrence that only some placements of its definition hold
     /// is owned by the definition, so every placement shows it.
     PlacementChildrenDiffer,
@@ -1002,6 +1030,9 @@ pub(crate) enum F3dLossCode {
     PcurveUndecoded,
     /// Rolling-ball blend definitions resolved only one of two native supports.
     BlendSupportPartial,
+    /// A helix curve record stores the zero vector as its axis; the axis is
+    /// stated as the unit normal of the radial plane.
+    HelixAxisAssumed,
     /// Solved-record application or refinement records were not transferred.
     SolvedRecordUntyped,
     /// Materials and appearances were not transferred.
@@ -1119,6 +1150,7 @@ impl F3dLossCode {
             Self::SceneOverrideRefused => "scene.override-refused",
             Self::SettingsUpAxisUnrecognized => "settings.up-axis-unrecognized",
             Self::SettingsUpAxisRecordUnreadable => "settings.up-axis-record-unreadable",
+            Self::SceneVisibilityNative => "scene.visibility-native",
             Self::DraftPartingControlsPartial => "feature.draft-parting-controls-partial",
             Self::DraftNeutralAnchorAssumed => "feature.draft-neutral-anchor-assumed",
             Self::ContourVectorOwnerDistanceRoleAssumed => {
@@ -1192,6 +1224,7 @@ impl F3dLossCode {
             Self::ConstructionClosingFlagAssumed => "feature.construction-closing-flag-assumed",
             Self::SketchCurveTailMarkerAssumed => "sketch.curve-tail-marker-assumed",
             Self::SketchCurveTailConstructionAssumed => "sketch.curve-tail-construction-assumed",
+            Self::SketchEllipseConstructionAssumed => "sketch.ellipse-construction-assumed",
             Self::ChamferEdgeRoleAssumed => "feature.chamfer-edge-role-assumed",
             Self::ChamferFixedFaceGroupAssumed => "feature.chamfer-fixed-face-group-assumed",
             Self::ChamferReferenceFaceAssumed => "feature.chamfer-reference-face-assumed",
@@ -1234,6 +1267,7 @@ impl F3dLossCode {
             Self::RootInstanceDefinitionUnbound => "assembly.root-instance-definition-unbound",
             Self::SavedFreeEdgeBodyUnowned => "assembly.saved-free-edge-body-unowned",
             Self::LocalOccurrenceEnvelopeNative => "assembly.local-occurrence-envelope-native",
+            Self::OccurrenceVisibilityNative => "assembly.occurrence-visibility-native",
             Self::LocalComponentPathNative => "assembly.local-component-path-native",
             Self::LocalOccurrenceSourceUnregistered => {
                 "assembly.local-occurrence-source-unregistered"
@@ -1281,6 +1315,9 @@ impl F3dLossCode {
             Self::ReferenceImageFlagAssumed => "appearance.reference-image-flag-assumed",
             Self::DecalPlacementLayoutAssumed => "appearance.decal-placement-layout-assumed",
             Self::DecalPlacementNormalAssumed => "appearance.decal-placement-normal-assumed",
+            Self::DecalPlacementOrientationAssumed => {
+                "appearance.decal-placement-orientation-assumed"
+            }
             Self::DecalImageUnresolved => "appearance.decal-image-unresolved",
             Self::DecalDefinitionUnresolved => "appearance.decal-definition-unresolved",
             Self::BodyOverridePrecedenceAssumed => "appearance.body-override-precedence-assumed",
@@ -1429,6 +1466,7 @@ impl F3dLossCode {
             Self::DesignSketchRelationSinglePoint => "design.sketch-relation-single-point",
             Self::DesignSketchRelationNative => "design.sketch-relation-native",
             Self::DesignSketchEntityNative => "design.sketch-entity-native",
+            Self::DesignScopeBodyUnspanned => "design.scope-body-unspanned",
             Self::DesignSketchDimensionUnbound => "design.sketch-dimension-unbound",
             Self::ParameterOwnerUnresolvedOmitted => "parameter.owner-unresolved-omitted",
             Self::ParameterNameBlank => "parameter.name-blank",
@@ -1449,6 +1487,7 @@ impl F3dLossCode {
             Self::HistoryStateTailAssumed => "history.state-tail-assumed",
             Self::HistoryStateOwnerAssumed => "history.state-owner-assumed",
             Self::HistoryStateBodyInherited => "history.state-body-inherited",
+            Self::HistoryStateMemberBodyInherited => "history.state-member-body-inherited",
             Self::HistoryStateNameInherited => "history.state-name-inherited",
             Self::HistoryStatePosesAssumed => "history.state-poses-assumed",
             Self::HistoryStateInferred => "history.state-inferred",
@@ -1483,6 +1522,7 @@ impl F3dLossCode {
             Self::ConfigurationProjectionNative => "configuration.projection-native",
             Self::SketchOwnerConflict => "sketch.owner-conflict",
             Self::SketchRelationOwnerUnresolved => "sketch.relation-owner-unresolved",
+            Self::SketchRelationFinalByteAssumed => "sketch.relation-final-byte-assumed",
             Self::SketchCurveUnprojected => "sketch.curve-unprojected",
             Self::SketchSurfaceUnprojected => "sketch.surface-unprojected",
             Self::SketchTextUnprojected => "sketch.text-unprojected",
@@ -1493,6 +1533,7 @@ impl F3dLossCode {
             Self::SketchProfileSearchCapped => "sketch.profile-search-capped",
             Self::SketchCurveUnprofiled => "sketch.curve-unprofiled",
             Self::SketchCurveUnprofiledSelected => "sketch.curve-unprofiled-selected",
+            Self::SketchConicConstructionAssumed => "sketch.conic-construction-assumed",
             Self::SketchCurveRegionBoundary => "sketch.curve-region-boundary",
             Self::DimensionUnprojected => "dimension.unprojected",
             Self::FeatureSketchProfileFlagsAssumed => "feature.sketch-profile-flags-assumed",
@@ -1556,6 +1597,7 @@ impl F3dLossCode {
                 "feature.profile-coincident-boundary-assumed"
             }
             Self::FeatureProfileCrossingRunsAssumed => "feature.profile-crossing-runs-assumed",
+            Self::FeatureProfileArcBridgeAssumed => "feature.profile-arc-bridge-assumed",
             Self::FeatureProfilePartialEntryAssumed => "feature.profile-partial-entry-assumed",
             Self::FeatureProfileRegionIdentitiesStale => "feature.profile-region-identities-stale",
             Self::FeatureProfileMemberReferenceLost => "feature.profile-member-reference-lost",
@@ -1615,6 +1657,9 @@ impl F3dLossCode {
             Self::FeatureScaleMatrixWordAssumed => "feature.scale-matrix-word-assumed",
             Self::FeatureScaleUnlistedGroupsAssumed => "feature.scale-unlisted-groups-assumed",
             Self::FeatureWorkAxisRuleUnassigned => "feature.work-axis-rule-unassigned",
+            Self::FeatureWorkAxisNormalAtPointRolesAssumed => {
+                "feature.work-axis-normal-at-point-roles-assumed"
+            }
             Self::FeatureWorkAxisNonzeroParametersSolvedAssumed => {
                 "feature.work-axis-nonzero-parameters-solved-assumed"
             }
@@ -1788,6 +1833,7 @@ impl F3dLossCode {
             Self::XrefArchiveIdentityDisagrees => "xref.archive-identity-disagrees",
 
             Self::XrefPlacementUndecoded => "xref.placement-undecoded",
+            Self::XrefPlacementPoseUnstated => "xref.placement-pose-unstated",
             Self::XrefOccurrenceUnplaced => "xref.occurrence-unplaced",
             Self::XrefPlacementIdentityAssumed => "xref.placement-identity-assumed",
             Self::XrefPlacementMetadataNative => "xref.placement-metadata-native",
@@ -1815,6 +1861,9 @@ impl F3dLossCode {
             }
             Self::LocalOccurrenceObjectPreludeAssumed => {
                 "assembly.local-occurrence-object-prelude-assumed"
+            }
+            Self::LocalOccurrenceOrdinalPrefixOneAssumed => {
+                "assembly.local-occurrence-ordinal-prefix-one-assumed"
             }
             Self::PlacementChildrenDiffer => "assembly.placement-children-differ",
             Self::InstanceReferenceShared => "assembly.instance-reference-shared",
@@ -1847,6 +1896,7 @@ impl F3dLossCode {
             Self::SpringSupportPcurveUnresolved => "geometry.spring-support-pcurve-unresolved",
             Self::PcurveUndecoded => "geometry.pcurve-undecoded",
             Self::BlendSupportPartial => "geometry.blend-support-partial",
+            Self::HelixAxisAssumed => "geometry.helix-axis-assumed",
             Self::SolvedRecordUntyped => "geometry.solved-record-untyped",
             Self::MaterialNotTransferred => "material.not-transferred",
             Self::GeometryNotTransferred => "geometry.not-transferred",
@@ -1907,6 +1957,7 @@ impl F3dLossCode {
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => Severity::Warning,
+            Self::SceneVisibilityNative => Severity::Warning,
             Self::BendStationaryRoleAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
@@ -2019,6 +2070,7 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchEllipseConstructionAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2056,6 +2108,7 @@ impl F3dLossCode {
             | Self::SavedFreeEdgeBodyUnowned
             | Self::LocalOccurrenceSourceUnregistered
             | Self::LocalOccurrenceEnvelopeNative
+            | Self::OccurrenceVisibilityNative
             | Self::LocalComponentPathNative
             | Self::LocalOccurrenceEnvelopeSuperseded
             | Self::LocalOccurrenceTypeUnregistered
@@ -2090,6 +2143,7 @@ impl F3dLossCode {
             | Self::FlaggedBaseFeatureBodySelected
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
+            | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -2196,6 +2250,7 @@ impl F3dLossCode {
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
+            | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
@@ -2268,6 +2323,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCoincidentBoundaryAssumed
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
+            | Self::FeatureProfileArcBridgeAssumed
             | Self::FeatureProfileLoopFlagsAssumed
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileMemberReferenceLost
@@ -2305,6 +2361,7 @@ impl F3dLossCode {
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisRuleUnassigned
+            | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
             | Self::FeatureWorkAxisNonzeroParametersSolvedAssumed
             | Self::FeatureWorkAxisPartialCarrierSolvedAssumed
@@ -2408,6 +2465,7 @@ impl F3dLossCode {
             | Self::XrefIdentityBlank
             | Self::XrefArchiveIdentityDisagrees
             | Self::XrefPlacementUndecoded
+            | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
@@ -2419,6 +2477,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPoseDisagrees
@@ -2435,6 +2494,7 @@ impl F3dLossCode {
             | Self::SpringSupportPcurveUnresolved
             | Self::PcurveUndecoded
             | Self::BlendSupportPartial
+            | Self::HelixAxisAssumed
             | Self::SolvedRecordUntyped
             | Self::MaterialNotTransferred
             | Self::TsplineRecordUntyped
@@ -2455,8 +2515,11 @@ impl F3dLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
+            | Self::SketchConicConstructionAssumed
             | Self::DesignSketchDimensionUnbound
+            | Self::SketchRelationFinalByteAssumed
             | Self::TopologyFaceBoundaryUnstated => Severity::Warning,
         }
     }
@@ -2470,6 +2533,8 @@ impl F3dLossCode {
             Self::SceneOverrideRefused
             | Self::SettingsUpAxisUnrecognized
             | Self::SettingsUpAxisRecordUnreadable => LossTaxonomy::RecordNotTyped,
+            Self::OccurrenceVisibilityNative => LossTaxonomy::AttributesNotTransferred,
+            Self::SceneVisibilityNative => LossTaxonomy::RecordNotTyped,
             Self::BendStationaryRoleAssumed
             | Self::FilletCachedParameterAssumed
             | Self::FilletParameterUnitAssumed
@@ -2533,6 +2598,7 @@ impl F3dLossCode {
             | Self::ConstructionClosingFlagAssumed
             | Self::SketchCurveTailMarkerAssumed
             | Self::SketchCurveTailConstructionAssumed
+            | Self::SketchEllipseConstructionAssumed
             | Self::ChamferEdgeRoleAssumed
             | Self::ChamferFixedFaceGroupAssumed
             | Self::ChamferReferenceFaceAssumed
@@ -2565,6 +2631,7 @@ impl F3dLossCode {
             | Self::LocalOccurrencePathPoseInferred
             | Self::LocalOccurrenceMarkedPreludeAssumed
             | Self::LocalOccurrenceObjectPreludeAssumed
+            | Self::LocalOccurrenceOrdinalPrefixOneAssumed
             | Self::PlacementChildrenDiffer
             | Self::InstanceReferenceShared
             | Self::XrefContainedPose
@@ -2583,8 +2650,10 @@ impl F3dLossCode {
             | Self::MeshWrapperBytesUninterpreted
             | Self::MeshOwnerBytesUninterpreted
             | Self::MeshScopePrefixUninterpreted
+            | Self::SketchConicConstructionAssumed
             | Self::XrefLineageDisagrees
             | Self::XrefIdentityBlank
+            | Self::SketchRelationFinalByteAssumed
             | Self::XrefArchiveIdentityDisagrees => LossTaxonomy::MetadataNotTransferred,
             Self::ActComponentLinkUnresolved
             | Self::AssemblyComponentsExternal
@@ -2592,6 +2661,7 @@ impl F3dLossCode {
             | Self::XrefMemberMissing
             | Self::XrefMemberUndecoded
             | Self::XrefPlacementUndecoded
+            | Self::XrefPlacementPoseUnstated
             | Self::XrefOccurrenceUnplaced
             | Self::XrefPlacementIdentityAssumed
             | Self::XrefPlacementRoleUnbound
@@ -2712,6 +2782,7 @@ impl F3dLossCode {
             | Self::HistoryStateTailAssumed
             | Self::HistoryStateOwnerAssumed
             | Self::HistoryStateBodyInherited
+            | Self::HistoryStateMemberBodyInherited
             | Self::HistoryStateNameInherited
             | Self::HistoryStatePosesAssumed
             | Self::HistoryStateInferred
@@ -2779,6 +2850,7 @@ impl F3dLossCode {
             | Self::FeatureProfileCoincidentBoundaryAssumed
             | Self::FeatureProfileCrossingRunsAssumed
             | Self::FeatureProfilePartialEntryAssumed
+            | Self::FeatureProfileArcBridgeAssumed
             | Self::FeatureProfileLoopFlagsAssumed
             | Self::FeatureProfileRegionIdentitiesStale
             | Self::FeatureProfileMemberReferenceLost
@@ -2816,6 +2888,7 @@ impl F3dLossCode {
             | Self::FeatureScaleMatrixWordAssumed
             | Self::FeatureScaleUnlistedGroupsAssumed
             | Self::FeatureWorkAxisRuleUnassigned
+            | Self::FeatureWorkAxisNormalAtPointRolesAssumed
             | Self::FeatureWorkAxisEndpointToleranceAssumed
             | Self::FeatureWorkAxisNonzeroParametersSolvedAssumed
             | Self::FeatureWorkAxisPartialCarrierSolvedAssumed
@@ -2974,6 +3047,7 @@ impl F3dLossCode {
             | Self::ReferenceImageFlagAssumed
             | Self::DecalPlacementLayoutAssumed
             | Self::DecalPlacementNormalAssumed
+            | Self::DecalPlacementOrientationAssumed
             | Self::DecalImageUnresolved
             | Self::DecalDefinitionUnresolved
             | Self::EdgeReferenceLostUnrepaired
@@ -2999,6 +3073,7 @@ impl F3dLossCode {
             | Self::DesignSketchLocusAmbiguous
             | Self::DesignSketchRelationSinglePoint
             | Self::DesignSketchRelationNative
+            | Self::DesignScopeBodyUnspanned
             | Self::DesignSketchEntityNative
             | Self::DesignSketchDimensionUnbound
             | Self::DesignIntentUndecoded
@@ -3010,6 +3085,7 @@ impl F3dLossCode {
             | Self::NurbsCurveCarrier
             | Self::MeshSurfaceSentinel => LossTaxonomy::CarrierSummary,
             Self::VertexToleranceWidened
+            | Self::HelixAxisAssumed
             | Self::SketchRegionBodyOmitted
             | Self::SketchCurveRegionBoundary
             | Self::SketchCurveUnprofiledSelected => LossTaxonomy::DecodeDiagnostic,
@@ -3107,6 +3183,7 @@ mod tests {
                 "scene.override-refused",
                 "settings.up-axis-unrecognized",
                 "settings.up-axis-record-unreadable",
+                "scene.visibility-native",
                 "feature.draft-parting-controls-partial",
                 "feature.draft-neutral-anchor-assumed",
                 "feature.contour-vector-owner-distance-role-assumed",
@@ -3159,6 +3236,7 @@ mod tests {
                 "feature.construction-closing-flag-assumed",
                 "sketch.curve-tail-marker-assumed",
                 "sketch.curve-tail-construction-assumed",
+                "sketch.ellipse-construction-assumed",
                 "feature.chamfer-edge-role-assumed",
                 "feature.chamfer-fixed-face-group-assumed",
                 "feature.chamfer-reference-face-assumed",
@@ -3198,6 +3276,7 @@ mod tests {
                 "assembly.root-instance-definition-unbound",
                 "assembly.local-occurrence-envelope-superseded",
                 "assembly.local-occurrence-envelope-native",
+                "assembly.occurrence-visibility-native",
                 "assembly.local-component-path-native",
                 "assembly.local-occurrence-type-unregistered",
                 "assembly.local-occurrence-source-unregistered",
@@ -3237,6 +3316,7 @@ mod tests {
                 "appearance.reference-image-flag-assumed",
                 "appearance.decal-placement-layout-assumed",
                 "appearance.decal-placement-normal-assumed",
+                "appearance.decal-placement-orientation-assumed",
                 "appearance.decal-image-unresolved",
                 "appearance.decal-definition-unresolved",
                 "appearance.body-override-precedence-assumed",
@@ -3336,6 +3416,7 @@ mod tests {
                 "design.sketch-relation-single-point",
                 "design.sketch-relation-native",
                 "design.sketch-entity-native",
+                "design.scope-body-unspanned",
                 "design.sketch-dimension-unbound",
                 "parameter.owner-unresolved-omitted",
                 "parameter.name-blank",
@@ -3352,6 +3433,7 @@ mod tests {
                 "history.state-tail-assumed",
                 "history.state-owner-assumed",
                 "history.state-body-inherited",
+                "history.state-member-body-inherited",
                 "history.state-name-inherited",
                 "history.state-poses-assumed",
                 "history.state-inferred",
@@ -3378,6 +3460,7 @@ mod tests {
                 "configuration.projection-native",
                 "sketch.owner-conflict",
                 "sketch.relation-owner-unresolved",
+                "sketch.relation-final-byte-assumed",
                 "sketch.curve-unprojected",
                 "sketch.surface-unprojected",
                 "sketch.text-unprojected",
@@ -3388,6 +3471,7 @@ mod tests {
                 "sketch.profile-search-capped",
                 "sketch.curve-unprofiled",
                 "sketch.curve-unprofiled-selected",
+                "sketch.conic-construction-assumed",
                 "sketch.curve-region-boundary",
                 "dimension.unprojected",
                 "feature.extrude-profile-group-native",
@@ -3425,6 +3509,7 @@ mod tests {
                 "feature.profile-coincident-boundary-assumed",
                 "feature.profile-crossing-runs-assumed",
                 "feature.profile-partial-entry-assumed",
+                "feature.profile-arc-bridge-assumed",
                 "feature.profile-loop-flags-assumed",
                 "feature.profile-cut-regions-assumed",
                 "feature.profile-region-identities-stale",
@@ -3462,6 +3547,7 @@ mod tests {
                 "feature.scale-matrix-word-assumed",
                 "feature.scale-unlisted-groups-assumed",
                 "feature.work-axis-rule-unassigned",
+                "feature.work-axis-normal-at-point-roles-assumed",
                 "feature.work-axis-endpoint-tolerance-assumed",
                 "feature.work-axis-nonzero-parameters-solved-assumed",
                 "feature.work-axis-partial-carrier-solved-assumed",
@@ -3572,6 +3658,7 @@ mod tests {
                 "xref.identity-blank",
                 "xref.archive-identity-disagrees",
                 "xref.placement-undecoded",
+                "xref.placement-pose-unstated",
                 "xref.occurrence-unplaced",
                 "xref.placement-identity-assumed",
                 "xref.placement-metadata-native",
@@ -3588,6 +3675,7 @@ mod tests {
                 "assembly.local-occurrence-path-pose-inferred",
                 "assembly.local-occurrence-marked-prelude-assumed",
                 "assembly.local-occurrence-object-prelude-assumed",
+                "assembly.local-occurrence-ordinal-prefix-one-assumed",
                 "assembly.placement-children-differ",
                 "assembly.instance-reference-shared",
                 "xref.contained-pose",
@@ -3617,6 +3705,7 @@ mod tests {
                 "geometry.procedural-support-chart-unresolved",
                 "geometry.pcurve-undecoded",
                 "geometry.blend-support-partial",
+                "geometry.helix-axis-assumed",
                 "geometry.solved-record-untyped",
                 "material.not-transferred",
                 "geometry.not-transferred",

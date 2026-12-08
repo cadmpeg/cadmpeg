@@ -14,6 +14,8 @@ use cadmpeg_ir::codec::{Codec, DecodeOptions};
 
 use crate::SldprtCodec;
 
+const EPS_ANGLE: f64 = 1.0e-12;
+
 #[test]
 fn decode_reads_flex_operations() {
     use cadmpeg_ir::design::feature::FeatureOperation;
@@ -68,7 +70,7 @@ fn decode_reads_flex_operations() {
         })
         .unwrap();
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::FRAC_PI_6).abs() < 1e-12)
+        matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - std::f64::consts::FRAC_PI_6).abs() < EPS_ANGLE)
     );
 }
 

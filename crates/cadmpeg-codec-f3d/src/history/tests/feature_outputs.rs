@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use cadmpeg_core::serde_erase::json;
+use cadmpeg_ir::ids::BodyId;
+
+use crate::test_support::producers::{FeatureRow, Made};
 
 fn active_body() -> cadmpeg_ir::topology::Body {
     let mut body = cadmpeg_ir::examples::unit_cube()
@@ -12,33 +15,13 @@ fn active_body() -> cadmpeg_ir::topology::Body {
     body
 }
 
-pub(super) fn base_feature() -> cadmpeg_ir::features::Feature {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::ids::BodyId;
-    Feature {
-        product_definition: None,
-        id: FeatureId::mint("test:model:feature#feature").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Base Feature".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::BaseFeature {
-                bodies: BodySelection::Native("native:scope".into()),
-            }),
-            cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![
-                BodyId::mint("test:model:body#2").unwrap(),
-                BodyId::mint("test:model:body#1").unwrap(),
-            ])
-            .unwrap(),
-        ),
-        native_ref: Some("native:scope".into()),
+pub(super) fn base_feature() -> FeatureRow {
+    FeatureRow {
+        outputs: vec![
+            BodyId::mint("test:model:body#2").unwrap(),
+            BodyId::mint("test:model:body#1").unwrap(),
+        ],
+        ..FeatureRow::new("test:model:feature#feature", "native:scope")
     }
 }
 
@@ -106,7 +89,7 @@ fn bodies_topology(bodies: &[i64]) -> crate::history_records::AsmHistoricalTopol
 }
 
 fn output_binding_inputs() -> (
-    cadmpeg_ir::features::Feature,
+    FeatureRow,
     crate::records::feature::scope::DesignParameterScope,
     crate::history_records::AsmHistory,
     cadmpeg_ir::topology::Body,
@@ -131,18 +114,8 @@ fn output_binding_inputs() -> (
 
 #[test]
 fn split_outputs_bind_across_complete_transition_chains() {
-    use cadmpeg_ir::features::direct_edit::SplitBodyTool;
-    use cadmpeg_ir::features::selections::{BodySelection, FaceSelection};
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let mut feature = base_feature();
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::SplitBody {
-            extend_tool: None,
-            targets: BodySelection::Unresolved,
-            tool: SplitBodyTool::Faces(FaceSelection::Unresolved),
-        }));
-    feature.evaluation.set_outputs(Default::default());
+    feature.outputs.clear();
     let mut scope = scope_between(3, 0);
     scope
         .try_edit(|draft| {
@@ -176,7 +149,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     )
     .unwrap()
     .losses;
-    assert_eq!(complete.evaluation.outputs(), &[body.id.clone()]);
+    assert_eq!(complete.outputs, [body.id.clone()]);
     assert!(!losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()));
@@ -192,7 +165,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     )
     .unwrap()
     .losses;
-    assert!(feature.evaluation.outputs().is_empty());
+    assert!(feature.outputs.is_empty());
     assert!(losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()));
@@ -206,7 +179,7 @@ fn split_outputs_bind_across_complete_transition_chains() {
     )
     .unwrap()
     .losses;
-    assert!(feature.evaluation.outputs().is_empty());
+    assert!(feature.outputs.is_empty());
     assert!(losses
         .iter()
         .any(|loss| loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()));
@@ -279,26 +252,18 @@ fn feature_output_binding_preserves_base_feature_selection() {
         None,
     )
     .unwrap();
-    assert_eq!(feature.evaluation.outputs().len(), 1);
-    assert_eq!(feature.evaluation.outputs()[0], body.id);
+    assert_eq!(feature.outputs.len(), 1);
+    assert_eq!(feature.outputs[0], body.id);
 }
 
 fn native_base_feature() -> (
-    cadmpeg_ir::features::Feature,
+    FeatureRow,
     crate::records::feature::scope::DesignParameterScope,
     crate::history_records::AsmHistory,
     cadmpeg_ir::topology::Body,
 ) {
     let (mut feature, scope, history, body) = output_binding_inputs();
-    feature
-        .evaluation
-        .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native {
-                kind: "Base Feature".into(),
-                parameters: Default::default(),
-            },
-        ));
-    feature.evaluation.set_outputs(Default::default());
+    feature.outputs.clear();
     (feature, scope, history, body)
 }
 
@@ -383,30 +348,16 @@ fn stored_body_scope_qualifies_body_slots_by_history_blob() {
                 None,
             )
             .unwrap();
-            assert_eq!(feature.evaluation.outputs(), &[expected.id.clone()]);
+            assert_eq!(feature.outputs, [expected.id.clone()]);
         }
     }
 }
 
 #[test]
 fn stored_body_scope_binds_explicit_body_members_without_history() {
-    use cadmpeg_ir::features::selections::BodySelection;
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
     let (mut feature, scope, _, body) = output_binding_inputs();
-    feature
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(
-            FeatureOperation::BaseFeature {
-                bodies: BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body
-                        .id
-                        .clone()])
-                    .unwrap(),
-                    native: scope.id.clone(),
-                },
-            },
-        ));
-    feature.evaluation.set_outputs(Default::default());
+    feature.made = Made::Stored(vec![body.id.clone()]);
+    feature.outputs.clear();
     crate::test_support::producers::bind_feature_outputs(
         std::slice::from_mut(&mut feature),
         &[scope],
@@ -416,97 +367,7 @@ fn stored_body_scope_binds_explicit_body_members_without_history() {
         None,
     )
     .unwrap();
-    assert_eq!(feature.evaluation.outputs(), &[body.id]);
-}
-
-const DERIVED_KINDS: [&str; 2] = ["Derived Base Feature", "DerivedBaseFeature"];
-
-fn derived_scope(
-    kind: &str,
-    state_id: i64,
-    previous_state_id: i64,
-) -> crate::records::feature::scope::DesignParameterScope {
-    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
-    let mut scope = DesignParameterScope::empty(
-        &format!("f3d:Design/BulkStream.dat:design-parameter-scope#{state_id}"),
-        DesignFeatureKind::try_from(kind.to_owned()).unwrap(),
-        1,
-    );
-    scope
-        .try_edit(|draft| {
-            draft.history_state_id = Some(state_id);
-            draft.previous_history_state_id = Some(previous_state_id);
-            draft.layout_fixture_tail();
-        })
-        .unwrap();
-    scope
-}
-
-fn derived_native_feature(
-    scope: &crate::records::feature::scope::DesignParameterScope,
-) -> cadmpeg_ir::features::Feature {
-    let (mut feature, _, _, _) = native_base_feature();
-    feature.native_ref = Some(scope.id.clone());
-    feature
-        .evaluation
-        .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::Native {
-                kind: scope.kind_name().into(),
-                parameters: Default::default(),
-            },
-        ));
-    feature
-}
-
-#[test]
-fn derived_base_scope_without_proven_bodies_stays_native() {
-    use cadmpeg_ir::features::{FeatureDefinition, FeatureOperation};
-    for kind in DERIVED_KINDS {
-        for refusal in [
-            "missing body",
-            "duplicate state",
-            "ambiguous body",
-            "no history",
-        ] {
-            let scope = derived_scope(kind, 1, 0);
-            let mut feature = derived_native_feature(&scope);
-            let (_, _, history, body) = native_base_feature();
-            let mut histories = vec![history];
-            let bodies = match refusal {
-                "duplicate state" => {
-                    histories.push(native_base_feature().2);
-                    vec![body]
-                }
-                "ambiguous body" => {
-                    let mut other = body.clone();
-                    other.id = cadmpeg_ir::ids::BodyId::mint("test:model:body#1").unwrap();
-                    vec![body, other]
-                }
-                "no history" => {
-                    histories.clear();
-                    vec![body]
-                }
-                _ => Vec::new(),
-            };
-            crate::test_support::producers::bind_feature_outputs(
-                std::slice::from_mut(&mut feature),
-                std::slice::from_ref(&scope),
-                &mut histories,
-                &bodies,
-                &Default::default(),
-                None,
-            )
-            .unwrap();
-            assert!(
-                matches!(
-                    feature.evaluation.definition(),
-                    FeatureDefinition::Operation(FeatureOperation::Native { kind: native, .. })
-                        if native.as_str() == kind
-                ),
-                "{kind} {refusal}"
-            );
-        }
-    }
+    assert_eq!(feature.outputs, [body.id]);
 }
 
 fn solid_box_topology(
@@ -654,82 +515,6 @@ fn changed_topology_family_refs_includes_carriers() {
 }
 
 #[test]
-fn stored_false_shell_retained_on_bbox_growth() {
-    use cadmpeg_ir::features::evaluation::FeatureEvaluation;
-    use cadmpeg_ir::features::selections::{DistinctMembers, FaceSelection};
-    use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation};
-    use cadmpeg_ir::math::Point3;
-
-    let scope = scope_between(1, 0);
-    let mut feature = Feature {
-        id: FeatureId::mint("test:model:feature#shell").unwrap(),
-        ordinal: 0,
-        name: None,
-        suppressed: None,
-        dependencies: Default::default(),
-        source_properties: Default::default(),
-        source_tag: Some("Shell".into()),
-        source_text: None,
-        source_content: Default::default(),
-        evaluation: FeatureEvaluation::new(
-            FeatureDefinition::Operation(FeatureOperation::Shell {
-                bodies: None,
-                removed_faces: FaceSelection::Faces(vec![]),
-                thickness: None,
-                outward: Some(false),
-                mode: None,
-                join: None,
-                resolve_intersections: None,
-                allow_self_intersections: None,
-            }),
-            DistinctMembers::try_from(vec![]).unwrap(),
-        ),
-        native_ref: Some(scope.id.clone()),
-        product_definition: None,
-    };
-
-    // State 0 bbox width = 10.0; State 1 bbox width = 20.0 (grew > 1.0e-3)
-    let history = crate::test_support::history::history(
-        "f3d:asm-history#1".into(),
-        0,
-        None,
-        false,
-        vec![
-            state(
-                1,
-                1,
-                Some(0),
-                solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(20.0, 10.0, 10.0)),
-            ),
-            state(
-                0,
-                0,
-                None,
-                solid_box_topology(1, Point3::new(0.0, 0.0, 0.0), Point3::new(10.0, 10.0, 10.0)),
-            ),
-        ],
-    );
-
-    crate::test_support::producers::bind_feature_outputs(
-        std::slice::from_mut(&mut feature),
-        std::slice::from_ref(&scope),
-        &mut [history],
-        &[],
-        &Default::default(),
-        None,
-    )
-    .unwrap();
-
-    let FeatureDefinition::Operation(FeatureOperation::Shell { outward, .. }) =
-        feature.evaluation.definition()
-    else {
-        panic!("expected Shell");
-    };
-    // Must remain Some(false), NOT overwritten with Some(true)
-    assert_eq!(*outward, Some(false));
-}
-
-#[test]
 fn feature_outputs_include_bodies_changed_before_the_terminal_scope_state() {
     use crate::history_records::AsmHistoricalTopology;
     let (mut feature, _, _, body) = native_base_feature();
@@ -756,7 +541,7 @@ fn feature_outputs_include_bodies_changed_before_the_terminal_scope_state() {
     )
     .unwrap()
     .losses;
-    assert_eq!(feature.evaluation.outputs().as_slice(), [body.id]);
+    assert_eq!(feature.outputs.as_slice(), [body.id]);
     assert!(!losses.iter().any(|loss| {
         loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
     }));
@@ -787,7 +572,7 @@ fn feature_output_interval_refusal_has_a_loss() {
         )
         .unwrap()
         .losses;
-        assert!(feature.evaluation.outputs().is_empty());
+        assert!(feature.outputs.is_empty());
         assert!(losses.iter().any(|loss| {
             loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
         }));
@@ -804,16 +589,6 @@ fn feature_outputs_follow_bound_history_when_numeric_states_repeat() {
     for (source, expected) in [("first.smbh", &first), ("second.smbh", &second)] {
         for reversed in [false, true] {
             let (mut feature, scope, _, _) = native_base_feature();
-            feature
-                .evaluation
-                .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
-                    cadmpeg_ir::features::FeatureOperation::MoveFace {
-                        faces: cadmpeg_ir::features::selections::FaceSelection::Unresolved,
-                        motion: cadmpeg_ir::features::direct_edit::FaceMotion::Offset {
-                            distance: cadmpeg_ir::scalar::Length::new(5.0).unwrap(),
-                        },
-                    },
-                ));
             let selected = history_in_source(source, &[1]).id;
             let bindings = HashMap::from([(scope.id.clone(), selected)]);
             let mut histories = vec![
@@ -835,7 +610,7 @@ fn feature_outputs_follow_bound_history_when_numeric_states_repeat() {
             )
             .unwrap()
             .losses;
-            assert_eq!(feature.evaluation.outputs(), &[expected.id.clone()]);
+            assert_eq!(feature.outputs, [expected.id.clone()]);
             assert!(!losses.iter().any(|loss| {
                 loss.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
                     || loss.code == crate::loss::F3dLossCode::FeatureOutputBodyUnbound.kind()
@@ -858,7 +633,7 @@ fn feature_output_body_namespace_refusal_has_a_loss() {
     )
     .unwrap()
     .losses;
-    assert!(feature.evaluation.outputs().is_empty());
+    assert!(feature.outputs.is_empty());
     assert!(losses
         .iter()
         .any(|loss| { loss.code == crate::loss::F3dLossCode::FeatureOutputBodyUnbound.kind() }));
@@ -885,7 +660,7 @@ fn stored_body_scope_keeps_equal_state_without_a_stored_body_proof_unbound() {
         None,
     )
     .unwrap();
-    assert!(feature.evaluation.outputs().is_empty());
+    assert!(feature.outputs.is_empty());
 }
 
 mod stored_results;
@@ -895,19 +670,7 @@ mod unbound_states;
 fn base_feature_output_blob_selects_its_complete_output_chain() {
     let (mut feature, scope, mut history, mut body) = output_binding_inputs();
     body.id = cadmpeg_ir::ids::BodyId::mint("f3d:brep/selected.smbh/brep:entity#1").unwrap();
-    feature
-        .evaluation
-        .set_definition(cadmpeg_ir::features::FeatureDefinition::Operation(
-            cadmpeg_ir::features::FeatureOperation::BaseFeature {
-                bodies: cadmpeg_ir::features::selections::BodySelection::Resolved {
-                    bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(vec![body
-                        .id
-                        .clone()])
-                    .unwrap(),
-                    native: scope.id.clone(),
-                },
-            },
-        ));
+    feature.made = Made::Stored(vec![body.id.clone()]);
     history.id = "f3d:Breps.BlobParts/BREP.selected.smbh:asm-history#1".into();
     let mut other = history.clone();
     other.id = "f3d:Breps.BlobParts/BREP.other.smbh:asm-history#1".into();
@@ -924,5 +687,5 @@ fn base_feature_output_blob_selects_its_complete_output_chain() {
     assert!(!losses.iter().any(|note| {
         note.code == crate::loss::F3dLossCode::FeatureOutputStateChainUnbound.kind()
     }));
-    assert_eq!(feature.evaluation.outputs(), &[body.id]);
+    assert_eq!(feature.outputs, [body.id]);
 }

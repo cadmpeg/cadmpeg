@@ -1031,7 +1031,7 @@ fn hem_gap_length_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1101,7 +1101,7 @@ fn hem_radius_angle_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,
@@ -1167,7 +1167,7 @@ fn hem_gap_length_radius_operation_at(
     }
 
     Some(DesignHemOperation {
-        bend_position: cadmpeg_ir::features::sheet_metal_forms::SheetMetalHemBendPosition::Adjacent,
+        bend_position: crate::records::feature::sheet_metal::SheetMetalHemBendPosition::Adjacent,
         flipped,
         edge_wrapper_record_index,
         edge_group_record_index: edge_group_record_index.try_into().ok()?,

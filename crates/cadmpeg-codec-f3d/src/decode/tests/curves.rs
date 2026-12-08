@@ -217,7 +217,7 @@ fn decode_retains_generated_helix_construction() {
                 point.x = 17.0;
                 point.z = -2.0;
             }
-            cadmpeg_ir::features::geometry::FinitePoint3::new(point).ok_or_else(|| {
+            cadmpeg_ir::units::FinitePoint3::new(point).ok_or_else(|| {
                 cadmpeg_ir::geometry::nurbs::NurbsError::Structure(
                     "control_points contains a non-finite point".into(),
                 )
@@ -318,8 +318,8 @@ fn cacheless_helix_construction_is_the_exact_edge_carrier() {
             .map(|curve| &curve.geometry),
         Some(CurveGeometry::Procedural { construction, .. }) if *construction == procedural.id
     ));
-    let validation = cadmpeg_ir::validate::validate_neutral(result.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(
         validation.is_ok(),
         "validation findings: {:?}",
@@ -1883,4 +1883,23 @@ fn generated_surface_intersection_decodes_and_writes_source_less() {
             .expect("round-trip intersection support");
         assert_eq!(actual.geometry, expected);
     }
+}
+
+#[test]
+fn appended_helix_axis_assumptions_report_one_loss_with_their_sum() {
+    let helix_axis_losses = |brep: &crate::brep::Brep| {
+        super::super::geometry_losses(brep)
+            .into_iter()
+            .filter(|loss| loss.code == crate::loss::F3dLossCode::HelixAxisAssumed.kind())
+            .collect::<Vec<_>>()
+    };
+    let mut brep = crate::brep::Brep::default();
+    assert!(helix_axis_losses(&brep).is_empty());
+    brep.asm.stats.helix_axes_assumed = 2;
+    let mut other = crate::brep::Brep::default();
+    other.asm.stats.helix_axes_assumed = 4;
+    brep.append(other);
+    let losses = helix_axis_losses(&brep);
+    assert_eq!(losses.len(), 1);
+    assert!(losses[0].message.starts_with("6 helix curve record(s) "));
 }

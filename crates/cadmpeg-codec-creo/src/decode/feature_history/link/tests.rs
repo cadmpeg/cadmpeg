@@ -56,16 +56,16 @@ fn section_scan() -> crate::container::ContainerScan<'static> {
 
 fn feature(id: &str) -> FeatureRecord {
     FeatureRecord::new(
-        cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"),
+        cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"),
         Operation::Native {
             kind: "test".into(),
         },
     )
 }
 
-fn feature_ids<const N: usize>(ids: [&str; N]) -> BTreeSet<cadmpeg_ir::features::FeatureId> {
+fn feature_ids<const N: usize>(ids: [&str; N]) -> BTreeSet<cadmpeg_ir::design::ids::FeatureId> {
     ids.into_iter()
-        .map(|id| cadmpeg_ir::features::FeatureId::mint(id).expect("identity grammar"))
+        .map(|id| cadmpeg_ir::design::ids::FeatureId::mint(id).expect("identity grammar"))
         .collect()
 }
 
@@ -416,7 +416,7 @@ fn profile_segment_ids_match_profile_entities() {
         offset: 0,
     };
     let profiles = [vec![crate::decode::section::SectionUse {
-        entity: cadmpeg_ir::sketches::SketchEntityId::mint(
+        entity: cadmpeg_ir::design::ids::SketchEntityId::mint(
             "creo:featdefs:sketch_entity#2:9".to_string(),
         )
         .expect("profile entity identity"),

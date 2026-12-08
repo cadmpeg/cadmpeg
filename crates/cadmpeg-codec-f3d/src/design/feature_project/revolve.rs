@@ -104,7 +104,7 @@ pub(super) fn revolve_face_axis_operand<'a>(
 pub(super) fn selected_revolve_profile_entities<'a>(
     profile: &'a crate::design::profiles::PlanarProfileRef,
     sketch: &'a crate::design::sketches::Sketch,
-) -> Option<Vec<&'a cadmpeg_ir::sketches::SketchEntityId>> {
+) -> Option<Vec<&'a cadmpeg_ir::design::ids::SketchEntityId>> {
     use crate::design::profiles::{PlanarProfileRef, SketchProfileRegion};
     let mut entities = Vec::new();
     let mut add_loop = |index: u32| {
@@ -173,9 +173,44 @@ pub(crate) fn runs_against(
         normal,
         u_axis,
     } = sketch.frame;
-    let normal = normal.get().unit()?;
     let u_axis = u_axis.get().unit()?;
-    let v_axis = normal.cross(u_axis);
+    let v_axis = normal.get().unit()?.cross(u_axis);
+    let mut points = Vec::new();
+    for entity_id in selected_revolve_profile_entities(profile, sketch)? {
+        let entity = sketch_entities
+            .iter()
+            .find(|entity| entity.id() == entity_id)?;
+        for point in revolve_profile_sample_points(&entity.geometry) {
+            points.push(
+                origin
+                    .get()
+                    .translated(u_axis, point.u)
+                    .translated(v_axis, point.v),
+            );
+        }
+    }
+    runs_against_plane(
+        (axis_origin, direction),
+        normal.get(),
+        points,
+        reversed,
+        (linear_tolerance, angular_tolerance),
+    )
+}
+
+/// Whether an axis runs against the direction in which a right-handed turn
+/// carries a profile toward `normal`, or toward its reverse when `reversed`.
+/// The profile lies in a plane of that normal and its points `points` lie on
+/// the profile. `None` when the axis is not parallel to the plane or the
+/// profile does not lie on one side of the axis.
+pub(crate) fn runs_against_plane(
+    (axis_origin, direction): (Point3, Vector3),
+    normal: Vector3,
+    points: impl IntoIterator<Item = Point3>,
+    reversed: bool,
+    (linear_tolerance, angular_tolerance): (f64, f64),
+) -> Option<bool> {
+    let normal = normal.unit()?;
     let direction = direction.unit()?;
     if direction.dot(normal).abs() > angular_tolerance {
         return None;
@@ -183,24 +218,14 @@ pub(crate) fn runs_against(
     // In-plane and perpendicular to the axis: its sign names the profile side.
     let across = normal.cross(direction);
     let mut positive_side = None;
-    for entity_id in selected_revolve_profile_entities(profile, sketch)? {
-        let entity = sketch_entities
-            .iter()
-            .find(|entity| entity.id() == entity_id)?;
-        for point in revolve_profile_sample_points(&entity.geometry) {
-            let offset = origin
-                .get()
-                .translated(u_axis, point.u)
-                .translated(v_axis, point.v)
-                .vector_from(axis_origin)
-                .dot(across);
-            // A profile can touch its axis; only points off the axis name a side.
-            if offset.abs() <= linear_tolerance {
-                continue;
-            }
-            if *positive_side.get_or_insert(offset > 0.0) != (offset > 0.0) {
-                return None;
-            }
+    for point in points {
+        let offset = point.vector_from(axis_origin).dot(across);
+        // A profile can touch its axis; only points off the axis name a side.
+        if offset.abs() <= linear_tolerance {
+            continue;
+        }
+        if *positive_side.get_or_insert(offset > 0.0) != (offset > 0.0) {
+            return None;
         }
     }
     Some(positive_side? == reversed)
@@ -390,7 +415,7 @@ pub(super) fn design_geometry_axis_selection(
         _ => return None,
     };
     let axis = AxisValue {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::ZERO,
+        origin: cadmpeg_ir::units::FinitePoint3::ZERO,
         direction,
     };
     Some((axis, selection.id.clone()))
@@ -448,7 +473,7 @@ pub(super) fn sketch_line_axis(
     let origin = crate::design::face_resolve::placement_point(placement, foot_origin, start);
     let direction = crate::design::face_resolve::placement_vector(placement, direction);
     Some(AxisValue {
-        origin: cadmpeg_ir::features::geometry::FinitePoint3::new(origin)?,
+        origin: cadmpeg_ir::units::FinitePoint3::new(origin)?,
         direction: cadmpeg_ir::units::UnitVector3::normalized_by_reciprocal(direction)?,
     })
 }

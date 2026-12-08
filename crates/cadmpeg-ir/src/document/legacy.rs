@@ -41,18 +41,18 @@ pub(super) fn omitted_arena_refusal(message: &str) -> Option<String> {
         ))
     })?;
     Some(format!(
-        "{message}; `model.{arena}` is a design arena that an earlier build of wire {IR_VERSION} \
-         wrote and the current wire omits; decode the source file again"
+        "{message}; `model.{arena}` is a design arena in a document that an earlier build of wire {IR_VERSION} \
+         wrote; its records are now under `design`; decode the source file again"
     ))
 }
 
 /// The hint a read reports with an ignored `model` member that names an
-/// arena the wire omits.
+/// arena of an earlier wire 11 document.
 pub(super) fn omitted_arena_hint(key: &str) -> String {
     if EARLIER_DESIGN_ARENAS.contains(&key) {
         format!(
-            "; `model.{key}` is a design arena that an earlier build of wire {IR_VERSION} \
-             wrote and the current wire omits; decode the source file again"
+            "; `model.{key}` is a design arena in a document that an earlier build of wire {IR_VERSION} \
+             wrote; its records are now under `design`; decode the source file again"
         )
     } else {
         String::new()

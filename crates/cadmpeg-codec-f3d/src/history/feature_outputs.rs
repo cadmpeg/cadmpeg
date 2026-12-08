@@ -287,7 +287,7 @@ fn holds_snapshot(producer: &Producer<'_>) -> bool {
 
 /// The bodies that a producer makes or changes.
 struct ProducerOutputs {
-    bodies: cadmpeg_ir::features::selections::DistinctMembers<cadmpeg_ir::ids::BodyId>,
+    bodies: cadmpeg_ir::members::DistinctMembers<cadmpeg_ir::ids::BodyId>,
 }
 
 /// The outputs of `producer` in the history and states of `chain`, where its
@@ -355,7 +355,7 @@ fn producer_outputs(
         );
     }
     Ok(Some(ProducerOutputs {
-        bodies: cadmpeg_ir::features::selections::DistinctMembers::try_from(resolved)
+        bodies: cadmpeg_ir::members::DistinctMembers::try_from(resolved)
             .map_err(cadmpeg_core::CodecError::from)?,
     }))
 }

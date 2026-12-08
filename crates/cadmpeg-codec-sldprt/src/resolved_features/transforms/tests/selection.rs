@@ -25,12 +25,12 @@ use crate::resolved_features::transforms::MarkerTransform;
 use crate::resolved_features::transforms::Sign;
 use crate::resolved_features::transforms::{marker_entities, MarkerEntityFilter};
 use crate::resolved_features::SKETCH_MARKER;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[test]
@@ -1052,7 +1052,7 @@ fn dimensioned_circle_matching_keeps_large_radius_identity() {
     use crate::resolved_features::grid::GridCoordinate;
 
     let sketch = crate::design_read::sketches::Sketch {
-        id: cadmpeg_ir::sketches::SketchId::mint("test:model:sketch#large-radius").unwrap(),
+        id: cadmpeg_ir::design::ids::SketchId::mint("test:model:sketch#large-radius").unwrap(),
         name: None,
         configuration: None,
         native_ref: None,

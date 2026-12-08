@@ -3,7 +3,7 @@
 //! dimension tables and the assignments of curve relations.
 
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 
 use crate::curve::{CurveExpressionAssignment, CurveExpressionQuantity};
@@ -76,7 +76,7 @@ pub(super) mod test_support {
         CurveExpressionActivation, CurveExpressionAssignment, CurveExpressionTarget,
     };
     use crate::feature::definitions::{DimensionValue, FeatureDimension};
-    use cadmpeg_ir::features::{FeatureId, ParameterId};
+    use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
     use cadmpeg_ir::scalar::Length;
 
     fn parameter(

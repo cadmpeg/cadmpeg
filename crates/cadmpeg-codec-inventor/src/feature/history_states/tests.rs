@@ -355,6 +355,42 @@ fn the_state_index_gives_the_oldest_state_of_each_source_in_both_reference_width
     }
 }
 
+/// The fixture of [`carrier`] where the tag of source 6 leaves the middle
+/// state and an archived copy of it is live again in the oldest state.
+fn returning_tag_carrier(width: RefWidth) -> Vec<u8> {
+    let mut out = header(width);
+    put_record(&mut out, width, "asmheader", &[]);
+    put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(7)]);
+    put_record(&mut out, width, FAMILY_TAG, &tag_5_tokens());
+    put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
+    put_state(&mut out, width, 13, -1, 1, 0, &[(-1, 3)]);
+    put_state(&mut out, width, 12, 0, 2, 1, &[(4, 1), (-1, 2), (5, -1)]);
+    put_record(&mut out, width, "body", &[Token::Ref(-1), Token::Long(9)]);
+    put_record(&mut out, width, "ATTRIB_CUSTOM-attrib", &tag_6_tokens());
+    put_state(&mut out, width, 11, 1, -1, 2, &[(-1, 1), (-1, 5)]);
+    out
+}
+
+#[test]
+fn a_source_that_leaves_a_state_and_returns_in_an_older_one_binds_to_the_older_state() {
+    for width in [RefWidth::Four, RefWidth::Eight] {
+        let bytes = returning_tag_carrier(width);
+        let Some(Reading::Read(index)) = read(&bytes, width, MAX_STATE_SCAN_WORK) else {
+            panic!("chain did not read at {width:?}");
+        };
+        let keys: Vec<Vec<i64>> = index
+            .states
+            .iter()
+            .map(|state| state.body_keys.clone())
+            .collect();
+        assert_eq!(keys, [vec![9], vec![7], vec![7]]);
+        assert_eq!(index.first.get(&5), Some(&1));
+        assert_eq!(index.first.get(&6), Some(&0));
+        assert_eq!(index.first.len(), 2);
+        assert_eq!(index.schema_mismatch, BTreeSet::from([5]));
+    }
+}
+
 #[test]
 fn a_stream_without_states_is_absent() {
     for width in [RefWidth::Four, RefWidth::Eight] {

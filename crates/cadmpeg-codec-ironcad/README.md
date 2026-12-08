@@ -1,12 +1,61 @@
-# IronCAD reader
+# cadmpeg-codec-ironcad
 
-Detects IronCAD `.ics` scene files, lists their streams, inflates the framed
-streams, and enumerates the ACIS and Parasolid kernel records of `Brep Data`.
-ACIS and Parasolid part bodies decode into B-rep topology and geometry, and
-each part is placed in the scene as a product occurrence.
+Read-only decoder for IronCAD scene files (`.ics`) into [`cadmpeg-ir`][ir].
+
+Detects IronCAD `.ics` compound containers, enumerates streams, inflates framed payloads, extracts ACIS and Parasolid kernel records from `Brep Data`, decodes part bodies into neutral B-rep topology and geometry, and places parts into the scene as product occurrences.
 
 <!-- generated: capability ironcad -->
 
-Support: L0 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics)).
+Support: L3 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics)).
 
 <!-- /generated: capability ironcad -->
+
+## Install
+
+```sh
+cargo add cadmpeg-codec-ironcad cadmpeg-ir
+```
+
+## Decode
+
+```rust,no_run
+use std::fs::File;
+
+use cadmpeg_codec_ironcad::IronCadCodec;
+use cadmpeg_ir::{Codec, DecodeOptions};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut input = File::open("scene.ics")?;
+    let decoded = IronCadCodec.decode(&mut input, &DecodeOptions::default())?;
+
+    println!(
+        "{} bodies, {} losses",
+        decoded.ir().geometry.bodies.len(),
+        decoded.report().losses.len(),
+    );
+    Ok(())
+}
+```
+
+Inspect `decoded.report().losses` before consuming geometry. Use `IronCadCodec.inspect` to list container streams and framed entries without decoding model geometry.
+
+## Documentation
+
+- [API documentation][docs]
+- [Format support profile][support]
+- [Format specification][spec]
+- [Open items][open-items]
+- [Clean-room and legal policy][legal]
+- [Repository][repo]
+
+Requires Rust 1.88 or later. Licensed under Apache-2.0.
+
+IronCAD, Parasolid, Spatial ACIS, and other product names are trademarks of their respective owners. cadmpeg uses them solely to identify target file formats and is unaffiliated with any CAD vendor. See the [clean-room and legal policy][legal].
+
+[docs]: https://docs.rs/cadmpeg-codec-ironcad
+[ir]: https://docs.rs/cadmpeg-ir
+[legal]: https://github.com/cadmpeg/cadmpeg/blob/main/LEGAL.md
+[open-items]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/ironcad-open-items.md
+[repo]: https://github.com/cadmpeg/cadmpeg
+[spec]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/ironcad.md
+[support]: https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#ironcad-ics

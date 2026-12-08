@@ -19,7 +19,6 @@ use cadmpeg_ir::document::{CadIr, Model, SourceMeta, Topology};
 use cadmpeg_ir::hash::sha256_hex;
 use cadmpeg_ir::ids::{ProductDefinitionId, UnknownId};
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, ProductDefinitionKind};
-use cadmpeg_ir::report::decode::TransferLedger;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::unknown::part::{
     dropped_with, Cause, DecodeParts, GivenUpPart, GivenUpRecord, Part,
@@ -772,7 +771,13 @@ fn decode_container<'a>(
             .iter()
             .map(|node| node.id.clone())
             .collect::<std::collections::BTreeSet<_>>();
-        for sketch in &projected.sketches.reads.sketches {
+        for sketch in projected
+            .sketches
+            .reads
+            .sketches
+            .iter()
+            .chain(&projected.sketches.reads.partial_sketches)
+        {
             if !named.insert(sketch.owner.clone()) {
                 continue;
             }
@@ -993,6 +998,7 @@ fn decode_container<'a>(
                     &joined,
                     &feature_inventory,
                 );
+                losses.extend(state_helix_losses(&decoded_states));
             }
             losses.extend(crate::feature::body_selection::native_losses(
                 &results,
@@ -1139,14 +1145,7 @@ fn decode_container<'a>(
                 )?);
             }
         }
-        if kernel_stats.unknown_surface_faces() != 0 {
-            losses.push(
-                InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
-                    "{} face(s) use procedural surfaces without a decoded carrier.",
-                    kernel_stats.unknown_surface_faces()
-                )),
-            );
-        }
+        losses.extend(kernel_stats_losses(&kernel_stats));
         for face in &kernel_unbounded_faces {
             losses.push(InventorLossCode::TopologyFaceBoundaryUnstated.note(format!(
                 "ASM face record {} states no loop on a {}, which no face covers whole: face {} is stated partial.",
@@ -1297,6 +1296,7 @@ fn decode_container<'a>(
             losses.extend(crate::feature::pattern::native_losses(
                 feature_inventory.pattern_features.iter(),
                 read,
+                &feature_inventory.properties,
             ));
         }
         losses.extend(crate::feature::loft_sweep::retained_control_losses(
@@ -1873,12 +1873,14 @@ fn decode_container<'a>(
         crate::coverage::KERNEL_UNKNOWN_RECORDS,
         kernel_unknown_record_count + state_unknown_record_count,
     );
-    let mut body = DecodeBody {
-        transfer: cadmpeg_ir::report::decode::DecodeTransfer::at(delivered, geometry_transferred),
-        coverage,
-        losses,
-        notes: Vec::new(),
-        transfer_ledger: TransferLedger::default(),
+    let mut body = {
+        let mut body = DecodeBody::new(cadmpeg_ir::report::decode::DecodeTransfer::at(
+            delivered,
+            geometry_transferred,
+        ));
+        body.coverage = coverage;
+        body.losses = losses;
+        body
     };
     if document_kind == DocumentKind::Assembly {
         crate::design_v11::assembly::project(
@@ -2010,7 +2012,7 @@ struct ProjectedDesign {
     nodes: Vec<crate::feature::node::Node>,
     results: Vec<crate::feature::result::FeatureResult>,
     feature_options:
-        BTreeMap<cadmpeg_ir::features::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
+        BTreeMap<cadmpeg_ir::design::ids::FeatureId, cadmpeg_ir::design::options::NativeOptions>,
 }
 
 /// Reads the design inventories of a document.
@@ -3373,6 +3375,41 @@ fn hex(bytes: &[u8]) -> String {
         push_hex(&mut output, *byte);
     }
     output
+}
+
+/// One loss for each decoded history state whose decode states helix axes.
+fn state_helix_losses(
+    states: &std::collections::BTreeMap<u32, crate::feature::history_bodies::StateRecords>,
+) -> impl Iterator<Item = LossNote> + '_ {
+    states
+        .iter()
+        .filter(|(_, state)| state.helix_axes_assumed != 0)
+        .map(|(ordinal, state)| {
+            InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+                "history state {ordinal}: {} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+                state.helix_axes_assumed
+            ))
+        })
+}
+
+/// The losses of the kernel transfer that its stats count.
+fn kernel_stats_losses(stats: &cadmpeg_asm::brep::stats::Stats) -> Vec<LossNote> {
+    let mut losses = Vec::new();
+    if stats.unknown_surface_faces() != 0 {
+        losses.push(
+            InventorLossCode::GeometryProceduralSurfaceNotTransferred.note(format!(
+                "{} face(s) use procedural surfaces without a decoded carrier.",
+                stats.unknown_surface_faces()
+            )),
+        );
+    }
+    if stats.helix_axes_assumed != 0 {
+        losses.push(InventorLossCode::GeometryHelixAxisAssumed.note(format!(
+            "{} helix curve record(s) store the zero vector as the axis; each curve keeps its stored center, major, minor and pitch vectors, apex factor and interval, and its axis is stated as the unit vector of the stored major x minor.",
+            stats.helix_axes_assumed
+        )));
+    }
+    losses
 }
 
 #[cfg(test)]
