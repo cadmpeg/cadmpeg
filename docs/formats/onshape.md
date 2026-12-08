@@ -565,6 +565,33 @@ later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
 
+### Face edit controls
+
+`moveFace` stores `outputType` (`MOVE`, default; `CREATE`) and
+`moveFaceType` (`OFFSET`, default; `TRANSLATE`; `ROTATE`). `moveFaces` is
+the face query list for `MOVE`. `surfacesAndFaces` is the face or sheet-body
+query list for `CREATE`. Both query lists default to empty.
+
+`limitType` is `BLIND` (default) or `UP_TO_ENTITY` for offset and
+translation. `translationDistance` and `offsetDistance` are length
+quantities with defaults of 0.005 meter. `angle` is an angle quantity with a default of zero degree.
+`oppositeDirection` defaults to false and reverses the signed amount.
+`direction` is a single query for translation; `axis` is a single query
+for rotation. Their defaults are empty query lists. Direction references
+include lines, circular geometry, surfaces of revolution, mate connectors,
+and planes. Axis references exclude planes.
+
+`limitEntity` selects a plane or vertex for translation to an entity.
+`limitQuery` selects the offset limit. `hasOffset` defaults to false;
+`offset` defaults to zero meter; `oppositeOffsetDirection` defaults to true.
+`reFillet` defaults to true for `MOVE`.
+
+`modifyFillet` stores the face query list `faces`, initially empty, and
+`modifyFilletType` (`CHANGE_RADIUS`, default; `REMOVE_FILLET`).
+`CHANGE_RADIUS` uses the length quantity `radius`, default 0.005 meter,
+and the boolean `reFillet`, default true. The selected faces are modifiable,
+non-planar faces outside sketches and construction geometry.
+
 ### Loft parameters
 
 A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
@@ -657,10 +684,13 @@ is a separate query list.
 the angle. `makeCopy` leaves the selected bodies and adds one transformed
 copy.
 
-`mirror` stores `patternType` as `PART` or `FACE`. The seed query is
+`mirror` stores `patternType` as `PART`, `FACE`, or `FEATURE`. The seed query is
 `entities` for parts and `faces` for faces. `mirrorPlane` selects the
 reflection plane. A part mirror with `operationType=NEW` creates separate
-bodies.
+bodies. FEATURE mirrors select preceding typed, unsuppressed features through
+`instanceFunction` and create one reflected instance about `mirrorPlane`.
+The feature seeds use the identical pattern method. `reapplyFeatures=true`
+requires an instance evaluation order and remains unresolved.
 
 `thicken` stores its surface query in `entities`. With `midplane=true`,
 `thickness` is the total symmetric thickness. Otherwise `thickness1`
