@@ -7,6 +7,13 @@ cadmpeg_ir::loss_codes! {
 pub(super) enum OnshapeLossCode {
     SheetMetalNative,
     HistoryNotSupported,
+    DraftFormUnsupported,
+    RibFormUnsupported,
+    EncloseCellsUnresolved,
+    DeleteBodiesFormUnsupported,
+    TransformFormUnsupported,
+    MirrorFormUnsupported,
+    ThickenFormUnsupported,
     PlaneNotSupported,
     SketchPlaneAssumed,
     VariableEvaluated,
@@ -49,6 +56,13 @@ impl OnshapeLossCode {
     const fn code(self) -> &'static str {
         match self {
             Self::SheetMetalNative => "sheet-metal.form-native",
+            Self::DraftFormUnsupported => "draft.form-unsupported",
+            Self::RibFormUnsupported => "rib.form-unsupported",
+            Self::EncloseCellsUnresolved => "enclose.cells-unresolved",
+            Self::DeleteBodiesFormUnsupported => "delete-bodies.form-unsupported",
+            Self::TransformFormUnsupported => "transform.form-unsupported",
+            Self::MirrorFormUnsupported => "mirror.form-unsupported",
+            Self::ThickenFormUnsupported => "thicken.form-unsupported",
             Self::SketchPlaneAssumed => "sketch.plane-assumed",
             Self::PlaneNotSupported => "plane.not-supported",
             Self::HistoryNotSupported => "history.not-supported",

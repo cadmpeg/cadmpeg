@@ -3911,6 +3911,13 @@ impl DesignParameterScope {
             .map(|flags| flags.suppressed())
             .or(self.companion_suppressed.as_ref().map(|flag| flag.value))
     }
+
+    /// The suppression that the scope tail states (f3d.md §3.1): the stored
+    /// suppression, where clear state bytes of an `Assemble` scope state none.
+    pub(crate) fn stated_suppression(&self) -> Option<bool> {
+        self.stored_suppression()
+            .filter(|suppressed| *suppressed || self.kind() != DesignFeatureKind::Assemble)
+    }
     pub(crate) fn previous_history_state_id(&self) -> Option<i64> {
         self.previous_history_state_id
     }

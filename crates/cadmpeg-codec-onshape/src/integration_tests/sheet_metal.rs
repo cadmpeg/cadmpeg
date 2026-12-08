@@ -319,7 +319,7 @@ fn sheet_metal_extrusion_second_direction_follows_its_own_flag() {
                 result.report().losses
             );
             let span = &operation["value"]["kind"]["value"]["extent"];
-            let second = if opposite != reversed { -10.0 } else { 10.0 };
+            let second = if opposite == reversed { 10.0 } else { -10.0 };
             assert_eq!(
                 span["start"],
                 json!({"kind":"amount","value":{"kind":"literal","value":second}}),
