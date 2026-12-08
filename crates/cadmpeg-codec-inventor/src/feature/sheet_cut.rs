@@ -110,7 +110,7 @@ mod tests {
                 },
             )
         };
-        let extent = test_property(
+        let termination = test_property(
             9,
             super::super::PmDcFeaturePropertyKind::Enumeration {
                 family: PmDcFeatureEnumFamily::Extent,
@@ -118,7 +118,7 @@ mod tests {
                 value: 1,
             },
         );
-        let properties = [boolean(7, true), boolean(8, false), extent];
+        let properties = [boolean(7, true), boolean(8, false), termination];
         let source = test_feature(100, 34, &[(6, 9), (31, 7), (33, 8)]);
         let index = test_projection_index(&properties, &[], &[], &[], &[], &[], &[], &[]);
         let options = controls(&source, &index);
