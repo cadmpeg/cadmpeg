@@ -147,10 +147,12 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moLineBackedUpData_c" => |r| ctx::linebackup(r),
         "moLineRef_w" => |r| sketch::sketchextref(r),
         "moLinearEdgeGeom_c" => |r| feature::linear_edge_geometry(r),
+        "moLiveSectionFolder_c" => |r| feature::livesectionfolder(r),
         "moLoopRef_c" => |r| refs::ref_(r),
         "moLoopRef_w" => |r| sketch::sketchextref(r),
         "moMBimport_c" => |r| feature::mbimport(r),
         "moMacroFeature_c" => |r| feature::macrofeature(r),
+        "moMateGroup_c" => |r| feature::nonefolder(r, "moMateGroup_c"),
         "moMateReferenceGroupFolder_c" => {
             |r| feature::nonefolder(r, "moMateReferenceGroupFolder_c")
         }
@@ -211,6 +213,8 @@ pub(crate) fn rule(class: &str) -> Option<RuleFn> {
         "moSelectionSetFolder_c" => |r| feature::selfolder(r),
         "moSensorFolder_c" => |r| feature::nonefolder(r, "moSensorFolder_c"),
         "moSheetMetal_c" => |r| feature::sheetmetal(r),
+        "moShell_c" => |r| feature::shell(r),
+        "moShellSurfIdRep_c" => |r| idrep::rep(r),
         "moSilhEdgeRef_c" => |r| refs::ref_(r),
         "moSilhVertexRef_c" => |r| refs::ref_(r),
         "moSimpleEdgeIdRep_c" => |r| idrep::rep(r),

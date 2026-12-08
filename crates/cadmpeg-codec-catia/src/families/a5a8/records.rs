@@ -22,8 +22,8 @@ use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 const EPS_GUIDE_DIRECTION_UNIT: f64 = 1.0e-9;
 const EPS_ROLLING_BALL_RADIUS: f64 = 1.0e-9;
 const EPS_ROLLING_BALL_ANGLE: f64 = 1.0e-9;
-const EPS_OWNED_ROLLING_BALL_RADIUS: f64 = 5.0e-7;
-const EPS_OWNED_ROLLING_BALL_ANGLE: f64 = 5.0e-7;
+const EPS_OWNED_ROLLING_BALL_RADIUS: f64 = 1.0e-5;
+const EPS_OWNED_ROLLING_BALL_ANGLE: f64 = 1.0e-5;
 const COLLAPSED_RAIL_TOLERANCE_MM: f64 = 0.00005;
 
 /// The parts a refused carrier record is given up as (`catia.md`, Partial

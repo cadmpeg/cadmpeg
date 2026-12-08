@@ -40,9 +40,11 @@ use crate::reader::thin::Thin;
 use crate::reader::topology::InputState;
 
 mod dressup;
+mod face_edit;
 mod patterns;
 pub(in crate::reader::design) mod picks;
 mod planes;
+pub(super) mod sheet_metal;
 mod solid;
 mod split;
 mod surface;
@@ -79,6 +81,7 @@ const FULL_TURN_TOLERANCE_RAD: f64 = 1e-12;
 
 /// What the design states before a feature.
 pub(super) struct Context<'c, 'a> {
+    pub(super) sources: &'c super::Sources<'a>,
     /// The sketches the design states.
     pub(super) sketches: &'c BTreeSet<&'c str>,
     /// The sketch of each sketch entity the design states.
@@ -158,6 +161,7 @@ fn family(kind: &str) -> Option<OperationFamily> {
         "extendSurface" => OperationFamily::Extend,
         "enclose" => OperationFamily::BoundaryFill,
         "helix" => OperationFamily::Curve,
+        kind if kind.starts_with("sheetMetal") => OperationFamily::SheetMetal,
         _ => return None,
     })
 }
@@ -199,11 +203,7 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         outside: None,
         sheet_cut: None,
         output: SolidOutput {
-            body: Some(BodyForm::Thin(ThinWall {
-                thickness: thin.thickness.clone(),
-                ends: None,
-                corner_round: None,
-            })),
+            body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
             boolean: Some(boolean),
         },
         native_options: NativeOptions::new(),
@@ -213,9 +213,9 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
 
 /// The design operation of `source` and the assumption it states, or the
 /// operation it falls back to.
-pub(super) fn project(
-    source: &Source<'_>,
-    context: &Context<'_, '_>,
+pub(super) fn project<'a>(
+    source: &Source<'a>,
+    context: &Context<'_, 'a>,
 ) -> Result<(FeatureOperation, Option<&'static str>), Fallback> {
     let kind = source.kind();
     if let Read::Thin(wall) = &source.read {
@@ -224,11 +224,47 @@ pub(super) fn project(
             .map_err(|refusal| unresolved(source, refusal));
     }
     if !features::is_custom(source.record) {
-        if Source::independently_projected(source.record) {
+        if Source::independently_projected(source.record)
+            || kind.is_some_and(|value| value.starts_with("sheetMetal"))
+        {
             distinct_parameters(source.record)
                 .map_err(|reason| unresolved(source, Refusal::new(Cause::Parameters, reason)))?;
         }
         let typed = match kind {
+            Some(kind) if kind.starts_with("sheetMetal") => {
+                return sheet_metal::project(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| {
+                        if matches!(refusal.cause, Cause::Parameter(_) | Cause::Parameters) {
+                            unresolved(source, refusal)
+                        } else {
+                            Fallback {
+                                operation: native(source, source.stored()),
+                                refusal: Some(Box::new((
+                                    refusal,
+                                    OnshapeLossCode::SheetMetalNative,
+                                ))),
+                            }
+                        }
+                    });
+            }
+            Some("moveFace") => {
+                return face_edit::move_face(source, context)
+                    .map(|operation| (operation, None))
+                    .map_err(|refusal| Fallback {
+                        operation: native(source, source.stored()),
+                        refusal: Some(Box::new((refusal, OnshapeLossCode::MoveFaceNative))),
+                    });
+            }
+            Some("modifyFillet") => {
+                return Err(Fallback {
+                    operation: native(source, source.stored()),
+                    refusal: Some(Box::new((
+                        Refusal::form("modifying an existing fillet radius or removing a fillet has no exact CADIR fillet operation"),
+                        OnshapeLossCode::ModifyFilletNative,
+                    ))),
+                });
+            }
             Some("cPlane") if source.tag("cplaneType") != Some("OFFSET") => {
                 Some(planes::project(source, context))
             }
@@ -254,7 +290,7 @@ pub(super) fn project(
             Some("booleanBodies") => Some(combine(source, context)),
             Some("deleteBodies") => Some(solid::delete(source)),
             Some("transform") => Some(solid::transform(source, context)),
-            Some("mirror") => Some(solid::mirror(source)),
+            Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),
