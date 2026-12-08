@@ -396,8 +396,10 @@ pub(in crate::reader) enum Relation {
         of: SketchEntityId,
         value: ParameterId,
     },
+    UnsupportedDistance,
     Distance {
         first: Locus,
+        axis: Option<bool>,
         second: Locus,
         value: ParameterId,
     },

@@ -157,6 +157,7 @@ pub(crate) fn design_feature_family(
         | Kind::CopyPaste
         | Kind::JointOrigin
         | Kind::MotionLink
+        | Kind::GeometricRelationship
         | Kind::BaseFlange
         | Kind::SplitFace
         | Kind::PathPattern
@@ -167,7 +168,9 @@ pub(crate) fn design_feature_family(
         | Kind::SurfaceUntrim
         | Kind::UnStitch
         | Kind::RemoveBody
-        | Kind::ReverseNormal => None,
+        | Kind::ReverseNormal
+        | Kind::Rib
+        | Kind::Web => None,
     }
 }
 

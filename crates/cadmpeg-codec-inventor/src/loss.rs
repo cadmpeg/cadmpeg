@@ -58,9 +58,6 @@ pub(crate) enum InventorLossCode {
     /// Sketch curves carry entity flags whose construction meaning is
     /// unresolved.
     SketchConstructionUnresolved,
-    /// A distance dimension measured to an axis line stores twice the distance
-    /// between its operands; the dimension stays native.
-    SketchAxisDistanceNative,
     /// A construction line stores a carrier that its endpoints do not lie on;
     /// the line stays native.
     SketchConstructionCarrierConflict,
@@ -204,6 +201,8 @@ pub(crate) enum InventorLossCode {
     FeatureEdgeInventoryUnavailable,
     /// A feature-label class has no recognized family; its features stay native and the note names the class.
     FeatureNativeClassUnrecognized,
+    /// A feature's family is assumed from its feature-label class's record form and default label; the note names the feature and the class.
+    FeatureClassFamilyAssumed,
     /// A sheet-metal style record has a segment version without a field layout; plates that need the style stay native.
     FeatureSheetMetalStyleVersionUnread,
     /// Revolve operands differ from the admitted construction forms.
@@ -242,6 +241,8 @@ pub(crate) enum InventorLossCode {
     FeatureRevolveControlUnresolved,
     /// Sweep construction controls have no exact neutral interpretation.
     FeatureSweepControlsUnresolved,
+    /// A sweep retains its path identity for a directed source curve join.
+    FeatureSweepPathNative,
     /// Loft construction controls and section conditions have no exact neutral interpretation.
     FeatureLoftControlsUnresolved,
     /// Section scalar operands do not close a positional loft construction.
@@ -362,6 +363,10 @@ pub(crate) enum InventorLossCode {
     PmiFrameNative,
     /// A feature control frame names datums that do not resolve.
     PmiDatumSystemUnresolved,
+    /// A `PmDc` record of a segment major version with class-offset words has
+    /// no class-offset layout, or does not parse without its words; its
+    /// stored bytes are retained unread.
+    RsePmDcRecordUnread,
 }
 }
 
@@ -384,7 +389,6 @@ impl InventorLossCode {
             Self::FeatureRecordMalformed => "feature.record-malformed",
             Self::FeatureLabelUnusable => "feature.label-unusable",
             Self::SketchConstructionUnresolved => "sketch.construction-unresolved",
-            Self::SketchAxisDistanceNative => "sketch.axis-distance-native",
             Self::SketchConstructionCarrierConflict => "sketch.construction-carrier-conflict",
             Self::SketchDegenerateLineNative => "sketch.degenerate-line-native",
             Self::SketchLineEndpointsRoundingAssumed => "sketch.line-endpoints-rounding-assumed",
@@ -489,6 +493,7 @@ impl InventorLossCode {
             Self::FeatureSheetMetalNativeUnexplained => "feature.sheet-metal-native-unexplained",
             Self::FeatureEdgeInventoryUnavailable => "feature.edge-inventory-unavailable",
             Self::FeatureNativeClassUnrecognized => "feature.native-class-unrecognized",
+            Self::FeatureClassFamilyAssumed => "feature.class-family-assumed",
             Self::FeatureSheetMetalStyleVersionUnread => "feature.sheet-metal-style-version-unread",
             Self::FeatureBodySelectionNative => "feature.body-selection-native",
             Self::FeatureMirrorOperandsNative => "feature.mirror-operands-native",
@@ -508,6 +513,7 @@ impl InventorLossCode {
             Self::FeatureRevolveDirectionNative => "feature.revolve-direction-native",
             Self::FeatureRevolveControlUnresolved => "feature.revolve-control-unresolved",
             Self::FeatureSweepControlsUnresolved => "feature.sweep-controls-unresolved",
+            Self::FeatureSweepPathNative => "feature.sweep-path-native",
             Self::FeatureLoftControlsUnresolved => "feature.loft-controls-unresolved",
             Self::FeatureLoftSectionScalarsNative => "feature.loft-section-scalars-native",
             Self::FeatureLoftOperandsNative => "feature.loft-operands-native",
@@ -564,6 +570,7 @@ impl InventorLossCode {
             Self::PmiRecordMalformed => "pmi.record-malformed",
             Self::PmiFrameNative => "pmi.frame-native",
             Self::PmiDatumSystemUnresolved => "pmi.datum-system-unresolved",
+            Self::RsePmDcRecordUnread => "rse.pmdc-record-unread",
         }
     }
 
@@ -587,7 +594,9 @@ impl InventorLossCode {
             Self::GeometryKernelCarrierNotTransferred
             | Self::GeometryProceduralSurfaceNotTransferred => LossTaxonomy::GeometryNotTransferred,
             Self::TopologyFaceBoundaryUnstated => LossTaxonomy::TopologyNotTransferred,
-            Self::DrawingNativeOnly | Self::RseSegmentPairUntyped => LossTaxonomy::RecordNotTyped,
+            Self::DrawingNativeOnly | Self::RseSegmentPairUntyped | Self::RsePmDcRecordUnread => {
+                LossTaxonomy::RecordNotTyped
+            }
             Self::FeatureRecordMalformed
             | Self::PropertySetStreamMalformed
             | Self::KernelHistoryUnclosed
@@ -651,6 +660,7 @@ impl InventorLossCode {
             | Self::FeatureSheetMetalNativeUnexplained
             | Self::FeatureEdgeInventoryUnavailable
             | Self::FeatureNativeClassUnrecognized
+            | Self::FeatureClassFamilyAssumed
             | Self::FeatureSheetMetalStyleVersionUnread
             | Self::FeatureBodySelectionNative
             | Self::FeatureMirrorOperandsNative
@@ -670,6 +680,7 @@ impl InventorLossCode {
             | Self::FeatureRevolveDirectionNative
             | Self::FeatureRevolveControlUnresolved
             | Self::FeatureSweepControlsUnresolved
+            | Self::FeatureSweepPathNative
             | Self::FeatureLoftControlsUnresolved
             | Self::FeatureLoftSectionScalarsNative
             | Self::FeatureLoftOperandsNative
@@ -680,7 +691,6 @@ impl InventorLossCode {
             | Self::FeatureLoftFinalModelContradicts
             | Self::FeatureProfileBodyUndecoded
             | Self::SketchConstructionUnresolved
-            | Self::SketchAxisDistanceNative
             | Self::SketchConstructionCarrierConflict
             | Self::SketchDegenerateLineNative
             | Self::SketchLineEndpointsRoundingAssumed
@@ -799,7 +809,6 @@ mod tests {
                 "sketch.design-constraint-native",
                 "feature.label-unusable",
                 "sketch.construction-unresolved",
-                "sketch.axis-distance-native",
                 "sketch.construction-carrier-conflict",
                 "sketch.degenerate-line-native",
                 "sketch.line-endpoints-rounding-assumed",
@@ -868,6 +877,7 @@ mod tests {
                 "feature.sheet-metal-native-unexplained",
                 "feature.edge-inventory-unavailable",
                 "feature.native-class-unrecognized",
+                "feature.class-family-assumed",
                 "feature.sheet-metal-style-version-unread",
                 "feature.revolve-operands-native",
                 "feature.delete-face-operands-native",
@@ -887,6 +897,7 @@ mod tests {
                 "feature.revolve-direction-native",
                 "feature.revolve-control-unresolved",
                 "feature.sweep-controls-unresolved",
+                "feature.sweep-path-native",
                 "feature.loft-controls-unresolved",
                 "feature.loft-section-scalars-native",
                 "feature.loft-operands-native",
@@ -943,6 +954,7 @@ mod tests {
                 "pmi.record-malformed",
                 "pmi.frame-native",
                 "pmi.datum-system-unresolved",
+                "rse.pmdc-record-unread",
             ]
         );
     }

@@ -2,6 +2,8 @@
 
 use super::*;
 
+const EPS_PARAMETER_VALUE: f64 = 1.0e-12;
+
 #[test]
 fn transfers_remaining_partdesign_analytic_primitives() {
     use cadmpeg_ir::design::feature::FeatureOperation as Operation;
@@ -72,7 +74,7 @@ fn transfers_remaining_partdesign_analytic_primitives() {
         ("Wedge", "Xmin", -2.0),
         ("Wedge", "Ymax", 6.0),
     ] {
-        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < 1e-12)), "{owner}.{name}");
+        assert!(result.ir().design.parameters.iter().any(|parameter| parameter.owner == Some(cadmpeg_ir::design::parameter::ParameterOwner::Feature(feature(owner).id.clone())) && parameter.name.as_ref().is_some_and(|actual| actual.as_str() == name) && matches!(&parameter.value, Some(cadmpeg_ir::design::parameter::ParameterValue::Number(value)) if (value.get() - expected).abs() < EPS_PARAMETER_VALUE)), "{owner}.{name}");
     }
     assert!(result
         .ir()

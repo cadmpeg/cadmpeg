@@ -227,6 +227,13 @@ The exact-shape runtime type is `Part::PropertyPartShape`. Other runtime types d
 exact-shape or persistent element-map parsing. Part shape properties reference text or binary
 B-rep entries. Shape records retain native table
 indices, locations, geometry carriers, topology, tolerances, flags, parameter ranges, and pcurves.
+A B-rep payload states each table, pole, knot, node, and triangle count before the records it
+counts, so each record of a count follows it in the payload. The knot multiplicities of a 3D
+curve or a surface sum to at most its pole count plus its degree plus one. A parameter curve may
+store a longer knot vector; the decoder reads one of up to 2,000,000 knots in a text payload and
+1,000,000 in a binary payload as stored, and the transfer refuses the pcurve.
+A text knot multiplicity is at most the degree plus one; a binary knot multiplicity is bounded
+only by the length of the knot vector.
 The direct `Part` carrier is the only exact-shape side-entry admission point. A non-empty `Part
 file` attribute names that property's one text or binary B-rep entry; an inline `brep` or `binary`
 carrier has no side entry. An exact-shape property has at most one `Part` carrier and at most one
@@ -1097,18 +1104,32 @@ a linkless profile remains the native profile property. Object dependency links 
 construction dependencies. A feature's `Shape` property holds its result shape. PartDesign body
 containers are structural history nodes: the current `Group` or legacy `Model` is one `App::PropertyLinkList` membership
 carrier, and both aliases are malformed. Its scalar `App::PropertyLink` `Tip` has at most one
-local target; a link-list runtime type, multiple targets, or an unresolved non-null target retains
-the body natively instead of selecting a source-order value. A valid tip identifies one owned
+local target. A link-list runtime type or multiple targets retains the body natively.
+An empty `Tip`, a `Link` with an empty `value`, is the form of a Body with no active
+member: rollback is before the first member, or at the end of an empty Body, and the current
+state is at the start of the Body container. A `Tip` that names an object with no feature, or an
+object outside the Body, leaves rollback unspecified and states the current state after the Body
+container. The decoder charges `feature.native-value-omitted` and names the Tip value. A valid tip identifies one owned
 member as the active result. Suppressed, active,
 frozen, invalid, touched, mapping, support, and visibility properties remain individually named
 state rather than being collapsed into one enabled flag. Validation rejects duplicate members,
 inconsistent parentage, missing members, and an active tip outside the body's ordered membership.
+Every object in the Body membership list has a feature in list order. An unread class, including
+`PartDesign::FeaturePython`, has a native operation whose kind is the FreeCAD runtime type.
+The decoder charges `feature.native-kind-retained` with the object identity and runtime type.
+The Python Proxy `class` and `module` attributes, when present, are native options
+`fcstd:Proxy.class` and `fcstd:Proxy.module`. The decoder does not execute the Proxy.
+A native member can be the Tip. Intermediate shapes follow the same state and native-payload
+rules as other members; a state does not list a body absent from its geometry.
 A body displays its active `Tip` result through its own `Shape`, with visibility set by the body's
 own GUI view provider. Shapes of members in `Group` or legacy `Model`, including the `Tip`, and
 all shape properties other than `Shape` (such as `AddSubShape`) are intermediate topology, held
 outside the current geometry. The `Shape` of a member that stores `BaseFeature` holds the
 body's state after that member: each such state other than the `Tip`'s is an evaluation of the
-state after the member, based on the nearest earlier stored state of the body. The `Tip`'s
+state after the member, based on the nearest earlier stored state of the body. Each
+state includes the carrier records its topology references, including carriers shared with
+another stored shape. The same closure applies to the current state of each
+document Group member. Carrier references are closed before full-snapshot matching (§5.4). The `Tip`'s
 `Shape` repeats the body's own `Shape`; where the body's own `Shape` holds no shape, the `Tip`'s
 holds the body's current state. The `AddSubShape` of `Pad`, `Pocket`, `Revolution`, `Groove`,
 `Hole`, and every `Additive` and `Subtractive` feature holds the feature's tool body, an
@@ -1116,7 +1137,7 @@ evaluation of its own; a document that names the tool shape by the feature's eff
 `AddShape` or `SubShape`. Every other intermediate shape (a sketch's or a datum's shape, a binder's
 copy, a suppressed member's shape, a dress-up's or a pattern's `AddSubShape`) stays in its shape
 payload record. A persistent element name binds a record of the current geometry only. A
-selection of an intermediate shape's sub-element keeps its source property. A free feature
+legacy edge or face selection of a Body member resolves to the records held by that member's state evaluation when its shape is outside the current geometry and the program version is before 1.1 or absent. A selection in version 1.1 or later keeps its source property for state topology. An unresolved selection keeps its source property. A free feature
 outside a body retains the GUI visibility of its own `Shape`.
 
 An axis link to an `App::Line` resolves to the local X axis of the line's placement, which is the line's base direction (1, 0, 0). The origin lines X_Axis, Y_Axis, and Z_Axis carry the identity placement and the 120-degree rotations about (1, 1, 1) and (1, -1, 1) that carry X onto Y and Z. A `PartDesign::Line` resolves to the local Z axis of its placement.
@@ -1788,10 +1809,25 @@ other object is one presentation. Each stored property is stated once, by a memb
 
 An annotation lies on what one property names: `References2D` of a dimension, `SourceView` of a
 balloon, `LeaderParent` of a leader, `AnnoParent` of a rich annotation, `Leader` of a weld symbol,
-and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. An
-annotation with no such link lies on the clip, else the page, whose `Views` lists it. A dimension, a
-balloon, a leader, or a weld symbol so listed states no position, since its coordinates are not from
-that page. `App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
+and `Owner` of the others. The target is a page, a clip, a view, a group, or another annotation. A
+first link that names no such target is unresolved: a link to a missing object, to an object in
+another document, to a template, or to an object that is neither a drawing record nor a TechDraw
+annotation. An unresolved `SourceView`, `LeaderParent`, `AnnoParent`, `Leader`, or `Owner` link
+stays in `native_options`. An annotation with no link or with an unresolved link lies on the clip,
+else the page, whose `Views` lists it.
+
+A picture, a symbol, a note, or a rich annotation with no link is placed on that page or clip, and
+its X/Y are a position in that frame. With an unresolved link, its X/Y were measured from a parent
+that the file does not hold, and the decoder reads them in the page or clip frame. A dimension so
+listed has its X/Y as its text centre in that page or clip frame, since no view anchors it; this
+holds also for a dimension with only `References3D`. X/Y go into the placement position and are not
+kept in `native_options`. `drawing.annotation-position-frame-assumed` (taxonomy
+`decode_diagnostic`) names the frame assumption once for each such dimension, and for each such
+picture, symbol, note, or rich annotation with an unresolved link, that has a position. A balloon,
+a leader, or a weld symbol so listed states no position, since its coordinates are not from that
+page.
+
+`App::Annotation` and `App::AnnotationLabel` lie on no drawing record; the first is at
 the model point `Position`, and the second at `BasePosition` plus `TextPosition`, the base being
 where its line starts. An annotation whose parents lead to no drawing record states no placement.
 
@@ -2616,3 +2652,28 @@ rule, and the decoder reads past it:
   table, or a mapped name names a persistent string id that its string table does not hold (§7).
 
 No other FreeCAD code carries a strict floor.
+
+## 15. Writer
+
+The schema-4 target constructs a new document when the input has no retained FCStd
+archive graph. Each supported body becomes a `Part::Feature`. Its `Shape` property
+requests a text B-rep member. Body placement is stored in the root shape location
+and the `Placement` property. Product definitions become `App::Part` containers;
+occurrences become `App::Link` objects with `LinkedObject` and `LinkPlacement`.
+`GuiDocument.xml` stores body RGB color, transparency, and visibility. RGB channels
+have eight-bit precision; transparency is a percentage.
+
+Construction supports face shells with analytic surfaces, circular cones, and
+non-periodic NURBS surfaces with forward normals. Edge carriers support lines,
+conics, and non-periodic NURBS curves. Lines and open curves need a stated edge
+parameter interval. Closed circles and ellipses use a full turn when the interval
+is absent; `fcstd/writer.interval-assumed` names that assumption. Partial boundaries, non-face shell members, and unsupported carriers
+omit the affected body with `fcstd/writer.record-omitted`. The same code names
+unwritten topology and geometry, product fields, face display fields, and reduced
+color precision. The export arena vocabulary reports omitted features, PMI,
+materials, drawings, pcurves, and other unrepresented arenas. Native records from
+other formats are reported through native dispositions.
+
+An input with a retained FCStd archive graph uses the retained-document path. That
+path preserves its target resolution, archive members, property patching, and
+loss accounting. Schema 2 and schema 3 remain retained-document targets.

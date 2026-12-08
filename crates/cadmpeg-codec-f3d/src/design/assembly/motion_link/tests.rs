@@ -57,6 +57,7 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
     ]);
     let motions = [23, 30].map(|index| DesignJointMotion {
         id: format!("f3d:Design/BulkStream.dat:design-joint-motion#{index}"),
+        activation: None,
         joint_record_index: index,
         joint_byte_offset: 0,
         motion_record_index: index + 100,
@@ -66,6 +67,8 @@ fn motion_link_binds_the_projected_revolute_joints_in_record_order() {
             offset: 0,
         }],
         entry_words: Vec::new(),
+        lane_limits: Vec::new(),
+        lanes_malformed: false,
         limits: None,
     });
     let scopes = [first, second, scope];
