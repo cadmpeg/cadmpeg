@@ -22,10 +22,9 @@ use crate::{IgesCodec, IgesVersion};
 /// numeric error, per unit of the larger of the expected magnitude and 1.
 const TEST_ABSOLUTE_FLOOR: f64 = 1.0e-9;
 
-/// The 10 mm example cube moved by `transform`, with each surface and curve stated as
-/// its unplaced carrier under `transform`.
-fn placed_cube(transform: Transform) -> CadIr {
-    let mut ir = unit_cube().expect("unit cube");
+/// `ir` moved by `transform`, with each surface and curve stated as its
+/// unplaced carrier under `transform`.
+fn placed(mut ir: CadIr, transform: Transform) -> CadIr {
     for point in &mut ir.geometry.points {
         let placed = transform
             .apply_point(point.position().get())
@@ -51,8 +50,27 @@ fn placed_cube(transform: Transform) -> CadIr {
     ir
 }
 
+/// The 10 mm example cube moved by `transform`.
+fn placed_cube(transform: Transform) -> CadIr {
+    placed(unit_cube().expect("unit cube"), transform)
+}
+
+fn omitted_faces(losses: &[cadmpeg_ir::report::loss::LossNote]) -> usize {
+    losses
+        .iter()
+        .filter(|loss| loss.code == IgesLossCode::WriterFaceOmitted.kind())
+        .count()
+}
+
 fn written(ir: &CadIr) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
-    let plan = plan_at(IgesVersion::V5_3, ir, None).expect("plan the cube");
+    written_at(IgesVersion::V5_3, ir)
+}
+
+fn written_at(
+    version: IgesVersion,
+    ir: &CadIr,
+) -> (CadIr, Vec<cadmpeg_ir::report::loss::LossNote>) {
+    let plan = plan_at(version, ir, None).expect("plan the cube");
     let mut output = Vec::new();
     let report = plan.write_to(&mut output).expect("write the cube");
     let decoded = IgesCodec
@@ -132,4 +150,167 @@ fn a_scaled_cube_keeps_its_faces_omitted() {
         .filter(|loss| loss.code == IgesLossCode::WriterFaceOmitted.kind())
         .count();
     assert_eq!(omitted, 6, "{losses:?}");
+}
+
+/// The line that `transform` maps the placed line `geometry` to, with the
+/// same parameter: the image of its origin, and its direction mapped.
+fn mirrored_line(geometry: &CurveGeometry, transform: Transform) -> SolvedCurveGeometry {
+    let Some(SolvedCurveGeometry::Transformed(placed)) = geometry.solved() else {
+        panic!("a placed curve");
+    };
+    let SolvedCurveGeometry::Line(line) = placed.basis() else {
+        panic!("a line");
+    };
+    let origin = transform
+        .apply_point(line.origin().get())
+        .expect("a finite point")
+        .get();
+    let (start, direction) = (line.origin().get(), *line.direction().as_raw());
+    let tip = transform
+        .apply_point(cadmpeg_ir::math::Point3::new(
+            start.x + direction.x,
+            start.y + direction.y,
+            start.z + direction.z,
+        ))
+        .expect("a finite point")
+        .get();
+    SolvedCurveGeometry::Line(
+        cadmpeg_ir::geometry::analytic::LineCurve::try_new(origin, tip.vector_from(origin))
+            .expect("a line"),
+    )
+}
+
+/// The cube mirrored in the plane `x = 0`, with each surface stated under
+/// the mirror and each line already mirrored, keeps its six faces and its
+/// measure: a reflection keeps the parameters of a plane.
+#[test]
+fn a_mirrored_cube_keeps_its_faces_and_measure() {
+    let transform = Transform::affine([
+        [-1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+    ])
+    .expect("a mirror");
+    let mut ir = placed_cube(transform);
+    for curve in &mut ir.geometry.curves {
+        curve.geometry = CurveGeometry::Solved(mirrored_line(&curve.geometry, transform));
+    }
+    let (decoded, losses) = written(&ir);
+    assert_eq!(omitted_faces(&losses), 0, "{losses:?}");
+    assert_eq!(decoded.geometry.faces.len(), 6);
+    measures_agree("mirrored cube", &ir, &decoded).expect("the round trip keeps its measure");
+}
+
+/// The solid cylinder under a rigid motion keeps the faces that the unplaced
+/// cylinder writes, and its measure: a rigid motion keeps the parameters of a
+/// cylinder, so its parameter curves stay as they are.
+#[test]
+fn a_rigidly_placed_cylinder_keeps_its_faces_and_measure() {
+    let transform = Transform::affine([
+        [0.0, -1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ])
+    .expect("a rigid motion");
+    let source = cadmpeg_test_support::solids::solid_cylinder();
+    let (unplaced, unplaced_losses) = written(&source);
+    let ir = placed(source, transform);
+    let (decoded, losses) = written(&ir);
+    assert_eq!(
+        omitted_faces(&losses),
+        omitted_faces(&unplaced_losses),
+        "{losses:?}"
+    );
+    assert_eq!(decoded.geometry.faces.len(), unplaced.geometry.faces.len());
+    measures_agree("placed cylinder", &ir, &decoded).expect("the round trip keeps its measure");
+}
+
+/// A placed cylinder that carries no face has no finite domain, so it is
+/// withheld as an unplaced one is.
+#[test]
+fn a_placed_cylinder_without_a_face_is_withheld() {
+    let mut ir = CadIr::empty();
+    ir.geometry.surfaces.push(cadmpeg_ir::geometry::Surface {
+        id: "test:model:surface#free"
+            .try_into()
+            .expect("identity grammar"),
+        geometry: SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(
+            PlacedSurface::try_new(
+                Box::new(SolvedSurfaceGeometry::Cylinder(
+                    cadmpeg_ir::geometry::analytic::CylinderSurface::try_new(
+                        cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0),
+                        cadmpeg_ir::math::Vector3::new(0.0, 0.0, 1.0),
+                        cadmpeg_ir::math::Vector3::new(1.0, 0.0, 0.0),
+                        2.0,
+                    )
+                    .expect("a cylinder"),
+                )),
+                Transform::affine([
+                    [0.0, -1.0, 0.0, 1.0],
+                    [1.0, 0.0, 0.0, 2.0],
+                    [0.0, 0.0, 1.0, 3.0],
+                ])
+                .expect("a rigid motion"),
+            )
+            .expect("a placed surface"),
+        )),
+        source_object: None,
+    });
+    let (decoded, losses) = written(&ir);
+    assert!(decoded.geometry.surfaces.is_empty(), "{losses:?}");
+    assert!(
+        losses.iter().any(
+            |loss| loss.code == IgesLossCode::WriterFreeGeometryOmitted.kind()
+                && loss.message.contains("test:model:surface#free")
+        ),
+        "{losses:?}"
+    );
+}
+
+/// The kind of each surface of `ir`, sorted.
+fn surface_kinds(ir: &CadIr) -> Vec<String> {
+    let mut kinds = ir
+        .geometry
+        .surfaces
+        .iter()
+        .map(|surface| {
+            surface.geometry.solved().map_or_else(
+                || "procedural".to_owned(),
+                |solved| {
+                    let debug = format!("{solved:?}");
+                    debug
+                        .split(['(', ' ', '{'])
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    kinds.sort();
+    kinds
+}
+
+/// In IGES 5.0, which has no manifold solid, each face is written outside a
+/// B-rep: a face on the rigidly placed cylinder is written as one on the
+/// unplaced cylinder is, on the same surface kinds, with the same measure.
+#[test]
+fn a_placed_cylinder_outside_a_b_rep_is_written_as_an_unplaced_one() {
+    let transform = Transform::affine([
+        [0.0, -1.0, 0.0, 1.0],
+        [1.0, 0.0, 0.0, 2.0],
+        [0.0, 0.0, 1.0, 3.0],
+    ])
+    .expect("a rigid motion");
+    let source = cadmpeg_test_support::solids::solid_cylinder();
+    let (unplaced, unplaced_losses) = written_at(IgesVersion::V5_0, &source);
+    let ir = placed(source, transform);
+    let (decoded, losses) = written_at(IgesVersion::V5_0, &ir);
+    assert_eq!(
+        omitted_faces(&losses),
+        omitted_faces(&unplaced_losses),
+        "{losses:?}"
+    );
+    assert_eq!(decoded.geometry.faces.len(), unplaced.geometry.faces.len());
+    assert_eq!(surface_kinds(&decoded), surface_kinds(&unplaced));
 }

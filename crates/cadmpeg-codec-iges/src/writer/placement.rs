@@ -1830,17 +1830,62 @@ fn placed_surface(
     }
 }
 
+/// `ir` with each surface stated as a basis under a placement restated as the
+/// surface the placement maps its basis to, where that surface keeps the
+/// parameters of the basis, so that the parameter curves of its faces stay
+/// as they are. A placement that changes the parameters, or that is
+/// singular, stays for the writer to refuse.
+pub(super) fn resolve_placed_surfaces(ir: &CadIr) -> Cow<'_, CadIr> {
+    let resolved = ir
+        .geometry
+        .surfaces
+        .iter()
+        .enumerate()
+        .filter_map(|(index, surface)| match &surface.geometry {
+            SurfaceGeometry::Solved(SolvedSurfaceGeometry::Transformed(placed))
+            | SurfaceGeometry::Procedural {
+                cache: Some(SolvedSurfaceGeometry::Transformed(placed)),
+                ..
+            } => restated_placed_surface(placed.basis(), *placed.transform())
+                .ok()
+                .map(|solved| (index, solved)),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    if resolved.is_empty() {
+        return Cow::Borrowed(ir);
+    }
+    let mut owned = ir.clone();
+    for (index, solved) in resolved {
+        match &mut owned.geometry.surfaces[index].geometry {
+            SurfaceGeometry::Procedural { cache, .. } => *cache = Some(solved),
+            SurfaceGeometry::Solved(geometry) => *geometry = solved,
+        }
+    }
+    Cow::Owned(owned)
+}
+
 /// The solved surface that `basis` placed by `transform` is, with the
-/// parameters of `basis`; or why the placement changes those parameters.
-pub(super) fn rigidly_placed_surface(
+/// parameters of `basis`; or why the writer does not restate it. A basis that
+/// is itself placed is placed by the composed transform.
+pub(super) fn restated_placed_surface(
     basis: &SolvedSurfaceGeometry,
     transform: Transform,
-) -> Result<SolvedSurfaceGeometry, String> {
-    let (solved, map) = placed_solved_surface(basis, transform)?;
-    if map != UvMap::IDENTITY {
-        return Err("changes the parameters of its basis".to_owned());
+) -> Result<SolvedSurfaceGeometry, &'static str> {
+    let (mut basis, mut composed) = (basis, transform);
+    while let SolvedSurfaceGeometry::Transformed(placed) = basis {
+        composed = composed
+            .compose(*placed.transform())
+            .map_err(|_| "is under a placement that composes to a non-finite transform")?;
+        basis = placed.basis();
     }
-    Ok(solved)
+    if Linear::of(composed).singular() {
+        return Err("is under a singular transform");
+    }
+    match placed_solved_surface(basis, composed) {
+        Ok((solved, map)) if map == UvMap::IDENTITY => Ok(solved),
+        _ => Err("is under a placement that changes the parameters of its basis"),
+    }
 }
 
 fn placed_solved_surface(
