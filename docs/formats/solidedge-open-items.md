@@ -181,7 +181,10 @@ scale text. The unshifted label byte count is zero. The numeric base is
 0, 32 and 64 confirm the numeric reading; sheet position is at 72 and 80,
 and scale is at 96. Kind pairs 5/7 and 4/6 select detail and section
 derivations. Parent references, detail circles and section planes remain
-unresolved. Direction and model reference remain unresolved.
+unresolved. Direction and model reference remain unresolved. The identity frame permits
+both row-vector and column-vector readings. Each reading gives local x as
+`(1, 0, 0)` and local z as `(0, 0, 1)`. It does not select the view-normal
+sign or establish a model-axis frame for projected and isometric views.
 The initial sheet reference list settles view ownership: 12 of 12 views
 have exactly one owner, with zero views named by two sheet lists.
 Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
