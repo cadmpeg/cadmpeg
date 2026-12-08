@@ -112,8 +112,8 @@ mod steps;
 use steps::{Change, Source, Stepper, Steps, Target};
 
 /// The root scope whose stored states are read.
-pub(super) struct Scope {
-    pub(super) definition: ProductDefinitionId,
+pub(crate) struct Scope {
+    pub(crate) definition: ProductDefinitionId,
     /// The position of its current state.
     pub(super) at: Position,
     /// The bodies of its current state.
@@ -126,27 +126,28 @@ pub(super) struct Scope {
 
 /// The state fields of the scope tail of one timeline item.
 #[derive(Clone, Copy)]
-pub(super) struct Tail<'a> {
+pub(crate) struct Tail<'a> {
     /// The id of the history state after the item.
-    pub(super) state: Option<i64>,
+    pub(crate) state: Option<i64>,
     /// The id of the history state before the item.
-    pub(super) previous: Option<i64>,
-    pub(super) flags: Option<DesignScopeTailFlags>,
+    pub(crate) previous: Option<i64>,
+    pub(crate) flags: Option<DesignScopeTailFlags>,
     /// The ASM history that the item's parameter scope binds.
-    pub(super) history: Option<&'a str>,
+    pub(crate) history: Option<&'a str>,
 }
 
 /// The scope tails of the timeline items, keyed by stream and record index.
-pub(super) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
+pub(crate) type Tails<'a> = HashMap<(&'a str, u64), Tail<'a>>;
 
 /// Pushes to `ir` the evaluations of the stored states of `scope`, read from
 /// `records` and `walk`, and to `losses` a note for each state it does not
 /// state. Returns the native
-/// records that the evaluations reference and the document does not hold.
+/// records that the evaluations reference and the document does not hold,
+/// and the number of line endpoints projected in their stored snapshots.
 /// The walk runs as a task of `ctx`: where it fails, or its charges reach a
 /// limit of the decode, `ir` and `ctx` are unchanged and one loss names the
 /// scope.
-pub(super) fn project(
+pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     ir: &mut CadIr,
     records: &Records,
@@ -154,13 +155,14 @@ pub(super) fn project(
     scope: &Scope,
     tails: &Tails<'_>,
     losses: &mut Vec<LossNote>,
-) -> Result<Vec<UnknownRecord>, CodecError> {
+) -> Result<(Vec<UnknownRecord>, usize), CodecError> {
     let arena = DecodeArena::new();
     let local = ctx.checkpoint().resume(&arena);
     let mut evaluations = Vec::new();
     let mut carried = Vec::new();
     let mut found = Vec::new();
-    let read = Reader {
+    let mut reader = Reader {
+        projected_ends: 0,
         ctx: &local,
         ir,
         fidelity: walk.fidelity,
@@ -170,8 +172,9 @@ pub(super) fn project(
         bindings: &records.design_body_bindings,
         body_states: &records.body_states,
         losses: &mut found,
-    }
-    .read(walk.scan, &mut evaluations, &mut carried);
+    };
+    let read = reader.read(walk.scan, &mut evaluations, &mut carried);
+    let projected_ends = reader.projected_ends;
     let unfit = || "the walk does not fit the decode's resource limits left".to_owned();
     let outcome = match read {
         _ if local.resource_refusal().is_some() => Err(unfit()),
@@ -185,15 +188,27 @@ pub(super) fn project(
         Ok(()) => {
             losses.extend(found);
             ir.design.evaluations.extend(evaluations);
-            Ok(carried)
+            Ok((carried, projected_ends))
         }
         Err(reason) => {
             losses.push(F3dLossCode::HistoryStatesUnread.note(format!(
                 "scope {}: the states after its timeline items are not stated: {reason}.",
                 scope.definition
             )));
-            Ok(Vec::new())
+            Ok((Vec::new(), 0))
         }
+    }
+}
+
+/// The identity prefix of the records of the document whose stored
+/// histories the scope of `definition` reads: the archive member's own
+/// prefix where `definition` is that member's `File` definition, which is a
+/// record of the document that places the member, and else the document of
+/// `definition`.
+fn history_prefix(definition: &str) -> String {
+    match crate::ids::member_definition_key(definition) {
+        Some(key) => format!("{key}@"),
+        None => document_prefix(definition).to_owned(),
     }
 }
 
@@ -1335,6 +1350,7 @@ struct Walk {
 
 /// What reads the stored states of one scope.
 struct Reader<'r, 'c> {
+    projected_ends: usize,
     ctx: &'r DecodeContext<'c>,
     ir: &'r CadIr,
     fidelity: &'r SourceFidelity,
@@ -1378,10 +1394,22 @@ impl<'r> Reader<'r, '_> {
                 }
             }
         };
-        let histories = match histories(scan)? {
+        let mut histories = match histories(scan)? {
             Ok(histories) => histories,
             Err(reason) => return Ok(Err(reason)),
         };
+        let prefix = history_prefix(scope.definition.as_str());
+        for history in &mut histories {
+            for id in history.states.values_mut() {
+                if let Some(local) = id.strip_prefix("f3d:") {
+                    *id = format!("f3d:{prefix}{local}");
+                }
+            }
+            history.space = format!(
+                "f3d:{prefix}{}",
+                history.space.strip_prefix("f3d:").unwrap_or(&history.space)
+            );
+        }
         let current = ir
             .resolved_current_state(&scope.definition, &scope.at)
             .map_err(|error| {
@@ -1531,10 +1559,10 @@ impl<'r> Reader<'r, '_> {
         let (stateless, role) = eligibility(self.ir, feature, configuration)?;
         let tail = self.tails.get(&(stream.as_str(), *record)).copied();
         let kind = match tail.map(|tail| (tail, tail.state)) {
-            _ if !document_prefix(stream).is_empty() => {
+            _ if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) => {
                 Kind::Unresolved("its timeline item lies in another document".to_owned())
             }
-            None if role == Role::Assembly => Kind::NoState,
+            None if matches!(role, Role::Assembly | Role::Inert) => Kind::NoState,
             None => Kind::Tailless,
             Some((_, None)) => Kind::NoState,
             Some((tail, Some(state))) if tail.flags.is_some_and(|flags| flags.no_result) => {
@@ -1591,7 +1619,7 @@ impl<'r> Reader<'r, '_> {
             let Some(stream) = crate::ids::native_stream(binding.id()) else {
                 continue;
             };
-            if !document_prefix(stream).is_empty() {
+            if document_prefix(stream) != history_prefix(self.scope.definition.as_str()) {
                 continue;
             }
             let Some(at) = histories
@@ -1673,6 +1701,9 @@ impl<'r> Reader<'r, '_> {
             self.ir.tolerances,
             stored_states::MAX_STATE_WORK.max(scaled),
         );
+        let revision_work = std::rc::Rc::new(cadmpeg_core::decode::WorkBudget::new(
+            stored_states::MAX_STATE_WORK.max(scaled),
+        ));
         let owners = history_owners(held, current);
         let names = current
             .names()
@@ -1688,6 +1719,7 @@ impl<'r> Reader<'r, '_> {
             let keys = consumed[index].keys();
             let unconsumed = consumed[index].unconsumed();
             let bodies = stored_states::HeadBodies {
+                prefix: &history_prefix(self.scope.definition.as_str()),
                 current: &held[index],
                 keys: &keys,
                 unnamed: owners[index].is_some(),
@@ -1710,6 +1742,7 @@ impl<'r> Reader<'r, '_> {
                 &names,
                 &history.space,
             );
+            stepper.set_revision_budget(revision_work.clone());
             let read = match reader.read(self.ctx, &history.blob, &bodies, &wanted, &mut stepper)? {
                 Ok(read) => read,
                 Err(reason) => {
@@ -1717,6 +1750,7 @@ impl<'r> Reader<'r, '_> {
                     continue;
                 }
             };
+
             if Some(read.head) != heads[index] {
                 out.push(Err(format!(
                     "its walk starts at state {}, which is not its latest state",
@@ -1945,6 +1979,10 @@ impl<'r> Reader<'r, '_> {
             }
             self.notes(&delta.records, current.records(), &sources, &id);
             sort(&mut delta.records);
+            self.projected_ends += sources
+                .iter()
+                .map(|source| source.projected_ends)
+                .sum::<usize>();
             out.push(Evaluation {
                 id: id.clone(),
                 scope: scope.definition.clone(),
@@ -2014,7 +2052,8 @@ impl<'r> Reader<'r, '_> {
         }
         let stated = stated(records, current, &noted);
         for note in sources.iter().flat_map(|source| &source.notes) {
-            if stated.contains(note.record()) {
+            if stated.contains(note.record()) || matches!(note, Note::LineEndpointOffCarrier { .. })
+            {
                 self.losses
                     .push(note.loss(&format!("{evaluation} {}", note.record())));
             }
@@ -2256,6 +2295,18 @@ fn bind(histories: &[History<'_>], tail: &Tail<'_>, state: i64) -> Kind {
                     .iter()
                     .copied()
                     .find(|index| histories[*index].name.strip_prefix("BREP.") == Some(source))
+                    .or_else(|| {
+                        let mut matching = stored.iter().copied().filter(|index| {
+                            histories[*index]
+                                .name
+                                .strip_prefix("BREP.")
+                                .is_some_and(|name| {
+                                    crate::ids::encoded_identity_key_component_matches(source, name)
+                                })
+                        });
+                        let first = matching.next()?;
+                        matching.next().is_none().then_some(first)
+                    })
             }),
     };
     let Some(history) = history else {

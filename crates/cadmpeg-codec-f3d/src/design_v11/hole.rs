@@ -30,6 +30,7 @@ use crate::design::feature_project::hole::{
 use crate::loss::F3dLossCode;
 use crate::records::feature::hole::{DesignHoleConstruction, DesignHoleScope};
 use crate::records::feature::work_geometry::DesignWorkPointInputCarrier;
+use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::topology::extrude_selection::DesignOperandRole;
 
 fn parameter(role: &str, quantity: Quantity, source: &Source<'_>) -> Option<ParameterId> {
@@ -410,8 +411,11 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
         (Some(0) | None, Some(depth)) => Limit::Amount(Dimension::Parameter(depth)),
         (Some(1), None)
             if saved
-                && hole_start_faces_only(source.scope, source.read.index.face_operands)
-                    == Some(true) =>
+                && hole_start_faces_only(
+                    source.scope,
+                    source.read.index.face_operands,
+                    body_follower(source),
+                ) == Some(true) =>
         {
             Limit::ThroughAll
         }
@@ -421,6 +425,22 @@ fn extent(stored: &DesignHoleScope, source: &mut Source<'_>) -> Option<Limit<Len
             Limit::Unread
         }
     })
+}
+
+/// The face operand that names no face after the whole-body member of the
+/// scope's one role-0x5 group: the operand at the indexed record that
+/// immediately follows the member, with a `bounded_face` recipe without
+/// references.
+fn body_follower(source: &Source<'_>) -> Option<u32> {
+    let group = source.group(DesignOperandRole::ROLE_0X5)?;
+    let [member] = group.members() else {
+        return None;
+    };
+    let body = source.read.body_recipe(source.scope, member.value)?;
+    let follower = source.read.face(source.scope, body.next_record_index())?;
+    (follower.recipe_kind == ConstructionRecipeKind::BoundedFace
+        && follower.recipe_references.is_empty())
+    .then_some(follower.record_index())
 }
 
 #[cfg(test)]
