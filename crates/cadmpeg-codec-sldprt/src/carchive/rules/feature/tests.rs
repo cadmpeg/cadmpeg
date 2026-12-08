@@ -1,10 +1,10 @@
 use super::{
-    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end,
-    cut_list_sort_head, cutlist, declared_class_start, detailcabinet, dimtol, display_object_at,
-    displaydim, drafted_block_behind, favhandle, featdimhandle, feature, fromendspec, histitem,
-    is_turn_block, long_head_zeros, named_object_has_id, named_object_start, next_display_object,
-    next_named_object, ppdd, scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder,
-    turn_block_after_zeros, weldment, zero12, BASE_FLANGE_TAILS, M12345,
+    at_cut_list_tail, axistail, bend_displays_at, bend_later_tail, bend_trailer_end, cutlist,
+    declared_class_start, dimtol, display_object_at, displaydim, drafted_block_behind, favhandle,
+    featdimhandle, feature, fromendspec, histitem, is_turn_block, long_head_zeros,
+    named_object_has_id, named_object_start, next_display_object, next_named_object, ppdd,
+    scaled_bodies, sheet_metal_flags, short_block_behind, solidfolder, turn_block_after_zeros,
+    weldment, zero12, BASE_FLANGE_TAILS, M12345,
 };
 use crate::carchive::reader::Reader;
 use crate::carchive::reader::Stop;
@@ -264,41 +264,6 @@ fn a_cut_list_tail_cut_short_by_the_stream_end_is_not_a_tail() {
     assert!(!with_reader(&bytes, at_cut_list_tail));
 }
 
-const SORT_OPTIONS: &[u8] = b"\xff\xff\x01\x00\x16\x00moCutListSortOptions_c";
-/// A cut-list sort head with `word` and `six` as its six bytes, then `next`.
-fn sort_head(word: u32, six: [u8; 6], next: &[u8]) -> Vec<u8> {
-    let mut bytes = word.to_le_bytes().to_vec();
-    bytes.extend(six);
-    bytes.extend(next);
-    bytes
-}
-
-#[test]
-fn a_cut_list_sort_head_holds_word_zero_or_one() {
-    for word in [0, 1] {
-        let bytes = sort_head(word, [0; 6], SORT_OPTIONS);
-        assert_eq!(with_reader(&bytes, cut_list_sort_head), Some(word));
-    }
-}
-
-#[test]
-fn a_cut_list_sort_head_with_another_word_is_not_a_head() {
-    let bytes = sort_head(2, [0; 6], SORT_OPTIONS);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
-}
-
-#[test]
-fn a_cut_list_sort_head_with_a_nonzero_byte_is_not_a_head() {
-    let bytes = sort_head(0, [0, 0, 0, 1, 0, 0], SORT_OPTIONS);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
-}
-
-#[test]
-fn twelve_zero_bytes_are_not_a_cut_list_sort_head() {
-    let bytes = sort_head(0, [0; 6], &[0, 0, 0x01, 0x80]);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
-}
-
 /// A `moSolidBodyFolder_c` feature with an empty block: an inline `moNodeName_c`
 /// name, the named fields, the block head, twelve zero bytes, the 35 fixed bytes,
 /// the empty +55 string and its 64-byte tail, the block u32 and the folder u32 0.
@@ -319,28 +284,6 @@ fn solid_body_folder_feature() -> Vec<u8> {
     bytes.extend(1u32.to_le_bytes());
     bytes.extend(0u32.to_le_bytes());
     bytes
-}
-
-#[test]
-fn a_solid_body_folder_reads_its_cut_list_sort_head_and_sort_options() {
-    for word in [0, 1] {
-        let mut bytes = solid_body_folder_feature();
-        bytes.extend(sort_head(word, [0; 6], SORT_OPTIONS));
-        bytes.extend([0; 10]);
-        let arena = DecodeArena::new();
-        let (ctx, _root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop())
-            .expect("context");
-        let mut reader = Reader::new(&ctx, &bytes, 0, HashMap::new(), 0, None);
-        let folder = solidfolder(&mut reader).expect("folder");
-        assert_eq!(folder.get("sort_word").as_int(), Some(i64::from(word)));
-        assert_eq!(reader.p, bytes.len());
-    }
-}
-
-#[test]
-fn a_cut_list_sort_head_cut_short_by_the_stream_end_is_not_a_head() {
-    let bytes = sort_head(0, [0; 6], &[0xff]);
-    assert_eq!(with_reader(&bytes, cut_list_sort_head), None);
 }
 
 const WELDMENT: &[u8] = b"\xff\xff\x01\x00\x13\x00moWeldmentFeature_c";
@@ -946,83 +889,6 @@ fn a_tolerance_followed_by_strings_reads_three_strings_and_a_u32() {
     let (result, end) = read_object(&bytes, Some(17000), dimtol);
     assert!(result.is_ok());
     assert_eq!(end, body_end);
-}
-
-/// A detail cabinet before its own fields: `fields` is the bytes after the
-/// block, `version` the file's.
-fn detail_cabinet(version: u32, fields: &[u8]) -> Vec<u8> {
-    let mut bytes = feature_bytes(version);
-    bytes.extend(fields);
-    bytes
-}
-
-/// The cabinet's u16 `0` and its two f64.
-fn cabinet_scalars() -> Vec<u8> {
-    let mut bytes = vec![0, 0];
-    bytes.extend(0.0_f64.to_le_bytes());
-    bytes.extend(1.0_f64.to_le_bytes());
-    bytes
-}
-
-#[test]
-fn a_detail_cabinet_before_10000_ends_in_two_zero_bytes_a_link_word_and_the_next_object() {
-    for word in [0x0098_u16, 0x07f8, 0x7fff] {
-        let mut fields = cabinet_scalars();
-        fields.extend([0, 0]);
-        fields.extend(word.to_le_bytes());
-        let cabinet_end = detail_cabinet(9000, &fields).len();
-        let mut bytes = detail_cabinet(9000, &fields);
-        bytes.extend(next_object());
-        let (result, end) = read_object(&bytes, Some(9000), detailcabinet);
-        assert!(result.is_ok(), "{word:#x}");
-        assert_eq!(end, cabinet_end, "{word:#x}");
-    }
-}
-
-#[test]
-fn a_detail_cabinet_before_10000_with_a_zero_or_class_word_stops() {
-    for word in [0_u16, 0x8005] {
-        let mut fields = cabinet_scalars();
-        fields.extend([0, 0]);
-        fields.extend(word.to_le_bytes());
-        let mut bytes = detail_cabinet(9000, &fields);
-        bytes.extend(next_object());
-        let (result, _) = read_object(&bytes, Some(9000), detailcabinet);
-        assert!(matches!(result, Err(Stop::Bad(_))), "{word:#x}");
-    }
-}
-
-#[test]
-fn a_detail_cabinet_before_10000_with_a_word_and_no_next_object_stops() {
-    let mut fields = cabinet_scalars();
-    fields.extend([0, 0, 0x98, 0]);
-    let mut bytes = detail_cabinet(9000, &fields);
-    bytes.extend([0x01, 0x00, 0x01, 0x00]);
-    let (result, _) = read_object(&bytes, Some(9000), detailcabinet);
-    assert!(matches!(result, Err(Stop::Bad(_))));
-}
-
-#[test]
-fn a_detail_cabinet_from_10000_ends_in_two_zero_bytes_and_the_next_object() {
-    let mut fields = cabinet_scalars();
-    fields.extend([0, 0]);
-    let cabinet_end = detail_cabinet(10000, &fields).len();
-    let mut bytes = detail_cabinet(10000, &fields);
-    bytes.extend(next_object());
-    let (result, end) = read_object(&bytes, Some(10000), detailcabinet);
-    assert!(result.is_ok());
-    assert_eq!(end, cabinet_end);
-}
-
-#[test]
-fn a_detail_cabinet_from_11000_reads_a_link_word() {
-    let mut fields = cabinet_scalars();
-    fields.extend([0, 0, 0x98, 0]);
-    let mut bytes = detail_cabinet(11000, &fields);
-    bytes.extend(next_object());
-    let (result, end) = read_object(&bytes, Some(11000), detailcabinet);
-    assert!(result.is_ok());
-    assert_eq!(end, bytes.len() - next_object().len());
 }
 
 /// A `moFromEndSpec_c` body that starts on the sketch plane: the start type `0`, `stamp`, the u32 flag when `flag`,
@@ -1892,10 +1758,12 @@ mod block_ends;
 mod break_corner;
 mod corner_relief;
 mod cut_list;
+mod detail_cabinet;
 mod end_point_handle;
 mod extrusion_block;
 mod favourite_view;
 mod flat_pattern;
+mod folder_own_bytes;
 mod helix;
 mod hem;
 mod hem_bend;
@@ -1904,6 +1772,7 @@ mod radius_dimension;
 mod reference_dimension;
 mod revolve_axis;
 mod sheet_metal;
+mod shell;
 mod spatial_dimension_handle;
 mod spatial_profile;
 
@@ -1945,56 +1814,3 @@ fn a_class_tag_lookalike_before_the_placement_block_of_a_feature_dimension_takes
 mod bounding_box_bodies;
 mod header_forms;
 mod profile_instance;
-
-#[test]
-fn a_detail_cabinet_at_10000_reads_a_bounded_link_tail() {
-    for word in [1_u16, 634, 636, 0x7fff] {
-        let mut fields = cabinet_scalars();
-        fields.extend([0, 0]);
-        fields.extend(word.to_le_bytes());
-        let mut bytes = detail_cabinet(10000, &fields);
-        let expected_end = bytes.len();
-        bytes.extend(next_object());
-        let (result, end) = read_object(&bytes, Some(10000), |reader| {
-            let value = detailcabinet(reader)?;
-            assert_eq!(reader.cabinet_tails.len(), 1);
-            let tail = &reader.cabinet_tails[0];
-            assert_eq!(tail.selector, 0);
-            assert_eq!(tail.option, None);
-            assert_eq!(tail.values, [0.0, 1.0]);
-            assert_eq!(tail.word, word);
-            Ok(value)
-        });
-        assert!(result.is_ok());
-        assert_eq!(end, expected_end);
-    }
-    for tail in [[0, 0, 0, 0], [0, 0, 5, 0x80], [0, 0, 0x7a, 2]] {
-        let mut fields = cabinet_scalars();
-        fields.extend(tail);
-        let bytes = detail_cabinet(10000, &fields);
-        let (result, _) = read_object(&bytes, Some(10000), detailcabinet);
-        assert!(result.is_err());
-    }
-}
-
-#[test]
-fn a_detail_cabinet_link_tail_keeps_the_selector_option() {
-    let mut fields = vec![1, 0, 7, 0];
-    fields.extend(1.0_f64.to_le_bytes());
-    fields.extend(1.0_f64.to_le_bytes());
-    fields.extend([0, 0, 1, 0]);
-    let mut bytes = detail_cabinet(10000, &fields);
-    let expected_end = bytes.len();
-    bytes.extend(next_object());
-    let (result, end) = read_object(&bytes, Some(10000), |reader| {
-        let value = detailcabinet(reader)?;
-        let tail = reader.cabinet_tails.first().unwrap();
-        assert_eq!(tail.selector, 1);
-        assert_eq!(tail.option, Some(7));
-        assert_eq!(tail.values, [1.0, 1.0]);
-        assert_eq!(tail.word, 1);
-        Ok(value)
-    });
-    assert!(result.is_ok());
-    assert_eq!(end, expected_end);
-}

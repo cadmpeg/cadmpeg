@@ -2306,7 +2306,16 @@ context-dependent pattern binds the occurrence through
 `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`; its shape relationship uses the child
 representation as `rep_1`, the parent representation as `rep_2`, and an
 `ITEM_DEFINED_TRANSFORMATION` whose `transform_item_1` is in the child context
-and whose `transform_item_2` is in the parent context.
+and whose `transform_item_2` is in the parent context. The relationship's
+`transformation_operator` may instead be a `CARTESIAN_TRANSFORMATION_OPERATOR_3D`
+in `rep_2`; it maps from `rep_1` to `rep_2`, and when the relationship endpoints
+reverse child and parent (`rep_1` is the parent representation and `rep_2` is
+the child representation), the decoder inverts the operator. On schemas that
+support 3D transformation operators (all targets except AP203 edition 1), the
+writer emits `CARTESIAN_TRANSFORMATION_OPERATOR_3D` attached to the parent's
+`SHAPE_REPRESENTATION` for similarity occurrence placements that are not proper
+rigid, and charges `occurrence.placement-not-rigid` when AP203 edition 1 or a
+non-similarity transform prevents emission.
 ISO 10303-41 §23.4.4 defines `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` as the
 association of a shape-representation relationship with a product-definition
 relationship. Its generic entity declaration has no uniqueness proposition for
@@ -2448,9 +2457,60 @@ emitted hidden layer on schemas that support visibility. A target schema that
 does not support `INVISIBILITY` reports
 `presentation.hidden-layer-visibility-unsupported`, and a hidden layer with no
 emitted assignment reports `presentation.hidden-layer-omitted`.
+An `INVISIBILITY` targeting a `CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose
+single-element `style_context` names an occurrence's
+`CONTEXT_DEPENDENT_SHAPE_REPRESENTATION` (or the unique
+`REPRESENTATION_RELATIONSHIP` of that `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`)
+sets that occurrence's `visible=false`. On schemas that support visibility (all
+targets except AP203 edition 1), the writer emits a `NULL_STYLE`-assigned
+`STYLED_ITEM` on the child's origin placement, a
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM` whose `style_context` names the
+occurrence's `CONTEXT_DEPENDENT_SHAPE_REPRESENTATION`, a
+`MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION` holding those styled
+items, and an `INVISIBILITY` targeting the
+`CONTEXT_DEPENDENT_OVER_RIDING_STYLED_ITEM`; it charges
+`occurrence.metadata-omitted` when the schema does not support visibility or the
+occurrence's relationship is not emitted.
 STEP has no layer hierarchy. The writer writes a sublayer as a top-level
 layer, hidden where it or a layer above it is hidden, and reports
 `layer.hierarchy-flattened`.
+
+The writer writes each declared measure whose basis is a validation value as
+a geometric validation property, in the form the reader reads, to every
+target schema except AP203 edition 1: one `PROPERTY_DEFINITION` named
+`geometric validation property` whose description is the measure's label,
+or unset without one, linked by a `PROPERTY_DEFINITION_REPRESENTATION` to a
+`REPRESENTATION` in the model context that holds the one item. A volume is a
+`MEASURE_REPRESENTATION_ITEM` named `volume measure` with a `VOLUME_MEASURE`
+in a `DERIVED_UNIT` of the model's length unit cubed; the solid, wetted and
+sheet areas are `surface area measure`, `wetted area measure` and
+`independent surface area measure` with an `AREA_MEASURE` in that unit
+squared; the solid and sheet centroids are `CARTESIAN_POINT`s named
+`centre point` and `surface centre point` in the context's length unit. The
+property's definition is the `PRODUCT_DEFINITION_SHAPE` of a written product
+definition for a measure of that definition, and of the document's product
+definition for a measure of the one product definition of a document that
+states no product structure. For a measure of bodies it is a `SHAPE_ASPECT`
+of the shape of the one written product definition that owns them all, or of
+the document's product definition where the document states no product
+structure. The aspect identifies the items of the bodies in each
+representation that holds them: the shape representation of the definition
+or a representation related to it. In AP242, one item of a representation
+is identified by a `GEOMETRIC_ITEM_SPECIFIC_USAGE`, and several by one
+`ITEM_IDENTIFIED_REPRESENTATION_USAGE` whose identified item is a
+`SET_REPRESENTATION_ITEM` of them, since ISO 10303-43 admits one usage of an
+aspect in a representation. In AP203 edition 2 and AP214, which the writer
+gives no `SET_REPRESENTATION_ITEM`, each item has its own
+`GEOMETRIC_ITEM_SPECIFIC_USAGE`. Points and wires that
+stand for lost region topology are not identified. The bodies are written
+without a placement. The writer reports each other measure with
+`validation.declared-measure-not-written`: the target schema AP203 edition 1,
+a basis that is not a validation value, a state target, a target that names
+no bodies or does not resolve, a product definition that is not written,
+bodies that are not all bodies of one product definition, or a target body
+that is not written, is written in a placement, or whose items are outside
+the definition's shape representations. It reports the precision of a written
+measure with `validation.declared-measure-precision-omitted`.
 
 A shape representation contains at least one representation item. In a
 complex instance, its name, item list, and context use the populated
@@ -2902,8 +2962,10 @@ At part level the scope contains visible solid bodies for solid properties and
 visible independent sheet bodies for surface properties. Geometry-level scope
 uses the items associated with the shape aspect by
 `SHAPE_DEFINITION_REPRESENTATION` through a property definition, or by
-`GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`.
-A placement item does not add geometry to that scope. A face or shell scope is
+`GEOMETRIC_ITEM_SPECIFIC_USAGE` or `ITEM_IDENTIFIED_REPRESENTATION_USAGE`,
+whose identified item is one item, a list of items, or a typed aggregate of
+them such as a `SET_REPRESENTATION_ITEM`. A placement item does not add geometry to
+that scope. A face or shell scope is
 not interchangeable with the whole body that contains it.
 
 The measure item names distinguish the quantities:
@@ -2936,6 +2998,43 @@ empty, and each quantity occurs at most once for a model element. A repeated
 reference to one item is one set member. Item order does not select a value.
 A validation point belongs to the property; it is also model geometry only
 when another geometric record references it.
+
+A material property is a `PROPERTY_DEFINITION` named `material property`
+whose definition is a product definition or a `PRODUCT_DEFINITION_SHAPE`.
+Its description names the quantity: `material name` or `density of part`. A
+`PROPERTY_DEFINITION_REPRESENTATION` links it to a representation with one
+item. For `material name` the item is a `DESCRIPTIVE_REPRESENTATION_ITEM`;
+its description, the text that ISO 10303-41 gives such an item, is the name
+of the part's material. For `density of part` the item is a
+`MEASURE_REPRESENTATION_ITEM` whose value is the density of the part in its
+unit. Either item may be a complex instance. The name is the last attribute
+of the `DESCRIPTIVE_REPRESENTATION_ITEM` partial in either form. The value and
+unit follow the item name in the `MEASURE_REPRESENTATION_ITEM` partial, and
+where that partial holds none, they are those of the `MEASURE_WITH_UNIT`
+partial. The property name
+`material property` and the quantity descriptions are case-insensitive;
+material names compare exactly.
+
+The decoder reads a material property of a product definition whose shape the
+product structure reads, or of such a shape. It reads a density whose unit is
+a `DERIVED_UNIT` of two elements: a mass unit at exponent `1` and a length
+unit at exponent `-3`. The mass unit is an `SI_UNIT` gram with any prefix, or
+a `CONVERSION_BASED_UNIT` that is a `MASS_UNIT` and converts to one; the length unit is an `SI_UNIT` metre with
+any prefix, or a `CONVERSION_BASED_UNIT` of one. The material name becomes a
+physical material, and the mass properties of the product definition carry
+the density and refer to the material. Properties of one quantity on one
+product definition read once when they state the same name, or densities of
+which every two lie within a relative difference of `1e-12`. The decoder reports each property
+that it does not read with `material.property-unread` and its reason: a
+description that names neither quantity, a definition that is not a read
+product definition or shape, no single linked representation, a
+representation whose item set is not one item record, an item of another
+type, an empty description of a name item, a density without a number and
+unit, a density unit of another form, or a density that is not positive. The
+properties read beside unread properties of their quantity on the same
+product definition are named in one more `material.property-unread`. Properties of one
+quantity on one product definition that state different values are not read,
+and one `material.property-unread` names them.
 
 ISO 10303-47 §6.2 defines the first compartment of a tolerance frame with one
 specific characteristic entity: `ANGULARITY_TOLERANCE`,

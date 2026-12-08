@@ -1200,6 +1200,7 @@ impl CodecBackend for FcstdCodec {
             );
             design_beyond_depth |=
                 ctx.depth() < DecodeDepth::Design && drawing::targets_feature(&ir, &graph.objects);
+            let mut state_ids = std::collections::HashMap::new();
             design::v11::states::state(
                 ctx,
                 &mut ir,
@@ -1207,6 +1208,13 @@ impl CodecBackend for FcstdCodec {
                 &graph.objects,
                 &graph.properties,
                 &mut transfer_losses,
+                &mut state_ids,
+            )?;
+            design::resolve::resolve_state_picks(
+                &mut ir,
+                &graph.properties,
+                &topology_occurrences,
+                &state_ids,
             )?;
             if ctx.depth() >= DecodeDepth::Design {
                 design::v11::omissions::charge(&ir, &read_features, &mut transfer_losses);

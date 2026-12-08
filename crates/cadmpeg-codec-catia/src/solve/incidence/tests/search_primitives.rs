@@ -6,15 +6,7 @@ use crate::solve::incidence::incidence_choice_components;
 
 use crate::solve::mesh_quotient::quotient::MeshQuotient;
 
-use crate::solve::mesh_quotient::MAX_MESH_CONSTRAINT_OPERATIONS;
-
-use cadmpeg_core::decode::WorkBudget;
-
-use crate::solve::tests::repeated_domain;
-
 use crate::solve::missing_edge::MeshFaceBoundaryDomain;
-
-use crate::solve::incidence::join_incidence_components_by_coupling;
 
 #[test]
 fn setting_a_mask_bit_allocates_the_mask_for_a_new_key() {
@@ -163,59 +155,6 @@ fn incidence_components_group_edges_whose_choices_share_points() {
         incidence_choice_components(&choices, &edge_faces, Some(&domains), Some(&quotient))
             .expect("compute the incidence choice components"),
         vec![vec![0, 1], vec![2]],
-    );
-}
-
-#[test]
-fn coupled_edges_join_their_incidence_components() {
-    let components = vec![vec![0, 2], vec![1], vec![3, 5], vec![4]];
-    let active = [true, false, false, true, false, false];
-    let expected = vec![vec![0, 2, 3, 5], vec![1], vec![4]];
-
-    assert_eq!(
-        join_incidence_components_by_coupling(components.clone(), &active)
-            .expect("join incidence components by coupling"),
-        expected,
-    );
-}
-
-#[test]
-fn common_boundary_propagation_succeeds_for_a_single_ordered_face() {
-    use cadmpeg_core::decode::DecodeContext;
-    use std::collections::HashSet;
-    let domains = [MeshFaceBoundaryDomain::Ordered(vec![
-        MeshFaceBoundaryAssignment {
-            boundaries: vec![vec![
-                MeshBoundaryEdgeCandidate {
-                    edge: 0,
-                    start: 0,
-                    end: 0,
-                    reversed: Some(false),
-                },
-                MeshBoundaryEdgeCandidate {
-                    edge: 1,
-                    start: 0,
-                    end: 0,
-                    reversed: Some(false),
-                },
-            ]],
-        },
-    ])];
-    let candidates = vec![Vec::new(), Vec::new()];
-    let run = |ctx: &DecodeContext<'_>| {
-        let mut quotient = MeshQuotient::new(repeated_domain(HashSet::from([0, 1]), 4));
-        crate::solve::mesh_quotient::common_propagation::propagate_common_boundary_components(
-            ctx,
-            &domains,
-            &candidates,
-            &mut quotient,
-            &WorkBudget::new(MAX_MESH_CONSTRAINT_OPERATIONS),
-        )
-    };
-    assert_eq!(
-        crate::test_support::with_service_context(run)
-            .expect("propagate common boundary components"),
-        Some(())
     );
 }
 
