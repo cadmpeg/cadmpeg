@@ -10,8 +10,7 @@ use cadmpeg_core::decode::{DecodeContext, View};
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::container::{Container, OrderedKind};
 use cadmpeg_ir::design::feature::{Feature, FeatureDefinition, FeatureOperation, OperationFamily};
-use cadmpeg_ir::design::ids::ContainerId;
-use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{ContainerId, FeatureId};
 use cadmpeg_ir::design::names::CodecName;
 use cadmpeg_ir::design::refs::Member;
 use cadmpeg_ir::design::scope::DesignScope;
@@ -280,14 +279,7 @@ fn operation(kind: &Kind) -> Option<(FeatureOperation, Option<String>)> {
         Kind::Folder | Kind::Unreadable => return None,
     };
     if let Some(family) = family {
-        return Some((
-            FeatureOperation::Unresolved {
-                family,
-                native_options: BTreeMap::new(),
-                source_settings: BTreeMap::new(),
-            },
-            None,
-        ));
+        return Some((FeatureOperation::unresolved(family), None));
     }
     let name = match kind {
         Kind::Function(Some(function)) => function.as_str(),
@@ -447,8 +439,8 @@ pub(crate) fn project<'a>(
     losses.extend(notes);
     let id = container_id();
     let container = Container::Ordered {
-        name: None,
         id: id.clone(),
+        name: None,
         kind: OrderedKind::Timeline,
         members: features
             .iter()
@@ -481,6 +473,7 @@ pub(crate) fn project<'a>(
             })
             .cloned()
             .collect(),
+        unstated: None,
     });
     ir.design.containers.push(container);
     ir.design.features.extend(features);
