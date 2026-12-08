@@ -41,7 +41,7 @@ fn decode(source: &[u8]) -> CadIr {
         .clone()
 }
 
-fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
+pub(crate) fn part_with_history(keywords: &[u8], classes: &[(&str, &str, u32)]) -> CadIr {
     decode(&with_history(
         sldprt_with_body(&triangle_body()),
         keywords,
@@ -893,6 +893,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1003,6 +1004,7 @@ fn a_sketch_and_its_extrude_are_typed_with_their_dimensions() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     for parameter in &parameters {
@@ -1083,6 +1085,7 @@ fn a_point_at_the_center_of_a_circle_holds_the_center_role() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1210,6 +1213,7 @@ fn typed_timeline_with_read<'a>(
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
@@ -1272,6 +1276,7 @@ fn a_reference_dimension_makes_the_tree_parameter_it_binds_driven() {
             driven: typed.references,
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     let diameter = parameters
@@ -1497,6 +1502,7 @@ fn assert_sketch_stated(
             driven: typed.references.clone(),
             manager: std::collections::HashMap::new(),
             confirmed: std::collections::HashSet::new(),
+            exact: std::collections::HashMap::new(),
         },
     );
     parameters.extend(typed.sketches.driven.iter().cloned());
@@ -1635,6 +1641,7 @@ fn members_follow_the_features_they_pick() {
             linear: ir.tolerances.linear.get(),
             configured: &[],
             active: None,
+            sheet: crate::design_v11::sheet_metal::Inputs::default(),
         },
         no_ids(),
     )
