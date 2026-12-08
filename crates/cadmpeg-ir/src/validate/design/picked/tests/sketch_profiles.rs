@@ -138,12 +138,11 @@ fn revolve(
     corners: Option<CornerRound>,
 ) -> FeatureOperation {
     let wall = ThinWall {
-        thickness: Thickness::OneSide {
+        corner_round: corners,
+        ..ThinWall::new(Thickness::OneSide {
             value: Some(positive(1.0)),
             side: Some(side),
-        },
-        ends: None,
-        corner_round: corners,
+        })
     };
     FeatureOperation::Revolve(Box::new(Revolve {
         profile,

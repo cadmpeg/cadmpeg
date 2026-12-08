@@ -2375,14 +2375,21 @@ fn build_ir(
         &mut history_given_up,
     )?;
     retention.give_up(history_given_up);
-    let (mut lanes, exact_profiles, mark_owners, mark_spans, configuration_maps, walked_patterns) =
-        crate::resolved_features::assembly::lanes(
-            ctx,
-            scan,
-            &mut annotations,
-            &mut pmi_losses,
-            &mut histories,
-        )?;
+    let (
+        mut lanes,
+        exact_profiles,
+        mark_owners,
+        mark_spans,
+        configuration_maps,
+        walked_patterns,
+        sheet_allowances,
+    ) = crate::resolved_features::assembly::lanes(
+        ctx,
+        scan,
+        &mut annotations,
+        &mut pmi_losses,
+        &mut histories,
+    )?;
     let stored_marks = if part && !geometry_only {
         crate::rollback::stored_marks(ctx, scan, &lanes, !solid)?
     } else {
@@ -2393,6 +2400,10 @@ fn build_ir(
     let mut supplemental_config_lanes =
         crate::resolved_features::assembly::supplemental_config_lanes(ctx, scan, &mut annotations)?;
     crate::resolved_features::classes::bind_history_classes(&mut histories, &lanes);
+    pmi_losses.extend(crate::resolved_features::wrap::enrich(
+        &mut histories,
+        &lanes,
+    ));
     crate::resolved_features::walked_patterns::enrich_circular_patterns(
         &mut histories,
         &lanes,
@@ -3095,6 +3106,7 @@ fn build_ir(
                 datums: &design_history.datums,
                 configuration_datums: &design_history.configuration_datums,
                 configuration_maps: &configuration_maps,
+                sheet_allowances: &sheet_allowances,
                 bodies: current_bodies,
                 persistent: crate::design_v11::Persistent {
                     faces: &brep.native_face_identities,
@@ -3144,6 +3156,10 @@ fn build_ir(
         &mut pmi_losses,
     );
     drop(stored_marks);
+    if !geometry_only {
+        pmi_losses.extend(crate::cam::losses(ctx, scan)?);
+        pmi_losses.extend(crate::cam::transfer(ctx, scan, &mut ir)?);
+    }
 
     if solid {
         match scan {
