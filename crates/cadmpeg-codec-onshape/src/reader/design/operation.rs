@@ -174,11 +174,7 @@ fn thin(thin: &Thin, source: &Source<'_>, context: &Context<'_, '_>) -> Reading<
         outside: None,
         sheet_cut: None,
         output: SolidOutput {
-            body: Some(BodyForm::Thin(ThinWall {
-                thickness: thin.thickness.clone(),
-                ends: None,
-                corner_round: None,
-            })),
+            body: Some(BodyForm::Thin(ThinWall::new(thin.thickness.clone()))),
             boolean: Some(boolean),
         },
         native_options: NativeOptions::new(),
@@ -229,7 +225,7 @@ pub(super) fn project(
             Some("booleanBodies") => Some(combine(source, context)),
             Some("deleteBodies") => Some(solid::delete(source)),
             Some("transform") => Some(solid::transform(source, context)),
-            Some("mirror") => Some(solid::mirror(source)),
+            Some("mirror") => Some(solid::mirror(source, context)),
             Some("thicken") => Some(solid::thicken(source, context)),
             Some("draft" | "rib" | "enclose") => Some(solid::unmapped(source)),
             Some("importDerived") => Some(linked(source)),

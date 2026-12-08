@@ -7,6 +7,11 @@ use cadmpeg_ir::design::feature::FeatureOperation;
 use super::{cadir_round_trip, decode, CORE_OPERATIONS, DESIGN_HISTORY};
 use crate::test_support::test_archive::{archive, archive_entries};
 
+const EPS_LENGTH: f64 = 1.0e-9;
+const EPS_AXIS_COMPONENT: f64 = 1.0e-9;
+const EPS_ANGLE_LOOSE: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-12;
+
 #[test]
 fn native_features_keep_scalar_values_and_charge_an_unheld_support() {
     use cadmpeg_ir::design::dimension::Dimension;
@@ -189,7 +194,7 @@ fn pad_and_pocket_state_their_profiles_and_bound_extents() {
             Some("Length")
         );
         assert!(
-            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - length).abs() < 1e-9)
+            matches!(parameter.value, Some(ParameterValue::Number(value)) if (value.get() - length).abs() < EPS_LENGTH)
         );
         match name {
             "Pad" => assert!(matches!(extrude.output.boolean, Some(Boolean::NewBody))),
@@ -315,7 +320,7 @@ fn multitransform_stage_keeps_unread_link_and_flip() {
         linear.first.direction.after.as_slice(),
         [PostStep::Flip(_)]
     ));
-    assert!((linear.first.direction.resolved.unwrap().as_raw().z + 1.0).abs() < 1e-9);
+    assert!((linear.first.direction.resolved.unwrap().as_raw().z + 1.0).abs() < EPS_AXIS_COMPONENT);
     let CompositeStage::Mirror(mirror) = &stages[1] else {
         panic!("mirror")
     };
@@ -475,7 +480,7 @@ fn patterns_state_seeds_runs_and_reference_geometry() {
             after.as_slice(),
             [cadmpeg_ir::design::construction::PostStep::Flip(_)]
         ));
-        assert!((z + 1.0).abs() < 1e-9);
+        assert!((z + 1.0).abs() < EPS_AXIS_COMPONENT);
         assert!(
             matches!(&inputs[0].reference, Some(cadmpeg_ir::design::construction::InputReference::Picks(selection)) if matches!(selection.picks, Picks::Unread) && selection.native.as_ref().unwrap().iter().any(|id| id.ends_with(property)))
         );
@@ -586,7 +591,7 @@ fn hole_states_counterdrill_thread_and_depth() {
         })
     ));
     assert!(
-        matches!(bore.taper, Some(Dimension::Literal(angle)) if (angle.get() - 30f64.to_radians()).abs() < 1e-9)
+        matches!(bore.taper, Some(Dimension::Literal(angle)) if (angle.get() - 30f64.to_radians()).abs() < EPS_ANGLE_LOOSE)
     );
     let thread = value.thread.as_ref().unwrap();
     assert_eq!(thread.hand, Some(Hand::Left));
@@ -689,7 +694,7 @@ fn draft_states_faces_neutral_plane_pull_and_angle() {
     assert!(
         matches!(&pull.inputs[0].role, Some(role) if matches!(role.relation, Relation::Parallel))
     );
-    assert!((pull.resolved.unwrap().as_raw().y - 1.0).abs() < 1e-9);
+    assert!((pull.resolved.unwrap().as_raw().y - 1.0).abs() < EPS_AXIS_COMPONENT);
     assert!(matches!(pull.after.as_slice(), [PostStep::Flip(_)]));
     assert!(!value
         .native_options
@@ -1248,7 +1253,7 @@ fn revolution_keeps_axis_and_two_bound_angles() {
             Some(name)
         );
         assert!(
-            matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - degrees.to_radians()).abs() < 1e-12)
+            matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - degrees.to_radians()).abs() < EPS_ANGLE)
         );
     }
 }
@@ -1279,7 +1284,7 @@ fn part_revolution_float_angle_binds_as_an_angle() {
     let parameter = ir.design.parameters.iter().find(|p| p.id == *id).unwrap();
     assert_eq!(parameter.kind, Some(ValueKind::Quantity(Quantity::ANGLE)));
     assert!(
-        matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < 1e-12)
+        matches!(parameter.value, Some(ParameterValue::Number(v)) if (v.get() - 225.0_f64.to_radians()).abs() < EPS_ANGLE)
     );
     let definition = json::to_value(&parameter.definition).unwrap();
     assert_eq!(definition["value"]["value"]["text"], "225[deg]");

@@ -143,6 +143,51 @@ fn a_fillet_states_its_sets_in_list_order_with_their_own_owners() {
 }
 
 #[test]
+fn a_fillet_group_whose_every_member_is_a_lost_edge_reference_reports_it_by_ordinal() {
+    let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
+        "form": "current", "rolling_ball_corner": false,
+        "sets": [constant_set(200, 100, 20), constant_set(201, 110, 24)]
+    }))])
+    .groups([
+        group(0, 100, &[101], EDGES),
+        group(1, 110, &[111, 112], EDGES),
+    ])
+    .owners([(20, 0.2), (24, 0.3)]);
+    let note = |stated: &Stated| {
+        let code = F3dLossCode::FeatureEdgeGroupMembersLost.kind();
+        stated
+            .losses
+            .iter()
+            .find(|loss| loss.code == code)
+            .map(|loss| loss.message.clone())
+    };
+    for (lost, expected) in [(0, None), (1, None), (2, Some(" group 1 "))] {
+        document.records.design_construction_operand_groups[1].lost_edge_references = (0..lost)
+            .map(|index| format!("f3d:test:lost-edge-reference#{index}"))
+            .collect();
+        let stated = document.stated();
+        let message = note(&stated);
+        assert_eq!(
+            message.is_some(),
+            expected.is_some(),
+            "{lost} lost references"
+        );
+        if let (Some(message), Some(fragment)) = (message, expected) {
+            assert!(message.contains(fragment), "{message}");
+        }
+    }
+
+    document.records.design_construction_operand_groups[1].selected = Some(DesignGroupSelection {
+        entity: DesignGroupEntity::Edge,
+        state_id: 7,
+        member_slots: vec![Some(3), Some(4)],
+        slots: vec![3, 4],
+        inferred: false,
+    });
+    assert_eq!(note(&document.stated()), None, "a historical selection");
+}
+
+#[test]
 fn a_fillet_owner_with_an_untyped_parameter_reports_the_unit_assumption() {
     let mut document = Document::new([fillet_scope(cadmpeg_core::json!({
         "form": "current", "rolling_ball_corner": false,
