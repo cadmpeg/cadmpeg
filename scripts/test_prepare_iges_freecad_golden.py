@@ -42,6 +42,35 @@ class GoldenMaterializerTests(unittest.TestCase):
 
         self.assertEqual(outputs, [(Path("point.igs"), "point")])
 
+    def test_all_writable_skips_empty_output_goldens(self) -> None:
+        self.write_golden("point", {"output": "point"})
+        self.write_golden(
+            "empty",
+            {
+                "output": "S0000001G0000003D0000000P0000000",
+                "report": {
+                    "losses": [
+                        {
+                            "code": {
+                                "kind": "namespaced",
+                                "value": {
+                                    "code": "output.empty",
+                                    "kind": "no_exportable_solids",
+                                    "namespace": "export",
+                                },
+                            },
+                            "message": "the written IGES file holds no entity",
+                            "severity": "warning",
+                        }
+                    ]
+                },
+            },
+        )
+
+        outputs = MODULE.all_writable_outputs(self.golden)
+
+        self.assertEqual(outputs, [(Path("point.igs"), "point")])
+
     def test_materialize_refuses_conflicting_existing_output(self) -> None:
         output_dir = self.root / "out"
         output_dir.mkdir()

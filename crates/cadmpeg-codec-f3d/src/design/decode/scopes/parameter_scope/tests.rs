@@ -989,6 +989,34 @@ fn the_mirror_class_guid_selects_the_mirror_family_for_any_stored_name() {
 }
 
 #[test]
+fn the_replace_face_class_guid_selects_replace_face_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let replace = super::family::from_type_guid("8bd31492-18f4-45c9-8512-d720ccfc2450");
+    assert_eq!(replace, Some(DesignFeatureKind::ReplaceFace));
+    for stored in ["ReplaceFace", "RemplacerLaFace"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, replace.as_ref()),
+            Some(DesignFeatureKind::ReplaceFace)
+        );
+    }
+}
+
+#[test]
+fn the_ruled_surface_class_guid_selects_surface_ruled_for_any_stored_name() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let ruled = super::family::from_type_guid("bb4edd5d-0be0-4e13-b667-365b7c99c972");
+    assert_eq!(ruled, Some(DesignFeatureKind::SurfaceRuled));
+    for stored in ["SurfaceRuled", "SurfaceR\u{e9}gl\u{e9}e"] {
+        assert_eq!(
+            super::scope_feature_kind(stored, ruled.as_ref()),
+            Some(DesignFeatureKind::SurfaceRuled)
+        );
+    }
+}
+
+#[test]
 fn the_modify_class_guid_selects_the_modify_family() {
     use crate::records::feature::scope::DesignFeatureKind;
 
@@ -1035,6 +1063,43 @@ fn a_scanned_count_whose_table_overflows_is_rejected_not_fatal() {
     assert!(!reference_table_ends_at(usize::MAX - 2, 1, 11, 126));
     let wide = usize::MAX / 11 + 1;
     assert!(!reference_table_ends_at(100, wide, 11, 126));
+}
+
+#[test]
+fn the_derived_base_class_guid_selects_the_derived_base_family() {
+    use crate::records::feature::derived_base::{is_derived_base, TYPE_GUID};
+    use crate::records::feature::scope::{DesignFeatureKind, DesignParameterScope};
+
+    let derived = super::family::from_type_guid(TYPE_GUID);
+    assert_eq!(
+        derived,
+        Some(DesignFeatureKind::native("Derived Base Feature"))
+    );
+    let localised =
+        super::scope_feature_kind("Fonction de base dérivée", derived.as_ref()).unwrap();
+    assert_eq!(localised, DesignFeatureKind::native("Derived Base Feature"));
+    let scope = DesignParameterScope::empty(
+        "f3d:Design/BulkStream.dat:design-parameter-scope#6",
+        localised,
+        6,
+    );
+    assert!(is_derived_base(&scope));
+}
+
+#[test]
+fn a_mesh_operation_class_guid_selects_its_family() {
+    use crate::records::feature::scope::DesignFeatureKind;
+
+    let section = super::family::from_type_guid("8FFFCBD2-7102-4A62-BCA0-8229A3C3B9DB");
+    assert_eq!(section, Some(DesignFeatureKind::native("MeshSection")));
+    assert_eq!(
+        super::scope_feature_kind("SectionDuMaillage", section.as_ref()),
+        Some(DesignFeatureKind::native("MeshSection"))
+    );
+    assert_eq!(
+        super::family::from_type_guid("68691143-5ee3-428e-9cd3-f728e4718559"),
+        Some(DesignFeatureKind::native("MeshRepair"))
+    );
 }
 
 #[test]
