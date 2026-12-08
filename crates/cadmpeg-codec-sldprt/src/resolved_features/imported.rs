@@ -87,7 +87,10 @@ pub(crate) fn enrich(
         }
         for (key, value) in &body.properties {
             if let Some(key) = NonBlankString::new(key.clone()) {
-                feature.properties.entry(key).or_insert_with(|| value.clone());
+                feature
+                    .properties
+                    .entry(key)
+                    .or_insert_with(|| value.clone());
             }
         }
     }
