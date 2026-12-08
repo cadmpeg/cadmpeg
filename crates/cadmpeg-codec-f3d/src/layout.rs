@@ -7685,6 +7685,24 @@ pub(crate) mod reciprocal_hole_tail {
     pub(crate) const SELF_REFERENCE: usize = 16;
 }
 
+/// Byte offsets for the `marked_reciprocal_hole_tail_end` record.
+///
+/// Spec §3.1. Record length 26 B.
+///
+/// ```text
+/// Offsets are relative to the marker byte of an unnamed two-member reciprocal Hole tail. The marker follows the second companion reference at tail offset 84, or 94 with the further reference.
+/// ```
+pub(crate) mod marked_reciprocal_hole_tail_end {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 26;
+    /// Offset of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER: usize = 0;
+    /// Stated value of `marker` (`u8`). Spec §3.1.
+    pub(crate) const MARKER_VALUE: u8 = 1;
+    /// Offset of `second_suppression_flag` (`u8`). Spec §3.1.
+    pub(crate) const SECOND_SUPPRESSION_FLAG: usize = 1;
+}
+
 /// Byte offsets for the `assembly_compact_wide_scope` record.
 ///
 /// Spec §Assembly operands.
