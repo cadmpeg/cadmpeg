@@ -48236,9 +48236,9 @@ note = "Offsets are relative to the ordinal prefix after the attribute run or ob
 name = "ordinal_prefix"
 offset = 0
 type = "u8"
-note = "Zero, or one after an object prelude with property names and a persistent key."
+note = "Zero or one after the attribute run or object prelude; the meaning of value one is unknown."
 source = "spec"
-anchor = "After an object prelude with property names and a persistent key, this one-byte prefix also takes value `1`"
+anchor = "This one-byte prefix takes value `0` or value `1`"
 
 [[record.field]]
 name = "occurrence_ordinal"
