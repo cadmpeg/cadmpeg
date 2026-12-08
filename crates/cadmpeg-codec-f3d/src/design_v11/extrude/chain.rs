@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The side of an open chain of sketch curves that a thin wall's Side1
+//! takes (§3.1).
+
+use std::f64::consts::TAU;
+
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
+use cadmpeg_ir::design::options::WallSide;
+use cadmpeg_ir::math::portable::Portable;
+use cadmpeg_ir::math::Point2;
+
+/// The distance in sketch units within which two solved curve ends join.
+const JOIN_TOLERANCE: f64 = 1e-9;
+
+/// The signed area, relative to the squared chain length, at or below which
+/// a chain closed by its chord bounds no area.
+const ZERO_AREA_TOLERANCE: f64 = 1e-12;
+
+/// One curve of a chain in its own sense.
+struct Piece {
+    start: Point2,
+    end: Point2,
+    /// Twice the signed area that the curve sweeps about the sketch origin,
+    /// the integral of `u dv - v du` from its start to its end.
+    swept: f64,
+    length: f64,
+}
+
+fn piece(curve: &PlanarCurve) -> Option<Piece> {
+    match curve {
+        PlanarCurve::Line { start, end } => {
+            let (start, end) = (start.get(), end.get());
+            Some(Piece {
+                start,
+                end,
+                swept: start.u * end.v - end.u * start.v,
+                length: (end.u - start.u).hypot(end.v - start.v),
+            })
+        }
+        PlanarCurve::Arc {
+            center,
+            radius,
+            start,
+            end,
+        } => {
+            let (center, radius) = (center.get(), radius.get());
+            let at = |angle: f64| {
+                let (sin, cos) = angle.portable_sin_cos();
+                Point2 {
+                    u: center.u + radius * cos,
+                    v: center.v + radius * sin,
+                }
+            };
+            let mut sweep = (end.get() - start.get()).rem_euclid(TAU);
+            if sweep == 0.0 {
+                sweep = TAU;
+            }
+            let (start, end) = (at(start.get()), at(end.get()));
+            Some(Piece {
+                start,
+                end,
+                swept: radius * radius * sweep + center.u * (end.v - start.v)
+                    - center.v * (end.u - start.u),
+                length: radius * sweep,
+            })
+        }
+        _ => None,
+    }
+}
+
+fn joins(a: Point2, b: Point2) -> bool {
+    (a.u - b.u).hypot(a.v - b.v) <= JOIN_TOLERANCE
+}
+
+/// The sides of the chain `curves` that wall locations Side1 and Side2
+/// take, or `None` when the curves do not form one open chain of lines and
+/// circular arcs that runs from the first curve's start along its own sense.
+///
+/// The chain runs in pick order. Each later curve joins the previous one at
+/// its start or at its end, and runs in its own sense or against it. The
+/// chain, closed by the chord from its last end back to its first start,
+/// bounds a signed area. Side1 is on the left of the chain and Side2 on its
+/// right where that area is zero or positive, and the reverse where it is
+/// negative.
+pub(super) fn wall_sides(curves: &[&PlanarCurve]) -> Option<[WallSide; 2]> {
+    let mut pieces = curves.iter().map(|curve| piece(curve));
+    let first = pieces.next()??;
+    let (start, mut end) = (first.start, first.end);
+    let (mut swept, mut length) = (first.swept, first.length);
+    for piece in pieces {
+        let piece = piece?;
+        match (joins(piece.start, end), joins(piece.end, end)) {
+            (true, false) => {
+                swept += piece.swept;
+                end = piece.end;
+            }
+            (false, true) => {
+                swept -= piece.swept;
+                end = piece.start;
+            }
+            _ => return None,
+        }
+        length += piece.length;
+    }
+    if joins(start, end) {
+        return None;
+    }
+    swept += end.u * start.v - start.u * end.v;
+    Some(if swept < -2.0 * ZERO_AREA_TOLERANCE * length * length {
+        [WallSide::Right, WallSide::Left]
+    } else {
+        [WallSide::Left, WallSide::Right]
+    })
+}
+
+#[cfg(test)]
+mod tests;

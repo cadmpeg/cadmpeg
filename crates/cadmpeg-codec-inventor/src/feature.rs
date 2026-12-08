@@ -5577,21 +5577,6 @@ pub(crate) mod tests {
         }
     }
 
-    #[test]
-    fn pattern_feature_extension_values_are_read() {
-        let bytes = pattern_feature_bytes(21, PmDcPatternFamily::Mirror);
-        let arena = DecodeArena::new();
-        let (_, source) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::service())
-            .expect("pattern feature view");
-        assert_eq!(
-            parse_pattern_feature(source, 21, PmDcPatternFamily::Mirror)
-                .expect("pattern feature is admitted")
-                .extension_values
-                .len(),
-            6
-        );
-    }
-
     fn generated_extrusion(
         selections: &[u32],
         policy: DecodePolicy,

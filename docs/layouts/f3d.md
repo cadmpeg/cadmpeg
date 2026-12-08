@@ -24,7 +24,7 @@ Primary indexed-header prefixes use header-relative offsets.
 
 Shared record notes:
 Records `design_decal_scope_prefix`, `design_decal_scope_extended_prefix`, `design_decal_scope_typed_prefix`, `design_decal_scope_typed_extended_prefix`: Offsets are relative to the Decal scope's primary indexed header. The remaining scope payload follows this fixed prefix.
-Records `chamfer_set_equal`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
+Records `chamfer_set_equal`, `chamfer_set_equal_face_group`, `chamfer_set_two_distances`, `chamfer_set_distance_angle`, `chamfer_set_compact_equal`: Offsets are relative to the primary header of the set record; the frame ends at its paired indexed header.
 Records `fillet_set_constant`, `fillet_set_chordal`, `fillet_set_compact_constant`, `fillet_set_asymmetric`, `fillet_set_variable`: Offsets are relative to the set record indexed header; the frame ends at the next indexed header.
 Records `design_draft_scope_class318_shifted`, `design_draft_scope_class372`, `design_draft_scope_class448`: Offsets are relative to the primary Draft indexed header. The paired indexed header begins at offset 340.
 Records `paramesh_flagged_mesh_body_join_prefix`, `paramesh_mesh_body_join_prefix`: Offsets are relative to the mesh-body primary indexed header. Presentation fields occupy the unstated spans, and the primary record can continue after this fixed prefix.
@@ -782,6 +782,32 @@ Parsed by:
 | 60 | 11 | `auxiliary_reference` | `bytes[11]` | little | spec | `+60: auxiliary reference` |
 | 71 | 1 | `zero_run_1_at_71` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
 | 72 | 11 | `scope_reference` | `bytes[11]` | little | spec | `+72: scope reference` |
+
+## `chamfer_set_equal_face_group`
+
+Spec §3.1 · layout: byte offsets · size: 93 B
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/chamfer_set.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 11 | `indexed_header` | `bytes[11]` | little | spec | A chamfer set is one indexed record |
+| 11 | 10 | `zero_run_10_at_11` | `bytes[10]` | little | spec | Every byte that the form does not name is zero |
+| 21 | 1 | `tangent_chain` | `u8` | little | spec | `+21: u8 tangent chain` |
+| 22 | 2 | `zero_run_2_at_22` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
+| 24 | 11 | `distance_owner_reference` | `bytes[11]` | little | spec | `+24: distance owner reference` |
+| 35 | 1 | `zero_run_1_at_35` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
+| 36 | 4 | `spec_kind` | `u32` | little | spec | `+36: u32 spec kind 1` · value `1` |
+| 40 | 11 | `edge_group_reference` | `bytes[11]` | little | spec | `+40: edge-group reference` |
+| 51 | 11 | `face_group_reference` | `bytes[11]` | little | spec | `+51: face-group reference` |
+| 62 | 1 | `zero_run_1_at_62` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
+| 63 | 4 | `set_number` | `u32` | little | spec | `+63: u32 set number` |
+| 67 | 1 | `fixed_byte` | `u8` | little | spec | `+67: u8 1` · value `1` |
+| 68 | 2 | `zero_run_2_at_68` | `bytes[2]` | little | spec | Every byte that the form does not name is zero |
+| 70 | 11 | `auxiliary_reference` | `bytes[11]` | little | spec | `+70: auxiliary reference` |
+| 81 | 1 | `zero_run_1_at_81` | `bytes[1]` | little | spec | Every byte that the form does not name is zero |
+| 82 | 11 | `scope_reference` | `bytes[11]` | little | spec | `+82: scope reference` |
 
 ## `chamfer_set_two_distances`
 
@@ -5529,6 +5555,21 @@ Parsed by:
 | 4 | 1 | `zero_separator` | `u8` | little | spec | one zero byte follows the ordinal |
 | 5 | 4 | `first_side_extent` | `u32` | little | spec | the first-side value `2` follows that byte |
 
+## `current_extrude_wall_block`
+
+Spec §3.1 · layout: byte offsets · size: 9 B
+
+Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
+
+Parsed by:
+- `crates/cadmpeg-codec-f3d/src/design/decode/scopes/extrude/walls.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `measurement` | `u32` | little | spec | The thin-wall block follows the measurement word |
+| 4 | 1 | `thin` | `u8` | little | spec | the thin flag byte at measurement-word offset `+4` |
+| 5 | 4 | `first_location` | `u32` | little | spec | the first side's location at measurement-word offset `+5` |
+
 ## `sketch_extrude_scope_frame`
 
 Spec §Records of a sketch-driven Extrude · layout: byte offsets · size: 349 B
@@ -5552,7 +5593,15 @@ Parsed by:
 | 95 | 11 | `taper_angle_owner` | `bytes[11]` | little | spec | the `TaperAngle` owner, and an absent slot |
 | 106 | 1 | `absent_slot_6` | `u8` | little | spec | the `TaperAngle` owner, and an absent slot · value `0` |
 | 107 | 17 | `extent_fields` | `bytes[17]` | little | spec | The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0. |
-| 124 | 23 | `zero_run_23` | `bytes[23]` | little | spec | Then come twenty-three zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 124 | 6 | `taper_gap_zero_run_6` | `bytes[6]` | little | spec | Then come six zero bytes, an absent side-two taper slot · value `[0, 0, 0, 0, 0, 0]` |
+| 130 | 1 | `side_two_taper_slot` | `u8` | little | spec | an absent side-two taper slot, a zero byte · value `0` |
+| 131 | 1 | `measurement_separator` | `u8` | little | spec | an absent side-two taper slot, a zero byte · value `0` |
+| 132 | 4 | `measurement` | `u32` | little | spec | measurement word `0`, thin flag `0` · value `0` |
+| 136 | 1 | `thin` | `u8` | little | spec | measurement word `0`, thin flag `0` · value `0` |
+| 137 | 4 | `first_wall_location` | `u32` | little | spec | the first-side wall location, an absent wall slot |
+| 141 | 1 | `first_wall_slot` | `u8` | little | spec | the first-side wall location, an absent wall slot · value `0` |
+| 142 | 4 | `second_wall_location` | `u32` | little | spec | the second-side wall location, and an absent wall slot |
+| 146 | 1 | `second_wall_slot` | `u8` | little | spec | the second-side wall location, and an absent wall slot · value `0` |
 | 147 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` and the profile group · value `1` |
 | 151 | 11 | `profile_group` | `bytes[11]` | little | spec | the profile-group count `1` and the profile group |
 | 162 | 4 | `zero_word_162` | `u32` | little | spec | a zero u32, the result-body node count `1` · value `0` |
@@ -5775,7 +5824,7 @@ Offsets are relative to the scope's primary indexed header. The feature item tai
 | 95 | 11 | `taper_angle_owner` | `bytes[11]` | little | spec | the `TaperAngle` owner, and an absent slot |
 | 106 | 1 | `absent_slot_6` | `u8` | little | spec | the `TaperAngle` owner, and an absent slot · value `0` |
 | 107 | 17 | `extent_fields` | `bytes[17]` | little | spec | The layout `current_extrude_non_target_extent_pair`: first-side extent 1, five zero bytes, target option 0, and second-side extent 0. |
-| 124 | 23 | `zero_run_23` | `bytes[23]` | little | spec | After the extent fields come twenty-three zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 124 | 23 | `distance_tail_and_walls` | `bytes[23]` | little | spec | The fields at offsets 124 through 146 of `sketch_extrude_scope_frame`. |
 | 147 | 4 | `profile_group_count` | `u32` | little | spec | the profile-group count `1` and the profile group · value `1` |
 | 151 | 11 | `profile_group` | `bytes[11]` | little | spec | the profile-group count `1` and the profile group |
 | 162 | 4 | `zero_word_162` | `u32` | little | spec | the profile-group count `1` and the profile group, a zero u32 · value `0` |
@@ -13804,14 +13853,14 @@ Unstated regions:
 
 Spec §1.4 · layout: byte offsets · size: 7 B
 
-Offsets start at the member sequence after the empty attribute block. The optional source matrix and UUIDs follow this prefix.
+Offsets start at the member sequence after the attribute block. The optional source matrix and UUIDs follow this prefix.
 
 Parsed by:
 - `crates/cadmpeg-codec-f3d/src/xref.rs`
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `control` | `u16` | little | spec | The empty-attribute generation can insert a source-placement flag |
+| 0 | 2 | `control` | `u16` | little | spec | The source-placement generation inserts a source-placement flag |
 | 2 | 4 | `ordinal` | `u32` | little | spec | after the positive ordinal and before the two UUIDs |
 | 6 | 1 | `source_identity_flag` | `u8` | little | spec | Flag `1` stores source identity |
 
@@ -14022,7 +14071,7 @@ Parsed by:
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 1 | `ordinal_prefix` | `u8` | little | spec | Zero, or one after an object prelude with property names and a persistent key. |
+| 0 | 1 | `ordinal_prefix` | `u8` | little | spec | Zero or one after the attribute run or object prelude; the meaning of value one is unknown. |
 | 1 | 4 | `occurrence_ordinal` | `u32` | little | spec | A version-two attributed local occurrence also permits a one-byte zero ordinal prefix |
 
 ## `local_component_occurrence_attributed_ordinal`

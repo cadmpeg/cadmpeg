@@ -208,6 +208,7 @@ impl ReferenceFieldsJson {
             operation_pose: None,
             contained_poses: Vec::new(),
             owned_poses: Vec::new(),
+            hidden_contained: Vec::new(),
             id,
             ordinal: ordinal_at(ordinal)?,
             occurrence_ordinal: 0,
@@ -2971,6 +2972,85 @@ pub(crate) fn contained_component_path_pose(
     })
 }
 
+/// The occurrence that an occurrence path names inside an external occurrence
+/// ([spec §1.4](https://github.com/cadmpeg/cadmpeg/blob/main/docs/formats/f3d.md#14-external-references)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ContainedPath {
+    /// The contained occurrence's placement record in the referenced design;
+    /// `None` when it sits in a design that the referenced design places.
+    pub(crate) contained_record_index: Option<u64>,
+    /// This document's occurrence-placement record of the external occurrence.
+    pub(crate) placement_record_index: u64,
+    /// The local occurrence carriers that hold the external occurrence,
+    /// innermost first.
+    pub(crate) owner_record_indices: Vec<u64>,
+}
+
+/// Read a record whose occurrence path, after its indexed header and an
+/// LP-ASCII name, has one of the forms by which component-path carriers name
+/// an occurrence inside an external occurrence. The cross-document elements
+/// are qualified references, or legacy targets of one source occurrence
+/// identity.
+pub(crate) fn contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    if let Some((members, _)) = occurrence_path_members(body) {
+        let (elements, nested) = match ordered_contained_elements(&members) {
+            Some(elements) => (elements, false),
+            None => (nested_contained_elements(&members)?, true),
+        };
+        return Some(ContainedPath {
+            contained_record_index: (!nested).then_some(elements.contained_record_index),
+            placement_record_index: elements.placement_record_index,
+            owner_record_indices: elements.owner_record_indices,
+        });
+    }
+    legacy_contained_component_path(body)
+}
+
+/// The ordered contained path with legacy cross-document elements: the
+/// referenced design's root component, the contained occurrence's placement
+/// in that design, both of one source occurrence identity, then this
+/// document's occurrence placement and its local owners, innermost first.
+fn legacy_contained_component_path(body: &[u8]) -> Option<ContainedPath> {
+    let (_, after_tag) = lp_ascii_strict(body, 0, 3..=3)?;
+    let mut at = lp_ascii_strict(body, after_tag.checked_add(8)?, 0..=256)?.1;
+    if body.get(at) != Some(&1) {
+        return None;
+    }
+    let count = usize::try_from(View::u32_le_at(body, at + 1)?).ok()?;
+    if !(3..=4096).contains(&count) {
+        return None;
+    }
+    at += 5;
+    let mut legacy = |type_guid: &str| {
+        let target = take_legacy_occurrence_reference(body, &mut at)?;
+        View::u32_le_at(body, at)?;
+        at += 4;
+        (target.entity != 0
+            && target.source_occurrence_identity != 0
+            && target.type_guid.eq_ignore_ascii_case(type_guid))
+        .then_some((target.entity, target.source_occurrence_identity))
+    };
+    let (_, component_identity) = legacy(ROOT_COMPONENT_TYPE_GUID)?;
+    let (contained, identity) = legacy(OCCURRENCE_PLACEMENT_TYPE_GUID)?;
+    if identity != component_identity {
+        return None;
+    }
+    let mut locals = Vec::with_capacity(count - 2);
+    for _ in 2..count {
+        locals.push(typed_local_placement(&take_owned_reference(
+            body, &mut at,
+        )?)?);
+        View::u32_le_at(body, at)?;
+        at += 4;
+    }
+    let (&placement_record_index, owners) = locals.split_first()?;
+    Some(ContainedPath {
+        contained_record_index: Some(contained),
+        placement_record_index,
+        owner_record_indices: owners.to_vec(),
+    })
+}
+
 /// Whether a retained contained pose is a carrier of a nested design.
 pub(crate) fn contained_pose_is_nested(pose: &crate::records::xref::XrefContainedPose) -> bool {
     occurrence_path_members(&pose.frame_bytes)
@@ -3359,6 +3439,14 @@ pub(crate) fn unadmitted_local_component_paths(
             .filter(|body| local_component_path_unadmitted(body, serializer_magic))
             .count(),
     )
+}
+
+/// Count the component-path records of one Design stream, whatever their form.
+pub(crate) fn stored_component_paths(
+    bytes: &[u8],
+    meta: &crate::metastream::MetaStream,
+) -> Result<usize, CodecError> {
+    Ok(typed_records(bytes, meta, "CommonData", COMPONENT_PATH_TYPE_GUID)?.len())
 }
 
 /// Count the component-path records of one Design stream that neither the

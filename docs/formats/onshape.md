@@ -19,6 +19,21 @@ snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
 microversion across all responses that declare a microversion.
 
+The decoder refuses a bundle whose root manifest states `"consistent": false`
+with the message `Onshape bundle is marked inconsistent: its files do not
+reflect one microversion; fetch it again, or use a version link`. A
+`consistent` value that is not Boolean makes the manifest malformed.
+
+The decoder refuses an intact bundle that it does not decode as an
+unsupported dialect, not as a malformed container. These refusals are a
+`schema` other than `dutchman.onshape-bundle/1` or `onshape-bundle/1`
+(dialect `onshape:unknown`),
+a root manifest with `"consistent": false`, an archive over its directory
+bound, a manifest over its admission bound or with an unsupported compression method, and a root Part Studio with
+no feature history and no `export.step` (dialect `onshape:bundle-1`). Bytes
+that break the bundle form stay malformed: a ZIP directory that does not
+read, a missing `manifest.json`, or a manifest that is not JSON.
+
 ## 2. Manifest and members
 
 `document.microversion` is a nonblank string. `elements` is an array of
@@ -54,6 +69,16 @@ The STEP member can be absent for a nonempty feature list composed of
 sketches, variable assignments and suppressed features. Other feature lists
 require the STEP member. Configuration and variable response members are
 optional. Additional members carry opaque data.
+
+Each member stays an asset under its stored member name. The root definition
+of a Part Studio bundle stores the root element ID in `storage.document.object`.
+The asset named `partstudios/<object>/export.step` is the root STEP asset.
+The decoder does not rename it.
+
+The decoder decodes `export.step` from its bytes. When the bytes are not UTF-8
+text, the decoder keeps the final geometry and charges
+`step.source-text-unavailable` (Warning): the source STEP text is not
+available as text. The asset keeps the stored bytes.
 
 The optional manifest field `root_element` is a nonblank element ID. A manifest
 with several elements has a `root_element`. When `root_element` is present it
@@ -180,6 +205,20 @@ of a curved boundary arc is positive and at most one turn. A `TANGENT`
 constraint between two sketch entities states one contact point of their
 carriers, at the single position where the carriers touch.
 
+A sketch `DISTANCE` constraint stores its quantity in a `distance` row, or in
+`length` when the `distance` row is absent. The
+`direction` enum selects `MINIMUM`, `HORIZONTAL` or `VERTICAL` separation.
+`alignment` stores `ALIGNED` or `ANTI_ALIGNED` for coordinate separation.
+A sketch `RADIUS` constraint stores its quantity in a `radius` row, or in
+`length` when the `radius` row is absent.
+A `MIDPOINT` constraint with `localMidpoint` binds that point to the midpoint
+of `localEntity1` and `localEntity2`. With two operands, `localEntity1` and
+`localEntity2` identify a point and a line. A `HORIZONTAL` or `VERTICAL`
+constraint states one line, two points, or one point and a sketch-origin
+operand in `externalSecond`. An external origin operand of a
+`COINCIDENT` constraint can occupy either operand position.
+`MAJOR_DIAMETER` and `MINOR_DIAMETER` store an ellipse diameter in `length`.
+
 A `BTMIndividualSketchRegionQuery-140` whose `queryString` is
 `query = qSketchRegion(id + "<featureId>", <filterInnerLoops>);` selects
 the regions of that sketch named by the query string; its
@@ -220,6 +259,20 @@ The support frame and signed distance define the datum offset plane.
 A sketch-plane creation query with operation suffix `.planeOp` selects the
 created datum plane. The sketch's stored attachment frame remains coplanar
 with that datum plane.
+
+Construction-plane parameter `cplaneType` also takes `PLANE_POINT`,
+`LINE_ANGLE`, `LINE_POINT`, `THREE_POINT`, `MID_PLANE`, `CURVE_POINT`,
+and `TANGENT_PLANE`. The common `entities` query list stores the
+construction references. `PLANE_POINT` defines a plane parallel to the
+selected plane through the selected point. `LINE_POINT` defines a plane
+perpendicular to the selected line through the selected point.
+`THREE_POINT` defines incidence with three selected points.
+`MID_PLANE` defines the plane midway between two selected planes.
+`CURVE_POINT` defines a plane perpendicular to a selected curve at a
+selected point. `angle` is an angle quantity; its default is zero degrees.
+`flipNormal` and `flipAlignment` default to false.
+`width` and `height` are display length quantities with defaults of
+0.15 metres.
 
 A `sweep` feature stores solid cross-section selections in `profiles` and
 trajectory selections in `path`. `bodyType: "SOLID"` selects a solid result.
@@ -332,6 +385,15 @@ wall into the input body and keeps its original outer boundary. A `true` value
 grows the wall outward and keeps the original boundary as the inner boundary.
 A removed face leaves an opening in either direction.
 
+An unresolved feature retains its operation family and its stored parameters
+as native options. Parameter `items` retain their stored order. Each item's
+`parameters` retain value order within that item. Query lists retain their
+stored order. Quantity expressions remain text when no typed quantity is
+projected. A loft with unresolved section references, guide references or
+end conditions retains these parameters with `loft.not-supported`.
+An unresolved `cPlane` definition reports its `cplaneType` value with
+`plane.not-supported`.
+
 ## 5. Admission bounds
 
 | Resource | Bound |
@@ -419,6 +481,11 @@ subassembly definition by document, element, microversion, and configuration.
 `subAssemblies` holds the corresponding definition records and their direct
 `instances`. `parts` holds part identities and names.
 
+Assembly Part Studio geometry uses the `partstudios/<id>/features.json`,
+`bodydetails/index.json`, indexed body-detail responses, and `export.step`
+members from section 2. A Part instance selects that prefix with its
+`elementId`; its `partId` selects a part within that studio.
+
 `rootAssembly.occurrences` stores placements. `path` is the ordered array of
 instance IDs from the root. `transform` holds 16 row-major coefficients. The
 matrix maps prototype coordinates to root assembly coordinates. Translation
@@ -497,6 +564,27 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Loft parameters
+
+A `loft` stores solid sections in `sheetProfilesArray.items`, with each item's
+`parameters` containing `sheetProfileEntities`. Surface and thin sections use
+`wireProfilesArray` and `wireProfileEntities`. Array order is section order.
+`bodyType` selects `SOLID`, `SURFACE` or `THIN`. Solid `operationType` selects
+`NEW`, `ADD`, `REMOVE` or `INTERSECT`; `surfaceOperationType` selects `NEW` or
+`ADD`. `makePeriodic` closes the loft. `trimEnds` ends it at its end sections.
+
+`startCondition` and `endCondition` select `DEFAULT`, `NORMAL_TO_PROFILE`,
+`TANGENT_TO_PROFILE`, `MATCH_TANGENT`, `MATCH_CURVATURE`, `NORMAL_DIRECTION` or
+`TANGENT_DIRECTION`. `startMagnitude` and `endMagnitude` store scalar derivative
+magnitudes. `addGuides` enables `guidesArray.items`; each item contains
+`guideEntities`, `guideDerivativeType` and `guideDerivativeMagnitude`.
+`trimGuidesByProfiles` trims guides at the profiles.
+
+The `cplaneType` values are `OFFSET`, `PLANE_POINT`, `LINE_ANGLE`, `LINE_POINT`,
+`THREE_POINT`, `MID_PLANE`, `CURVE_POINT` and `TANGENT_PLANE`. `entities` stores
+the construction selections. `offset` stores a length and `angle` stores an
+angle. `oppositeDirection` reverses the offset distance.
 
 ### Pattern parameters
 
