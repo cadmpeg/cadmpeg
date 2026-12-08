@@ -39,6 +39,7 @@ use super::direct_face::move_transform_prefix_losses;
 use super::direct_face::move_transform_references_loss;
 use super::draft::exact_draft_operation_with_owners;
 use super::emboss::exact_emboss_construction;
+use super::extrude::walls::exact_extrude_walls;
 use super::extrude::{exact_extrude_prologue, exact_typed_extrude_prologue};
 use super::fillet_set::fillet_set_list;
 use super::fixed_parameters::exact_fixed_chamfer_parameters;
@@ -847,6 +848,19 @@ pub(crate) fn decode_parameter_scopes_for(
                     &scope,
                     parameter_owners,
                 )?;
+                if let Some(stored) = &construction {
+                    let linked = records
+                        .frames(stored.axis_record_index)
+                        .any(|(start, end)| {
+                            end.checked_sub(start)
+                                == Some(crate::layout::circular_pattern_linked_axis_record::LEN)
+                        });
+                    if linked {
+                        losses.push(crate::loss::F3dLossCode::FeatureCircularPatternAxisLinksNative.note(
+                            format!("scope {} retains auxiliary axis selection links in its native bytes", scope.id),
+                        ));
+                    }
+                }
                 if let scope::DesignScopePayloadMut::CPattern(slot)
                 | scope::DesignScopePayloadMut::CircularPattern(slot) = scope.payload_mut()
                 {
@@ -1008,6 +1022,25 @@ pub(crate) fn decode_parameter_scopes_for(
                 };
                 if let scope::DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() {
                     *slot = construction;
+                }
+            }
+
+            if scope.kind() == scope::DesignFeatureKind::GeometricRelationship {
+                let relationship = super::geometric_relationship::read(
+                    stream_view,
+                    &records,
+                    &scope,
+                    &stream_types,
+                );
+                if let Some(relationship) = &relationship {
+                    losses.extend(super::geometric_relationship::assumption_losses(
+                        relationship,
+                    ));
+                }
+                if let scope::DesignScopePayloadMut::GeometricRelationship(slot) =
+                    scope.payload_mut()
+                {
+                    *slot = relationship;
                 }
             }
 
@@ -2559,6 +2592,12 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
         } else {
             None
         };
+        let extrude_walls = extrude_prologue
+            .as_ref()
+            .filter(|_| !typed_references)
+            .and_then(|prologue| {
+                exact_extrude_walls(bytes, prologue, *reference_count_at, reference_members)
+            });
         let coil_discriminators = if family == Some(DesignFeatureFamily::Coil) {
             exact_coil_discriminators(bytes, start, paired_at, &kind, reference_members)
         } else {
@@ -2700,6 +2739,7 @@ pub(in crate::design::decode) fn parse_parameter_scope_with_type_guid(
             {
                 let construction = Some(scope::DesignExtrudeScope {
                     extrude_prologue: Some(prologue),
+                    extrude_walls,
                     ..scope::DesignExtrudeScope::default()
                 });
                 if let scope::DesignScopePayloadMut::Extrude(slot) = scope.payload_mut() {

@@ -227,10 +227,10 @@ fn parse_stream<'a>(
     let schema = declaration.u16("schema")?;
     match parse_stream_grammar(ctx, source, stream, document_kind) {
         Ok(document) => Ok(document),
-        Err(error) if !(11..=15).contains(&schema) => match error {
+        Err(error) if !matches!(schema, 9 | 11..=15) => match error {
             CodecError::ResourceLimit(_) => Err(error),
             _ => Err(CodecError::NotImplemented(format!(
-                "UFRxDoc 11-15 grammar does not fit; foreign schema {schema} is the probable cause: {error}"
+                "UFRxDoc schema 9 and 11-15 grammar does not fit; foreign schema {schema} is the probable cause: {error}"
             ))),
         },
         Err(error) => Err(error),
@@ -440,6 +440,7 @@ fn parse_stream_grammar<'a>(
         &mut cursor,
         section_versions[3],
         save_year(save_version[2]),
+        schema,
     )?;
     let unparsed_tail = source
         .child(source.start() + cursor.position(), source.end())
@@ -527,6 +528,7 @@ fn parse_occurrences<'a>(
     cursor: &mut Cursor<'_>,
     section_version: u16,
     save_year: u16,
+    schema: u16,
 ) -> Result<Vec<UfrxOccurrence<'a>>, CodecError> {
     let count = cursor.count32("occurrence count", 1_000_000)?;
     let mut occurrences = Vec::new();
@@ -597,7 +599,7 @@ fn parse_occurrences<'a>(
         parse_occurrence_section(ctx, cursor, Some(&mut join))?;
         parse_occurrence_section(ctx, cursor, None)?;
         parse_occurrence_settings(ctx, cursor)?;
-        parse_occurrence_export(ctx, cursor, save_year, reference_id)?;
+        parse_occurrence_export(ctx, cursor, save_year, schema, reference_id)?;
         let record = source
             .child(source.start() + start, source.start() + cursor.position())
             .ok_or_else(|| CodecError::Malformed("UFRxDoc occurrence range is invalid".into()))?;
@@ -658,6 +660,7 @@ fn parse_occurrence_export(
     ctx: &DecodeContext<'_>,
     cursor: &mut Cursor<'_>,
     save_year: u16,
+    schema: u16,
     reference_id: u32,
 ) -> Result<(), CodecError> {
     cursor.take(10, "occurrence export state")?;
@@ -684,9 +687,13 @@ fn parse_occurrence_export(
                 cursor.utf16(ctx, "occurrence export name", 65_536)?;
                 parse_occurrence_items(cursor)?;
                 cursor.take(8, "occurrence export trailer")?;
-                let linked = cursor.count32("occurrence export linked-name count", 65_536)?;
-                for _ in 0..linked {
-                    cursor.utf16(ctx, "occurrence export linked name", 65_536)?;
+                // Schema 9 ends an export entry after its eight state bytes;
+                // the linked-name list is absent.
+                if schema != 9 {
+                    let linked = cursor.count32("occurrence export linked-name count", 65_536)?;
+                    for _ in 0..linked {
+                        cursor.utf16(ctx, "occurrence export linked name", 65_536)?;
+                    }
                 }
                 if save_year >= 2015 {
                     cursor.u8("occurrence export padding")?;
@@ -1481,7 +1488,7 @@ mod tests {
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
 
-        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2020)
+        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2020, 15)
             .expect("extended occurrence parses");
 
         assert_eq!(occurrences.len(), 1);
@@ -1546,7 +1553,7 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
-        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 21, save_year)
+        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 21, save_year, 11)
             .expect("legacy occurrence parses");
         assert_eq!(cursor.position(), bytes.len());
         occurrences
@@ -1594,7 +1601,72 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
-        assert!(parse_occurrences(&ctx, root, &mut cursor, 18, 0).is_err());
+        assert!(parse_occurrences(&ctx, root, &mut cursor, 18, 0, 11).is_err());
+    }
+
+    /// One section-18 occurrence record whose export table holds two entries
+    /// that end after their eight state bytes.
+    fn schema_9_occurrence() -> Vec<u8> {
+        let mut bytes = Vec::new();
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 9);
+        push_u32(&mut bytes, 3);
+        push_u32(&mut bytes, 1);
+        push_u32(&mut bytes, 0);
+        bytes.extend_from_slice(&[0; 5]);
+        for _ in 0..2 {
+            push_u32(&mut bytes, 0);
+            push_u32(&mut bytes, 0);
+        }
+        push_u32(&mut bytes, 0);
+        bytes.extend_from_slice(&[0; 10]);
+        push_u32(&mut bytes, 2);
+        for name in ["1", "2"] {
+            push_utf16(&mut bytes, name);
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 1);
+            bytes.extend_from_slice(&[1, 0x19]);
+            push_u32(&mut bytes, 1);
+            bytes.push(0x19);
+            push_u32(&mut bytes, 1);
+            push_u32(&mut bytes, 0);
+            bytes.extend_from_slice(&[0; 8]);
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_schema_9_export_entry_has_no_linked_names() {
+        let bytes = schema_9_occurrence();
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic occurrence fits policy");
+        let mut cursor = Cursor::new(root);
+        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 9)
+            .expect("schema 9 occurrence parses");
+        assert_eq!(occurrences.len(), 1);
+        assert_eq!(occurrences[0].reference_id, 3);
+        assert_eq!(occurrences[0].occurrence_id, 9);
+        assert_eq!(cursor.position(), bytes.len());
+
+        // Schema 11 reads the second entry's name as a linked-name count.
+        let mut cursor = Cursor::new(root);
+        assert!(parse_occurrences(&ctx, root, &mut cursor, 18, 2009, 11).is_err());
+    }
+
+    #[test]
+    fn schema_9_is_read_with_the_supported_grammar() {
+        let (mut bytes, invariant_offset) = fixture(9);
+        bytes[invariant_offset..invariant_offset + 2].copy_from_slice(&2_u16.to_le_bytes());
+        let arena = DecodeArena::new();
+        let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
+            .expect("synthetic UFRxDoc fits policy");
+        assert!(matches!(
+            parse_stream(&ctx, root, stream_id(), &DocumentKind::Assembly),
+            Err(CodecError::Malformed(_))
+        ));
     }
 
     #[test]
@@ -1823,14 +1895,14 @@ mod tests {
         let (ctx, root) = DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::default())
             .expect("synthetic occurrence fits policy");
         let mut cursor = Cursor::new(root);
-        let occurrences =
-            parse_occurrences(&ctx, root, &mut cursor, 28, 2025).expect("2025 occurrence parses");
+        let occurrences = parse_occurrences(&ctx, root, &mut cursor, 28, 2025, 15)
+            .expect("2025 occurrence parses");
         assert_eq!(occurrences.len(), 1);
         assert_eq!(cursor.position(), bytes.len());
 
         // The 2024 layout reads the padding byte where the 2025 sentinel starts.
         let mut cursor = Cursor::new(root);
-        assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2024)
+        assert!(parse_occurrences(&ctx, root, &mut cursor, 28, 2024, 15)
             .map_or(true, |_| cursor.position() != bytes.len()));
     }
 

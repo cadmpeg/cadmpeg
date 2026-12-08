@@ -28,6 +28,7 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -308,6 +309,11 @@ cadmpeg_core::named_optional_field!(
     "extrude_prologue"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_extrude_walls,
+    DesignExtrudeWalls,
+    "extrude_walls"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
     DesignFixedChamferParameters,
     "fixed_chamfer_parameters"
@@ -412,6 +418,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_linked_rotations,
     super::motion_link::DesignLinkedRotations,
     "linked_rotations"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_geometric_relationship,
+    super::geometric_relationship::DesignGeometricRelationship,
+    "geometric_relationship"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_silhouette_split_operation,
@@ -1064,6 +1075,7 @@ design_feature_kinds! {
         Hole => "Hole": crate::records::feature::hole::DesignHoleScope,
         Scale => "Scale": Option<DesignScaleOperation>,
         MotionLink => "MotionLink": Option<super::motion_link::DesignLinkedRotations>,
+        GeometricRelationship => "GeometricRelationship": Option<super::geometric_relationship::DesignGeometricRelationship>,
         SilhouetteSplit => "SilhouetteSplit": Option<super::silhouette_split::DesignSilhouetteSplit>,
         Rib => "Rib": Option<super::rib::DesignRibOperation>,
         Web => "Web": Option<super::rib::DesignRibOperation>,
@@ -1544,6 +1556,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_linked_rotations"
     )]
     linked_rotations: Option<super::motion_link::DesignLinkedRotations>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_geometric_relationship"
+    )]
+    geometric_relationship: Option<super::geometric_relationship::DesignGeometricRelationship>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -2155,6 +2173,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_prologue"
     )]
     pub(crate) extrude_prologue: Option<DesignExtrudePrologue>,
+    /// Thin-wall block of a current reference-aware Extrude.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_walls"
+    )]
+    pub(crate) extrude_walls: Option<DesignExtrudeWalls>,
     /// Exact fixed scalar lanes carried by an Extrude scope.
     #[serde(
         default,
@@ -2449,6 +2474,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         if wire.linked_rotations.is_some() {
             present.push("linked_rotations");
+        }
+        if wire.geometric_relationship.is_some() {
+            present.push("geometric_relationship");
         }
         if wire.silhouette_split_operation.is_some() {
             present.push("silhouette_split_operation");
@@ -2765,6 +2793,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::MotionLink => {
                 DesignScopePayload::MotionLink(wire.linked_rotations.take())
             }
+            DesignFeatureKind::GeometricRelationship => {
+                DesignScopePayload::GeometricRelationship(wire.geometric_relationship.take())
+            }
             DesignFeatureKind::SilhouetteSplit => {
                 DesignScopePayload::SilhouetteSplit(wire.silhouette_split_operation.take())
             }
@@ -2916,6 +2947,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.modify_operation.is_some()
             || wire.scale_operation.is_some()
             || wire.linked_rotations.is_some()
+            || wire.geometric_relationship.is_some()
             || wire.silhouette_split_operation.is_some()
             || wire.rib_operation.is_some()
             || wire.reverse_normal_operation.is_some()
@@ -3256,6 +3288,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             modify_operation: None,
             scale_operation: None,
             linked_rotations: None,
+            geometric_relationship: None,
             silhouette_split_operation: None,
             rib_operation: None,
             reverse_normal_operation: None,
@@ -3382,6 +3415,9 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
                 wire.scale_operation = value;
             }
             DesignScopePayload::MotionLink(value) => wire.linked_rotations = value,
+            DesignScopePayload::GeometricRelationship(value) => {
+                wire.geometric_relationship = value;
+            }
             DesignScopePayload::SilhouetteSplit(value) => {
                 wire.silhouette_split_operation = value;
             }
@@ -3533,6 +3569,11 @@ impl DesignParameterScope {
                     < u64_from_index(crate::layout::motion_link_rotation_relation::LEN)
             {
                 return Err(fail("linked_rotations"));
+            }
+        }
+        if let DesignScopePayload::GeometricRelationship(Some(relationship)) = &draft.payload {
+            if !relationship.is_valid() || draft.record_index == 0 {
+                return Err(fail("geometric_relationship"));
             }
         }
         if let DesignScopePayload::Split(DesignSplitScope {

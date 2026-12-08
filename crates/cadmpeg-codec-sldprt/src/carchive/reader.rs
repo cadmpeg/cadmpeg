@@ -412,6 +412,7 @@ pub(crate) struct Reader<'b> {
     pub(crate) native_body_lists: Vec<V>,
     pub(crate) cabinet_tails: Vec<CabinetTail>,
     pub(crate) layout_assumptions: Vec<String>,
+    pub(crate) sheet_allowances: Vec<(String, [u8; 5])>,
     /// The tag position of each object read, by its map index.
     pub(crate) positions: HashMap<u32, usize>,
     pub(crate) profile_inputs: Vec<(String, String)>,
@@ -474,6 +475,7 @@ pub(crate) struct Snapshot {
     layout_assumptions: usize,
     profile_inputs: Vec<(String, String)>,
     pattern_seeds: usize,
+    sheet_allowances: usize,
 }
 
 impl<'b> Reader<'b> {
@@ -508,6 +510,7 @@ impl<'b> Reader<'b> {
             native_body_lists: Vec::new(),
             cabinet_tails: Vec::new(),
             layout_assumptions: Vec::new(),
+            sheet_allowances: Vec::new(),
             positions: HashMap::new(),
             profile_inputs: Vec::new(),
             pattern_seeds: Vec::new(),
@@ -539,6 +542,7 @@ impl<'b> Reader<'b> {
             layout_assumptions: self.layout_assumptions.len(),
             profile_inputs: self.profile_inputs.clone(),
             pattern_seeds: self.pattern_seeds.len(),
+            sheet_allowances: self.sheet_allowances.len(),
         }
     }
 
@@ -567,6 +571,7 @@ impl<'b> Reader<'b> {
         self.cabinet_tails.truncate(snapshot.cabinet_tails);
         self.layout_assumptions
             .truncate(snapshot.layout_assumptions);
+        self.sheet_allowances.truncate(snapshot.sheet_allowances);
         self.stop_site = None;
     }
 
