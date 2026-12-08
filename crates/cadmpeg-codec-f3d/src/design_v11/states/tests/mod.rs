@@ -242,10 +242,7 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let fidelity = SourceFidelity::new(Sha256Digest::digest(b""));
     let scope_histories = std::collections::HashMap::new();
     let history_owners = std::collections::HashMap::new();
-    let sources = super::super::Sources {
-        records: &super::super::records::Records::default(),
-        sketches: &crate::design::sketches::Sketches::default(),
-        parameters: &[],
+    let walk = super::super::Walk {
         scan: &scan,
         scope_histories: &scope_histories,
         history_owners: &history_owners,
@@ -255,7 +252,8 @@ fn project_without_blobs(design: &mut Design, tails: &Tails<'_>) -> Vec<LossNote
     let carried = project(
         &ctx,
         &mut design.ir,
-        &sources,
+        &super::super::records::Records::default(),
+        &walk,
         &design.scope,
         tails,
         &mut losses,

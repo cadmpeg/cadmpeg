@@ -15,6 +15,7 @@
     test,
     allow(clippy::default_trait_access, clippy::field_reassign_with_default)
 )]
+mod cam;
 
 use cadmpeg_core::decode::u64_from_index;
 
@@ -2656,6 +2657,8 @@ pub(crate) fn decode_scanned(
                 records: &decoded.records,
                 sketches: &decoded.sketches,
                 parameters: &decoded.parameters,
+            };
+            let walk = crate::design_v11::Walk {
                 scan,
                 scope_histories: &decoded.scope_histories,
                 history_owners: &decoded.history_owners,
@@ -2673,7 +2676,10 @@ pub(crate) fn decode_scanned(
                         depth,
                         &decoded.joints,
                         &std::collections::HashMap::new(),
-                        Some(&sources),
+                        crate::design_v11::Reads {
+                            document: Some(&sources),
+                            walk: Some(&walk),
+                        },
                         losses,
                     )?;
                     Ok(())
@@ -4018,6 +4024,7 @@ fn decode_result(
         admitted_entities,
         "admit F3D entities",
     )?;
+    cam::capture(ctx, scan, &mut ir)?;
     report.losses.extend(saved_free_edge_bodies_loss(&ir));
     let mut source_fidelity = cadmpeg_ir::SourceFidelity::with_annotations(
         retained.annotations,
