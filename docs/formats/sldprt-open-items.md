@@ -1469,6 +1469,14 @@ In the first form, reverse byte `0` gives the right-handed turn about the stored
 
 **Need.** Save a part of `swVersion` 10000 with one sketch and compare its head after adding a point.
 
+### EV-58. Operations of classes that keep a native kind in an old part
+
+**Question.** Which operation family and which operands do a `moNetBlend_c` feature and a `moSketchBlockInst_c` feature state, and which tree role does a classless node hold in a part whose folder and light identifiers fit none of the layouts?
+
+**Known.** `sldprt.md` §2 "A complete native-class roster selects one feature-manager allocation layout" gives the roles of the classless nodes of a part that matches a layout, and §8 gives the scene-class binding of a light. A `moNetBlend_c` and a `moSketchBlockInst_c` feature decode with no parameters and keep a native kind; the design states no operation for them. A part of `swVersion` 4700 whose folder and light identifiers fit none of the layouts keeps its lights-and-cameras container, its annotations container and its sheet-metal node as native features.
+
+**Need.** A part with one net blend and a part with one sketch block instance, each saved with the feature suppressed and active, to compare the feature's block with its dimensions. A part of that old form whose tree nodes carry a native class, to give the roles of those nodes.
+
 ### EV-55. The shortened face support block of a part of swVersion 10000
 
 **Question.** Which two fields does the face form of the in-context support sequence omit in some parts of `swVersion` 10000?
