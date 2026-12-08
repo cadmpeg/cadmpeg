@@ -17,8 +17,7 @@ A schema selects the manifest and member semantics together.
 The optional `consistent` field is Boolean. `true` identifies a pinned
 snapshot; `false` identifies mixed snapshots. Omission selects the version 1
 legacy consistency convention. A consistent bundle has one document
-microversion across all responses that declare a microversion. A `consistent`
-value of `false` charges `record.malformed`.
+microversion across all responses that declare a microversion.
 
 A root manifest that states `"consistent": false` charges `record.malformed`.
 The decoder decodes the bundle. Each response is admitted against the pin of
@@ -193,9 +192,11 @@ mapping charges `extrude.thin-not-supported` when the region recovery budget is
 not exhausted. A failed `sweep` mapping charges `sweep.not-supported` when its
 suppression and record are valid, the region recovery budget is not exhausted,
 and the refusal is not a path budget refusal. A `cPlane` whose `cplaneType` is
-not `OFFSET`, whose `oppositeDirection`, `flipNormal` or `flipAlignment` is
-`true` (ONSHAPE-008), or whose form the decoder refuses, charges
-`plane.not-supported`. A valid `shell` record in a form that section 4 excludes
+outside `OFFSET`, `PLANE_POINT`, `LINE_POINT`, `CURVE_POINT`, `THREE_POINT`
+and `MID_PLANE`, whose `flipNormal` or `flipAlignment` is `true`
+(ONSHAPE-008), or whose form the decoder refuses, charges
+`plane.not-supported`. A `true` `oppositeDirection` negates the offset
+distance. A valid `shell` record in a form that section 4 excludes
 charges `shell.not-supported`. When the region recovery budget is exhausted, a
 failed thin extrusion or sweep mapping charges `history.not-supported`. Other
 failed mappings, including a custom feature, charge `history.not-supported`
