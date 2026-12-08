@@ -33,6 +33,8 @@ pub(crate) enum SldprtLossCode {
     CamClassAnchorAssumed,
     /// A stock length exceeds the model range.
     CamStockValueUnsupported,
+    /// A declared setup's workpiece-offset record is absent or unreadable.
+    CamStockRecordUnread,
     /// Setup frame references and evaluated placement are unread.
     CamSetupFrameNative,
     /// Post selection references and selector fields are unread.
@@ -722,6 +724,7 @@ impl SldprtLossCode {
             Self::CamMemberUnsupported => "cam.member-unsupported",
             Self::CamClassAnchorAssumed => "cam.class-anchor-assumed",
             Self::CamStockValueUnsupported => "cam.stock-value-unsupported",
+            Self::CamStockRecordUnread => "cam.stock-record-unread",
             Self::CamSetupFrameNative => "cam.setup-frame-native",
             Self::CamPostNative => "cam.post-native",
             Self::CamToolpathsNative => "cam.toolpaths-native",
@@ -1023,6 +1026,7 @@ impl SldprtLossCode {
             Self::CamMemberUnsupported => Severity::Warning,
             Self::CamClassAnchorAssumed => Severity::Warning,
             Self::CamStockValueUnsupported => Severity::Warning,
+            Self::CamStockRecordUnread => Severity::Warning,
             Self::CamSetupFrameNative => Severity::Warning,
             Self::CamPostNative => Severity::Warning,
             Self::CamToolpathsNative => Severity::Warning,
@@ -1288,6 +1292,7 @@ impl SldprtLossCode {
             Self::CamMemberUnsupported => LossTaxonomy::ProcessRecordOmitted,
             Self::CamClassAnchorAssumed => LossTaxonomy::DecodeDiagnostic,
             Self::CamStockValueUnsupported => LossTaxonomy::ProcessRecordOmitted,
+            Self::CamStockRecordUnread => LossTaxonomy::ProcessRecordOmitted,
             Self::CamSetupFrameNative => LossTaxonomy::ProcessRecordOmitted,
             Self::CamPostNative => LossTaxonomy::ProcessRecordOmitted,
             Self::CamToolpathsNative => LossTaxonomy::ProcessRecordOmitted,
@@ -1732,6 +1737,7 @@ mod tests {
                 "cam.member-unsupported",
                 "cam.class-anchor-assumed",
                 "cam.stock-value-unsupported",
+                "cam.stock-record-unread",
                 "cam.setup-frame-native",
                 "cam.post-native",
                 "cam.toolpaths-native",

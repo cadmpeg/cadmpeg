@@ -3946,9 +3946,17 @@ box bounds in a native note. The setup remains unstated for its unread frame,
 workpieces, and steps.
 
 `MWBaseMachine` schema 8 carries the machine name as a counted Unicode string.
-The decoder reads this name for `Machine` and uses the first `MWConfiguration`
-label when the machine name is unread. The partial setup selects the first
-declared machine with loss `cam.machine-selection-assumed`.
+The label `CString` begins with `ff fe ff` within the
+first 32 bytes of the declared body. The decoder reads this name for `Machine`
+and uses the first `MWConfiguration` label when the machine name is unread. The partial setup
+selects the first declared machine with loss `cam.machine-selection-assumed`.
+When no label is found in that window, the machine is still emitted with no
+name and the same loss names the declaration whose label was unread.
+
+A setup that declares `MWSetup` schema 5 stays in the decode when its
+`MWWorkpieceOffset` schema 1 record is absent, cut short, or holds a
+non-finite offset. It then has no stock and carries loss
+`cam.stock-record-unread`.
 The crib identity and name remain native with loss `cam.crib-native`.
 Tool, operation, and toolpath class declarations remain native notes with
 losses `cam.tools-native`, `cam.operations-native`, and `cam.toolpaths-native`.

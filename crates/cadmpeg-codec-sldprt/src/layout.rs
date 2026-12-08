@@ -4540,6 +4540,14 @@ pub(crate) mod cam_tool_crib_prefix {
     pub(crate) const IDENTITY: usize = 0;
 }
 
+/// Byte offsets for the `cam_machine_label` record.
+///
+/// Spec §13. Record length 32 B.
+pub(crate) mod cam_machine_label {
+    /// Record length in bytes. Spec §13.
+    pub(crate) const LEN: usize = 32;
+}
+
 /// Byte offsets for the `wrap_scalar_compact` record.
 ///
 /// Spec §Wrap scalar records. Record length 73 B.

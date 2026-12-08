@@ -17304,6 +17304,23 @@ source = "spec"
 anchor = "counted name follows that prefix"
 
 [[record]]
+name = "cam_machine_label"
+note = "The window of a machine declaration body that holds its label."
+kind = "byte"
+section = "13"
+anchor = "first 32 bytes of the declared body"
+size = 32
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/cam/records.rs"
+
+[[record.field]]
+name = "label_window"
+offset = 0
+type = "bytes[32]"
+source = "spec"
+anchor = "first 32 bytes of the declared body"
+
+[[record]]
 name = "wrap_scalar_compact"
 kind = "byte"
 section = "Wrap scalar records"

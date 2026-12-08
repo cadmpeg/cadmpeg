@@ -66,76 +66,75 @@ pub(crate) fn transfer(
     scan: &ContainerScan<'_>,
     ir: &mut cadmpeg_ir::document::CadIr,
 ) -> Result<Vec<LossNote>, cadmpeg_core::CodecError> {
+    let mut notes = Vec::new();
+    for section in scan.sections() {
+        if section.name() == Some("ThirdPty/GSSLMachineWorks") {
+            transfer_member(ctx, section.ordinal(), section.payload(), ir, &mut notes)?;
+        }
+    }
+    Ok(notes)
+}
+
+fn transfer_member(
+    ctx: &cadmpeg_core::decode::DecodeContext<'_>,
+    ordinal: usize,
+    bytes: &[u8],
+    ir: &mut cadmpeg_ir::document::CadIr,
+    notes: &mut Vec<LossNote>,
+) -> Result<(), cadmpeg_core::CodecError> {
     use cadmpeg_ir::design::dimension::Dimension;
     use cadmpeg_ir::design::ids::{MachineId, SetupId};
     use cadmpeg_ir::process::setup::Setup;
     use cadmpeg_ir::process::stock::{BoxOffsets, StockRule, Wcs};
     use cadmpeg_ir::process::Choice;
     use cadmpeg_ir::scalar::Length;
-    let mut notes = Vec::new();
-    for section in scan.sections() {
-        if section.name() != Some("ThirdPty/GSSLMachineWorks") {
-            continue;
-        }
-        let bytes = section.payload();
-        if records::declared_body(bytes, "MWSetup", 5).is_none() {
-            continue;
-        }
-        let Some(offsets) = records::stock_offsets(bytes) else {
-            continue;
-        };
-        let mut machine = None;
-        if records::declared_body(bytes, "MWMachine", 5).is_some() {
-            if let Some(name) = records::machine_label(ctx, bytes)? {
-                let id = MachineId::mint(format!("sldprt:process:machine#{}", section.ordinal()))
-                    .map_err(|error| {
-                    cadmpeg_core::CodecError::malformed(format_args!(
-                        "CAM machine identity: {error}"
-                    ))
-                })?;
-                ctx.charge_entities(1, "admit SLDPRT CAM machine")?;
-                ir.process
-                    .machines
-                    .push(cadmpeg_ir::process::tool::Machine {
-                        id: id.clone(),
-                        name: Some(name),
-                        job: None,
-                        vendor: None,
-                        model: None,
-                        control: None,
-                        linear_axes: None,
-                        rotary_axes: None,
-                        pockets: Vec::new(),
-                    });
-                machine = Some(id);
-                notes.push(SldprtLossCode::CamMachineSelectionAssumed.note(
-                    "CAM setup selects the first declared machine; selection references and tool assignments remain unread",
-                ));
-            }
-        }
+    if records::declared_body(bytes, "MWSetup", 5).is_none() {
+        return Ok(());
+    }
+    let mut machine = None;
+    if records::declared_body(bytes, "MWMachine", 5).is_some() {
+        let name = records::machine_label(ctx, bytes)?;
+        let id = MachineId::mint(format!("sldprt:process:machine#{ordinal}")).map_err(|error| {
+            cadmpeg_core::CodecError::malformed(format_args!("CAM machine identity: {error}"))
+        })?;
+        ctx.charge_entities(1, "admit SLDPRT CAM machine")?;
+        notes.push(if name.is_some() {
+            SldprtLossCode::CamMachineSelectionAssumed.note(
+                "CAM setup selects the first declared machine; selection references and tool assignments remain unread",
+            )
+        } else {
+            SldprtLossCode::CamMachineSelectionAssumed.note(format!(
+                "CAM setup selects the first declared machine; its name is unread because no label was found in {}; selection references and tool assignments remain unread",
+                records::label_declarations(bytes).join(", ")
+            ))
+        });
+        ir.process
+            .machines
+            .push(cadmpeg_ir::process::tool::Machine {
+                id: id.clone(),
+                name,
+                job: None,
+                vendor: None,
+                model: None,
+                control: None,
+                linear_axes: None,
+                rotary_axes: None,
+                pockets: Vec::new(),
+            });
+        machine = Some(id);
+    }
 
-        let dimensions = offsets.map(|value| Length::new(value * 1000.).map(Dimension::Literal));
-        if dimensions.iter().any(Option::is_none) {
-            notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
-                "CAM stock offsets in metres {offsets:?} exceed the model's length range"
-            )));
-            continue;
-        }
-        ctx.charge_entities(1, "admit SLDPRT CAM setup")?;
-        ir.process.setups.push(Setup {
-            id: SetupId::mint(format!("sldprt:process:setup#{}", section.ordinal())).map_err(
-                |error| {
-                    cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
-                },
-            )?,
-            scope: crate::decode::root_definition_id(),
-            name: None,
-            job: None,
-            axes: None,
-            steps: Vec::new(),
-            workpieces: Vec::new(),
-            fixtures: None,
-            stock: Some(Choice {
+    let stock = match records::stock_offsets(bytes) {
+        Some(offsets) => {
+            let dimensions =
+                offsets.map(|value| Length::new(value * 1000.).map(Dimension::Literal));
+            if dimensions.iter().any(Option::is_none) {
+                notes.push(SldprtLossCode::CamStockValueUnsupported.note(format!(
+                    "CAM stock offsets in metres {offsets:?} exceed the model's length range"
+                )));
+                return Ok(());
+            }
+            Some(Choice {
                 value: Some(StockRule::Relative(BoxOffsets {
                     low: [
                         dimensions[1].clone(),
@@ -150,22 +149,45 @@ pub(crate) fn transfer(
                     corner: None,
                 })),
                 parameters: std::collections::BTreeSet::new(),
-            }),
-            wcs: Wcs {
-                orientation: None,
-                origin: None,
-                placement: None,
-            },
-            work_offsets: Vec::new(),
-            machine,
-            unstated: Some(cadmpeg_ir::topology::Unstated::Members),
-            native_ref: None,
-        });
+            })
+        }
+        None => {
+            notes.push(SldprtLossCode::CamStockRecordUnread.note(
+                "CAM setup declares MWSetup schema 5 but its MWWorkpieceOffset schema 1 record is absent, cut short, or not finite; the stock offsets remain unread",
+            ));
+            None
+        }
+    };
+    let has_stock = stock.is_some();
+    ctx.charge_entities(1, "admit SLDPRT CAM setup")?;
+    ir.process.setups.push(Setup {
+        id: SetupId::mint(format!("sldprt:process:setup#{ordinal}")).map_err(|error| {
+            cadmpeg_core::CodecError::malformed(format_args!("CAM setup identity: {error}"))
+        })?,
+        scope: crate::decode::root_definition_id(),
+        name: None,
+        job: None,
+        axes: None,
+        steps: Vec::new(),
+        workpieces: Vec::new(),
+        fixtures: None,
+        stock,
+        wcs: Wcs {
+            orientation: None,
+            origin: None,
+            placement: None,
+        },
+        work_offsets: Vec::new(),
+        machine,
+        unstated: Some(cadmpeg_ir::topology::Unstated::Members),
+        native_ref: None,
+    });
+    if has_stock {
         notes.push(SldprtLossCode::CamStockSideOrderAssumed.note(
             "CAM side offsets use +x, -x, +y, -y order; setup frame and members remain unread",
         ));
     }
-    Ok(notes)
+    Ok(())
 }
 
 fn notes_for_unread_records(bytes: &[u8], notes: &mut Vec<LossNote>) {
@@ -370,5 +392,80 @@ mod tests {
         ] {
             assert!(member_loss(name, 284).is_none());
         }
+    }
+
+    fn declaration(name: &str, schema: u16, body: &[u8]) -> Vec<u8> {
+        let mut bytes = u16::MAX.to_le_bytes().to_vec();
+        bytes.extend(schema.to_le_bytes());
+        bytes.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        bytes.extend(name.as_bytes());
+        bytes.extend(body);
+        bytes
+    }
+
+    fn transfer_bytes(
+        bytes: &[u8],
+    ) -> (
+        cadmpeg_ir::document::CadIr,
+        Vec<cadmpeg_ir::report::loss::LossNote>,
+    ) {
+        use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+        let arena = DecodeArena::new();
+        let policy = DecodePolicy::desktop();
+        let (ctx, _) = DecodeContext::from_root_bytes(bytes, &arena, &policy).unwrap();
+        let mut ir = cadmpeg_ir::document::CadIr::empty();
+        let mut notes = Vec::new();
+        super::transfer_member(&ctx, 0, bytes, &mut ir, &mut notes).unwrap();
+        (ir, notes)
+    }
+
+    #[test]
+    fn setup_without_a_workpiece_offset_record_is_kept_with_no_stock() {
+        let bytes = declaration("MWSetup", 5, &[0; 8]);
+        let (ir, notes) = transfer_bytes(&bytes);
+        assert_eq!(ir.process.setups.len(), 1);
+        assert!(ir.process.setups[0].stock.is_none());
+        let codes: Vec<_> = notes.iter().map(|note| note.code).collect();
+        assert_eq!(
+            codes,
+            [super::SldprtLossCode::CamStockRecordUnread.note("").code]
+        );
+        assert!(notes[0].message.contains("MWWorkpieceOffset"));
+
+        let mut cut = bytes;
+        cut.extend(declaration("MWWorkpieceOffset", 1, &[0; 20]));
+        let (ir, notes) = transfer_bytes(&cut);
+        assert_eq!(ir.process.setups.len(), 1);
+        assert!(ir.process.setups[0].stock.is_none());
+        assert_eq!(notes.len(), 1);
+    }
+
+    #[test]
+    fn machine_label_past_the_window_keeps_the_machine_without_a_name() {
+        let mut body = vec![0; 40];
+        body.extend([0xff, 0xfe, 0xff, 4]);
+        for unit in "Mill".encode_utf16() {
+            body.extend(unit.to_le_bytes());
+        }
+        let mut bytes = declaration("MWSetup", 5, &[0; 8]);
+        bytes.extend(declaration("MWMachine", 5, &[0; 8]));
+        bytes.extend(declaration("MWBaseMachine", 8, &body));
+        let (ir, notes) = transfer_bytes(&bytes);
+        assert_eq!(ir.process.machines.len(), 1);
+        assert!(ir.process.machines[0].name.is_none());
+        assert_eq!(
+            ir.process.setups[0].machine,
+            Some(ir.process.machines[0].id.clone())
+        );
+        let selection = notes
+            .iter()
+            .find(|note| {
+                note.code
+                    == super::SldprtLossCode::CamMachineSelectionAssumed
+                        .note("")
+                        .code
+            })
+            .expect("selection loss");
+        assert!(selection.message.contains("MWBaseMachine"));
     }
 }

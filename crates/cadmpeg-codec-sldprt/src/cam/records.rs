@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::layout::cam_box_geometry as box_layout;
 use crate::layout::cam_class_declaration as declaration;
+use crate::layout::cam_machine_label as machine_label_layout;
 use crate::layout::cam_tool_crib_prefix as crib_prefix;
 use cadmpeg_core::decode::View;
 
@@ -91,7 +92,7 @@ pub(super) fn machine_label(
         let Some(body) = declared_body(bytes, class, schema) else {
             continue;
         };
-        let head = &body[..body.len().min(32)];
+        let head = &body[..body.len().min(machine_label_layout::LEN)];
         let Some(at) = memchr::memmem::find(head, &[0xff, 0xfe, 0xff]) else {
             continue;
         };
@@ -112,6 +113,19 @@ pub(super) fn machine_label(
         }
     }
     Ok(None)
+}
+
+/// The declared classes that may carry the machine label, in reading order.
+pub(super) fn label_declarations(bytes: &[u8]) -> Vec<&'static str> {
+    let declared: Vec<_> = [("MWBaseMachine", 8), ("MWConfiguration", 3)]
+        .into_iter()
+        .filter_map(|(class, schema)| declared_body(bytes, class, schema).map(|_| class))
+        .collect();
+    if declared.is_empty() {
+        vec!["MWMachine"]
+    } else {
+        declared
+    }
 }
 
 pub(super) fn mill_dimensions(
