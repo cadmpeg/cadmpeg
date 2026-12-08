@@ -6,7 +6,7 @@ use crate::decode::section::{SectionEntity, SectionGeometry};
 use cadmpeg_core::serde_erase::json;
 use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
-use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId};
 
 fn empty_section_scan() -> crate::container::ContainerScan<'static> {
     let mut scan = crate::test_support::empty_container_scan();
@@ -58,15 +58,6 @@ fn empty_section_transfer_preserves_the_section() {
     };
     assert_eq!(section.id.as_str(), "creo:model:sketch#7");
     assert!(carriers.features().is_empty());
-}
-
-#[test]
-fn sketch_native_reference_names_featdefs_sketch() {
-    let sketch = SketchId::mint("creo:model:sketch#7").expect("valid sketch ID");
-    assert_eq!(
-        crate::decode::sketch_ids::sketch_native_ref(&sketch),
-        "creo:featdefs:sketch#7"
-    );
 }
 
 fn fixed_constraint() -> SectionRelation {

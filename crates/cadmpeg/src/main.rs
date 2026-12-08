@@ -213,6 +213,12 @@ enum Command {
         /// output format needs only its geometry.
         #[arg(long, conflicts_with = "container_only")]
         full_decode: bool,
+        /// Also report the geometry findings of `cadmpeg check` (ring and
+        /// pcurve order, orientation, closure). They are warnings or
+        /// information and change neither the output nor the exit status, so
+        /// convert skips them unless asked.
+        #[arg(long)]
+        geometry_findings: bool,
         /// Do not write if a loss at or above `--reject-lossy-floor` was
         /// reported. `--reject-lossy=decode` judges this decode's report or
         /// the CADIR read's, `=export` the write's, and the bare flag both. Every scope decodes
@@ -575,6 +581,7 @@ fn main() -> ExitCode {
             reject_errors,
             reject_empty,
             full_decode,
+            geometry_findings,
             reject_lossy,
             reject_lossy_floor,
             missing_states,
@@ -591,6 +598,7 @@ fn main() -> ExitCode {
                 },
                 missing_states: missing_states.into(),
                 full_decode,
+                geometry_findings,
                 destination: destinations.destination,
                 report: destinations.report,
                 forced_input: input_args.input_format,

@@ -152,3 +152,41 @@ fn sketch_headers_keep_source_offset_order_and_bucket_values() {
         assert_eq!(buckets[0].offset, 17);
     }
 }
+
+#[test]
+fn a_definition_without_an_identifier_is_named_by_its_bound_owner_or_its_offset() {
+    let names = |identity: DefinitionIdentity| {
+        let mut scan = crate::test_support::empty_container_scan();
+        scan.features.definitions.push(FeatureDefinition {
+            identity,
+            offset: 9,
+            ..definition()
+        });
+        let source = &scan.features.definitions[0];
+        [
+            feature_sketch_record_id_in_scan(&scan, source),
+            model_sketch_id(&scan, source)
+                .expect("build the model sketch identity")
+                .as_str()
+                .to_owned(),
+        ]
+    };
+    assert_eq!(
+        names(DefinitionIdentity::BoundOwner {
+            schema_id: None,
+            owner_feature_id: 40,
+        }),
+        ["creo:featdefs:sketch#40", "creo:model:sketch#40"]
+    );
+    // An owner that names no definition leaves the definition without a number.
+    assert_eq!(
+        names(DefinitionIdentity::Parsed {
+            schema_id: None,
+            owner_feature_id: Some(40),
+        }),
+        [
+            "creo:featdefs:sketch#offset:9",
+            "creo:model:sketch#offset:9"
+        ]
+    );
+}

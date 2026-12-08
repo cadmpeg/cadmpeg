@@ -5172,7 +5172,9 @@ Every bounded `feat_defs_<id>` body transfers byte-for-byte to the Creo native
 definition references that record through `native_ref`; ambiguous ownership
 does not produce a reference. An unlabeled positional definition has no
 record-name identifier; until an exact owner join supplies one, its native
-record identity is `creo:featdefs:feature_definition#offset:<offset>`.
+record identity is `creo:featdefs:feature_definition#offset:<offset>`. An exact
+owner join supplies the owning feature identifier when no other definition
+has that number as its identifier or as its owning feature identifier.
 Each definition also states its ordinary section-segment and dimension row
 counts. Its uniquely joined section profiles state the sketch identity, owner
 feature identifier, and section normal.

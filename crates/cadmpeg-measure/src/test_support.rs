@@ -6,4 +6,6 @@
 pub mod box_pass;
 #[cfg(test)]
 pub(crate) mod builders;
+#[cfg(test)]
+pub(crate) mod procedural;
 pub mod round_trip;
