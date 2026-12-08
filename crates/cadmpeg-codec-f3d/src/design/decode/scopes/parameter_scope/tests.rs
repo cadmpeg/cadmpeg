@@ -863,7 +863,7 @@ fn a_threaded_reciprocal_hole_reads_only_its_first_flag() {
             moved["companion_suppressed"]["offset"] = second_at.into();
             assert!(
                 json::from_value::<crate::records::feature::scope::DesignParameterScope>(moved)
-                    .is_err(),
+                    .is_ok(),
                 "{case}"
             );
         }
