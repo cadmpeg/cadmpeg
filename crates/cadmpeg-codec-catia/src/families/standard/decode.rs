@@ -1609,7 +1609,7 @@ struct StandardPopulationSelection {
     records: Vec<StandardSurfaceRecord>,
     supports: Vec<crate::families::standard::records::StandardCurveSupport>,
     edge_table_form: EdgeTableForm,
-    vertex_roster_compatible: bool,
+    vertex_roster: Option<Vec<u32>>,
     body_metadata: Option<crate::container::body_metadata::CatiaBodyMetadata>,
 }
 
@@ -1634,11 +1634,17 @@ fn standard_population_selections(
     else {
         return Ok(None);
     };
+    let mut vertex_counts = Vec::with_capacity(1 + pairs.rest.len());
+    vertex_counts.push(pairs.first.0.vertex_count);
     let mut fbb_starts = Vec::with_capacity(1 + pairs.rest.len());
     fbb_starts.push(pairs.first.0.face_run.face_start());
     for (layout, _) in &pairs.rest {
+        vertex_counts.push(layout.vertex_count);
         fbb_starts.push(layout.face_run.face_start());
     }
+    let mut paired_rosters =
+        crate::families::standard::records::pair_standard_vertex_rosters(brep, &vertex_counts)
+            .into_iter();
     let mut resolved_metadata =
         crate::container::body_metadata::resolve_standard_populations(ctx, scan, &fbb_starts)?
             .into_iter();
@@ -1646,6 +1652,7 @@ fn standard_population_selections(
         fbb::FbbPopulationLayout,
         crate::families::standard::records::StandardSurfacePopulation,
     ),
+                  vertex_roster: Option<Vec<u32>>,
                   body_metadata: Option<crate::container::body_metadata::CatiaBodyMetadata>|
      -> Result<Option<StandardPopulationSelection>, CodecError> {
         let Some(spine) = fbb::population_spine(standard_spine, &layout) else {
@@ -1657,20 +1664,26 @@ fn standard_population_selections(
             records: population.records,
             supports: population.supports,
             edge_table_form: layout.edge_table_form,
-            vertex_roster_compatible: crate::families::standard::records::standard_vertex_roster(
-                &scan.data,
-                layout.vertex_count,
-            )
-            .is_some(),
+            vertex_roster,
             body_metadata,
         }))
     };
-    let Some(first) = select(pairs.first, resolved_metadata.next().flatten())? else {
+    let Some(first) = select(
+        pairs.first,
+        paired_rosters.next().flatten(),
+        resolved_metadata.next().flatten(),
+    )?
+    else {
         return Ok(None);
     };
     let mut rest = Vec::new();
     for pair in pairs.rest {
-        let Some(selection) = select(pair, resolved_metadata.next().flatten())? else {
+        let Some(selection) = select(
+            pair,
+            paired_rosters.next().flatten(),
+            resolved_metadata.next().flatten(),
+        )?
+        else {
             return Ok(None);
         };
         rest.push(selection);
@@ -2156,10 +2169,12 @@ fn try_decode_standard_population(
         },
     };
     let points = vertex_points.unwrap_or_default();
-    let vertex_roster = if selection.is_none_or(|selection| selection.vertex_roster_compatible) {
-        crate::families::standard::records::standard_vertex_roster(&scan.data, points.len())
-    } else {
-        None
+    let vertex_roster = match selection {
+        Some(selection) => selection.vertex_roster.clone(),
+        None => crate::families::standard::records::standard_vertex_roster(brep, points.len())
+            .or_else(|| {
+                crate::families::standard::records::standard_vertex_roster(&scan.data, points.len())
+            }),
     };
     let face_count = if let Some(selection) = selection {
         selection.records.len()
@@ -2788,7 +2803,7 @@ fn try_decode_standard_population(
             consolidated_records,
             shared_journal,
         );
-    let topology_result = attach_standard_topology(ctx, crate::families::standard::decode::AttachStandardTopologyInputs { ir: &mut topology_ir, annotations: &mut topology_annotations, bindings: &face_bindings, records: &records, face_bounds: &face_bounds, spine: standard_spine, edge_table_form, brep, support_override: selection.map(|selection| selection.supports.as_slice()), source: &scan.data, e5_record_range: scan.e5_record_range.clone(), use_vertex_roster: selection.is_none_or(|selection| selection.vertex_roster_compatible), consolidated_edge_vertices: &consolidated_edge_vertices, native_edge_faces: &object_evidence.edge_owner_faces, native_edge_supports: &object_evidence.edge_supports, limit_curves: &object_evidence.limit_curves, work_budget: &topology_budget, diagnostics: &mut topology_diagnostics, bound_limit_curve_count: &mut bound_standard_limit_curve_count, refusal, admission: &mut admission })
+    let topology_result = attach_standard_topology(ctx, crate::families::standard::decode::AttachStandardTopologyInputs { ir: &mut topology_ir, annotations: &mut topology_annotations, bindings: &face_bindings, records: &records, face_bounds: &face_bounds, spine: standard_spine, edge_table_form, brep, support_override: selection.map(|selection| selection.supports.as_slice()), source: &scan.data, e5_record_range: scan.e5_record_range.clone(), vertex_roster: vertex_roster.as_deref(), consolidated_edge_vertices: &consolidated_edge_vertices, native_edge_faces: &object_evidence.edge_owner_faces, native_edge_supports: &object_evidence.edge_supports, limit_curves: &object_evidence.limit_curves, work_budget: &topology_budget, diagnostics: &mut topology_diagnostics, bound_limit_curve_count: &mut bound_standard_limit_curve_count, refusal, admission: &mut admission })
     .and_then(|()| {
         neutral_model_is_admissible(ctx, &mut topology_ir, &unknowns).map_err(StandardTopologyError::Codec)?
             .then_some(())
@@ -3069,7 +3084,9 @@ fn try_decode_standard_population(
                     if let Some(provenance) =
                         annotations.annotations().provenance.get(edge_id.as_str())
                     {
-                        if let Ok(offset) = usize::try_from(provenance.offset) {
+                        if let Some(offset) =
+                            provenance.offset.and_then(|offset| usize::try_from(offset).ok())
+                        {
                             refusal.remove_pcurve_circle_plane_mismatch(offset);
                         }
                     }
@@ -4426,6 +4443,39 @@ struct SearchBounded;
 // resource-cap: MAX_BEZIER_SEARCH_NODES = 4
 const MAX_BEZIER_SEARCH_NODES: usize = 1 << 16;
 
+/// The `(low, high)` range of each coordinate.
+type ControlBox = [(f64, f64); 3];
+
+/// The box of `control`.
+fn control_box(control: &[Point3]) -> ControlBox {
+    let bounds = |coordinate: fn(Point3) -> f64| {
+        control
+            .iter()
+            .copied()
+            .map(coordinate)
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+                (low.min(value), high.max(value))
+            })
+    };
+    [bounds(|p| p.x), bounds(|p| p.y), bounds(|p| p.z)]
+}
+
+/// The distance from `point` to the box `[(x0, x1), (y0, y1), (z0, z1)]`.
+fn box_distance([(x0, x1), (y0, y1), (z0, z1)]: ControlBox, point: Point3) -> f64 {
+    let axis_distance = |value: f64, low: f64, high: f64| {
+        if value < low {
+            low - value
+        } else if value > high {
+            value - high
+        } else {
+            0.0
+        }
+    };
+    axis_distance(point.x, x0, x1)
+        .hypot(axis_distance(point.y, y0, y1))
+        .hypot(axis_distance(point.z, z0, z1))
+}
+
 /// Collect the parameters of one quintic span within `tolerance` of `point`.
 ///
 /// Returns [`SearchBounded`] when the subdivision search reaches
@@ -4447,30 +4497,7 @@ fn collect_bezier_point_parameters(
         depth: usize,
     }
 
-    let lower_bound = |control: &[Point3]| {
-        let bounds = |coordinate: fn(Point3) -> f64| {
-            control
-                .iter()
-                .copied()
-                .map(coordinate)
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
-                    (low.min(value), high.max(value))
-                })
-        };
-        let axis_distance = |value: f64, low: f64, high: f64| {
-            if value < low {
-                low - value
-            } else if value > high {
-                value - high
-            } else {
-                0.0
-            }
-        };
-        let [(x0, x1), (y0, y1), (z0, z1)] = [bounds(|p| p.x), bounds(|p| p.y), bounds(|p| p.z)];
-        axis_distance(point.x, x0, x1)
-            .hypot(axis_distance(point.y, y0, y1))
-            .hypot(axis_distance(point.z, z0, z1))
-    };
+    let lower_bound = |control: &[Point3]| box_distance(control_box(control), point);
     let midpoint = |control: &BezierSpan| bezier_levels(*control)[5][0];
 
     let root_lower_bound = lower_bound(&control);
@@ -4556,74 +4583,127 @@ fn collect_bezier_point_parameters(
 
 /// The one parameter at which a quintic limit curve passes within `tolerance`
 /// of `point`, or `None` when it passes nowhere or at separated parameters.
+#[cfg(test)]
 fn standard_limit_curve_point_parameter(
     curve: &NurbsCurve,
     point: Point3,
     tolerance: f64,
 ) -> Result<Option<f64>, SearchBounded> {
-    let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = curve.pole_rows() else {
-        return Ok(None);
-    };
-    let span_count = points.len() / 6;
-    if span_count == 0
-        || span_count * 6 != points.len()
-        || curve.knots().len() != (span_count + 1) * 6
-        || curve.degree() != 5
-    {
-        return Ok(None);
-    }
-    let Some(domain) = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve) else {
-        return Ok(None);
-    };
-    let [parameter_start, parameter_end] = domain.endpoints();
-    let parameter_span = parameter_end - parameter_start;
-    let control_polygon_length = points
-        .chunks_exact(6)
-        .map(|control| {
-            control
-                .windows(2)
-                .map(|pair| pair[0].distance(pair[1].get()))
-                .sum::<f64>()
-        })
-        .sum::<f64>();
-    let (parameter_tolerance, parameter_resolution) = if parameter_span.is_finite() {
-        let parameter_tolerance = (4.0 * tolerance * parameter_span
-            / control_polygon_length.max(tolerance))
-        .max(EPS_PARAM_TOLERANCE_SPAN * parameter_span);
-        (
-            parameter_tolerance,
-            0.05 * parameter_tolerance.min(EPS_PARAM_RESOLUTION_SPAN * parameter_span),
-        )
-    } else {
-        let half_span = parameter_end * 0.5 - parameter_start * 0.5;
-        let tolerance_fraction =
-            (4.0 * tolerance / control_polygon_length.max(tolerance)).max(EPS_PARAM_TOLERANCE_SPAN);
-        (
-            2.0 * (half_span * tolerance_fraction),
-            2.0 * (half_span * (0.05 * tolerance_fraction.min(EPS_PARAM_RESOLUTION_SPAN))),
-        )
-    };
-    let mut parameters = Vec::new();
-    for (span, control_points) in points.chunks_exact(6).enumerate() {
-        let control: BezierSpan = std::array::from_fn(|index| control_points[index].get());
-        collect_bezier_point_parameters(
-            control,
-            [curve.knots()[span * 6], curve.knots()[(span + 1) * 6]],
-            point,
+    LimitCurvePointSearch::new(curve, tolerance).map_or(Ok(None), |search| search.parameter(point))
+}
+
+/// Relative margin on the whole-curve box test. A span box lies inside the
+/// curve box, so the curve box rejects a point only when every span box would;
+/// the margin keeps rounding in the two distances from rejecting a point that
+/// a span box accepts.
+const LIMIT_CURVE_BOX_REJECT_MARGIN: f64 = 1.0e-9;
+
+/// One quintic limit curve prepared for point searches at one tolerance.
+struct LimitCurvePointSearch {
+    /// Each span's controls, parameter range and control box.
+    spans: Vec<(BezierSpan, [f64; 2], ControlBox)>,
+    /// The box of all controls.
+    bounds: ControlBox,
+    tolerance: f64,
+    parameter_tolerance: f64,
+    parameter_resolution: f64,
+}
+
+impl LimitCurvePointSearch {
+    fn new(curve: &NurbsCurve, tolerance: f64) -> Option<Self> {
+        let cadmpeg_ir::geometry::nurbs::NurbsPoles3::Polynomial { points } = curve.pole_rows()
+        else {
+            return None;
+        };
+        let span_count = points.len() / 6;
+        if span_count == 0
+            || span_count * 6 != points.len()
+            || curve.knots().len() != (span_count + 1) * 6
+            || curve.degree() != 5
+        {
+            return None;
+        }
+        let domain = cadmpeg_ir::eval::nurbs_curve_parameter_domain(curve)?;
+        let [parameter_start, parameter_end] = domain.endpoints();
+        let parameter_span = parameter_end - parameter_start;
+        let control_polygon_length = points
+            .chunks_exact(6)
+            .map(|control| {
+                control
+                    .windows(2)
+                    .map(|pair| pair[0].distance(pair[1].get()))
+                    .sum::<f64>()
+            })
+            .sum::<f64>();
+        let (parameter_tolerance, parameter_resolution) = if parameter_span.is_finite() {
+            let parameter_tolerance = (4.0 * tolerance * parameter_span
+                / control_polygon_length.max(tolerance))
+            .max(EPS_PARAM_TOLERANCE_SPAN * parameter_span);
+            (
+                parameter_tolerance,
+                0.05 * parameter_tolerance.min(EPS_PARAM_RESOLUTION_SPAN * parameter_span),
+            )
+        } else {
+            let half_span = parameter_end * 0.5 - parameter_start * 0.5;
+            let tolerance_fraction = (4.0 * tolerance / control_polygon_length.max(tolerance))
+                .max(EPS_PARAM_TOLERANCE_SPAN);
+            (
+                2.0 * (half_span * tolerance_fraction),
+                2.0 * (half_span * (0.05 * tolerance_fraction.min(EPS_PARAM_RESOLUTION_SPAN))),
+            )
+        };
+        let mut bounds = [(f64::INFINITY, f64::NEG_INFINITY); 3];
+        let mut spans = Vec::with_capacity(span_count);
+        for (span, control_points) in points.chunks_exact(6).enumerate() {
+            let control: BezierSpan = std::array::from_fn(|index| control_points[index].get());
+            let span_bounds = control_box(&control);
+            for (all, one) in bounds.iter_mut().zip(span_bounds) {
+                *all = (all.0.min(one.0), all.1.max(one.1));
+            }
+            spans.push((
+                control,
+                [curve.knots()[span * 6], curve.knots()[(span + 1) * 6]],
+                span_bounds,
+            ));
+        }
+        Some(Self {
+            spans,
+            bounds,
             tolerance,
+            parameter_tolerance,
             parameter_resolution,
-            &mut parameters,
-        )?;
+        })
     }
-    parameters.sort_by(|left, right| left.1.total_cmp(&right.1));
-    let Some(&(parameter, _)) = parameters.first() else {
-        return Ok(None);
-    };
-    let ambiguous = parameters
-        .iter()
-        .skip(1)
-        .any(|&(other, _)| (other - parameter).abs() > parameter_tolerance);
-    Ok((!ambiguous).then_some(parameter))
+
+    fn parameter(&self, point: Point3) -> Result<Option<f64>, SearchBounded> {
+        if box_distance(self.bounds, point) > self.tolerance * (1.0 + LIMIT_CURVE_BOX_REJECT_MARGIN)
+        {
+            return Ok(None);
+        }
+        let mut parameters = Vec::new();
+        for &(control, range, span_bounds) in &self.spans {
+            if box_distance(span_bounds, point) > self.tolerance {
+                continue;
+            }
+            collect_bezier_point_parameters(
+                control,
+                range,
+                point,
+                self.tolerance,
+                self.parameter_resolution,
+                &mut parameters,
+            )?;
+        }
+        parameters.sort_by(|left, right| left.1.total_cmp(&right.1));
+        let Some(&(parameter, _)) = parameters.first() else {
+            return Ok(None);
+        };
+        let ambiguous = parameters
+            .iter()
+            .skip(1)
+            .any(|&(other, _)| (other - parameter).abs() > self.parameter_tolerance);
+        Ok((!ambiguous).then_some(parameter))
+    }
 }
 
 fn standard_limit_curve_bindings(
@@ -4641,12 +4721,12 @@ fn standard_limit_curve_bindings(
 
     for (curve_index, curve) in curves.iter().enumerate() {
         let mut row = Vec::new();
+        let Some(search) = LimitCurvePointSearch::new(curve, VERTEX_MATCH_TOLERANCE) else {
+            curve_points.push(row);
+            continue;
+        };
         for (point, value) in ir.geometry.points.iter().enumerate() {
-            match standard_limit_curve_point_parameter(
-                curve,
-                value.position().get(),
-                VERTEX_MATCH_TOLERANCE,
-            ) {
+            match search.parameter(value.position().get()) {
                 Ok(Some(parameter)) => row.push((point, parameter)),
                 Ok(None) => {}
                 Err(SearchBounded) => {
@@ -4872,7 +4952,7 @@ struct AttachStandardTopologyInputs<
     support_override: Option<&'input7 [crate::families::standard::records::StandardCurveSupport]>,
     source: &'input8 [u8],
     e5_record_range: Option<std::ops::Range<usize>>,
-    use_vertex_roster: bool,
+    vertex_roster: Option<&'input7 [u32]>,
     consolidated_edge_vertices: &'input9 std::collections::BTreeMap<u32, [u32; 2]>,
     native_edge_faces: &'input9 HashMap<u32, HashSet<u32>>,
     native_edge_supports: &'input10 HashMap<u32, StandardEdgeSupport>,
@@ -5152,7 +5232,7 @@ fn attach_standard_topology(
         support_override: inputs.support_override,
         source: inputs.source,
         e5_record_range: inputs.e5_record_range.clone(),
-        use_vertex_roster: inputs.use_vertex_roster,
+        vertex_roster: inputs.vertex_roster,
         consolidated_edge_vertices: inputs.consolidated_edge_vertices,
         native_edge_faces: inputs.native_edge_faces,
         native_edge_supports: inputs.native_edge_supports,
@@ -5222,7 +5302,7 @@ fn attach_standard_topology_inner(
             support_override,
             source,
             e5_record_range,
-            use_vertex_roster,
+            vertex_roster,
             consolidated_edge_vertices,
             native_edge_faces,
             native_edge_supports,
@@ -5478,18 +5558,9 @@ fn attach_standard_topology_inner(
             native_ports.push(pair);
         }
         let native_ports = all_ports.then_some(native_ports);
-        let vertex_roster = if use_vertex_roster {
-            crate::families::standard::records::standard_vertex_roster(
-                source,
-                ir.geometry.points.len(),
-            )
-        } else {
-            None
-        };
-        let allocation_endpoint_points = vertex_roster
-            .as_ref()
-            .map(|roster| standard_successor_endpoint_points(&supports, roster));
-        let roster_endpoint_pairs = vertex_roster.as_ref().and_then(|roster| {
+        let allocation_endpoint_points =
+            vertex_roster.map(|roster| standard_successor_endpoint_points(&supports, roster));
+        let roster_endpoint_pairs = vertex_roster.and_then(|roster| {
             standard_serialized_endpoint_pairs(&supports, &native_edges, roster)
         });
         let mut native_support_ids = HashSet::new();

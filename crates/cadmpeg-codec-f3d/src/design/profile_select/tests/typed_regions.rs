@@ -5,6 +5,7 @@ use super::*;
 mod compact_binding;
 mod compact_exterior;
 mod lost_member_binding;
+mod union_groups;
 use crate::records::topology::entity_selection::{
     DesignProfileCurveEntry, DesignProfileCurveLoop, DesignProfileCurveSelection,
 };

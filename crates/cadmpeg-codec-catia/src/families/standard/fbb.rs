@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 pub(super) const EDGE_DELIMITER: [u8; 8] = [0x10, 0x24, 0x04, 0xff, 0xff, 0x00, 0x00, 0x00];
+const FAMILY_ONE_EDGE_DELIMITER: [u8; 8] = [0x10, 0x14, 0x04, 0xff, 0xff, 0, 0, 0];
 const VERTEX_RECORD_BYTES: usize = 3 + 3 * size_of::<f32>();
 const TRIM_KINDS: [u8; 14] = [
     0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f,
@@ -1200,10 +1201,7 @@ pub(crate) fn parse_standard_edge_tables_scoped(
         }
     }
 
-    // CATIA also emits a compact standard spine with one kind-01 table. Its
-    // rows use one selected width and the table is closed directly by the
-    // counted vertex table. A two-table walk belongs to the separate FBB-only
-    // family and must not be admitted through this fallback.
+    // Keep the single-table forms separate from the two-table FBB-only grammar.
     if bytes.get(position..position + 2) != Some(&[0x01, 0x01]) {
         return None;
     }
@@ -1211,9 +1209,15 @@ pub(crate) fn parse_standard_edge_tables_scoped(
         parse_edge_tables_scoped_at_with_width(bytes, position)?;
     (!rows.is_empty()
         && scopes.iter().all(|scope| *scope == 0)
-        && rows
+        && (rows
             .iter()
-            .all(|row| row.boundary_layout() == EdgeBoundaryLayout::CompleteBoundaryRun))
+            .all(|row| row.boundary_layout() == EdgeBoundaryLayout::CompleteBoundaryRun)
+            || (handle_width == 1
+                && vertex_header
+                    .checked_sub(EDGE_DELIMITER.len())
+                    .is_some_and(|start| {
+                        bytes.get(start..vertex_header) == Some(&FAMILY_ONE_EDGE_DELIMITER[..])
+                    }))))
     .then_some((rows, scopes, vertex_header, handle_width))
 }
 
@@ -1289,6 +1293,16 @@ fn parse_edge_tables_scoped_width(
                 },
             )?);
             scopes.push(scope);
+        }
+        let delimiter_end = position.checked_add(EDGE_DELIMITER.len())?;
+        if handle_width == 1
+            && scope == 0
+            && kind == 0x01
+            && count > 0
+            && bytes.get(position..delimiter_end) == Some(&FAMILY_ONE_EDGE_DELIMITER[..])
+        {
+            vertex_table_end(bytes, delimiter_end)?;
+            return Some((rows, scopes, delimiter_end));
         }
         let mut saw_delimiter = false;
         while bytes.get(position..)?.starts_with(&EDGE_DELIMITER) {
@@ -1764,11 +1778,13 @@ fn parse_trim_record_with_length_encoding(
 }
 
 pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
-    let mut edge_directions = HashMap::<(u32, u32), u8>::with_capacity(
+    type FastBuildHasher = cadmpeg_ir::index::FastBuildHasher;
+    let mut edge_directions = HashMap::<(u32, u32), u8, _>::with_capacity_and_hasher(
         triangles
             .len()
             .checked_mul(3)
             .map_or(triangles.len(), |edges| edges / 2 + 1),
+        FastBuildHasher::default(),
     );
     for &[a, b, c] in triangles {
         for (start, end) in [(a, b), (b, c), (c, a)] {
@@ -1790,7 +1806,8 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             }
         }
     }
-    let mut successors = HashMap::with_capacity(edge_directions.len());
+    let mut successors =
+        HashMap::with_capacity_and_hasher(edge_directions.len(), FastBuildHasher::default());
     for (&(low, high), &directions) in &edge_directions {
         let boundary = match directions {
             1 => Some((low, high)),
@@ -1805,7 +1822,7 @@ pub(crate) fn boundary_cycles(triangles: &[[u32; 3]]) -> Option<Vec<Vec<u32>>> {
             successors.insert(start, end);
         }
     }
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::with_capacity_and_hasher(successors.len(), FastBuildHasher::default());
     let mut cycles = Vec::new();
     for &start in successors.keys() {
         if seen.contains(&start) {
@@ -2117,5 +2134,97 @@ mod trim_admission_tests {
             record.packet.triangles().len(),
             (first_len - 2) + (second_len - 2)
         );
+    }
+}
+
+#[cfg(test)]
+mod delimiter_tests {
+    use super::{
+        parse_edge_tables_scoped_width, parse_fbb_edge_tables_width,
+        parse_standard_edge_tables_scoped, parse_vertex_table, EdgeBoundaryLayout, EDGE_DELIMITER,
+    };
+
+    fn table(width: usize, kinds: &[u8], family: u8, arity: u8) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for &kind in kinds {
+            bytes.extend_from_slice(&[1, kind, 1, 2, arity]);
+            for handle in 0..arity {
+                let encoded = u32::from(handle).to_be_bytes();
+                bytes.extend_from_slice(&encoded[4 - width..]);
+            }
+            let mut delimiter = EDGE_DELIMITER;
+            delimiter[1] = (family << 4) | 4;
+            bytes.extend_from_slice(&delimiter);
+        }
+        bytes.extend_from_slice(&[1, 6, 1, 5, 8, 1]);
+        bytes.extend_from_slice(&[0; 12]);
+        bytes
+    }
+
+    #[test]
+    fn family_one_closes_one_byte_kind_one_table_into_vertices() {
+        for arity in [2, 3, 5] {
+            let bytes = table(1, &[1], 1, arity);
+            let (rows, scopes, vertex_header, width) =
+                parse_standard_edge_tables_scoped(&bytes, 0).expect("closed one-byte table");
+            assert_eq!(width, 1);
+            assert_eq!(scopes, [0]);
+            assert_eq!(rows[0].handles(), (0..u32::from(arity)).collect::<Vec<_>>());
+            assert_eq!(
+                rows[0].boundary_layout(),
+                if arity == 2 {
+                    EdgeBoundaryLayout::CompleteBoundaryRun
+                } else {
+                    EdgeBoundaryLayout::InteriorWithFlankingCorners
+                }
+            );
+            assert_eq!(
+                parse_vertex_table(&bytes, vertex_header),
+                Some(vec![[0.0; 3]])
+            );
+            assert!(parse_fbb_edge_tables_width(&bytes, 0, 1).is_none());
+        }
+    }
+
+    #[test]
+    fn family_one_requires_one_table_one_byte_handles_and_closed_vertices() {
+        for (width, kinds) in [(2, vec![1]), (3, vec![1]), (1, vec![2]), (1, vec![1, 2])] {
+            let bytes = table(width, &kinds, 1, 2);
+            assert!(parse_edge_tables_scoped_width(&bytes, 0, width).is_none());
+        }
+        let bytes = table(1, &[1], 1, 3);
+        for end in bytes.len() - 15..bytes.len() {
+            assert!(parse_standard_edge_tables_scoped(&bytes[..end], 0).is_none());
+        }
+        for offset in 8..16 {
+            let mut invalid = bytes.clone();
+            invalid[offset] ^= 1;
+            assert!(parse_standard_edge_tables_scoped(&invalid, 0).is_none());
+        }
+    }
+
+    #[test]
+    fn canonical_and_fbb_only_delimiters_keep_their_grammars() {
+        for width in [1, 2, 3] {
+            let compact = table(width, &[1], 2, 2);
+            let (_, _, _, selected) =
+                parse_standard_edge_tables_scoped(&compact, 0).expect("canonical compact table");
+            assert_eq!(selected, width);
+            let family = if width == 2 { 1 } else { 2 };
+            let paired = table(width, &[1, 2], family, 3);
+            let (rows, scopes, _, selected) =
+                parse_fbb_edge_tables_width(&paired, 0, width).expect("separate two-table grammar");
+            assert_eq!(selected, width);
+            assert_eq!(rows.len(), 2);
+            assert_eq!(scopes, [0, 1]);
+        }
+        let full = table(2, &[1, 2], 2, 3);
+        let (rows, scopes, _, width) =
+            parse_standard_edge_tables_scoped(&full, 0).expect("full standard grammar");
+        assert_eq!(width, 2);
+        assert_eq!(scopes, [0, 1]);
+        assert!(rows
+            .iter()
+            .all(|row| row.boundary_layout() == EdgeBoundaryLayout::InteriorWithFlankingCorners));
     }
 }
