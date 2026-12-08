@@ -9,7 +9,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use cadmpeg_ir::assets::{Asset, AssetContent};
 use cadmpeg_ir::design::construction::PlaneValue;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::design::ids::SheetMetalRuleId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Planar, PlanarCurve, SketchEntity};
 use cadmpeg_ir::design::options::BodyForm;
@@ -18,15 +20,13 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
     Witness,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::FeatureId;
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId, SpatialSketchId};
 use cadmpeg_ir::subd::SubdSurface;
 use cadmpeg_ir::topology::{Body, BodyKind};
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::units::UnitVector3;
 use cadmpeg_ir::Exactness;
 
@@ -101,6 +101,7 @@ pub(super) struct Index<'a> {
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     bodies: HashMap<&'a BodyId, &'a Body>,
     cages: HashMap<&'a SubdId, &'a SubdSurface>,
+    procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
@@ -113,6 +114,8 @@ pub(super) struct Read<'a> {
     pub(super) index: &'a Index<'a>,
     pub(super) features: &'a BTreeSet<FeatureId>,
     scope: Scope<'a>,
+    pub(super) unordered_sketches: BTreeSet<SketchId>,
+    pub(super) unordered_profile_entities: BTreeSet<SketchEntityId>,
     sketch_entities: HashMap<&'a str, Option<PickTarget>>,
     planar_entities: &'a [SketchEntity<Planar>],
     sketches: BTreeSet<&'a SketchId>,
@@ -138,7 +141,11 @@ impl<'a> Index<'a> {
         records: &'a Records,
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
-        (bodies, cages): (&'a [Body], &'a [SubdSurface]),
+        (bodies, cages, procedural_surfaces): (
+            &'a [Body],
+            &'a [SubdSurface],
+            &'a [ProceduralSurface],
+        ),
     ) -> Self {
         let empty = HashMap::new();
         let scope_histories = scope_histories.unwrap_or(&empty);
@@ -148,8 +155,7 @@ impl<'a> Index<'a> {
             .filter_map(|scope| {
                 let combine = scope.combine_operation()?;
                 if !combine.keep_tools
-                    || combine.operation
-                        != cadmpeg_ir::features::operation_settings::BooleanKind::Join
+                    || combine.operation != crate::records::feature::combine::BooleanKind::Join
                 {
                     return None;
                 }
@@ -415,6 +421,7 @@ impl<'a> Index<'a> {
             ),
             bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
             cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
+            procedural_surfaces,
             bindings,
             meshes,
             canvases: unique(records.design_canvas_images.iter().filter_map(|image| {
@@ -461,6 +468,8 @@ impl<'a> Read<'a> {
             index,
             features,
             scope,
+            unordered_sketches: BTreeSet::new(),
+            unordered_profile_entities: BTreeSet::new(),
             sketch_entities: unique(planar.chain(spatial)),
             planar_entities: &sketches.entities,
             sketches: sketches.records.iter().map(|sketch| &sketch.id).collect(),
@@ -500,6 +509,11 @@ impl<'a> Read<'a> {
     /// Whether the scope's history transition deletes a solid body.
     pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
         self.index.combine_deletions.get(&scope.id).copied()
+    }
+
+    /// The procedural surfaces of the model.
+    pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
+        self.index.procedural_surfaces
     }
 
     /// The control cages `ids`.
@@ -1082,6 +1096,20 @@ impl<'a> Read<'a> {
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
+    }
+
+    /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
+    /// axis whose entity identity is `identity` in the stream of `scope`.
+    pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
+        match self
+            .index
+            .origins
+            .get(native_stream(&scope.id)?)?
+            .get(&identity)?
+        {
+            OriginEntity::Axis(axis) => Some(*axis),
+            OriginEntity::Plane(_) => None,
+        }
     }
 
     /// The work plane that the operand at `record` names.

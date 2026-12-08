@@ -217,7 +217,7 @@ fn at<'v>(value: &'v mut Value, path: &str) -> &'v mut Value {
 /// The findings of `ir` that are no Info, by message and entity, without the
 /// one that names each partial topology record.
 fn findings(ir: &CadIr) -> BTreeSet<(String, Option<String>)> {
-    crate::validate::validate_neutral(ir, Vec::new())
+    crate::validate::validate_neutral(ir)
         .unwrap()
         .findings
         .into_iter()

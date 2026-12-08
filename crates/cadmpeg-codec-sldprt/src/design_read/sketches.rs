@@ -2,12 +2,12 @@
 //! The planar sketches of a part as its records state them.
 
 use cadmpeg_core::text::NonBlankString;
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::{Angle, Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::units::FinitePoint2;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 
 /// A planar sketch.
 #[derive(Debug, Clone, PartialEq)]

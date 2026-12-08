@@ -230,7 +230,7 @@ pub(super) fn on_xy() -> CadIr {
 fn binding<'a>(
     decoded: &CadIr,
     relation: &'a SketchRelation<Planar>,
-) -> Option<(&'static str, &'a cadmpeg_ir::features::ParameterId)> {
+) -> Option<(&'static str, &'a cadmpeg_ir::design::ids::ParameterId)> {
     use cadmpeg_ir::design::ops::sketch::{EntityDefinition, Operand};
     let point = |operand: &Operand<Planar>| match operand {
         Operand::Entity(id) => decoded

@@ -39,10 +39,10 @@ use crate::decode::sketch_transfer::identity::{
 use crate::decode::sketch_transfer::loci::{
     section_point_locus, section_skamp_active, section_skamp_locus,
 };
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::scalar::FiniteReal;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::{
-    features::ParameterId,
+    design::ids::ParameterId,
     scalar::{Angle, Length},
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -1927,8 +1927,8 @@ mod tests {
         section_equation_function_sixteen_angle_difference_constraints,
     };
     use crate::decode::section::relation::SectionRelationKind;
-    use cadmpeg_ir::features::ParameterId;
-    use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
+    use cadmpeg_ir::design::ids::ParameterId;
+    use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
     use std::collections::BTreeSet;
 
     #[test]
@@ -2392,7 +2392,7 @@ mod tests {
 
 #[cfg(test)]
 mod binding_tests {
-    use cadmpeg_ir::sketches::SketchId;
+    use cadmpeg_ir::design::ids::SketchId;
     #[test]
     fn dimension_constraints_preserve_original_row_after_skipped_candidates() {
         let relation = crate::feature::definitions::FeatureRelation {

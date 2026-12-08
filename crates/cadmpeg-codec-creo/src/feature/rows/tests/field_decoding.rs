@@ -98,10 +98,85 @@ fn affected_row() -> FeatureRow {
 }
 
 #[test]
+fn positional_datum_parents_require_the_owned_named_prototype() {
+    use crate::feature::entity::{entry_payload, FeatureEntityTable, FeatureEntityTableEntry};
+    use crate::feature::schema::SchemaClass;
+    let row = |feature_id, class, stream_offset, body: Vec<u8>, body_offset| FeatureRow {
+        feature_id,
+        root_schema_class: Some(class),
+        stream_offset,
+        body: body.try_into().expect("two-byte row body"),
+        body_offset,
+        offset: body_offset,
+    };
+    let table = |feature_id, datum, surface| {
+        FeatureEntityTable::new(
+            feature_id,
+            64,
+            vec![FeatureEntityTableEntry {
+                entity_id: datum,
+                payload: entry_payload(0, None, None, None),
+                prefixed: false,
+                offset: 0,
+                end_offset: 0,
+            }],
+            &if surface {
+                [datum].into_iter().collect()
+            } else {
+                std::collections::BTreeSet::new()
+            },
+            0,
+        )
+    };
+    let mut prototype = b"ABCDEFGH".to_vec();
+    prototype.extend_from_slice(b"\xe3\x14\xe0\x01parent_table\0\xf8\x02\x04\x06");
+    let mut replay = b"ABCDEFGH".to_vec();
+    replay.extend_from_slice(&[0xe3, 30, 0xf8, 2, 4, 6, 0xe1]);
+    let rows = vec![
+        row(7, SchemaClass::Section, 42, prototype, 100),
+        row(8, SchemaClass::DatumPlane, 42, replay.clone(), 1000),
+    ];
+    let tables = vec![table(7, 20, true), table(8, 30, false)];
+    let records = super::super::affected_ids(&rows, &tables);
+    assert!(records
+        .iter()
+        .any(|record| record.feature_id == 8 && record.ids == [4, 6]));
+
+    let mut other_stream = rows.clone();
+    other_stream[1].stream_offset = 43;
+    assert!(!super::super::affected_ids(&other_stream, &tables)
+        .iter()
+        .any(|record| record.feature_id == 8));
+    let mut duplicate = rows.clone();
+    let mut body = replay.clone();
+    body.extend_from_slice(&replay);
+    duplicate[1].body = body.try_into().expect("valid body");
+    assert!(!super::super::affected_ids(&duplicate, &tables)
+        .iter()
+        .any(|record| record.feature_id == 8));
+    let mut wrong_datum = tables.clone();
+    wrong_datum[1] = table(8, 31, false);
+    assert!(!super::super::affected_ids(&rows, &wrong_datum)
+        .iter()
+        .any(|record| record.feature_id == 8));
+    let mut surface_datum = tables.clone();
+    surface_datum[1] = table(8, 30, true);
+    assert!(!super::super::affected_ids(&rows, &surface_datum)
+        .iter()
+        .any(|record| record.feature_id == 8));
+    let mut truncated = rows;
+    replay.pop();
+    truncated[1].body = replay.try_into().expect("valid body");
+    assert!(!super::super::affected_ids(&truncated, &tables)
+        .iter()
+        .any(|record| record.feature_id == 8));
+}
+
+#[test]
 fn affected_ids_decode_one_record() {
     let row = affected_row();
     assert_eq!(
-        super::super::affected_ids(std::slice::from_ref(&row)).len(),
+        super::super::affected_ids(std::slice::from_ref(&row), &[]).len(),
         1
     );
 }

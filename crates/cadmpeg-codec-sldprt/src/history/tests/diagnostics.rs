@@ -67,3 +67,54 @@ fn unresolved_dependencies_remain_on_the_native_record() {
         1
     );
 }
+
+/// The histories that a decode reads from `payload`.
+fn histories_of(payload: &[u8]) -> Vec<crate::records::FeatureHistory> {
+    let mut source = outer_header();
+    source.extend(make_block(0x43, "swXmlContents/KeyWords", payload));
+    let scan = crate::test_support::container::scan(&source);
+    let arena = cadmpeg_core::decode::DecodeArena::new();
+    let (ctx, _) = cadmpeg_core::decode::DecodeContext::from_root_bytes(
+        &source,
+        &arena,
+        &cadmpeg_core::decode::DecodePolicy::service(),
+    )
+    .unwrap();
+    let mut annotations = cadmpeg_ir::annotations::Annotations::default();
+    crate::history::histories(
+        &ctx,
+        &scan,
+        &mut annotations,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn reserved_and_layer_ids_are_no_duplicate_object_identity() {
+    let payload = br#"<Keywords Name="Part"><Feature Name="A" Type="Folder" id="-1"/><Reference Name="B" Type="Part" id="-1"/><Feature Name="C" Type="Notes" id="3"/><Layer Name="D" id="3"/><Feature Name="E" Type="Notes" id="4"/></Keywords>"#;
+    let histories = histories_of(payload);
+    assert_eq!(histories.len(), 1);
+    assert!(crate::writer::validate_feature_graph(&histories[0].features).is_ok());
+    assert!(histories[0]
+        .properties
+        .iter()
+        .all(|(key, _)| key.as_str() != "duplicate_source_ids"));
+    assert!(crate::history::project::duplicate_history_source_diagnostics(&histories).is_empty());
+    assert_eq!(
+        crate::history::project::incomplete_history_reference_features(&histories).unwrap(),
+        0
+    );
+}
+
+#[test]
+fn a_repeated_object_id_stays_a_duplicate_beside_reserved_and_layer_ids() {
+    let payload = br#"<Keywords Name="Part"><Feature Name="A" Type="Folder" id="-1"/><Layer Name="B" id="3"/><Feature Name="C" Type="Notes" id="3"/><Feature Name="D" Type="Notes" id="3"/></Keywords>"#;
+    let histories = histories_of(payload);
+    assert!(crate::writer::validate_feature_graph(&histories[0].features).is_err());
+    let spans = crate::history::project::duplicate_history_source_diagnostics(&histories);
+    assert_eq!(spans.len(), 1);
+    assert!(spans[0].starts_with("source 3 at "), "{spans:?}");
+    assert_eq!(spans[0].matches('+').count(), 2, "{spans:?}");
+}

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Sketch native identity, table headers, and feature-definition record ids.
 
-use cadmpeg_ir::features::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::FeatureId as IrFeatureId;
+use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::ids::CurveId;
-use cadmpeg_ir::sketches::{SketchConstraintId, SketchEntityId, SketchId};
 
 use crate::container::ContainerScan;
 
@@ -191,8 +191,7 @@ pub(super) fn feature_definition_record_id(
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
-        || (definition.identity.schema_id().is_none()
-            && definition.identity.owner_feature_id().is_none())
+        || definition.identity.id() == 0
     {
         format!(
             "creo:featdefs:feature_definition#offset:{}",
@@ -217,8 +216,7 @@ pub(super) fn feature_sketch_record_id_in_scan(
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
-        || (definition.identity.schema_id().is_none()
-            && definition.identity.owner_feature_id().is_none())
+        || definition.identity.id() == 0
     {
         format!("creo:featdefs:sketch#offset:{}", definition.offset)
     } else {
@@ -237,8 +235,7 @@ pub(super) fn model_sketch_id(
         .filter(|candidate| candidate.identity.id() == definition.identity.id())
         .count()
         != 1
-        || (definition.identity.schema_id().is_none()
-            && definition.identity.owner_feature_id().is_none());
+        || definition.identity.id() == 0;
     let text = if ambiguous {
         format!("creo:model:sketch#offset:{}", definition.offset)
     } else {

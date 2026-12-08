@@ -30,7 +30,7 @@ use cadmpeg_ir::scalar::{Angle, Length};
 
 fn design_entity<'a>(
     ir: &'a CadIr,
-    id: &cadmpeg_ir::sketches::SketchEntityId,
+    id: &cadmpeg_ir::design::ids::SketchEntityId,
 ) -> &'a cadmpeg_ir::design::ops::sketch::SketchEntity<cadmpeg_ir::design::ops::sketch::Planar> {
     ir.design
         .sketch_entities

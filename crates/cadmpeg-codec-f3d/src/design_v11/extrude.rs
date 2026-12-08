@@ -6,6 +6,7 @@ mod chain;
 use cadmpeg_ir::design::construction::{kinds, Construction, Relation, Subject};
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::shared::{Limit, Span};
 use cadmpeg_ir::design::ops::swept::{
     DraftNeutral, Extrude, ExtrudeDirection, ExtrudeDraft, ExtrudeOrigin, HoleDraft,
@@ -18,7 +19,6 @@ use cadmpeg_ir::design::selection::{
     Anchor, NativeOwner, Ordered, OrderedSelection, PickTarget, Picks,
 };
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, Length};
@@ -467,7 +467,11 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
         if let Some(exactness) = shown {
             source.mark("value.profile", exactness);
         }
-        return profile;
+        return super::selections::profile_anchor(
+            profile,
+            &source.read.unordered_sketches,
+            &source.read.unordered_profile_entities,
+        );
     }
     let Some(profile) = source.read.stored_profile(source.scope) else {
         return source.unread("the profile selection");
@@ -481,7 +485,11 @@ pub(super) fn profile(source: &mut Source<'_>) -> OrderedSelection {
     if part_of_sketch(&profile.picks) {
         source.unread.push("the regions of the profile selection");
     }
-    profile
+    super::selections::profile_anchor(
+        profile,
+        &source.read.unordered_sketches,
+        &source.read.unordered_profile_entities,
+    )
 }
 
 /// The bodies that an extrusion or a revolution acts on.

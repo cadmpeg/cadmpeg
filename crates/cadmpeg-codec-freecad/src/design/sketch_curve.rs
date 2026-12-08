@@ -5,13 +5,26 @@
 //! planar curve.
 
 use cadmpeg_core::text::NonBlankString;
+use cadmpeg_ir::design::ids::SketchEntityId;
 use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 use cadmpeg_ir::geometry::pcurve::PcurveNurbs;
 use cadmpeg_ir::math::portable::Portable;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveLength};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchLocus};
 use cadmpeg_ir::units::{FinitePoint2, UnitVector2};
+
+/// A geometric locus on a sketch entity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SketchLocus {
+    /// The complete entity.
+    Entity(SketchEntityId),
+    /// Stored start point of a bounded entity.
+    Start(SketchEntityId),
+    /// Stored end point of a bounded entity.
+    End(SketchEntityId),
+    /// Center of a circle, arc, or ellipse.
+    Center(SketchEntityId),
+}
 
 /// The geometry of one sketch element, or the class name where the element
 /// stores none the decoder reads.

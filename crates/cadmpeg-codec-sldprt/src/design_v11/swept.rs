@@ -7,11 +7,11 @@ use std::collections::{HashMap, HashSet};
 
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation, OperationFamily};
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{Planar, SketchEntity};
 use cadmpeg_ir::design::selection::{OrderedSelection, PickTarget};
-use cadmpeg_ir::features::FeatureId;
 use cadmpeg_ir::geometry::Surface;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 
 use super::names::Names;
 use super::parameters::Entries;

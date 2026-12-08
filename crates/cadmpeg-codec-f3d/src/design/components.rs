@@ -63,6 +63,29 @@ pub(crate) struct LocalComponentProjection {
     pub(crate) losses: Vec<LossNote>,
 }
 
+pub(crate) fn root_occurrence_id(
+    components: &BTreeMap<String, StreamComponents>,
+    stream: &str,
+    root: &ComponentDefinition,
+) -> OccurrenceId {
+    let repeated = components
+        .values()
+        .filter_map(|components| {
+            components
+                .root_component
+                .and_then(|record| components.roots.get(&record))
+        })
+        .filter(|other| other.context_uuid == root.context_uuid)
+        .take(2)
+        .count()
+        > 1;
+    if repeated {
+        crate::ids::stream_root_occurrence_id(stream, &root.context_uuid)
+    } else {
+        crate::ids::neutral_root_occurrence_id(&root.context_uuid)
+    }
+}
+
 /// Project local component definitions and their placed occurrences.
 ///
 /// Component operations supply the occurrences and placements they prove.
@@ -432,6 +455,9 @@ struct PathPoseOutcome {
     /// Occurrences placed from the closing matrix of an unmarked object
     /// prelude that no component-path carrier of a complete stream names.
     object_prelude_placements: usize,
+    /// Kept occurrences whose object-prelude carrier has the one-byte ordinal
+    /// prefix value `1`.
+    ordinal_prefix_one_placements: usize,
     /// Design streams that store at least one component-path record.
     path_streams: BTreeSet<String>,
     /// Occurrences that an assembly operation or a derived-instance
@@ -466,13 +492,34 @@ struct ClosingOccurrencePath<'a> {
     count: usize,
 }
 
+/// Read one same-segment reference of a component path or its occurrence
+/// chain: the marked target with two zero bytes, or the typed form with the
+/// 36-byte inline type GUID of a component or an occurrence between them.
 fn local_path_reference(view: &mut cadmpeg_core::decode::View<'_>) -> Option<u64> {
+    use crate::records::component_path::DesignComponentPathElementKind as Kind;
     if view.u8()? != 1 {
         return None;
     }
     let record = view.u64_le()?;
+    let mut typed = *view;
+    if typed
+        .u32_le()
+        .and_then(|length| usize::try_from(length).ok())
+        == Some(TYPED_PATH_REFERENCE_GUID_BYTES)
+    {
+        let guid = std::str::from_utf8(typed.take(TYPED_PATH_REFERENCE_GUID_BYTES)?).ok()?;
+        if !Kind::Component.admits_inline_type(Some(guid))
+            && !Kind::Occurrence.admits_inline_type(Some(guid))
+        {
+            return None;
+        }
+        *view = typed;
+    }
     (view.u16_le()? == 0 && record != 0).then_some(record)
 }
+
+/// Bytes of the inline type GUID of a typed same-segment reference.
+const TYPED_PATH_REFERENCE_GUID_BYTES: usize = 36;
 
 fn closing_occurrence_path(path: &DesignComponentPath) -> Option<ClosingOccurrencePath<'_>> {
     use crate::layout::indexed_design_record_header as header;
@@ -523,14 +570,12 @@ fn closing_occurrence_path(path: &DesignComponentPath) -> Option<ClosingOccurren
     let count = frame
         .counted(u64::from(count), LOCAL_REFERENCE_BYTES)?
         .get();
-    let end = frame
-        .position()
-        .checked_add(count.checked_mul(LOCAL_REFERENCE_BYTES)?)?;
-    let references = frame.child(frame.position(), end)?;
-    let mut check = references;
+    let start = frame.position();
+    let mut walk = frame;
     for _ in 0..count {
-        local_path_reference(&mut check)?;
+        local_path_reference(&mut walk)?;
     }
+    let references = frame.child(start, walk.position())?;
     Some(ClosingOccurrencePath { references, count })
 }
 
@@ -600,27 +645,6 @@ impl<'a> Projector<'a> {
             crate::ids::stream_component_occurrence_id(stream, key)
         } else {
             crate::ids::neutral_component_occurrence_id(key)
-        }
-    }
-
-    fn root_occurrence_id(&self, stream: &str, root: &ComponentDefinition) -> OccurrenceId {
-        let repeated = self
-            .sources
-            .components
-            .values()
-            .filter_map(|components| {
-                components
-                    .root_component
-                    .and_then(|record| components.roots.get(&record))
-            })
-            .filter(|other| other.context_uuid == root.context_uuid)
-            .take(2)
-            .count()
-            > 1;
-        if repeated {
-            crate::ids::stream_root_occurrence_id(stream, &root.context_uuid)
-        } else {
-            crate::ids::neutral_root_occurrence_id(&root.context_uuid)
         }
     }
 
@@ -695,6 +719,9 @@ impl<'a> Projector<'a> {
         occurrence.native_ref = carrier
             .map(|carrier| carrier.id.clone())
             .and_then(native_record_id);
+        occurrence.name = carrier
+            .and_then(DesignComponentOccurrence::instance_name)
+            .map(str::to_owned);
         self.occurrences.insert(key, (occurrence, carrier));
         Ok(())
     }
@@ -871,7 +898,7 @@ impl<'a> Projector<'a> {
             let Some(root) = components.roots.get(&root_record) else {
                 continue;
             };
-            let root_occurrence = self.root_occurrence_id(stream, root);
+            let root_occurrence = root_occurrence_id(self.sources.components, stream, root);
             let mut contained = false;
             for (key, (_, carrier)) in &self.occurrences {
                 if carrier.is_some_and(|carrier| {
@@ -1015,7 +1042,7 @@ impl<'a> Projector<'a> {
                     .as_str(),
                 );
             }
-            let root_id = self.root_occurrence_id(stream, root);
+            let root_id = root_occurrence_id(self.sources.components, stream, root);
             let mut stack = Vec::new();
             if self.occurrences.contains_key(root_id.as_str()) {
                 stack.push((root_id, root.root_entity, 1_u64));
@@ -1076,6 +1103,7 @@ impl<'a> Projector<'a> {
                         let mut occurrence =
                             Occurrence::new(id.clone(), definition, Some(transform));
                         occurrence.native_ref = native_record_id(carrier.id.clone());
+                        occurrence.name = carrier.instance_name().map(str::to_owned);
                         self.parents.insert(id.as_str().to_owned(), parent.clone());
                         self.occurrences
                             .insert(id.as_str().to_owned(), (occurrence, Some(carrier)));
@@ -1557,6 +1585,14 @@ impl<'a> Projector<'a> {
                     && carrier.is_some_and(|carrier| unnamed(key, carrier))
             })
             .count();
+        self.path_poses.ordinal_prefix_one_placements = self
+            .occurrences
+            .iter()
+            .filter(|(key, (_, carrier))| {
+                !rejected.contains(key.as_str())
+                    && carrier.is_some_and(DesignComponentOccurrence::has_keyed_ordinal_prefix_one)
+            })
+            .count();
         for key in rejected {
             if let Some((_, carrier)) = self.occurrences.remove(&key) {
                 if let Some(carrier) = carrier {
@@ -1653,6 +1689,14 @@ impl<'a> Projector<'a> {
         }
         let stored_frame_occurrences =
             place_uninstanced_definitions(&mut self.occurrences, &self.definitions)?;
+        let instance_names = self
+            .occurrences
+            .values()
+            .filter(|(occurrence, carrier)| {
+                carrier.is_some_and(|carrier| carrier.instance_name().is_some())
+                    && occurrence.name.is_some()
+            })
+            .count();
         let mut occurrences = self.occurrences.into_values().collect::<Vec<_>>();
         occurrences.sort_by(|(left, left_carrier), (right, right_carrier)| {
             (
@@ -1776,6 +1820,12 @@ impl<'a> Projector<'a> {
                 self.path_poses.object_prelude_placements
             )));
         }
+        if self.path_poses.ordinal_prefix_one_placements != 0 {
+            losses.push(F3dLossCode::LocalOccurrenceOrdinalPrefixOneAssumed.note(format!(
+                "{} local occurrence(s) come from an object-prelude carrier whose one-byte ordinal prefix is 1; the carrier is placed by the rules of the zero prefix, and the meaning of the value 1 is not known",
+                self.path_poses.ordinal_prefix_one_placements
+            )));
+        }
         if self.path_poses.unresolved != 0 {
             losses.push(F3dLossCode::LocalOccurrencePathPoseUnresolved.note(format!(
                 "{} component-path carrier(s) name no unique expanded local occurrence; they are not applied",
@@ -1796,6 +1846,11 @@ impl<'a> Projector<'a> {
         if stored_frame_occurrences != 0 {
             losses.push(F3dLossCode::StoredFrameOccurrence.note(format!(
                 "{stored_frame_occurrences} component definition(s) own bodies but have no placed occurrence; each is placed once below the document root with the identity transform, so its bodies keep their stored frames"
+            )));
+        }
+        if instance_names != 0 {
+            losses.push(F3dLossCode::LocalOccurrenceInstanceNameAssumed.note(format!(
+                "{instance_names} local occurrence(s) take the instance name of their carrier frame as their occurrence name; the role of that name is assumed (DR-1100)"
             )));
         }
         if fallback_owners != 0 {
@@ -2281,6 +2336,7 @@ pub(crate) fn neutral_transform(
 #[cfg(test)]
 mod tests {
     mod copy_paste;
+    mod instance_names;
     mod legacy_inserts;
     mod owners;
     mod path_poses;

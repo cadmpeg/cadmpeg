@@ -35,7 +35,7 @@ fn revolution_support_keeps_native_chart_without_false_endpoint_errors() {
                 assert!(result.report().losses.iter().any(|loss| {
                     loss.code.local_code() == "geometry.procedural-support-chart-unresolved"
                 }));
-                let validation = cadmpeg_ir::validate_neutral(result.ir(), Vec::new()).unwrap();
+                let validation = cadmpeg_ir::validate_neutral(result.ir()).unwrap();
                 assert!(
                     !validation
                         .findings

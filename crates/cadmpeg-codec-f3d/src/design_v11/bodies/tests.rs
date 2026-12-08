@@ -14,9 +14,9 @@ use cadmpeg_ir::design::options::{
 use cadmpeg_ir::design::selection::{
     Continuity, MemberOrder, Picks, Propagation, Selection, SelectionRule,
 };
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{Length, NonZeroReal, PositiveLength};
+use cadmpeg_ir::units::FinitePoint3;
 
 use crate::design_v11::body::tests::{group, names, reference, scope, Document, Stated};
 use crate::loss::F3dLossCode;
@@ -591,7 +591,10 @@ fn replacement(tangent_chain: bool) -> DesignReplaceFaceOperation {
 #[test]
 fn a_replacement_states_its_listed_groups_and_its_chain() {
     let stated = replace(Some(replacement(false)));
-    assert!(stated.noted(F3dLossCode::ReplaceFaceTangentChainAssumed));
+    assert_eq!(
+        crate::test_support::loss_codes(&stated.losses),
+        [F3dLossCode::FeatureDesignOperandNative.kind()]
+    );
     assert!(stated.complete());
     let FeatureOperation::ReplaceFaces(replace) = &stated.operation else {
         panic!("expected replaced faces")

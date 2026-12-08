@@ -17,8 +17,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -164,6 +164,18 @@ impl<'a> Source<'a> {
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
                 )
             )
     }
@@ -309,7 +321,20 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("transform") => &[
+            ("dx", "TranslationX", Length),
+            ("dy", "TranslationY", Length),
+            ("dz", "TranslationZ", Length),
+            ("angle", "AlongAngle", Angle),
+        ],
+        Some("thicken") => &[
+            ("thickness", "MidplaneThickness", Length),
+            ("thickness1", "FirstWallThickness", Length),
+            ("thickness2", "SecondWallThickness", Length),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
+        Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
+        Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
             ("turns", "TwistTurns", Scalar),
@@ -378,6 +403,12 @@ impl Source<'_> {
                 features::tapped_standard(self.record)
                     && features::tap_through(self.record) != Ok(true)
             }
+            (Some("transform"), "dx" | "dy" | "dz") => {
+                tag("transformType") == Some("TRANSLATION_3D")
+            }
+            (Some("transform"), "angle") => tag("transformType") == Some("ROTATION"),
+            (Some("thicken"), "thickness") => flag("midplane"),
+            (Some("thicken"), "thickness1" | "thickness2") => !flag("midplane"),
             (Some("sweep"), "scaleFactor") => flag("hasScale"),
             (Some("sweep"), "turns" | "angle" | "pitch") => {
                 flag("hasTwist")
@@ -474,7 +505,7 @@ pub(super) fn project(
         .iter()
         .map(|entity| (entity.id.as_str(), entity.sketch.as_str()))
         .collect();
-    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::features::ParameterId> = history
+    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history
         .parameters
         .iter()
         .chain(
@@ -517,6 +548,11 @@ pub(super) fn project(
                     ..
                 }),
             ) => source.states(operation, *control),
+            (Ok((FeatureOperation::Revolve(revolve), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(revolve.output.body, Some(BodyForm::Sheet))
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {

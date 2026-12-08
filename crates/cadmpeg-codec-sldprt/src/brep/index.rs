@@ -86,6 +86,8 @@ pub(super) struct CarrierIndex {
     /// Spline carriers whose pole and weight lanes do not pair, each a loss
     /// naming its attribute id and the pairing's own refusal.
     pub(super) lane_refusals: Vec<LossNote>,
+    /// The exact spines of the rolling-ball blends built over these carriers.
+    pub(super) solved_spines: super::blend_fit::SolvedSpines,
 }
 
 impl CarrierIndex {
@@ -590,10 +592,14 @@ impl CarrierIndex {
                 sides[slot].push(side);
             }
         }
-        Ok(
-            super::blend_fit::BlendGeometry::new(ctx, spine, sides, blend.signed_radius)
-                .map(std::rc::Rc::new),
+        Ok(super::blend_fit::BlendGeometry::new(
+            ctx,
+            spine,
+            sides,
+            blend.signed_radius,
+            &self.solved_spines,
         )
+        .map(std::rc::Rc::new))
     }
 
     /// The support at `attr` as a blend side of the face with `vertices`: its
@@ -939,6 +945,8 @@ mod sp_curve_tests;
 #[cfg(test)]
 mod tests {
     use super::{blend, CarrierIndex};
+
+    const EPS_SAME_POINT: f64 = 1.0e-6;
 
     #[test]
     fn an_excluded_curve_resolves_no_bounded_wrapper() {
@@ -1378,7 +1386,7 @@ mod tests {
         let far = [Point3::new(-1.0, -58.0, 0.0), Point3::new(-1.1, -59.0, 0.0)];
         let on_face = foot(&near).expect("ball over the near face");
         assert!(
-            on_face.distance(Point3::new(0.3, 1.0, 1.0 + 0.91_f64.sqrt())) < 1.0e-6,
+            on_face.distance(Point3::new(0.3, 1.0, 1.0 + 0.91_f64.sqrt())) < EPS_SAME_POINT,
             "{on_face:?}"
         );
         let mut both = near.to_vec();

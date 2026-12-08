@@ -34,7 +34,7 @@ fn compound_refused_dimension_lane(display: f64, reach: f64) -> (FeatureInputLan
         end - u64::try_from(6 + in_place.len()).unwrap(),
         in_place,
     ));
-    lane.scalars[3].value = cadmpeg_ir::scalar::FiniteReal::new(display).unwrap();
+    lane.scalars[3].value = Some(cadmpeg_ir::scalar::FiniteReal::new(display).unwrap());
     lane.sketch_entities = [[1.0, 1.0], [0.0, 0.0], [5.0, 5.0], [reach, 0.0]]
         .into_iter()
         .zip(0u32..)
@@ -201,7 +201,7 @@ fn a_measured_refused_dimension_forms_beside_a_following_driving_value_that_does
     let mut following = lane.scalars[4].clone();
     following.id = format!("{}-following", following.id);
     following.offset += 1;
-    following.value = cadmpeg_ir::scalar::FiniteReal::new(0.04).unwrap();
+    following.value = Some(cadmpeg_ir::scalar::FiniteReal::new(0.04).unwrap());
     lane.scalars.push(following);
     let relations = relation_instances(&sketch_history(), &lane, linear()).unwrap();
     assert!(holds(&relations.instances, &lane.scalars[3].id));
@@ -265,7 +265,7 @@ fn a_refused_dimension_on_the_points_of_a_declared_relation_forms_no_second_rela
         let (mut lane, _) = compound_refused_dimension_lane(DISPLAY_METRES, DRIVING_METRES);
         let declared = &mut lane.scalars[0];
         declared.role = FeatureInputScalarRole::Display;
-        declared.value = cadmpeg_ir::scalar::FiniteReal::new(DRIVING_METRES).unwrap();
+        declared.value = Some(cadmpeg_ir::scalar::FiniteReal::new(DRIVING_METRES).unwrap());
         for (operand, index) in declared.operands.iter_mut().zip(indices) {
             operand.entity_index = index;
         }

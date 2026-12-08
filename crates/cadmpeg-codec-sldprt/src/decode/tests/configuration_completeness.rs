@@ -2,7 +2,7 @@
 //! Configuration parameter readings.
 
 use crate::decode::complete_resolved_configuration_parameter_snapshots;
-use cadmpeg_ir::features::{ConfigurationId, ParameterId};
+use cadmpeg_ir::design::ids::{ConfigurationId, ParameterId};
 use cadmpeg_ir::scalar::Length;
 use std::collections::BTreeMap;
 

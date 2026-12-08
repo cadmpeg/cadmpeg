@@ -16,10 +16,10 @@ use cadmpeg_ir::design::options::{
 };
 use cadmpeg_ir::design::selection::SetSelection;
 use cadmpeg_ir::design::units::{Quantity, ValueKind};
-use cadmpeg_ir::features::geometry::FinitePoint3;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::scalar::{FiniteReal, Length, NonZeroReal, PositiveLength};
 use cadmpeg_ir::transform::Transform;
+use cadmpeg_ir::units::FinitePoint3;
 
 use super::body::{construction, Source, MM_PER_CM};
 use crate::design::feature_project::move_owners::move_parameter_owners;
@@ -549,10 +549,6 @@ pub(super) fn replace_faces(
     let mut native_options = NativeOptions::new();
     match stored {
         Some(stored) => {
-            source.assume(
-                F3dLossCode::ReplaceFaceTangentChainAssumed,
-                "the prefix Boolean is read as the tangent chain of the replaced faces (DR-810)",
-            );
             if let Some(word) = stored.flagged_prefix_word {
                 source.assume(
                     F3dLossCode::ReplaceFaceFlaggedPrefixWordAssumed,

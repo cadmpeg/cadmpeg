@@ -7,25 +7,21 @@ use crate::appearance::{Appearance, AppearanceBinding};
 use crate::attributes::SourceAttribute;
 use crate::document::CadIr;
 use crate::drawings::Drawing;
-use crate::features::evaluation::{FeatureInputTopology, FeatureResultTopology};
-use crate::features::parameters::{DesignConfiguration, DesignParameter};
-use crate::features::Feature;
 use crate::geometry::{pcurve::Pcurve, Curve, ProceduralCurve, ProceduralSurface, Surface};
 use crate::native::{NativeConvertError, NativeRecord};
 use crate::products::{Occurrence, ProductDefinition};
 use crate::report::check::ValidationReport;
 use crate::schema::EntitySchema;
-use crate::sketches::{
-    Sketch, SketchConstraint, SketchEntity, SpatialSketch, SpatialSketchConstraint,
-    SpatialSketchEntity,
-};
 use crate::subd::SubdSurface;
 use crate::tessellation::Tessellation;
 use crate::topology::{Body, Coedge, Edge, Face, Loop, Point, Region, Shell, Vertex};
 use crate::unknown::UnknownRecord;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+/// Identity text to whether a native record owns it.
+type Ids = std::collections::HashMap<String, bool, crate::index::identities::FastBuildHasher>;
 
 pub(crate) enum CandidateScope {
     Appended,
@@ -37,7 +33,7 @@ pub(crate) enum CandidateScope {
 /// the same validators on the appended records and their native dependencies.
 #[derive(Debug)]
 pub(crate) struct AdmittedState {
-    identities: BTreeMap<String, bool>,
+    identities: Ids,
     pub(crate) lengths: [usize; crate::document::MODEL_ARENA_COUNT],
     pub(crate) annotations_admitted: bool,
     dirty_unknowns: BTreeSet<usize>,
@@ -46,7 +42,7 @@ pub(crate) struct AdmittedState {
 impl AdmittedState {
     pub(crate) fn build(ir: &CadIr, format: &str, unknowns: &[UnknownRecord]) -> Self {
         let mut state = Self {
-            identities: BTreeMap::new(),
+            identities: Ids::default(),
             lengths: lengths(ir),
             annotations_admitted: true,
             dirty_unknowns: BTreeSet::new(),
@@ -88,7 +84,7 @@ impl AdmittedState {
         (starts, scope): ([usize; crate::document::MODEL_ARENA_COUNT], CandidateScope),
     ) -> Result<Option<Result<ValidationReport, NativeConvertError>>, CodecError> {
         let mut selected = (|| {
-            let mut selected = BTreeMap::new();
+            let mut selected = Ids::default();
             macro_rules! add_selected {
                 ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                     let start = starts[<$ty as EntitySchema>::KIND.index()];
@@ -100,8 +96,7 @@ impl AdmittedState {
             crate::document::arena_registry!(add_selected);
             Ok::<_, CodecError>(selected)
         })()?;
-        let mut closed = (matches!(scope, CandidateScope::Appended) || ir.native.0.is_empty())
-            && !ir.model.has_feature_regeneration_parents();
+        let mut closed = matches!(scope, CandidateScope::Appended) || ir.native.0.is_empty();
         macro_rules! check_selected {
             ($($field:ident: $ty:ty, $home:ident, $doc:literal, [$($attribute:meta),*] $(, [$($schema_attr:meta),*])?;)*) => {$(
                 for entity in &ir.$home.$field[starts[<$ty as EntitySchema>::KIND.index()]..] {
@@ -153,7 +148,10 @@ impl AdmittedState {
         candidate.tolerances = ir.tolerances;
         (|| {
             let mut dependencies = Vec::new();
-            for (id, native) in &selected {
+            // Sorted into a deterministic order: `selected` iterates in hash order.
+            let mut ordered: Vec<_> = selected.iter().collect();
+            ordered.sort_unstable_by(|left, right| left.0.cmp(right.0));
+            for (id, native) in ordered {
                 if *native {
                     let id = crate::ids::Identity::new(id.to_owned())
                         .map_err(|error| CodecError::malformed(error.to_string()))?;
@@ -176,9 +174,9 @@ impl AdmittedState {
         }
         crate::document::arena_registry!(take_appended);
         let result = if allowed.annotations() {
-            super::admit_with_annotations(ctx, &candidate, changes, allowed, Vec::new())
+            super::admit_with_annotations(ctx, &candidate, changes, allowed)
         } else {
-            super::admit(ctx, &candidate, allowed, Vec::new())
+            super::admit(ctx, &candidate, allowed)
         };
         // No fallible operation may precede restoration after the split.
         ir.geometry.append(candidate.geometry);
@@ -244,11 +242,11 @@ fn lengths(ir: &CadIr) -> [usize; crate::document::MODEL_ARENA_COUNT] {
     crate::document::arena_registry!(lengths)
 }
 
-fn lookup(ids: &BTreeMap<String, bool>, id: &str) -> Option<bool> {
+fn lookup(ids: &Ids, id: &str) -> Option<bool> {
     ids.get(id).copied()
 }
 
-fn insert(ids: &mut BTreeMap<String, bool>, id: &str, native: bool) {
+fn insert(ids: &mut Ids, id: &str, native: bool) {
     if !ids.contains_key(id) {
         ids.insert(id.to_owned(), native);
     }

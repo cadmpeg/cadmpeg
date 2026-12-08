@@ -8,8 +8,8 @@ use crate::design::configurations::{Configuration, OwnFeature, OwnParameter, Par
 use crate::native::F3dNative;
 use cadmpeg_core::decode::DecodeContext;
 use cadmpeg_core::CodecError;
+use cadmpeg_ir::design::ids::{FeatureId, ParameterId};
 use cadmpeg_ir::document::CadIr;
-use cadmpeg_ir::features::{FeatureId, ParameterId};
 use cadmpeg_ir::topology::Sense;
 use serde::Serialize;
 
