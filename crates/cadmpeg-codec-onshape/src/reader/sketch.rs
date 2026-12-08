@@ -852,14 +852,22 @@ fn constraint_row(
             first: entity("localFirst")?,
             second: entity("localSecond")?,
         },
-        "COINCIDENT" if parameter(constraint, "externalSecond").is_ok() => {
-            let [query] = queries(constraint, "externalSecond")? else {
+        "COINCIDENT"
+            if parameter(constraint, "externalSecond").is_ok()
+                || parameter(constraint, "externalFirst").is_ok() =>
+        {
+            let (external, local) = if parameter(constraint, "externalSecond").is_ok() {
+                ("externalSecond", "localFirst")
+            } else {
+                ("externalFirst", "localSecond")
+            };
+            let [query] = queries(constraint, external)? else {
                 return Err("multiple external constraint references are not supported yet".into());
             };
             if !names_origin(query) {
                 return Err("the external coincident reference does not identify the sketch origin; this constraint is not supported yet".into());
             }
-            let point = locus("localFirst")?;
+            let point = locus(local)?;
             let [u, v] = projected_origin(plane)?;
             let at = locus_position(&point, entities)?;
             if (at.u - u).abs() > POINT_U_TOLERANCE || (at.v - v).abs() > POINT_V_TOLERANCE {
@@ -875,7 +883,39 @@ fn constraint_row(
             second: locus("localSecond")?,
         },
         "MIDPOINT" => {
+            if parameter(constraint, "localMidpoint").is_err() {
+                let first = locus("localEntity1")?;
+                let second = locus("localEntity2")?;
+                let (point, line) = if locus_position(&first, entities).is_ok() {
+                    (first, second)
+                } else {
+                    (second, first)
+                };
+                locus_position(&point, entities)?;
+                if line.kind != LocusKind::Entity
+                    || !entities.iter().any(|e| {
+                        e.id == line.entity && matches!(e.geometry, SolvedGeometry::Line { .. })
+                    })
+                {
+                    return Err("a midpoint carrier must be a line".into());
+                }
+                relations.push(SolvedRelation {
+                    id: cid,
+                    constraint_type: kind.to_owned(),
+                    relation: Relation::Midpoint {
+                        point,
+                        carrier: line.entity,
+                    },
+                    operands: operands(constraint, loci, None)?,
+                });
+                return Ok(StatedConstraint {
+                    carrier,
+                    relations,
+                    parameter: None,
+                });
+            }
             let point = locus("localMidpoint")?;
+            locus_position(&point, entities)?;
             let first = locus("localEntity1")?;
             let second = locus("localEntity2")?;
             let a = locus_position(&first, entities)?;
@@ -939,6 +979,9 @@ fn constraint_row(
                 _ => "angle",
             };
             let row = parameter(constraint, key).or_else(|reason| {
+                if matches!(kind, "DISTANCE" | "RADIUS") {
+                    return parameter(constraint, "length");
+                }
                 if kind == "DIAMETER"
                     && rows(constraint, "parameters").is_ok_and(|rows| {
                         rows.iter()
@@ -971,11 +1014,55 @@ fn constraint_row(
                     of: entity("localFirst")?,
                     value,
                 },
-                "DISTANCE" => Relation::Distance {
-                    first: locus("localFirst")?,
-                    second: locus("localSecond")?,
-                    value,
-                },
+                "DISTANCE" => 'distance: {
+                    let mut first = locus("localFirst")?;
+                    let mut second = locus("localSecond")?;
+                    let direction = match parameter(constraint, "direction") {
+                        Ok(row) => row
+                            .get("value")
+                            .and_then(Value::as_str)
+                            .ok_or("the distance direction is not text")?,
+                        Err(_) => "MINIMUM",
+                    };
+                    let axis = match direction {
+                        "MINIMUM" => None,
+                        "HORIZONTAL" => Some(true),
+                        "VERTICAL" => Some(false),
+                        _ => break 'distance Relation::UnsupportedDistance,
+                    };
+                    if let Some(horizontal) = axis {
+                        let a = locus_position(&first, entities)?;
+                        let b = locus_position(&second, entities)?;
+                        let delta = if horizontal { b.u - a.u } else { b.v - a.v };
+                        if delta < 0.0 {
+                            std::mem::swap(&mut first, &mut second);
+                        }
+                    } else {
+                        for operand in [&first, &second] {
+                            if operand.kind == LocusKind::Entity
+                                && (parameter(constraint, "halfSpace0").is_ok()
+                                    || parameter(constraint, "halfSpace1").is_ok())
+                                && entities.iter().any(|e| {
+                                    e.id == operand.entity
+                                        && matches!(
+                                            e.geometry,
+                                            SolvedGeometry::Circle { .. }
+                                                | SolvedGeometry::Arc { .. }
+                                                | SolvedGeometry::Ellipse { .. }
+                                        )
+                                })
+                            {
+                                break 'distance Relation::UnsupportedDistance;
+                            }
+                        }
+                    }
+                    Relation::Distance {
+                        first,
+                        second,
+                        value,
+                        axis,
+                    }
+                }
                 "ANGLE" => Relation::Angle {
                     first: entity("localFirst")?,
                     second: entity("localSecond")?,

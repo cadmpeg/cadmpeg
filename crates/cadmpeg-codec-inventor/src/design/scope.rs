@@ -31,6 +31,17 @@ const MODEL_ROOT_VALUE_COUNT: usize = 15;
 const MODEL_ROOT_TABLE_VALUE: usize = 3;
 /// Index of the null or repeated parameter-table reference among the model root values.
 const MODEL_ROOT_TABLE_REPEAT_VALUE: usize = 9;
+/// The segment major version whose model roots store identifiers among their
+/// values.
+const MODEL_ROOT_IDENTIFIER_MAJOR: u8 = 10;
+/// Segment major version 10: u32 values before the identifiers, the number of
+/// 16-byte identifiers, and u32 values after them.
+const MODEL_ROOT_V10_LEADING_VALUES: usize = 11;
+const MODEL_ROOT_V10_IDENTIFIERS: usize = 4;
+const MODEL_ROOT_V10_TRAILING_VALUES: usize = 5;
+/// Segment major version 10: index of the parameter-table reference among the
+/// model root values.
+const MODEL_ROOT_V10_TABLE_VALUE: usize = 4;
 /// Native family tag of the flat-pattern model feature.
 pub(crate) const FLAT_PATTERN_KIND: &str = "FlatPattern";
 
@@ -51,7 +62,13 @@ pub(crate) struct PmDcModelRootPayload {
     pub(crate) identifier: String,
     pub(crate) name: String,
     pub(crate) members: PmDcReferenceList,
-    pub(crate) values: [u32; MODEL_ROOT_VALUE_COUNT],
+    /// The u32 values between the member list and the segment name, in
+    /// stored order.
+    pub(crate) values: Vec<u32>,
+    /// The 16-byte identifiers that segment major version 10 stores among the
+    /// values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) identifiers: Vec<String>,
     pub(crate) parameter_table: PmDcReference,
     pub(crate) brep_segment: String,
     pub(crate) scale: cadmpeg_ir::scalar::FiniteReal,
@@ -205,8 +222,24 @@ pub(crate) fn parse_model_root(
     let identifier = cursor.take_array::<16>("model root identifier")?;
     let name = cursor.utf16(ctx, "model root name")?;
     let members = reference_list(&mut cursor, 2, "model root member list")?;
-    let values = cursor.u32_array::<MODEL_ROOT_VALUE_COUNT>("model root values")?;
-    let table = values[MODEL_ROOT_TABLE_VALUE];
+    let (values, identifiers, table_value) = if version == MODEL_ROOT_IDENTIFIER_MAJOR {
+        let mut values = cursor
+            .u32_array::<MODEL_ROOT_V10_LEADING_VALUES>("model root values")?
+            .to_vec();
+        let mut identifiers = Vec::with_capacity(MODEL_ROOT_V10_IDENTIFIERS);
+        for _ in 0..MODEL_ROOT_V10_IDENTIFIERS {
+            let identifier = cursor.take_array::<16>("model root value identifier")?;
+            identifiers.push(crate::pmdc::type_id_string(identifier));
+        }
+        values.extend(cursor.u32_array::<MODEL_ROOT_V10_TRAILING_VALUES>("model root values")?);
+        (values, identifiers, MODEL_ROOT_V10_TABLE_VALUE)
+    } else {
+        let values = cursor
+            .u32_array::<MODEL_ROOT_VALUE_COUNT>("model root values")?
+            .to_vec();
+        (values, Vec::new(), MODEL_ROOT_TABLE_VALUE)
+    };
+    let table = values[table_value];
     let repeat = values[MODEL_ROOT_TABLE_REPEAT_VALUE];
     if repeat != 0 && repeat != table {
         return Err(CodecError::malformed(format_args!(
@@ -228,6 +261,7 @@ pub(crate) fn parse_model_root(
         name,
         members,
         values,
+        identifiers,
         parameter_table: PmDcReference::from_packed(table),
         brep_segment,
         scale,

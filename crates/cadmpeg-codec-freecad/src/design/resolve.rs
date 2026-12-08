@@ -298,3 +298,135 @@ pub(super) fn index_occurrences(
     }
     index
 }
+
+/// Fill legacy picks from the snapshot identities of their selected Body members.
+pub(crate) fn resolve_state_picks(
+    ir: &mut CadIr,
+    properties: &[PropertyRecord],
+    occurrences: &[TopologyOccurrence],
+    state_ids: &HashMap<String, String>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    use cadmpeg_ir::design::feature::FeatureOperation;
+    use cadmpeg_ir::design::ops::dressup::FilletSet;
+    if state_ids.is_empty() {
+        return Ok(());
+    }
+    let owners = ir
+        .design
+        .features
+        .iter()
+        .filter_map(|feature| {
+            Some((
+                feature.id.clone(),
+                feature.native_ref.as_ref()?.as_str().to_owned(),
+            ))
+        })
+        .collect::<HashMap<_, _>>();
+    let index = index_occurrences(occurrences);
+    for feature in &mut ir.design.features {
+        match &mut feature.definition.operation {
+            FeatureOperation::Fillet(fillet) => {
+                for set in &mut fillet.sets {
+                    if let FilletSet::Edges { edges, .. } = set {
+                        state_selection(edges, &owners, properties, &index, state_ids)?;
+                    }
+                }
+            }
+            FeatureOperation::Chamfer(chamfer) => {
+                for set in &mut chamfer.sets {
+                    state_selection(&mut set.edges, &owners, properties, &index, state_ids)?;
+                }
+            }
+            FeatureOperation::Shell(shell) => {
+                state_selection(&mut shell.removed, &owners, properties, &index, state_ids)?;
+            }
+            FeatureOperation::Draft(draft) => {
+                for set in &mut draft.sets {
+                    if let Some(faces) = &mut set.faces {
+                        state_selection(faces, &owners, properties, &index, state_ids)?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn state_selection<O: cadmpeg_ir::design::selection::MemberOrder>(
+    selection: &mut cadmpeg_ir::design::selection::Selection<O>,
+    owners: &HashMap<cadmpeg_ir::design::ids::FeatureId, String>,
+    properties: &[PropertyRecord],
+    occurrences: &HashMap<(&str, &str, usize), Option<&str>>,
+    state_ids: &HashMap<String, String>,
+) -> Result<(), cadmpeg_core::CodecError> {
+    use cadmpeg_ir::design::names::NativeNameValue;
+    use cadmpeg_ir::design::refs::EntityRef;
+    use cadmpeg_ir::design::selection::{Members, NativeOwner, PickTarget, Picks};
+    if selection.at != cadmpeg_ir::design::selection::Anchor::Input {
+        return Ok(());
+    }
+    let Picks::Named(members) = &mut selection.picks else {
+        return Ok(());
+    };
+    let mut picks = members.as_slice().to_vec();
+    for pick in &mut picks {
+        if pick.resolved.is_some() {
+            continue;
+        }
+        let PickTarget::Native {
+            within: Some(NativeOwner::Feature(owner)),
+        } = &pick.target
+        else {
+            continue;
+        };
+        let Some(object) = owners.get(owner) else {
+            continue;
+        };
+        let Some(shape) = properties
+            .iter()
+            .find(|p| &p.owner == object && p.name == "Shape")
+        else {
+            continue;
+        };
+        let Some(name) = &pick.native else {
+            continue;
+        };
+        let NativeNameValue::Text(name) = &name.value else {
+            continue;
+        };
+        let Some(indexed) = name.as_str().rsplit('.').next() else {
+            continue;
+        };
+        let (kind, number) = if let Some(number) = indexed.strip_prefix("Edge") {
+            ("Edge", number)
+        } else if let Some(number) = indexed.strip_prefix("Face") {
+            ("Face", number)
+        } else {
+            continue;
+        };
+        let Ok(index) = number.parse::<usize>() else {
+            continue;
+        };
+        let Some(Some(id)) = occurrences.get(&(shape.id.as_str(), kind, index)) else {
+            continue;
+        };
+        let Some(id) = state_ids.get(*id) else {
+            continue;
+        };
+        let entity = if kind == "Edge" {
+            EntityRef::Edge(
+                EdgeId::mint(id.clone())
+                    .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
+            )
+        } else {
+            EntityRef::Face(
+                FaceId::mint(id.clone())
+                    .map_err(|error| cadmpeg_core::CodecError::malformed(error.to_string()))?,
+            )
+        };
+        pick.resolved = Some(vec![entity]);
+    }
+    *members = Members::new(picks).map_err(cadmpeg_core::CodecError::malformed)?;
+    Ok(())
+}

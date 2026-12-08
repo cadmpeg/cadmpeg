@@ -299,14 +299,26 @@ fn aspect_items(
         let Some(aspect) = usage.parameters.get(2).and_then(ValueExt::reference) else {
             continue;
         };
-        let identified = match usage.parameters.get(4) {
-            Some(Value::Reference(item)) => vec![*item],
-            Some(Value::List(values)) => values.iter().filter_map(ValueExt::reference).collect(),
-            _ => continue,
+        let Some(identified) = usage.parameters.get(4).and_then(identified_items) else {
+            continue;
         };
         items.entry(aspect).or_default().extend(identified);
     }
     items
+}
+
+/// The items that an item usage identifies: one item, a list of items, or a
+/// typed aggregate of them such as `SET_REPRESENTATION_ITEM((#1,#2))`.
+fn identified_items(value: &Value) -> Option<Vec<u64>> {
+    let items = |value: &Value| match value {
+        Value::Reference(item) => Some(vec![*item]),
+        Value::List(values) => Some(values.iter().filter_map(ValueExt::reference).collect()),
+        _ => None,
+    };
+    match value {
+        Value::Typed(_, inner) => items(inner),
+        value => items(value),
+    }
 }
 
 /// The bodies that the property definition `definition` names.

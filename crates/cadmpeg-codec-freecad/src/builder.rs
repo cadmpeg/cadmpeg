@@ -24,6 +24,19 @@ pub struct FcstdPropertyValue {
 }
 
 impl FcstdPropertyValue {
+    pub(crate) fn element(
+        tag: &str,
+        attributes: BTreeMap<String, String>,
+        children: Vec<Self>,
+    ) -> Self {
+        Self {
+            tag: tag.to_owned(),
+            attributes,
+            text: None,
+            children,
+        }
+    }
+
     /// Construct an empty value element with one attribute.
     pub fn attribute(
         tag: impl Into<String>,
@@ -168,7 +181,7 @@ impl FcstdDocumentBuilder {
             })
     }
 
-    fn archive_bytes(self) -> Result<Vec<u8>, CodecError> {
+    pub(crate) fn archive_bytes(self) -> Result<Vec<u8>, CodecError> {
         let document = self.document_xml();
         let side_entries = self.restoration_entries(&document)?;
         let mut cursor = Cursor::new(Vec::new());

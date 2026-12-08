@@ -139,7 +139,7 @@ pub(crate) fn suppressed(scope: &DesignParameterScope, losses: &mut Vec<LossNote
         losses.extend(flags.assumption_notes(&format!("scope {}", scope.id)));
     }
     scope
-        .stored_suppression()
+        .stated_suppression()
         .or(scope.configured_suppression)
         .unwrap_or_else(|| {
             design_feature_family(&scope.kind()).is_some_and(stateless_scope_is_suppressed)
