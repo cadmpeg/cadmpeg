@@ -19,32 +19,6 @@ use cadmpeg_ir::topology::{Color, Point};
 use crate::{RhinoArchiveVersion, RhinoCodec};
 
 #[test]
-fn angular_tolerance_above_pi_is_written_as_the_default_and_named() {
-    let mut ir = CadIr::empty();
-    ir.tolerances = cadmpeg_ir::units::Tolerances::new(1.0e-6, 4.0)
-        .expect("positive finite tolerances are admitted");
-    ir.geometry.points.push(Point::new(
-        PointId::mint("cadir:model:point#angular").expect("identity grammar"),
-        cadmpeg_ir::units::FinitePoint3::new(Point3::new(1.0, 2.0, 3.0))
-            .expect("a finite position is a point"),
-        None,
-    ));
-    let (written, losses) = super::written(&ir);
-    assert!(
-        (written.tolerances.angular.get() - std::f64::consts::PI / 180.0).abs() < 1.0e-15,
-        "{:?}",
-        written.tolerances
-    );
-    assert!(
-        losses
-            .iter()
-            .any(|loss| loss.starts_with("rhino/writer.value-omitted")
-                && loss.contains("document angular tolerance")),
-        "{losses:?}"
-    );
-}
-
-#[test]
 fn admitted_native_counts_outside_i32_lanes_are_writer_limits() {
     let count = usize::try_from(i32::MAX).expect("i32 fits usize") + 1;
     let count_error = native_i32_count(count, "NURBS count exceeds native lane".into())

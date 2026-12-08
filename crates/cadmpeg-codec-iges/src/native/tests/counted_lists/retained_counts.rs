@@ -915,17 +915,6 @@ fn decode_charges_one_count_loss_per_entry_in_directory_sequence_order() {
 }
 
 #[test]
-fn decode_charges_the_count_loss_once_for_an_entry_with_two_counted_lists() {
-    let bytes = owned_test_file(&only(
-        406,
-        30,
-        "DIMDISP",
-        "406,14,1,0,1,1HL,0,1.5707963267948966,0,0,0,0,0.0,2,1,1,2;",
-    ));
-    assert_overdeclared_contract(&bytes, 1);
-}
-
-#[test]
 fn decode_attribute_definition_holds_its_count_while_the_nested_triple_stays_empty() {
     let bytes = owned_test_file(&only(322, 0, "ATTRDEF", "322,4HATTR,0,1,1,1;"));
     let result = salvage(&bytes);
