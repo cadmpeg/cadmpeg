@@ -449,10 +449,11 @@ fn check_bound(
     let Some(record) = index.parameters.get(id) else {
         return;
     };
-    if matches!(record.kind, ValueKind::Native(_)) {
+    let Some(kind) = &record.kind else { return };
+    if matches!(kind, ValueKind::Native(_)) {
         return;
     }
-    if record.kind != value.kind {
+    if *kind != value.kind {
         super::error(
             findings,
             holder,
@@ -460,7 +461,7 @@ fn check_bound(
                 "design.dimension-binds-kind",
                 "a {} dimension binds {id}, whose kind is {:?}",
                 value.name,
-                record.kind
+                kind
             ),
         );
         return;

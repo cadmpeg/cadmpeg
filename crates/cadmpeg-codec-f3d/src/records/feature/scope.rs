@@ -20,7 +20,7 @@ use super::coil::{
     DesignCoilExtent, DesignCoilPlacement, DesignCoilScope, DesignCoilSection,
     DesignCoilSectionPlacement, DesignCoilTransform,
 };
-use super::combine::{DesignCombineOperation, DesignCombineScope};
+use super::combine::{DesignCombineBodyNode, DesignCombineOperation, DesignCombineScope};
 use super::direct_face::{
     DesignDirectFaceOperation, DesignDraftOperation, DesignModifyOperation, DesignMoveOperation,
     DesignOffsetFacesOperation, DesignShellOperation, DesignThickenOperation,
@@ -28,6 +28,7 @@ use super::direct_face::{
 use super::emboss::DesignEmbossConstruction;
 use super::extrude::{
     DesignExtrudeExtent, DesignExtrudeOperation, DesignExtrudePrologue, DesignExtrudeStart,
+    DesignExtrudeWalls,
 };
 use super::fixed_parameters::{
     DesignFixedChamferParameters, DesignFixedExtrudeParameters, DesignFixedFilletParameters,
@@ -82,6 +83,46 @@ cadmpeg_core::named_optional_field!(
 );
 
 cadmpeg_core::named_optional_field!(
+    deserialize_placed_occurrences,
+    super::assembly_features::DesignPlacedOccurrences,
+    "placed_occurrences"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_swept_selection,
+    super::swept_selection::DesignSweptSelection,
+    "swept_selection"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_product_owner,
+    super::owner::DesignScopeOwner,
+    "product_owner"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_configured_suppression,
+    bool,
+    "configured_suppression"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_decal_prefix,
+    crate::records::decal::DesignDecalPrefix,
+    "decal_prefix"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_form_evidence,
+    super::form_evidence::DesignFormEvidence,
+    "form_evidence"
+);
+
+cadmpeg_core::named_optional_field!(
+    deserialize_mesh_tessellation,
+    super::mesh_tessellation::DesignMeshTessellation,
+    "mesh_tessellation"
+);
+
+cadmpeg_core::named_optional_field!(
     deserialize_captured_positions,
     super::position::DesignCapturedPositions,
     "captured_positions"
@@ -109,6 +150,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_companion_suppressed,
     crate::records::identity::Located<bool>,
     "companion_suppressed"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_flange_side,
+    crate::records::identity::Located<super::sheet_metal::DesignFlangeSide>,
+    "flange_side"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_deleted_members,
@@ -248,6 +294,11 @@ cadmpeg_core::named_optional_field!(
     "extrude_native_profiles"
 );
 cadmpeg_core::named_optional_field!(
+    deserialize_join_consumed_bodies,
+    Vec<DesignCombineBodyNode>,
+    "join_consumed_bodies"
+);
+cadmpeg_core::named_optional_field!(
     deserialize_chamfer_sets,
     super::chamfer_set::DesignChamferSetList,
     "chamfer_sets"
@@ -256,6 +307,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_extrude_prologue,
     DesignExtrudePrologue,
     "extrude_prologue"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_extrude_walls,
+    DesignExtrudeWalls,
+    "extrude_walls"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_fixed_chamfer_parameters,
@@ -367,6 +423,11 @@ cadmpeg_core::named_optional_field!(
     deserialize_silhouette_split_operation,
     super::silhouette_split::DesignSilhouetteSplit,
     "silhouette_split_operation"
+);
+cadmpeg_core::named_optional_field!(
+    deserialize_rib_operation,
+    super::rib::DesignRibOperation,
+    "rib_operation"
 );
 cadmpeg_core::named_optional_field!(
     deserialize_scale_operation,
@@ -1010,6 +1071,8 @@ design_feature_kinds! {
         Scale => "Scale": Option<DesignScaleOperation>,
         MotionLink => "MotionLink": Option<super::motion_link::DesignLinkedRotations>,
         SilhouetteSplit => "SilhouetteSplit": Option<super::silhouette_split::DesignSilhouetteSplit>,
+        Rib => "Rib": Option<super::rib::DesignRibOperation>,
+        Web => "Web": Option<super::rib::DesignRibOperation>,
         Thread => "Thread": Option<DesignThreadConstruction>,
         Emboss => "Emboss": Option<DesignEmbossConstruction>,
         EdgeFlange => "EdgeFlange": DesignEdgeFlangeScope,
@@ -1129,6 +1192,11 @@ pub(crate) struct DesignParameterScope {
     /// Suppression from a Thread companion or a reciprocal Hole tail.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) companion_suppressed: Option<crate::records::identity::Located<bool>>,
+    /// Material side of a sheet-metal `Face` or `BaseFlange` scope; the offset
+    /// is that of the two-byte field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) flange_side:
+        Option<crate::records::identity::Located<super::sheet_metal::DesignFlangeSide>>,
     /// ASM delta-state identity produced by this scope, when active.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history_state_id: Option<i64>,
@@ -1146,6 +1214,43 @@ pub(crate) struct DesignParameterScope {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) occurrence_transfer_intent:
         Option<super::occurrence_transfer::DesignOccurrenceTransferIntent>,
+    /// The occurrences that an insert, a paste or a derived instance places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    /// What an extrusion or a revolution selects as its profile and its axis.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    /// The stored source groups and mesh body references.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) mesh_sources: Vec<super::mesh_sources::DesignMeshSource>,
+    /// The stored tessellation operands and refinement selector.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    /// Source controls of a Decal with no decoded image definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
+    /// The source references and cage observations of a Form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) form_evidence: Option<super::form_evidence::DesignFormEvidence>,
+    /// Every control cage of a form, in the order of its body records.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) form_cages: Vec<cadmpeg_ir::ids::SubdId>,
+    /// What the scope reads of the history states before its feature.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) input_states: Vec<super::input_state::DesignInputState>,
+    /// The bodies that the feature makes or changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    /// The product definition that owns the feature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) product_owner: Option<super::owner::DesignScopeOwner>,
+    /// The suppression that the active row of the configuration table states
+    /// for a feature whose own records state none and that makes no body.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) configured_suppression: Option<bool>,
+    /// The regions that each sketch profile operand selects.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) captured_positions: Option<super::position::DesignCapturedPositions>,
     /// Family-specific construction records.
@@ -1236,6 +1341,58 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_occurrence_transfer_intent"
     )]
     occurrence_transfer_intent: Option<super::occurrence_transfer::DesignOccurrenceTransferIntent>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_placed_occurrences"
+    )]
+    placed_occurrences: Option<super::assembly_features::DesignPlacedOccurrences>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_swept_selection"
+    )]
+    swept_selection: Option<super::swept_selection::DesignSweptSelection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mesh_sources: Vec<super::mesh_sources::DesignMeshSource>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_mesh_tessellation"
+    )]
+    mesh_tessellation: Option<super::mesh_tessellation::DesignMeshTessellation>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_decal_prefix"
+    )]
+    decal_prefix: Option<crate::records::decal::DesignDecalPrefix>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_form_evidence"
+    )]
+    form_evidence: Option<super::form_evidence::DesignFormEvidence>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    form_cages: Vec<cadmpeg_ir::ids::SubdId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    input_states: Vec<super::input_state::DesignInputState>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    output_bodies: Vec<cadmpeg_ir::ids::BodyId>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_product_owner"
+    )]
+    product_owner: Option<super::owner::DesignScopeOwner>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_configured_suppression"
+    )]
+    configured_suppression: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    profile_regions: Vec<super::swept_selection::DesignProfileRegions>,
     /// Globally unique deterministic identifier for this native record.
     id: String,
     /// Byte offset of the primary indexed record header.
@@ -1299,6 +1456,13 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_companion_suppressed"
     )]
     companion_suppressed: Option<crate::records::identity::Located<bool>>,
+    /// Material side of a sheet-metal `Face` or `BaseFlange` scope.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_flange_side"
+    )]
+    flange_side: Option<crate::records::identity::Located<super::sheet_metal::DesignFlangeSide>>,
     /// ASM delta-state identity produced by this scope, when active.
     #[serde(
         default,
@@ -1374,6 +1538,12 @@ struct DesignParameterScopeSerde {
         deserialize_with = "deserialize_silhouette_split_operation"
     )]
     silhouette_split_operation: Option<super::silhouette_split::DesignSilhouetteSplit>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_rib_operation"
+    )]
+    rib_operation: Option<super::rib::DesignRibOperation>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -1948,6 +2118,7 @@ fn extrude_scope_is_absent(extrude: Option<&DesignExtrudeScope>) -> bool {
                 && extrude.fixed_extrude_parameters.is_none()
                 && extrude.extrude_profile.is_none()
                 && extrude.extrude_native_profiles.is_none()
+                && extrude.join_consumed_bodies.is_none()
         }
     }
 }
@@ -1990,6 +2161,13 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_prologue"
     )]
     pub(crate) extrude_prologue: Option<DesignExtrudePrologue>,
+    /// Thin-wall block of a current reference-aware Extrude.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_extrude_walls"
+    )]
+    pub(crate) extrude_walls: Option<DesignExtrudeWalls>,
     /// Exact fixed scalar lanes carried by an Extrude scope.
     #[serde(
         default,
@@ -2011,6 +2189,14 @@ pub(crate) struct DesignExtrudeScope {
         deserialize_with = "deserialize_extrude_native_profiles"
     )]
     pub(crate) extrude_native_profiles: Option<Vec<DesignSketchProfileOperand>>,
+    /// Hidden browser nodes of the participant bodies that a join merges into
+    /// its target.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_join_consumed_bodies"
+    )]
+    pub(crate) join_consumed_bodies: Option<Vec<DesignCombineBodyNode>>,
 }
 
 /// Sweep construction and its independently decoded profile operand.
@@ -2279,6 +2465,9 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         if wire.silhouette_split_operation.is_some() {
             present.push("silhouette_split_operation");
+        }
+        if wire.rib_operation.is_some() {
+            present.push("rib_operation");
         }
         if wire.reverse_normal_operation.is_some() {
             present.push("reverse_normal_operation");
@@ -2592,6 +2781,8 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             DesignFeatureKind::SilhouetteSplit => {
                 DesignScopePayload::SilhouetteSplit(wire.silhouette_split_operation.take())
             }
+            DesignFeatureKind::Rib => DesignScopePayload::Rib(wire.rib_operation.take()),
+            DesignFeatureKind::Web => DesignScopePayload::Web(wire.rib_operation.take()),
             DesignFeatureKind::ReverseNormal => {
                 DesignScopePayload::ReverseNormal(wire.reverse_normal_operation.take())
             }
@@ -2739,6 +2930,7 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
             || wire.scale_operation.is_some()
             || wire.linked_rotations.is_some()
             || wire.silhouette_split_operation.is_some()
+            || wire.rib_operation.is_some()
             || wire.reverse_normal_operation.is_some()
             || wire.path_pattern_settings.is_some()
             || wire.contour_flange_operation.is_some()
@@ -2799,6 +2991,18 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         let captured_positions = wire.captured_positions.take();
         let occurrence_transfer = wire.occurrence_transfer.take();
         let occurrence_transfer_intent = wire.occurrence_transfer_intent.take();
+        let placed_occurrences = wire.placed_occurrences.take();
+        let swept_selection = wire.swept_selection.take();
+        let mesh_sources = std::mem::take(&mut wire.mesh_sources);
+        let mesh_tessellation = wire.mesh_tessellation.take();
+        let decal_prefix = wire.decal_prefix.take();
+        let form_evidence = wire.form_evidence.take();
+        let form_cages = std::mem::take(&mut wire.form_cages);
+        let input_states = std::mem::take(&mut wire.input_states);
+        let output_bodies = std::mem::take(&mut wire.output_bodies);
+        let product_owner = wire.product_owner.take();
+        let configured_suppression = wire.configured_suppression.take();
+        let profile_regions = std::mem::take(&mut wire.profile_regions);
         let mut admitted = Self::try_new(DesignParameterScopeDraft {
             id: wire.id,
             byte_offset: wire.byte_offset,
@@ -2919,9 +3123,77 @@ impl TryFrom<DesignParameterScopeSerde> for DesignParameterScope {
         }
         admitted.tail_flags = wire.tail_flags;
         admitted.companion_suppressed = wire.companion_suppressed;
+        if wire.flange_side.is_some_and(|side| {
+            use crate::layout::sheet_metal_scope_flange_side as flange_side;
+            !matches!(
+                admitted.kind(),
+                DesignFeatureKind::Face | DesignFeatureKind::BaseFlange
+            ) || admitted
+                .byte_offset
+                .checked_add(u64_from_index(flange_side::SECOND_SIDE))
+                != Some(side.offset)
+                || admitted.frame_length < u64_from_index(flange_side::CENTERED + 1)
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "flange_side outside a Face or BaseFlange frame".into(),
+            ));
+        }
+        admitted.flange_side = wire.flange_side;
         admitted.captured_positions = captured_positions;
         admitted.occurrence_transfer = occurrence_transfer;
         admitted.occurrence_transfer_intent = occurrence_transfer_intent;
+        admitted.placed_occurrences = placed_occurrences;
+        admitted.swept_selection = swept_selection;
+        if mesh_tessellation.as_ref().is_some_and(|tessellation| {
+            admitted.kind_name() != "MeshTessellate"
+                || (!tessellation.operands.is_empty()
+                    && u32::try_from(tessellation.operands.len()).ok()
+                        != tessellation.operand_count)
+                || tessellation.operands.iter().flatten().any(|operand| {
+                    operand.record_index == 0 || operand.group.is_some() != operand.body.is_some()
+                })
+        }) {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_tessellation disagrees with scope".into(),
+            ));
+        }
+        if !mesh_sources.is_empty()
+            && (!matches!(admitted.kind_name(), "MeshReduce" | "Convert Mesh")
+                || mesh_sources.iter().any(|source| {
+                    source.members.len() != source.bodies.len()
+                        || (source.complete
+                            && (source.group.is_none()
+                                || u32::try_from(source.bodies.len()).ok()
+                                    != source.declared_count))
+                }))
+        {
+            return Err(DesignParameterScopePayloadError(
+                "mesh_sources disagrees with scope".into(),
+            ));
+        }
+        admitted.mesh_sources = mesh_sources;
+        admitted.mesh_tessellation = mesh_tessellation;
+        if form_evidence
+            .as_ref()
+            .is_some_and(|evidence| admitted.kind() != DesignFeatureKind::Form || !evidence.valid())
+        {
+            return Err(DesignParameterScopePayloadError(
+                "form_evidence outside a Form scope".into(),
+            ));
+        }
+        if decal_prefix.is_some() && admitted.kind() != DesignFeatureKind::Decal {
+            return Err(DesignParameterScopePayloadError(
+                "decal_prefix outside a Decal scope".into(),
+            ));
+        }
+        admitted.decal_prefix = decal_prefix;
+        admitted.form_evidence = form_evidence;
+        admitted.form_cages = form_cages;
+        admitted.input_states = input_states;
+        admitted.output_bodies = output_bodies;
+        admitted.product_owner = product_owner;
+        admitted.configured_suppression = configured_suppression;
+        admitted.profile_regions = profile_regions;
         if wire.derived_base_owner.is_some_and(|owner| {
             !super::derived_base::is_derived_base(&admitted)
                 || !owner.frame_holds(admitted.byte_offset(), admitted.paired_byte_offset())
@@ -2954,6 +3226,18 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             captured_positions: scope.captured_positions,
             occurrence_transfer: scope.occurrence_transfer,
             occurrence_transfer_intent: scope.occurrence_transfer_intent,
+            placed_occurrences: scope.placed_occurrences,
+            swept_selection: scope.swept_selection,
+            mesh_sources: scope.mesh_sources,
+            mesh_tessellation: scope.mesh_tessellation,
+            decal_prefix: scope.decal_prefix,
+            form_evidence: scope.form_evidence,
+            form_cages: scope.form_cages,
+            input_states: scope.input_states,
+            output_bodies: scope.output_bodies,
+            product_owner: scope.product_owner,
+            configured_suppression: scope.configured_suppression,
+            profile_regions: scope.profile_regions,
             id: scope.id,
             byte_offset: scope.byte_offset,
             class_tag: scope.class_tag.into(),
@@ -2970,6 +3254,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             display_name: scope.display_name,
             tail_flags: scope.tail_flags,
             companion_suppressed: scope.companion_suppressed,
+            flange_side: scope.flange_side,
             history_state_id: scope.history_state_id,
             history_state_id_offset,
             previous_history_state_id: scope.previous_history_state_id,
@@ -2985,6 +3270,7 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             scale_operation: None,
             linked_rotations: None,
             silhouette_split_operation: None,
+            rib_operation: None,
             reverse_normal_operation: None,
             path_pattern_settings: None,
             contour_flange_operation: None,
@@ -3111,6 +3397,9 @@ impl From<DesignParameterScope> for DesignParameterScopeSerde {
             DesignScopePayload::MotionLink(value) => wire.linked_rotations = value,
             DesignScopePayload::SilhouetteSplit(value) => {
                 wire.silhouette_split_operation = value;
+            }
+            DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => {
+                wire.rib_operation = value;
             }
             DesignScopePayload::ReverseNormal(value) => {
                 wire.reverse_normal_operation = value;
@@ -3438,6 +3727,9 @@ impl DesignParameterScope {
                     vec![relative]
                 } else if typed {
                     crate::design::decode::scopes::parameter_scope::typed_scope_previous_history_offset(kind, tail).into_iter().collect()
+                } else if kind == "As-built" && draft.reference_members.is_empty() {
+                    crate::design::assembly::OrdinaryRigidGroupTail::previous_history_offsets(tail)
+                        .collect()
                 } else {
                     [false, true]
                         .into_iter()
@@ -3445,7 +3737,6 @@ impl DesignParameterScope {
                             crate::design::decode::scopes::parameter_scope::parameter_scope_previous_history_offset(
                                 kind,
                                 tail,
-                                draft.reference_members.is_empty(),
                                 second_tail_reference,
                             )
                         })
@@ -3462,7 +3753,12 @@ impl DesignParameterScope {
                         .checked_add(u64_from_index(*relative))
                         == Some(offset)
                 }) || (draft.history_state_id.is_some()
-                    && draft.previous_history_state_id.is_none())
+                    && draft.previous_history_state_id.is_none()
+                    && !(kind == "Hole"
+                        && ((!typed
+                            && draft.label.is_none()
+                            && matches!(tail, 98 | 108 | 109 | 119))
+                            || named_hole_history.is_some())))
                 {
                     return Err(fail(
                         "previous_history_state_id_offset/history_state_id/previous_history_state_id",
@@ -3560,6 +3856,7 @@ impl DesignParameterScope {
             display_name: None,
             tail_flags: None,
             companion_suppressed: None,
+            flange_side: None,
             history_state_id: draft.history_state_id,
             previous_history_state_id: draft.previous_history_state_id,
             previous_history_state_id_offset: draft.previous_history_state_id_offset,
@@ -3568,6 +3865,18 @@ impl DesignParameterScope {
             captured_positions: None,
             occurrence_transfer: None,
             occurrence_transfer_intent: None,
+            placed_occurrences: None,
+            swept_selection: None,
+            mesh_sources: Vec::new(),
+            mesh_tessellation: None,
+            decal_prefix: None,
+            form_evidence: None,
+            form_cages: Vec::new(),
+            input_states: Vec::new(),
+            output_bodies: Vec::new(),
+            product_owner: None,
+            configured_suppression: None,
+            profile_regions: Vec::new(),
             payload: draft.payload,
             unclosed_construction_operand_groups: draft.unclosed_construction_operand_groups,
             deleted_members: draft.deleted_members,
@@ -3631,10 +3940,6 @@ impl DesignParameterScope {
     pub(crate) fn frame_length(&self) -> u64 {
         self.frame_length
     }
-    #[cfg(test)]
-    pub(crate) fn set_fixture_kind_offset(&mut self, offset: u64) {
-        self.kind_offset = offset;
-    }
 
     pub(crate) fn kind_offset(&self) -> u64 {
         self.kind_offset
@@ -3676,6 +3981,13 @@ impl DesignParameterScope {
         self.tail_flags
             .map(|flags| flags.suppressed())
             .or(self.companion_suppressed.as_ref().map(|flag| flag.value))
+    }
+
+    /// The suppression that the scope tail states (f3d.md §3.1): the stored
+    /// suppression, where clear state bytes of an `Assemble` scope state none.
+    pub(crate) fn stated_suppression(&self) -> Option<bool> {
+        self.stored_suppression()
+            .filter(|suppressed| *suppressed || self.kind() != DesignFeatureKind::Assemble)
     }
     pub(crate) fn previous_history_state_id(&self) -> Option<i64> {
         self.previous_history_state_id
@@ -3893,6 +4205,13 @@ impl DesignParameterScope {
         }
     }
 
+    pub(crate) fn rib_operation(&self) -> Option<&super::rib::DesignRibOperation> {
+        match &self.payload {
+            DesignScopePayload::Rib(value) | DesignScopePayload::Web(value) => value.as_ref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn surface_stitch_operation(&self) -> Option<&DesignSurfaceStitchOperation> {
         match &self.payload {
             DesignScopePayload::SurfaceStitch(value) => Some(value),
@@ -4010,14 +4329,6 @@ impl DesignParameterScope {
     pub(crate) fn combine_named_tail(&self) -> Option<&DesignNamedScopeReferences> {
         match &self.payload {
             DesignScopePayload::Combine(value) => value.named_tail.as_ref(),
-            _ => None,
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn combine_operation_mut(&mut self) -> Option<&mut DesignCombineOperation> {
-        match &mut self.payload {
-            DesignScopePayload::Combine(value) => value.operation.as_mut(),
             _ => None,
         }
     }
@@ -4329,6 +4640,19 @@ impl DesignParameterScope {
     pub(crate) fn extrude_profile(&self) -> Option<&DesignSketchProfileOperand> {
         self.extrude()
             .and_then(|extrude| extrude.extrude_profile.as_ref())
+    }
+
+    /// The sketch profile operands that the scope holds outside its groups.
+    pub(crate) fn sketch_profiles(&self) -> impl Iterator<Item = &DesignSketchProfileOperand> {
+        let emboss = self.emboss_construction();
+        [
+            self.extrude_profile(),
+            self.base_flange_profile(),
+            self.sweep_profile(),
+            emboss.and_then(|emboss| emboss.sketch_profile.as_ref()),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     pub(crate) fn extrude_native_profiles(&self) -> Option<&[DesignSketchProfileOperand]> {

@@ -3,6 +3,8 @@
 //!
 //! This crate is `publish = false`. Production crates must not depend on it.
 
+#![allow(clippy::expect_used, clippy::unwrap_used)]
+
 use std::collections::BTreeSet;
 use std::ops::{Deref, DerefMut};
 
@@ -18,6 +20,7 @@ pub mod catia;
 pub mod compound;
 pub mod decode;
 pub mod depth;
+pub mod design;
 pub mod detection;
 pub mod edit;
 pub mod golden;

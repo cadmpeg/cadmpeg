@@ -5,10 +5,10 @@ use cadmpeg_core::serde_erase::json;
 use std::io::Cursor;
 use std::path::Path;
 
-use cadmpeg_ir::features::extents::AngularTermination;
-use cadmpeg_ir::features::operation_settings::BooleanOp;
-use cadmpeg_ir::features::revolve::RevolveExtent;
-use cadmpeg_ir::features::FeatureOperation;
+use cadmpeg_ir::design::dimension::Dimension;
+use cadmpeg_ir::design::feature::FeatureOperation;
+use cadmpeg_ir::design::ops::shared::{Limit, Span};
+use cadmpeg_ir::design::parameter::ParameterValue;
 use cadmpeg_ir::{Codec, DecodeOptions};
 use cadmpeg_measure::{MeasureInput, MeasureOptions, Measurer, Selection};
 
@@ -36,49 +36,58 @@ fn revolve_recipe_sides_agree_with_stored_solid_end_faces() {
             .expect("recipe decode");
         let ir = decoded.ir();
         let operation = ir
-            .model
+            .design
             .features
             .iter()
-            .find_map(|feature| {
-                let operation = feature.evaluation.definition().operation();
-                matches!(operation, FeatureOperation::Revolve { .. }).then_some(operation)
+            .find_map(|feature| match &feature.definition.operation {
+                FeatureOperation::Revolve(revolve) => Some(revolve),
+                _ => None,
             })
             .expect("recipe revolution");
-        let FeatureOperation::Revolve { construction, op } = operation else {
-            unreachable!()
-        };
-        assert_eq!(*op, BooleanOp::NewBody);
-        let axis = construction.axis().expect("axis");
+        let axis = operation.axis.as_ref().expect("axis");
+        let resolved = axis.resolved.as_ref().expect("resolved axis");
         assert_eq!(
-            axis.origin,
-            cadmpeg_ir::features::geometry::FinitePoint3::ZERO
+            resolved.origin.get(),
+            cadmpeg_ir::math::Point3::new(0.0, 0.0, 0.0)
         );
-        assert!((axis.direction.z - 1.0).abs() < EPS_RECIPE_ANGLE);
-        assert!(axis.reference.is_some());
-        let extent = construction.extent().expect("extent");
-        let angle = |termination: &AngularTermination| {
-            let AngularTermination::Angle { angle } = termination else {
-                panic!("angle")
-            };
-            angle.get()
+        assert!((resolved.direction.as_raw().z - 1.0).abs() < EPS_RECIPE_ANGLE);
+        assert!(!axis.inputs.is_empty());
+        let angle = |dimension: &Dimension<cadmpeg_ir::scalar::Angle>| match dimension {
+            Dimension::Literal(value) => value.get(),
+            Dimension::Parameter(id) | Dimension::Negated(id) => {
+                let parameter = ir.design.parameters.iter().find(|p| &p.id == id).unwrap();
+                let Some(ParameterValue::Number(value)) = &parameter.value else {
+                    panic!("angle parameter")
+                };
+                if matches!(dimension, Dimension::Negated(_)) {
+                    -value.get()
+                } else {
+                    value.get()
+                }
+            }
         };
-        match extent {
-            RevolveExtent::OneSided { termination } => {
-                assert!(!symmetric && second == 0.0);
-                assert!((angle(termination) - first.to_radians()).abs() < EPS_RECIPE_ANGLE);
+        let amount = |limit: &Limit<cadmpeg_ir::scalar::Angle>| {
+            let Limit::Amount(value) = limit else {
+                panic!("angle limit")
+            };
+            angle(value)
+        };
+        match operation.span.as_ref().expect("extent") {
+            Span::Between { start, end } => {
+                assert!(!symmetric);
+                assert!((amount(end) - first.to_radians()).abs() < EPS_RECIPE_ANGLE);
+                if second > 0.0 {
+                    assert!((amount(start) - second.to_radians()).abs() < EPS_RECIPE_ANGLE);
+                }
             }
-            RevolveExtent::TwoSided {
-                first: a,
-                second: b,
+            Span::Symmetric {
+                amount: Some(value),
+                ..
             } => {
-                assert!(!symmetric && second > 0.0);
-                assert!((angle(a) - first.to_radians()).abs() < EPS_RECIPE_ANGLE);
-                assert!((angle(b) - second.to_radians()).abs() < EPS_RECIPE_ANGLE);
-            }
-            RevolveExtent::Symmetric { termination } => {
                 assert!(symmetric);
-                assert!((angle(termination) - first.to_radians()).abs() < EPS_RECIPE_ANGLE);
+                assert!((angle(value) - first.to_radians()).abs() < EPS_RECIPE_ANGLE);
             }
+            other @ Span::Symmetric { .. } => panic!("unexpected extent {other:?}"),
         }
         // The revolution is its Body's `Tip`: the Body's current state holds
         // the state after it (§5.4).

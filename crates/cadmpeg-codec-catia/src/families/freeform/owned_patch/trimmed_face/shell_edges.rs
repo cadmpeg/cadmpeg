@@ -90,10 +90,33 @@ pub(super) fn recover(face: &DecodedFace<'_>, edges: &BTreeMap<usize, &Use>) -> 
         inner_starts.push(sides.len());
         sides.extend(hole);
     }
+    let untransferred_plane_bounds =
+        carrier
+            .untransferred_plane_bounds()
+            .filter(|&[[bu0, bu1], [bv0, bv1]]| {
+                sides[..outer_end].iter().any(|side| {
+                    let [lo, hi] = side.curve.full_knot_endpoints().endpoints();
+                    (0..=TRIM_STEPS).any(|step| {
+                        let t = super::interval_parameter(
+                            [lo, hi],
+                            f64::from(step) / f64::from(TRIM_STEPS),
+                        );
+                        eval::decode::pcurve_uv(EvaluationAdmission::Standard, &side.pcurve, t)
+                            .ok()
+                            .map(cadmpeg_ir::units::FinitePoint2::get)
+                            .is_none_or(|p| {
+                                p.u < bu0 - super::CHART_SLACK
+                                    || p.u > bu1 + super::CHART_SLACK
+                                    || p.v < bv0 - super::CHART_SLACK
+                                    || p.v > bv1 + super::CHART_SLACK
+                            })
+                    })
+                })
+            });
     Some(Patch {
         face: face.face_pos,
         recovery: SheetBoundaryRecovery {
-            untransferred_plane_bounds: carrier.untransferred_plane_bounds(),
+            untransferred_plane_bounds,
             ..SheetBoundaryRecovery::default()
         },
         body: face.member.body,

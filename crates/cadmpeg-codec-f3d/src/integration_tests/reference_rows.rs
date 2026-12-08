@@ -129,7 +129,7 @@ fn unknown_reference_type_reports_one_table_loss() {
                         depth: if container_only {
                             cadmpeg_core::decode::DecodeDepth::Container
                         } else {
-                            cadmpeg_core::decode::DecodeDepth::Full
+                            cadmpeg_core::decode::DecodeDepth::Design
                         },
                         ..DecodeOptions::default()
                     },
@@ -169,7 +169,7 @@ fn derived_rows_decode_without_table_loss_and_survive_native_reload() {
                         depth: if container_only {
                             cadmpeg_core::decode::DecodeDepth::Container
                         } else {
-                            cadmpeg_core::decode::DecodeDepth::Full
+                            cadmpeg_core::decode::DecodeDepth::Design
                         },
                         ..DecodeOptions::default()
                     },

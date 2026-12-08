@@ -13,7 +13,7 @@ use libfuzzer_sys::fuzz_target;
 fuzz_target!(|data: &[u8]| {
     let codec = InventorCodec;
     let options = DecodeOptions {
-        depth: DecodeDepth::Full,
+        depth: DecodeDepth::Design,
         policy: DecodePolicy::service(),
         ..DecodeOptions::default()
     };

@@ -8,7 +8,7 @@ use crate::native::{
     PmAppDefaultStyleRecord, PmAppRenderingStyleRecord, PmAppRenderingStyleRecordWire,
     PmGraphicsFaceRecord, PmGraphicsPrimaryColorStyleRecord, PmGraphicsStyleCollectionRecord,
 };
-use crate::presentation::PresentationInventory;
+use crate::presentation::{default_style_id, graphics_face_id, PresentationInventory};
 use crate::record_issue::{RecordIssue, RecordIssueFamily};
 
 pub(super) struct PresentationNativeProjection {
@@ -34,10 +34,7 @@ pub(super) fn project(
         let token = style.identity.segment_token.as_str();
         ctx.charge_entities(1, "admit Inventor native default style")?;
         projection.default_styles.push(PmAppDefaultStyleRecord {
-            id: format!(
-                "inventor:presentation:default-style#{token}-{}",
-                style.identity.record_ordinal
-            ),
+            id: default_style_id(&style.identity),
             segment_token: token.to_owned(),
             record_ordinal: style.identity.record_ordinal,
             segment_version_major: style.segment_version_major,
@@ -105,10 +102,7 @@ pub(super) fn project(
     }
     for face in &inventory.graphics_faces {
         let token = face.identity.segment_token.as_str();
-        let id = format!(
-            "inventor:presentation:graphics-face#{token}-{}",
-            face.identity.record_ordinal
-        );
+        let id = graphics_face_id(&face.identity);
         let segment_token = token.to_owned();
         ctx.charge_entities(1, "admit Inventor native graphics face")?;
         projection.graphics_faces.push(PmGraphicsFaceRecord {

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Writer-domain synthetic tests.
-#![allow(clippy::unwrap_used)]
 #![allow(
     clippy::cloned_ref_to_slice_refs,
     clippy::default_trait_access,
@@ -541,7 +540,7 @@ fn generated_source_less_writes_two_independent_cube_bodies() {
             .rows()[0][3],
         30.0
     );
-    let report = cadmpeg_ir::validate::validate_neutral(round_trip.ir(), Vec::new())
+    let report = cadmpeg_ir::validate::validate_neutral(round_trip.ir())
         .expect("validate the neutral model");
     assert!(report.is_ok(), "validation findings: {:?}", report.findings);
 }

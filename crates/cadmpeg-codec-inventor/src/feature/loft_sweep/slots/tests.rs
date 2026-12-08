@@ -125,10 +125,7 @@ fn class_identity_selects_the_slot_family() {
         let class = crate::feature::ClassId::try_from(class.to_owned()).expect("class");
         assert_eq!(Family::from_class_id(class), Some(family));
         assert_eq!(family.native_name(), name);
-        assert_eq!(
-            crate::feature::native_kind(Some(class)),
-            cadmpeg_ir::features::NativeFeatureKind::Other(name.into())
-        );
+        assert_eq!(crate::feature::native_kind(Some(class)), name);
     }
     let class = crate::feature::ClassId::try_from("00000000000000000000000000000000".to_owned())
         .expect("class");

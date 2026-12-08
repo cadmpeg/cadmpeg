@@ -7,7 +7,8 @@
 //! override of an occurrence above it states for the path from that
 //! occurrence to `oⱼ`; where two occurrences above it state one, the outer
 //! one holds (`docs/cadir-v11.md` §8.1). Suppression resolves the same way,
-//! and a suppressed instance places nothing below it. An instance shows the
+//! and a suppressed instance, or one of a definition whose `active` is
+//! `Some(false)`, places nothing. An instance shows the
 //! bodies of its prototype, or the bodies that a definition above it lists
 //! for its path in `instance_bodies`, the outermost such definition first. A
 //! root definition's bodies, and a body that no definition lists, are placed
@@ -109,6 +110,9 @@ pub(super) fn world_instances(ir: &CadIr) -> Option<BTreeMap<&str, Vec<Transform
             let Some(prototype) = definitions.get(last.prototype.as_str()) else {
                 continue;
             };
+            if prototype.active == Some(false) {
+                continue;
+            }
             let shown = shown_bodies(root, &path, &definitions).unwrap_or(&prototype.bodies);
             for body in shown {
                 place(body.as_str(), placement)?;

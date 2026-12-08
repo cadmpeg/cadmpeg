@@ -248,7 +248,7 @@ fn failed_numeric_edits_preserve_the_whole_carrier() {
         .try_map_control_points(|_, point| {
             let mut mapped = point.get();
             mapped.x = f64::INFINITY;
-            crate::features::geometry::FinitePoint3::new(mapped).ok_or(())
+            crate::units::FinitePoint3::new(mapped).ok_or(())
         })
         .is_err());
     assert!(curve_weights(&curve, vec![0.0, 1.0]).is_err());
@@ -302,7 +302,7 @@ fn failed_numeric_edits_preserve_the_whole_carrier() {
         .try_map_control_points(|_, point| {
             let mut mapped = point.get();
             mapped.y = f64::NEG_INFINITY;
-            crate::features::geometry::FinitePoint3::new(mapped).ok_or(())
+            crate::units::FinitePoint3::new(mapped).ok_or(())
         })
         .is_err());
     assert!(surface_weights(&surface, vec![vec![0.0, 1.0], vec![1.0, 1.0]]).is_err());
@@ -519,18 +519,6 @@ fn pole_maps_visit_both_passes_refuse_a_late_pole_atomically_and_compose() {
         )
         .expect("B-spline"),
         4
-    );
-    let spatial_curve = NurbsCurve::from_lanes(
-        1,
-        vec![0., 0., 1., 1.],
-        vec![Point3::new(1., 2., 3.); 2],
-        Some(vec![2., 1.]),
-        false,
-    )
-    .expect("positive-weight curve");
-    check!(
-        crate::sketches::SpatialSketchNurbsCurve::try_from(spatial_curve).expect("spatial curve"),
-        2
     );
 }
 

@@ -8,7 +8,8 @@ use crate::pmdc::{PmDcReference, PmDcReferenceList};
 use crate::record_identity::Located;
 use crate::sketch::curve::member_loss_counts;
 use crate::sketch::text::{is_text_member_type, TextMember};
-use crate::sketch::{project, SketchInventory, SketchProjection, SKETCH_TYPE};
+use crate::sketch::{project, SketchProjection as Projected};
+use crate::sketch::{SketchInventory, SKETCH_TYPE};
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
 
 /// Record type of a sketch text.
@@ -47,7 +48,7 @@ pub(super) fn list_member(inventory: &mut SketchInventory, ordinal: u32) {
     );
 }
 
-fn projection(inventory: &SketchInventory) -> SketchProjection {
+fn projection(inventory: &SketchInventory) -> Projected {
     let arena = DecodeArena::new();
     let (ctx, _) = DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::service())
         .expect("projection context");
@@ -69,9 +70,9 @@ fn a_listed_text_member_does_not_keep_its_sketch_open() {
     list_member(&mut inventory, TEXT_ORDINAL);
     inventory.text_members.push(text_member(TEXT_ORDINAL));
     let projected = projection(&inventory);
-    assert_eq!(projected.sketches.len(), 1);
-    assert_eq!(projected.entities.len(), 8);
-    assert_eq!(projected.sketches[0].profiles.iter().count(), 1);
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 8);
+    assert_eq!(projected.reads.sketches[0].profiles.len(), 1);
 }
 
 #[test]
@@ -79,8 +80,8 @@ fn an_unknown_listed_member_keeps_its_sketch_open() {
     let (mut inventory, _) = closed_square_inventory();
     list_member(&mut inventory, TEXT_ORDINAL);
     let projected = projection(&inventory);
-    assert!(projected.sketches.is_empty());
-    assert!(projected.entities.is_empty());
+    assert!(projected.reads.sketches.is_empty());
+    assert!(projected.reads.entities.is_empty());
 }
 
 #[test]
@@ -89,7 +90,7 @@ fn a_text_member_at_another_ordinal_does_not_close_the_sketch() {
     list_member(&mut inventory, TEXT_ORDINAL);
     inventory.text_members.push(text_member(TEXT_ORDINAL + 1));
     let projected = projection(&inventory);
-    assert!(projected.sketches.is_empty());
+    assert!(projected.reads.sketches.is_empty());
 }
 
 #[test]

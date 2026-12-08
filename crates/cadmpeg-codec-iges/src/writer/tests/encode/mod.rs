@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-#![allow(clippy::unwrap_used)]
 
 mod free_analytic;
 mod wire;
@@ -103,8 +102,7 @@ fn encode_regenerates_a_degraded_type_102_as_an_exact_composite_carrier() {
                 })
             }));
         let validation =
-            cadmpeg_ir::validate_neutral(round_trip.ir(), round_trip.report().losses.clone())
-                .expect("validate the neutral model");
+            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
         assert!(
             validation.is_ok(),
             "{version:?}: {:#?}",
@@ -139,8 +137,8 @@ fn encode_regenerates_a_bounded_sheet_with_resolution_tolerances() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -176,7 +174,7 @@ fn encode_emits_and_decodes_the_requested_legacy_iges_targets() {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -210,7 +208,7 @@ fn encode_emits_the_versioned_point_targets_for_4_0_and_5_0() {
         let mut ir = CadIr::empty();
         ir.geometry.points.push(Point::new(
             PointId::mint(format!("test:model:point#{name}")).expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+            cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
                 .expect("a finite position is a point"),
             None,
         ));
@@ -254,7 +252,6 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         let plan =
             plan_at(version, &ir, None).unwrap_or_else(|error| panic!("{version:?}: {error}"));
@@ -291,7 +288,7 @@ fn encode_emits_the_legacy_plane_target_for_4_0_and_5_0() {
             decoded.report().losses
         );
         assert!(
-            cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new())
+            cadmpeg_ir::validate_neutral(decoded.ir())
                 .expect("validate the neutral model")
                 .is_ok(),
             "{version:?}"
@@ -418,7 +415,7 @@ fn encode_regenerates_an_edited_point_from_neutral_ir() {
     let mut ir = CadIr::empty();
     ir.geometry.points.push(Point::new(
         PointId::mint("test:model:point#1").expect("identity grammar"),
-        cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
+        cadmpeg_ir::units::FinitePoint3::new(Point3::new(4.0, 5.0, 6.0))
             .expect("a finite position is a point"),
         None,
     ));
@@ -463,7 +460,7 @@ fn encode_regenerates_a_finite_line_from_neutral_ir() {
     let (mut ir, _, fidelity) = decoded.into_parts();
     let moved = ir.geometry.points[0].position().get();
     ir.geometry.points[0].set_position(
-        cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+        cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
             moved.x + 1.0,
             moved.y,
             moved.z,
@@ -653,8 +650,8 @@ fn encode_regenerates_supported_analytic_and_spline_curves() {
             "{name}: {:?}",
             round_trip.report().losses
         );
-        let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-            .expect("validate the neutral model");
+        let validation =
+            cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
         assert!(validation.is_ok(), "{name}: {:#?}", validation.findings);
     }
 }
@@ -674,7 +671,6 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         },
         Surface {
             id: SurfaceId::mint("test:model:surface#nurbs").expect("identity grammar"),
@@ -702,7 +698,6 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
                 .expect("valid test NURBS surface"),
             )),
             source_object: None,
-            native_ref: None,
         },
     ]);
 
@@ -741,7 +736,7 @@ fn encode_regenerates_planar_and_nurbs_surfaces() {
         decoded.report().losses
     );
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
     let entities = &decoded.ir().native.namespace("iges").unwrap().arenas()["entities"];
     assert!(entities.iter().any(|record| {
@@ -815,8 +810,8 @@ fn encode_reduces_exact_procedural_carriers_to_solved_geometry() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -893,20 +888,17 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             .unwrap(),
         )),
         source_object: None,
-        native_ref: None,
     });
     for (index, position) in positions.into_iter().enumerate() {
         ir.geometry.points.push(Point::new(
             point_ids[index].clone(),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(position)
-                .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(position).expect("a finite position is a point"),
             None,
         ));
         ir.geometry.vertices.push(Vertex {
             id: vertex_ids[index].clone(),
             point: point_ids[index].clone(),
             tolerance: None,
-            native_ref: None,
         });
     }
     for index in 0..4 {
@@ -922,7 +914,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 .unwrap(),
             )),
             source_object: None,
-            native_ref: None,
         });
         ir.geometry.edges.push(Edge {
             id: edge_ids[index].clone(),
@@ -936,7 +927,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 vertex_ids[end].clone(),
             )),
             tolerance: None,
-            native_ref: None,
         });
         let start = positions[index];
         let end_position = positions[end];
@@ -967,7 +957,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                 ),
                 None,
             ),
-            native_ref: None,
         });
         let mut pcurve_uses = vec![cadmpeg_ir::topology::PcurveUse {
             pcurve: pcurve_ids[index].clone(),
@@ -998,7 +987,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
                     ),
                     None,
                 ),
-                native_ref: None,
             });
             pcurve_uses.push(cadmpeg_ir::topology::PcurveUse {
                 pcurve: split_pcurve_id,
@@ -1014,7 +1002,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             sense: Sense::Forward,
             pcurves: pcurve_uses,
             use_curve: None,
-            native_ref: None,
         });
     }
     ir.geometry.loops.push(Loop {
@@ -1024,7 +1011,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
             cadmpeg_ir::topology::LoopRing::new(coedge_ids.clone(), Vec::new())
                 .expect("valid loop ring"),
         ),
-        native_ref: None,
     });
     ir.geometry.faces.push(Face {
         id: face_id.clone(),
@@ -1035,7 +1021,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         name: None,
         color: None,
         tolerance: None,
-        native_ref: None,
     });
     ir.geometry
         .shells
@@ -1050,7 +1035,6 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         name: None,
         color: None,
         visible: None,
-        native_ref: None,
         unstated: None,
     });
 
@@ -1105,7 +1089,7 @@ fn encode_regenerates_a_single_face_trimmed_sheet() {
         decoded.report().losses
     );
     let validation =
-        cadmpeg_ir::validate_neutral(decoded.ir(), Vec::new()).expect("validate the neutral model");
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1130,8 +1114,8 @@ fn encode_regenerates_a_decoded_trimmed_sheet_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1156,8 +1140,8 @@ fn encode_regenerates_decoded_trimmed_sheet_inner_loop_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1183,8 +1167,8 @@ fn encode_regenerates_decoded_model_curve_bounded_sheet_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1211,8 +1195,8 @@ fn encode_regenerates_decoded_parametric_bounded_sheet_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1327,8 +1311,8 @@ fn encode_regenerates_decoded_multi_pcurve_bounded_sheet_without_source_bytes() 
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1397,8 +1381,8 @@ fn encode_regenerates_a_reversed_multi_pcurve_bounded_sheet() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1461,8 +1445,8 @@ fn encode_regenerates_decoded_manifold_brep_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1569,7 +1553,6 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
             Some(cadmpeg_ir::units::FiniteVector::new([0.0, 1.0]).expect("finite fixture range")),
             None,
         ),
-        native_ref: None,
     });
     decoded.ir_mut().geometry.coedges[coedge_index]
         .pcurves
@@ -1599,8 +1582,8 @@ fn encode_orients_a_source_less_brep_pcurve_for_a_reversed_edge_use() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1629,8 +1612,8 @@ fn encode_regenerates_decoded_vertex_only_pole_loop_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1807,8 +1790,8 @@ fn encode_regenerates_decoded_non_manifold_sheet_without_source_bytes() {
         "{:#?}",
         round_trip.report().losses
     );
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 
@@ -1963,8 +1946,8 @@ fn encode_places_a_brep_outer_loop_first_when_face_storage_is_reordered() {
         Some(loop_sequences[moved_loop_index])
     );
     assert!(round_trip.report().losses.is_empty());
-    let validation = cadmpeg_ir::validate_neutral(round_trip.ir(), Vec::new())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(round_trip.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{:#?}", validation.findings);
 }
 

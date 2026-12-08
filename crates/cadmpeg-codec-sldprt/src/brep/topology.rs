@@ -62,6 +62,15 @@ fn frames_on_tolerance(buf: &[u8], at: usize, stored: bool) -> bool {
         })
 }
 
+/// Whether a VERTEX record's tolerance is one the decoder keeps: the null
+/// real, or a stored value inside the stored-tolerance bounds (spec §3.3).
+/// Every reader of VERTEX records applies it, so one record reads the same
+/// on each path.
+pub(super) fn vertex_tolerance_supported(tolerance_m: Option<f64>) -> bool {
+    tolerance_m
+        .is_none_or(|value| (STORED_TOLERANCE_MIN_M..=STORED_TOLERANCE_MAX_M).contains(&value))
+}
+
 // resource-cap: MAX_SHORT_POINTER_INDEX = 1
 const MAX_SHORT_POINTER_INDEX: u32 = 0x7fff;
 
@@ -2148,129 +2157,6 @@ pub(super) fn scan_deltas_with_owner_attrs(
     )
 }
 
-/// Exact-read spans of the admitted topology records of one stream body.
-///
-/// Loops, coedges, vertex uses, and points name their retained frame bytes:
-/// an admitted record implies an unambiguous frame, so the span is the record
-/// offset plus the frame length. Ambiguous frames carry no record and no span.
-/// Bridges and edge uses carry no frames; their spans re-derive the framing
-/// the admission predicates matched, in match order. `plain` reads a plain
-/// stream (spec §3.3).
-pub(super) fn topology_spans(body: &[u8], plain: bool) -> Vec<super::read_ledger::RawSpan> {
-    table_spans(body, &scan_stream(body, plain), plain)
-}
-
-/// Exact-read spans of the records of `tables`, which a scan of `body`
-/// admits, as [`topology_spans`] names them.
-pub(super) fn table_spans(
-    body: &[u8],
-    tables: &Tables,
-    plain: bool,
-) -> Vec<super::read_ledger::RawSpan> {
-    let mut spans = Vec::new();
-    for record in tables.bridges.values() {
-        if let Some(end) = bridge_end(body, record.offset, plain) {
-            push_span(&mut spans, record.offset, end, 0x0e, record.attr);
-        }
-    }
-    for record in tables.edge_uses.values() {
-        if let Some(end) = edge_use_end(body, record) {
-            push_span(&mut spans, record.offset, end, 0x10, record.attr);
-        }
-    }
-    framed_spans(&mut spans, &tables.loops, &tables.loop_frames, 0x0f);
-    framed_spans(&mut spans, &tables.coedges, &tables.coedge_frames, 0x11);
-    framed_spans(
-        &mut spans,
-        &tables.vertex_loop_fins,
-        &tables.coedge_frames,
-        0x11,
-    );
-    framed_spans(&mut spans, &tables.vertex_uses, &tables.vertex_frames, 0x12);
-    framed_spans(&mut spans, &tables.points, &tables.point_frames, 0x1d);
-    spans
-}
-
-fn push_span(
-    spans: &mut Vec<super::read_ledger::RawSpan>,
-    offset: usize,
-    end: usize,
-    tag: u8,
-    record: u32,
-) {
-    if let Some(length) = end.checked_sub(offset) {
-        if let Some(span) = super::read_ledger::RawSpan::at(offset, length, tag, record) {
-            spans.push(span);
-        }
-    }
-}
-
-fn framed_spans<T: Candidate>(
-    spans: &mut Vec<super::read_ledger::RawSpan>,
-    records: &HashMap<u32, T>,
-    frames: &HashMap<u32, RecordFrame>,
-    tag: u8,
-) {
-    for record in records.values() {
-        let length = frames
-            .get(&record.attr())
-            .and_then(|frame| frame.bytes.as_ref())
-            .map_or(0, Vec::len);
-        if let Some(span) =
-            super::read_ledger::RawSpan::at(record.offset(), length, tag, record.attr())
-        {
-            spans.push(span);
-        }
-    }
-}
-
-/// The body-relative end of the bridge framing [`parse_bridge`] admits at
-/// `off`, following its shapes in match order.
-fn bridge_end(buf: &[u8], off: usize, plain: bool) -> Option<usize> {
-    let record = parse_bridge(buf, off, plain)?;
-    for p in super::record_starts(buf, off, 0x0e) {
-        if let Some((candidate, end)) = native_bridge(buf, off, p) {
-            if candidate == record {
-                return Some(end);
-            }
-        }
-    }
-    bridge_end_short(buf, off, plain)
-}
-
-fn bridge_end_short(buf: &[u8], off: usize, plain: bool) -> Option<usize> {
-    let p = body_start(buf, off, 0x0e)?;
-    if buf.get(p + 8) == Some(&1) && buf.get(p + 9..p + 17) == Some(MAGIC.as_slice()) {
-        attr_at(buf, p)?;
-        refs_tripled::<5>(buf, p + 17)?;
-        parse_sense(*buf.get(p + 32)?)?;
-        return p.checked_add(33);
-    }
-    if p + 37 > buf.len() || !frames_on_tolerance(buf, p + 8, plain) {
-        return None;
-    }
-    attr_at(buf, p)?;
-    let tripled = (0..5).all(|index| buf.get(p + 18 + index * 3) == Some(&1));
-    if tripled {
-        refs_tripled::<5>(buf, p + 16)?;
-        parse_sense(*buf.get(p + 31)?)?;
-        p.checked_add(32)
-    } else {
-        refs_be::<5>(buf, p + 16)?;
-        parse_sense(*buf.get(p + 26)?)?;
-        p.checked_add(27)
-    }
-}
-
-/// The body-relative end of the edge-use framing the admitted `record`
-/// matched: the first candidate equal to it, in parse order.
-fn edge_use_end(buf: &[u8], record: &EdgeUse) -> Option<usize> {
-    parse_edge_use_candidates(buf, record.offset)
-        .into_iter()
-        .find(|(candidate, _)| candidate == record)
-        .map(|(_, end)| end)
-}
-
 #[cfg(test)]
 fn scan_with_curve_attrs_excluding(
     body: &[u8],
@@ -2489,10 +2375,7 @@ fn scan_records(
             .collect();
         if let [reading] = admitted.as_slice() {
             let bytes = body[reading.record.offset..reading.end].to_vec();
-            let supported = reading
-                .record
-                .tolerance_m
-                .is_none_or(|value| value > 0.0 && (value * super::LEN_TO_MM).is_finite());
+            let supported = vertex_tolerance_supported(reading.record.tolerance_m);
             t.merge_vertex_frame(
                 reading.record.attr,
                 RecordFrame {
@@ -2732,6 +2615,7 @@ mod tests {
 
     mod carrier_scopes;
     mod face_frames;
+    mod vertex_pointer_widths;
 
     use super::{
         parse_bridge, parse_point, parse_vertex_candidates, patch_point, patch_point_values, scan,
@@ -2845,23 +2729,6 @@ mod tests {
         assert_eq!(partition.points[&502].xyz_m, [7.0, 8.0, 9.0]);
         assert_eq!(partition.loops[&401].refs, [0, 411, 71, 0]);
         assert_eq!(partition.loops[&402].refs, [0, 431, 79, 0]);
-    }
-
-    #[test]
-    fn bare_parasolid_point_copies_four_references() {
-        let mut bytes = vec![0, 0x1d];
-        bytes.extend(60_u16.to_be_bytes());
-        bytes.extend(0_u32.to_be_bytes());
-        for reference in [0_u16, 0x0102, 0, 0] {
-            bytes.extend(reference.to_be_bytes());
-        }
-        for value in [1.0_f64, 2.0, 3.0] {
-            bytes.extend(value.to_be_bytes());
-        }
-        assert_eq!(
-            parse_point(&bytes, 0, false).map(|point| point.refs.len()),
-            Some(4)
-        );
     }
 
     #[test]
@@ -3833,6 +3700,8 @@ mod tests {
             (Some(0.0), true, false),
             (Some(-1.0), true, false),
             (Some(f64::MAX), true, false),
+            (Some(1.0), true, false),
+            (Some(1.0e-302), true, false),
             (Some(f64::NAN), false, false),
             (Some(f64::INFINITY), false, false),
         ] {

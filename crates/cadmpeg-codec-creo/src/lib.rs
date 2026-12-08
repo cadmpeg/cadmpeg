@@ -1,30 +1,24 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Inspect and structurally decode PTC Creo Parametric and Pro/ENGINEER `.prt`
-//! files stored in the PSB container.
+//! Read-only decoder for PTC Creo Parametric and Pro/ENGINEER `.prt` files
+//! stored in the PSB container (`#UGC:1` and `#UGC:2`).
 //!
-//! [`CreoCodec`] is the normal public decode API. A hidden `fuzz` module
-//! exposes parser probes. Context-taking probes propagate errors and discard
-//! successful parser values; primitive probes return `()`. [`CreoCodec`]
-//! implements [`cadmpeg_ir::codec::Codec`]:
-//! it detects the `#UGC:1` and `#UGC:2` UGC signatures, inspects named sections,
-//! and decodes the geometry, topology, sketches, and design records supported
-//! for that layout.
+//! [`CreoCodec`] implements [`cadmpeg_ir::codec::Codec`]: it detects the UGC
+//! signature (distinguishing Creo `.prt` files from Siemens NX `.prt` files),
+//! enumerates named sections, and decodes supported geometry, topology,
+//! sketches, and design records into [`cadmpeg_ir::document::CadIr`].
 //!
 //! <!-- generated: capability creo -->
 //! Support: L1 ([ladder](https://github.com/cadmpeg/cadmpeg/blob/main/docs/format-support.md#creo-parametric-prt)).
 //! <!-- /generated: capability creo -->
 //!
-//! # Quick start
-//!
-//! Use [`cadmpeg_ir::Codec::inspect`] to enumerate sections and read container
-//! diagnostics:
+//! # Inspect and decode
 //!
 //! ```no_run
 //! use std::fs::File;
 //!
 //! use cadmpeg_codec_creo::CreoCodec;
-//! use cadmpeg_ir::codec::Codec;
 //! use cadmpeg_core::decode::InspectOptions;
+//! use cadmpeg_ir::codec::Codec;
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let mut input = File::open("part.prt")?;
@@ -34,31 +28,25 @@
 //! # }
 //! ```
 //!
-//! Use [`cadmpeg_ir::Codec::decode`] for a [`cadmpeg_ir::document::CadIr`] document and
-//! its [`cadmpeg_ir::report::decode::DecodeReport`].
+//! Call [`cadmpeg_ir::Codec::decode`] to produce a
+//! [`cadmpeg_ir::document::CadIr`] document and its
+//! [`cadmpeg_ir::report::decode::DecodeReport`].
 //!
-//! # Format model
+//! # Format and transfer
 //!
-//! A PSB file begins with a `#UGC:1` or `#UGC:2` ASCII signature and header.
-//! Legacy persistence uses a `P_OBJECT` body with optional named sections;
-//! later persistence uses a table of contents and named binary sections.
-//! Detection uses the signature because Siemens NX also uses `.prt`.
-//!
-//! # Decode scope
+//! A PSB file begins with an ASCII `#UGC:1` or `#UGC:2` header. Legacy files
+//! store a `P_OBJECT` body with optional named sections; newer files store a
+//! table of contents followed by named binary sections.
 //!
 //! Decode transfers complete model-space planes, selected cylinders, placed
-//! cones, tori, and spheres when positional or feature construction establishes
-//! model space, interpolation and NURBS-related carriers with complete control
-//! bodies, reference lines, circles, and ellipses, connected topology with
-//! analytic intersections and pcurves, `SolidPrimdata` triangle strips, a root
-//! product identity occurrence, placed section sketches, and typed features,
-//! parameters, and expressions. It preserves PSB geometry sections as
-//! [`cadmpeg_ir::unknown::UnknownRecord`] values. The crate is read-only.
-//!
-//! Surface prototype parameters describe family templates rather than placed
-//! instances. Other per-instance coordinates, curve families, face bindings,
-//! and feature evaluation remain incomplete. The decode report identifies
-//! these losses.
+//! cones, tori, and spheres, interpolation and NURBS carriers with complete
+//! control bodies, reference lines, circles, and ellipses, connected topology
+//! with analytic intersections and pcurves, `SolidPrimdata` triangle strips,
+//! a root product identity occurrence, placed section sketches, and typed
+//! features, parameters, and expressions. Recognized PSB geometry sections are
+//! retained as [`cadmpeg_ir::unknown::UnknownRecord`] values. Unresolved
+//! prototype instances, curve families, face bindings, and feature evaluations
+//! are recorded in the decode report.
 
 mod assembly;
 mod axis;
@@ -71,6 +59,7 @@ mod decode;
 mod dialect;
 mod double_xar;
 mod feature;
+mod general_tolerance;
 mod identity;
 mod interpolation_grid;
 mod lane_refusal;

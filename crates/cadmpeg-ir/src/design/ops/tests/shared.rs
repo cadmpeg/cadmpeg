@@ -32,31 +32,33 @@ fn angle_fills() -> Vec<UpToFill<Angle>> {
 pub(super) fn length_spacings() -> Vec<Spacing<Length>> {
     vec![
         Spacing::Pitch {
-            count: lit(4),
-            pitch: lit(length(2.5)),
+            count: Some(lit(4)),
+            pitch: Some(lit(length(2.5))),
         },
         Spacing::Span {
-            count: bound(1),
-            span: bound(2),
+            count: Some(bound(1)),
+            span: Some(bound(2)),
         },
         Spacing::PitchSpan {
-            pitch: lit(length(2.0)),
-            span: lit(length(10.0)),
+            pitch: Some(lit(length(2.0))),
+            span: Some(lit(length(10.0))),
         },
-        Spacing::Fit { count: lit(6) },
+        Spacing::Fit {
+            count: Some(lit(6)),
+        },
         Spacing::UpTo {
             reference: Box::new(selection(5)),
-            fill: UpToFill::Pitch(lit(length(3.0))),
+            fill: Some(UpToFill::Pitch(lit(length(3.0)))),
             offset: Some(lit(length(1.0))),
             from: Some(Locus::Centroid),
         },
         Spacing::UpTo {
             reference: Box::new(unread()),
-            fill: UpToFill::Count(lit(3)),
+            fill: Some(UpToFill::Count(lit(3))),
             offset: None,
             from: None,
         },
-        Spacing::List(vec![lit(length(1.0)), lit(length(2.0))]),
+        Spacing::List(vec![Some(lit(length(1.0))), Some(lit(length(2.0)))]),
         Spacing::Native(text("nx:pattern_spacing")),
     ]
 }
@@ -64,14 +66,16 @@ pub(super) fn length_spacings() -> Vec<Spacing<Length>> {
 pub(super) fn angle_spacings() -> Vec<Spacing<Angle>> {
     vec![
         Spacing::Pitch {
-            count: lit(6),
-            pitch: lit(angle(1.0)),
+            count: Some(lit(6)),
+            pitch: Some(lit(angle(1.0))),
         },
         Spacing::Span {
-            count: lit(4),
-            span: lit(angle(3.0)),
+            count: Some(lit(4)),
+            span: Some(lit(angle(3.0))),
         },
-        Spacing::Fit { count: lit(8) },
+        Spacing::Fit {
+            count: Some(lit(8)),
+        },
         Spacing::List(Vec::new()),
     ]
 }
@@ -89,8 +93,8 @@ pub(super) fn length_sides() -> Vec<RunSides<Length>> {
             extent: None,
         },
         RunSides::Reverse(Box::new(Spacing::Pitch {
-            count: lit(2),
-            pitch: lit(length(5.0)),
+            count: Some(lit(2)),
+            pitch: Some(lit(length(5.0))),
         })),
     ]
 }
@@ -102,7 +106,9 @@ pub(super) fn angle_sides() -> Vec<RunSides<Angle>> {
             count: Some(SymmetricMeasure::PerSide),
             extent: None,
         },
-        RunSides::Reverse(Box::new(Spacing::Fit { count: lit(3) })),
+        RunSides::Reverse(Box::new(Spacing::Fit {
+            count: Some(lit(3)),
+        })),
     ]
 }
 
@@ -124,8 +130,8 @@ fn every_shared_type_round_trips() {
 #[test]
 fn the_examples_of_section_2_5() {
     let pitch = Spacing::<Length>::Pitch {
-        count: lit(4),
-        pitch: lit(length(2.5)),
+        count: Some(lit(4)),
+        pitch: Some(lit(length(2.5))),
     };
     assert_eq!(
         to_value(&pitch),

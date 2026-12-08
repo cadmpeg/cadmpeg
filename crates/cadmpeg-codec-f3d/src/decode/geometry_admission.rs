@@ -66,7 +66,7 @@ pub(crate) fn admit_noted(
     for curve in &ir.geometry.procedural_curves {
         let context = match curve.definition() {
             ProceduralCurveDefinition::Intersection { context, .. } => context,
-            ProceduralCurveDefinition::SurfaceCurve { family } => family.context(),
+            ProceduralCurveDefinition::SurfaceCurve { family, .. } => family.context(),
             ProceduralCurveDefinition::SurfaceOffset(offset) => offset.context(),
             ProceduralCurveDefinition::Deformable(deformable) => deformable.context(),
             ProceduralCurveDefinition::Spring(spring) => spring.support_context(),

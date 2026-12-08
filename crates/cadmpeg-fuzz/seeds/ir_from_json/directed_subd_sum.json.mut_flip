@@ -158,9 +158,9 @@
                 0.75
               ],
               "tag": "crease",
-              "sector_coefficients": [
+              "sector_coefficišnts": [
                 0.125,
-                Ï.875
+                0.875
               ]
             },
             {
@@ -258,9 +258,6 @@
     "product_definitions": [],
     "occurrences": [],
     "drawings": [],
-    "semantic_annotations": [],
-    "presentation_documents": [],
-    "view_presentations": [],
     "tessellations": [],
     "appearances": [],
     "appearance_bindings": [],
