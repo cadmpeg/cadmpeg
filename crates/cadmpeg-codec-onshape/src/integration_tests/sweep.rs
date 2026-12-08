@@ -465,3 +465,28 @@ fn an_active_end_trim_or_twist_leaves_the_sweep_stated_in_part() {
         review::validate(result);
     }
 }
+
+#[test]
+fn helix_refuses_surface_circle_and_angle_start_forms() {
+    for (axis, start, reason) in [
+        ("SURFACE", "START_POINT", "axisType"),
+        ("CIRCLE", "START_POINT", "axisType"),
+        ("AXIS", "START_ANGLE", "startType"),
+    ] {
+        let bytes = review::edit(&fixture("plate-fillet"), |path, value| {
+            if path.ends_with("/features.json") {
+                value["features"] = json!([{"featureId":"helix", "featureType":"helix", "name":"Helix", "parameters":[
+                    {"parameterId":"axisType", "value":axis},
+                    {"parameterId":"startType", "value":start}
+                ]}]);
+                value["rollbackIndex"] = json!(1);
+            }
+        });
+        let result = review::decode(&bytes);
+        assert!(result
+            .report()
+            .losses
+            .iter()
+            .any(|loss| format!("{loss:?}").contains(reason)));
+    }
+}
