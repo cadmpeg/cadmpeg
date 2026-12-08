@@ -30,6 +30,7 @@
       "evaluations": [],
       "features": [
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "extrude",
@@ -93,6 +94,7 @@
           "native_ref": "fcstd:native:object#Pad"
         },
         {
+          "component": "fcstd:model:product_definition#Body:definition",
           "definition": {
             "operation": {
               "kind": "sketch",
@@ -1305,7 +1307,35 @@
       "declared_measures": [],
       "drawings": [],
       "mass_properties": [],
-      "occurrences": [],
+      "occurrences": [
+        {
+          "id": "fcstd:model:occurrence#Body:container",
+          "name": "fcstd:native:object#Body",
+          "native_ref": "fcstd:native:object#Body",
+          "overrides": [],
+          "prototype": "fcstd:model:product_definition#Body:definition",
+          "transform": [
+            [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              1.0,
+              0.0,
+              0.0
+            ],
+            [
+              0.0,
+              0.0,
+              1.0,
+              0.0
+            ]
+          ]
+        }
+      ],
       "physical_materials": [],
       "physics_scenes": [],
       "pmi": [],
@@ -1316,10 +1346,28 @@
           "bodies": [
             "fcstd:model:body#Body:Shape:PartShape.brp:13%40location1"
           ],
+          "bom_properties": {
+            "Label2": ""
+          },
+          "id": "fcstd:model:product_definition#Body:definition",
+          "instance_bodies": [],
+          "kind": "object",
+          "label": "Body",
+          "native_ref": "fcstd:native:object#Body",
+          "occurrences": [],
+          "source_name": "Body",
+          "storage": {
+            "kind": "embedded"
+          }
+        },
+        {
+          "bodies": [],
           "bom_properties": {},
           "id": "fcstd:model:product_definition#document:root",
           "instance_bodies": [],
-          "occurrences": [],
+          "occurrences": [
+            "fcstd:model:occurrence#Body:container"
+          ],
           "storage": {
             "document": {},
             "kind": "file"

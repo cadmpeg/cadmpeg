@@ -2585,15 +2585,13 @@ pub(crate) fn slot(r: &mut Reader<'_>) -> Res<V> {
     ]))
 }
 
-/// `sgSlotHandle` (`slothandle`).
+/// `sgSlotHandle` (`slothandle`): a handle's ten bytes in any form `handle` reads, then a cell.
 pub(crate) fn slothandle(r: &mut Reader<'_>) -> Res<V> {
-    let slot = r.u16()?;
-    r.expect_bytes(&[0xff; 4], "slot handle -1")?;
-    r.u32()?;
+    let slot = handle(r)?;
     let sel = r.u16()?;
     let idx = r.u16()?;
     r.expect_bytes(&[0xff, 0xff, 0xff, 0xff, 0, 0, 0, 0], "slot handle cell")?;
-    Ok(V::List(vec![V::from(slot), V::from(sel), V::from(idx)]))
+    Ok(V::List(vec![slot, V::from(sel), V::from(idx)]))
 }
 
 /// `moCompProfile_c`, `moCompReferenceCurve_c` (`compprofile`).

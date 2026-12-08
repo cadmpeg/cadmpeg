@@ -44,6 +44,7 @@ fn property_set_name_is_absent_without_property_255() {
         fmtid: [0; 16],
         code_page: None,
         offsets_ordered: true,
+        code_page_assumed: false,
         dictionary_entries: 0,
         properties: vec![Property {
             id: 1,
