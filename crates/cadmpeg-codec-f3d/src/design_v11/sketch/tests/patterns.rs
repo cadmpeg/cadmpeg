@@ -1,0 +1,215 @@
+//! The circular and rectangular sketch patterns that a design states.
+
+use super::super::{project, Sketches};
+use super::*;
+
+/// The relations and losses of [`model`] with the point entities `keys` and
+/// the relations `relations`, where `width` is a design parameter of the
+/// scope.
+fn patterned(
+    keys: &[&str],
+    relations: Vec<(&str, SketchConstraintDefinition)>,
+) -> (Vec<Stated<Planar>>, Vec<LossNote>) {
+    let mut model = model();
+    for (key, u) in keys.iter().zip(1..) {
+        model.entities.push(drawn(
+            key,
+            SketchGeometry::point(Point2::new(f64::from(u), 80.0)),
+        ));
+    }
+    for (key, definition) in relations {
+        model.constraints.push(related(key, definition));
+    }
+    let parameters = in_scope(&["width"]);
+    let parameters = parameters.iter().collect::<Vec<_>>();
+    let mut features = [unresolved_sketch(OWNER)];
+    let mut out = Sketches::default();
+    let mut losses = Vec::new();
+    project(
+        &scope(&model, &BTreeSet::new(), &parameters),
+        &mut features,
+        &mut out,
+        &mut losses,
+    )
+    .expect("the session admits the evaluation");
+    (out.constraints, losses)
+}
+
+fn pattern_of(constraints: &[Stated<Planar>], key: &str) -> SketchPattern<Planar> {
+    match &constraints
+        .iter()
+        .find(|candidate| candidate.id.as_str() == constraint(key))
+        .unwrap()
+        .relation
+    {
+        SketchRelation::Pattern(pattern) => (**pattern).clone(),
+        relation => panic!("a pattern: {relation:#?}"),
+    }
+}
+
+fn circular(angle: f64, instances: &[(&str, f64)]) -> SketchConstraintDefinition {
+    SketchConstraintDefinition::CircularPattern {
+        pattern: SketchCircularPattern {
+            center: eid("pc"),
+            angle: Angle::new(angle).unwrap(),
+            angle_parameter: None,
+            count_parameter: None,
+            seed: vec![eid("s0")],
+            instances: instances
+                .iter()
+                .map(|(key, angle)| SketchCircularPatternInstance {
+                    angle: NonZeroAngle::new(*angle).unwrap(),
+                    entities: vec![eid(key)],
+                })
+                .collect(),
+        },
+    }
+}
+
+#[test]
+fn a_circular_pattern_fits_a_whole_turn_or_spans_its_angle() {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+    let (constraints, losses) = patterned(
+        &["pc", "s0", "s1", "s2", "s3"],
+        vec![
+            (
+                "turn",
+                circular(
+                    2.0 * PI,
+                    &[("s1", FRAC_PI_2), ("s2", PI), ("s3", 3.0 * FRAC_PI_2)],
+                ),
+            ),
+            (
+                "arc",
+                circular(FRAC_PI_2, &[("s1", FRAC_PI_4), ("s2", FRAC_PI_2)]),
+            ),
+        ],
+    );
+    let instances = |keys: &[&str]| {
+        keys.iter()
+            .zip(1..)
+            .map(|(key, index)| SketchPatternInstance {
+                index: InstanceIndex(vec![index]),
+                entities: vec![eid(key)],
+                suppressed: None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        pattern_of(&constraints, "turn"),
+        SketchPattern {
+            seeds: vec![eid("s0")],
+            layout: SketchPatternLayout::Circular {
+                center: Operand::Entity(eid("pc")),
+                spacing: Spacing::Fit {
+                    count: Some(Dimension::Literal(4)),
+                },
+                sides: None,
+            },
+            instances: instances(&["s1", "s2", "s3"]),
+        }
+    );
+    assert_eq!(
+        pattern_of(&constraints, "arc"),
+        SketchPattern {
+            seeds: vec![eid("s0")],
+            layout: SketchPatternLayout::Circular {
+                center: Operand::Entity(eid("pc")),
+                spacing: Spacing::Span {
+                    count: Some(Dimension::Literal(3)),
+                    span: Some(Dimension::Literal(Angle::new(FRAC_PI_2).unwrap())),
+                },
+                sides: None,
+            },
+            instances: instances(&["s1", "s2"]),
+        }
+    );
+    for key in ["turn", "arc"] {
+        assert!(!names(
+            &losses,
+            F3dLossCode::DesignSketchRelationNative,
+            &constraint(key)
+        ));
+    }
+}
+
+#[test]
+fn a_rectangular_pattern_runs_against_a_negative_spacing_and_binds_its_distance() {
+    let direction = |u: f64, v: f64, spacing: f64, distance| SketchPatternDirection {
+        direction: UnitVector2::new([u, v]).unwrap(),
+        spacing: Length::new(spacing).unwrap(),
+        distance,
+        count_parameter: None,
+    };
+    let (constraints, losses) = patterned(
+        &["r00", "r10", "r01", "r11"],
+        vec![(
+            "grid",
+            SketchConstraintDefinition::RectangularPattern {
+                pattern: SketchRectangularPattern {
+                    directions: [
+                        direction(
+                            1.0,
+                            0.0,
+                            -30.0,
+                            Some(SketchPatternDistance::Spacing {
+                                parameter: bind("width"),
+                            }),
+                        ),
+                        direction(0.0, 1.0, 4.0, None),
+                    ],
+                    rows: vec![
+                        vec![vec![eid("r00")], vec![eid("r01")]],
+                        vec![vec![eid("r10")], vec![eid("r11")]],
+                    ],
+                },
+            },
+        )],
+    );
+    let instance = |index: [i32; 2], key: &str| SketchPatternInstance {
+        index: InstanceIndex(index.to_vec()),
+        entities: vec![eid(key)],
+        suppressed: None,
+    };
+    assert_eq!(
+        pattern_of(&constraints, "grid"),
+        SketchPattern {
+            seeds: vec![eid("r00")],
+            layout: SketchPatternLayout::Linear {
+                directions: vec![
+                    SketchPatternAxis {
+                        direction: Some(PatternDirection::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::PI).unwrap()
+                        ))),
+                        spacing: Spacing::Pitch {
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Parameter(bind("width"))),
+                        },
+                        sides: None,
+                    },
+                    SketchPatternAxis {
+                        direction: Some(PatternDirection::Angle(Dimension::Literal(
+                            Angle::new(std::f64::consts::FRAC_PI_2).unwrap()
+                        ))),
+                        spacing: Spacing::Pitch {
+                            count: Some(Dimension::Literal(2)),
+                            pitch: Some(Dimension::Literal(Length::new(4.0).unwrap())),
+                        },
+                        sides: None,
+                    },
+                ],
+            },
+            instances: vec![
+                instance([0, 1], "r01"),
+                instance([1, 0], "r10"),
+                instance([1, 1], "r11"),
+            ],
+        }
+    );
+    for code in [
+        F3dLossCode::DesignSketchRelationNative,
+        F3dLossCode::DesignSketchDimensionUnbound,
+    ] {
+        assert!(!names(&losses, code, &constraint("grid")), "{losses:#?}");
+    }
+}
