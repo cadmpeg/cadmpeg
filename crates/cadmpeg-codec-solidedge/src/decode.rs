@@ -83,7 +83,7 @@ pub(crate) fn decode(ctx: &DecodeContext<'_>, root: View<'_>) -> Result<Decoded,
                             "PartsLiteData is present but empty; body display states are unread",
                         ));
                     }
-                    parts_lite::read_entries(stream.window(), &mut body.losses)
+                    parts_lite::entries(stream.window())
                 }
                 Err(error @ CodecError::ResourceLimit(_)) => return Err(error),
                 Err(_) => {

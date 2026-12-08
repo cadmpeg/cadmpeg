@@ -121,6 +121,8 @@ fn ptr(node: Node<'_>, field: &str) -> Option<u32> {
 }
 /// The key of the attribute definition that holds the role string of a body.
 const ROLE_DEFINITION: &[u8] = b"MONIKER/BODY_ID_ATTRIB";
+/// The role number of a design body.
+const ROLE_DESIGN: u32 = 86;
 /// The role number of a construction body.
 const ROLE_CONSTRUCTION: u32 = 96;
 
@@ -538,15 +540,15 @@ struct FaceRead {
 }
 
 /// The document of one partition, and the `res_linear` (metres) that each of
-/// its bodies stores. `displays` maps a body identifier to its display state
+/// its bodies stores. `displays` maps a body identifier to its body entry
 /// (§7.2); a body whose identifier it does not name has no stated display
-/// state.
+/// state or name.
 pub(crate) fn project(
     ctx: &DecodeContext<'_>,
     records: &PrimaryRecords<'_>,
     stream: u32,
     origin: &Origin,
-    displays: &BTreeMap<u32, bool>,
+    displays: &BTreeMap<u32, crate::parts_lite::Entry>,
     losses: &mut Vec<LossNote>,
 ) -> Result<(CadIr, BTreeMap<BodyId, Option<f64>>), CodecError> {
     let mut nodes = BTreeMap::new();
@@ -590,7 +592,9 @@ pub(crate) fn project(
         // CADIR states no construction role for a body. The role stays in the
         // loss so that a consumer does not read the body as design geometry.
         let role = body_role(&nodes, body.index());
-        if let Some(number) = role.filter(|number| *number != 86 && *number != ROLE_CONSTRUCTION) {
+        if let Some(number) =
+            role.filter(|number| *number != ROLE_DESIGN && *number != ROLE_CONSTRUCTION)
+        {
             losses.push(
                 SolidEdgeLossCode::BodyRoleAssumed
                     .note(format!("body role {number} is read as design geometry")),
@@ -602,14 +606,24 @@ pub(crate) fn project(
                 body.index()
             )));
         }
+        let entry =
+            body_identifier(&nodes, body.index()).and_then(|identifier| displays.get(&identifier));
+        let name = entry
+            .map(|entry| entry.name.clone())
+            .filter(|name| !name.is_empty());
+        if name.is_some() {
+            losses.push(SolidEdgeLossCode::BodyNameAssumed.note(format!(
+                "the PartsLiteData entry name of the body of node {} is read as the body name",
+                body.index()
+            )));
+        }
         ir.geometry.bodies.push(Body {
             id: body_id(stream, body.index()),
             kind: body_kind,
             transform: None,
-            name: None,
+            name,
             color: None,
-            visible: body_identifier(&nodes, body.index())
-                .and_then(|identifier| displays.get(&identifier).copied()),
+            visible: entry.map(|entry| entry.displayed),
             unstated: None,
         });
         let mut candidates = Vec::new();

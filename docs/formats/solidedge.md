@@ -529,5 +529,7 @@ separate streams. The kernel token declares the embedded node grammar.
 A navigator that lists items but states no feature charges
 `feature.storage-unread`. Unknown body role numbers retain design geometry
 and charge `body.role-assumed` with the number. A present empty or unreadable
-`PartsLiteData` stream charges `body.display-unread`. Each decoded entry name
-charges `body.name-unassigned` with its value until its owner is settled.
+`PartsLiteData` stream charges `body.display-unread`. The decoder states the entry
+name of §7.2 as the name of the body with the same identifier and charges
+`body.name-assumed`; whether the name belongs to the body or to the feature
+that created it is unresolved.

@@ -6,9 +6,6 @@ use std::collections::BTreeMap;
 
 use cadmpeg_core::decode::View;
 
-use crate::loss::SolidEdgeLossCode;
-use cadmpeg_ir::report::loss::LossNote;
-
 use crate::layout::parts_lite_body_entry as entry;
 
 /// The stream that holds the body entries.
@@ -21,25 +18,34 @@ const KIND_DESIGN: u32 = 1;
 /// The entry kind of a construction body.
 const KIND_CONSTRUCTION: u32 = 2;
 
-/// The display state of each body that a body entry names, by body
-/// identifier. A repeated identifier keeps its first entry.
-#[cfg(test)]
-pub(crate) fn display_states(bytes: &[u8]) -> BTreeMap<u32, bool> {
-    read_entries(bytes, &mut Vec::new())
+/// The display state and name that a body entry states.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entry {
+    pub(crate) displayed: bool,
+    pub(crate) name: String,
 }
 
-pub(crate) fn read_entries(bytes: &[u8], losses: &mut Vec<LossNote>) -> BTreeMap<u32, bool> {
+/// The display state of each body that a body entry names, by body
+/// identifier.
+#[cfg(test)]
+pub(crate) fn display_states(bytes: &[u8]) -> BTreeMap<u32, bool> {
+    entries(bytes)
+        .into_iter()
+        .map(|(identifier, entry)| (identifier, entry.displayed))
+        .collect()
+}
+
+/// The body entries by body identifier. A repeated identifier keeps its
+/// first entry.
+pub(crate) fn entries(bytes: &[u8]) -> BTreeMap<u32, Entry> {
     let mut marker = [0_u8; 8];
     marker[..4].copy_from_slice(&entry::MAGIC_VALUE);
     marker[4..].copy_from_slice(&entry::MARKER_WORD_VALUE.to_le_bytes());
     let mut states = BTreeMap::new();
     let mut from = 0;
     while let Some(start) = next_entry(bytes, from, marker) {
-        if let Some((identifier, displayed, name)) = body_entry(bytes, start) {
-            losses.push(SolidEdgeLossCode::BodyNameUnassigned.note(format!(
-                "PartsLiteData body {identifier} name {name:?} has no settled feature or body owner"
-            )));
-            states.entry(identifier).or_insert(displayed);
+        if let Some((identifier, entry)) = body_entry(bytes, start) {
+            states.entry(identifier).or_insert(entry);
         }
         let Some(next) = start.checked_add(1) else {
             break;
@@ -58,9 +64,9 @@ fn next_entry(bytes: &[u8], from: usize, marker: [u8; 8]) -> Option<usize> {
     from.checked_add(at)
 }
 
-/// The body identifier and display state of the entry at `start`, when the
-/// entry has the body-entry layout.
-fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, bool, String)> {
+/// The body identifier, display state and name of the entry at `start`, when
+/// the entry has the body-entry layout.
+fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, Entry)> {
     let word =
         |offset: usize| -> Option<u32> { View::u32_le_at(bytes, start.checked_add(offset)?) };
     let kind = word(entry::KIND)?;
@@ -73,17 +79,18 @@ fn body_entry(bytes: &[u8], start: usize) -> Option<(u32, bool, String)> {
         .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
         .collect();
-    let name = String::from_utf16(&units).ok()?;
     Some((
         word(entry::BODY_ID)?,
-        word(entry::FLAGS)? & DISPLAYED != 0,
-        name,
+        Entry {
+            displayed: word(entry::FLAGS)? & DISPLAYED != 0,
+            name: String::from_utf16_lossy(&units),
+        },
     ))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::display_states;
+    use super::{display_states, entries};
     use crate::test_support::body_entry;
 
     #[test]
@@ -123,20 +130,12 @@ mod tests {
         bytes.extend(body_entry(0x0020_0803, 1, 3, "B"));
         assert_eq!(display_states(&bytes).get(&3), Some(&false));
     }
-}
 
-#[cfg(test)]
-mod name_tests {
     #[test]
-    fn entry_name_loss_retains_the_decoded_value() {
-        let mut losses = Vec::new();
-        let states = super::read_entries(
-            &crate::test_support::body_entry(0x0800, 1, 7, "Housing"),
-            &mut losses,
-        );
-        assert_eq!(states.get(&7), Some(&true));
-        assert_eq!(losses.len(), 1);
-        assert!(losses[0].message.contains("Housing"));
-        assert_eq!(losses[0].code.local_code(), "body.name-unassigned");
+    fn entry_states_its_counted_name() {
+        let named = entries(&body_entry(0x0800, 1, 7, "Housing"));
+        let entry = named.get(&7).expect("entry");
+        assert!(entry.displayed);
+        assert_eq!(entry.name, "Housing");
     }
 }
