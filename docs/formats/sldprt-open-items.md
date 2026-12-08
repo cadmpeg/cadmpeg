@@ -1980,6 +1980,14 @@ Compare the dimensions and `moThinSpec_c` fields after each save.
 
 **Need.** Save a crib with two tools of different types. Change one pocket assignment, then one diameter, flute length, overall length, and corner radius independently. Compare the membership references and record extents. Change one operation to use the second tool and compare its reference.
 
+### EV-88. Compact mate-list class map
+
+**Question.** Which class-map count precedes a compact mate list?
+
+**Known.** The compact header holds a u16 mate count. A new-class tag follows it. It carries no initial class-map count. Declared mate classes and their parameters remain readable. Class references need the preceding archive map.
+
+**Need.** Save an assembly with two coincident mates, add a distance mate, and compare the class declarations and references in the configuration and its mate list.
+
 ### EV-60. Wrap scalar meaning and operands
 
 **Question.** Which wrap control supplies the scalar, and which records identify its effect, sketch, and face?
