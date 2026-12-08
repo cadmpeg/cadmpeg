@@ -917,14 +917,11 @@ fn root_occurrences(table: &XrefTable) -> Result<Vec<Occurrence>, cadmpeg_core::
 /// Return the occurrence bound to a construction carrier in its Design stream.
 /// A carrier that stores no equal matrix keeps its own placement, so only an
 /// equal repeated matrix requires the reference to carry the scope transform.
-/// The leading-placement form repeats the scope transform as its source
-/// placement, and its local placement is then independent of it.
 pub(crate) fn component_insert_reference<'a>(
     references: &'a [XrefReference],
     stream: &str,
     construction: &DesignComponentInsertConstruction,
 ) -> Option<&'a XrefReference> {
-    let placed = <[[f64; 4]; 4]>::from(*construction.transform());
     let kept_placement = construction
         .placement
         .as_ref()
@@ -939,15 +936,36 @@ pub(crate) fn component_insert_reference<'a>(
                 || reference
                     .transform
                     .map(crate::records::xref::XrefPlacementTransform::rows)
-                    == Some(placed)
-                || reference.placement_source.as_ref().is_some_and(|source| {
-                    legacy_attributed_placement_details(&source.frame_bytes)
-                        .and_then(|details| details.source_transform)
-                        == Some(placed)
-                }))
+                    == Some((*construction.transform()).into())
+                || legacy_carrier_kept_moved_pose(reference, construction))
     });
     let reference = matches.next()?;
     matches.next().is_none().then_some(reference)
+}
+
+/// A Component Insert that was dragged and then moved by a joint can keep the
+/// insertion matrix in its carrier while the legacy attributed external
+/// carrier of the same record and role stores the moved pose. The decoder keeps
+/// that stored placement because it differs from the scope transform, so the
+/// reference binds the insert when it holds exactly its own frame's placement.
+fn legacy_carrier_kept_moved_pose(
+    reference: &XrefReference,
+    construction: &DesignComponentInsertConstruction,
+) -> bool {
+    let Some(source) = &reference.placement_source else {
+        return false;
+    };
+    let Some(details) = legacy_attributed_placement_details(&source.frame_bytes) else {
+        return false;
+    };
+    let kept = details.transform.unwrap_or(IDENTITY_ROWS);
+    details.carrier_record_index == u64::from(construction.carrier_record_index)
+        && details.role.eq_str(construction.neutron_role.as_str())
+        && kept != <[[f64; 4]; 4]>::from(*construction.transform())
+        && reference.transform.map_or(
+            IDENTITY_ROWS,
+            crate::records::xref::XrefPlacementTransform::rows,
+        ) == kept
 }
 
 /// Return the unique projected instance of one native external placement.
@@ -1312,7 +1330,10 @@ where
     constructions
         .into_iter()
         .filter(|(construction_stream, construction)| {
-            *construction_stream == stream && construction.neutron_role == role
+            // a carrier that moved after the insertion keeps its own current matrix
+            *construction_stream == stream
+                && construction.neutron_role == role
+                && !construction.carrier_moved()
         })
         .map(|(_, construction)| {
             (
@@ -1789,9 +1810,6 @@ struct LegacyExternalPlacementDetails<'a> {
     role_offset: usize,
     transform: Option<[[f64; 4]; 4]>,
     transform_offset: Option<usize>,
-    /// The source placement that the leading-placement form states before the
-    /// two UUIDs, independent of the owner-relative local placement.
-    source_transform: Option<[[f64; 4]; 4]>,
 }
 
 fn legacy_external_placement(
@@ -1924,7 +1942,6 @@ fn compact_legacy_placement_details(body: &[u8]) -> Option<LegacyExternalPlaceme
         role_offset,
         transform,
         transform_offset,
-        source_transform: None,
     })
 }
 
@@ -1941,15 +1958,18 @@ fn legacy_attributed_placement_generation(
     let attributes = body.get(legacy_prefix::LEN..)?;
     let attributes_len = legacy_placement_attributes_len(attributes)?;
     let members_start = legacy_prefix::LEN + attributes_len;
-    let (leading_len, source_transform) = if leading_placement {
+    let leading_len = if leading_placement {
         let flag_at = members_start + legacy_members::METADATA_GUID_LENGTH;
         match *body.get(flag_at)? {
-            1 => (1, None),
-            0 => (129, Some(decode_rigid_matrix(body, flag_at + 1)?)),
+            1 => 1,
+            0 => {
+                decode_rigid_matrix(body, flag_at + 1)?;
+                129
+            }
             _ => return None,
         }
     } else {
-        (0, None)
+        0
     };
     let member_offset = |offset: usize| {
         offset
@@ -2065,7 +2085,6 @@ fn legacy_attributed_placement_generation(
         role_offset: identity_tail_start + legacy_identity_tail::ROLE_LENGTH + 4,
         transform,
         transform_offset: transform.map(|_| tail_start + legacy_matrix_tail::MATRIX),
-        source_transform,
     })
 }
 

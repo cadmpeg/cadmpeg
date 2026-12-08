@@ -310,7 +310,7 @@ pub(crate) enum F3dLossCode {
     /// An extended Thread prefix stores no face entries for a thread whose
     /// modeled flag is `1`; the thread is read as modeled.
     ThreadModeledEntriesAbsent,
-    /// Thread side, flank angle, exact groove profile, and hand outside the extended standard form stay native.
+    /// Thread side, flank angle, exact groove profile, and hand outside the extended prefix stay native.
     ThreadDetailNative,
     /// A Hole-owned Thread retains its specification in native records.
     ThreadHoleNative,
@@ -384,12 +384,11 @@ pub(crate) enum F3dLossCode {
     /// no resolved rule states a thickness that gives a finite length.
     SheetThicknessUnruled,
     SheetMetalRuleControlsNative,
-    /// Base flanges with a read operation frame project the Forward material side, which the frame does not store.
+    /// Base flanges with a read operation frame and no admitted side bytes project the Forward material side.
     BaseFlangeSideAssumed,
     /// Decoded feature scopes have no neutral construction-history feature.
     FeatureScopeUnprojected,
     FeaturePointDirectionInputsUnrepresented,
-    HoleReferenceDimensionsNative,
     HoleParametersIndependentAssumed,
     HoleExtentLeadingWordAssumed,
     /// A tapped Hole without a thread minor diameter keeps its stored diameter.
@@ -498,7 +497,7 @@ pub(crate) enum F3dLossCode {
     ConfigurationScopeWithoutActiveRow,
     /// Configuration properties the design does not state.
     ConfigurationPropertyUnprojected,
-    /// The rollback marker of a timeline is not read, or an unread item follows a rolled-back item; the marker is stated at its most likely position.
+    /// The rollback marker of a timeline is not read, or a built item follows a rolled-back item; the marker is stated at its most likely position.
     HistoryRollbackUnread,
     /// An unread timeline item precedes the first rolled-back item; the rollback marker can stand before it.
     HistoryRollbackBoundUnread,
@@ -774,8 +773,10 @@ pub(crate) enum F3dLossCode {
     /// body in the frame of the inserting occurrence.
     FeatureCombineToolExternalFinalStateAssumed,
     FeatureSilhouetteSplitPrefixUnparsed,
+    /// A Rib or Web whose draft angle and root fillet radius stay in its
+    /// native options (DR-1250).
+    FeatureRibWallFinishNative,
     ReplaceFaceFrameAssumed,
-    ReplaceFaceTangentChainAssumed,
     ReplaceFaceIdentityAssumed,
     ReplaceFaceFlaggedPrefixWordAssumed,
     SurfaceUntrimFrameAssumed,
@@ -1456,7 +1457,6 @@ impl F3dLossCode {
             Self::FeaturePointDirectionInputsUnrepresented => {
                 "feature.point-direction-inputs-unrepresented"
             }
-            Self::HoleReferenceDimensionsNative => "feature.hole-reference-dimensions-native",
             Self::HoleParametersIndependentAssumed => "feature.hole-parameters-independent-assumed",
             Self::HoleExtentLeadingWordAssumed => "feature.hole-extent-leading-word-assumed",
             Self::HoleThreadMinorDiameterAssumed => "feature.hole-thread-minor-diameter-assumed",
@@ -1728,8 +1728,8 @@ impl F3dLossCode {
             Self::FeatureSilhouetteSplitPrefixUnparsed => {
                 "feature.silhouette-split-prefix-unparsed"
             }
+            Self::FeatureRibWallFinishNative => "feature.rib-wall-finish-native",
             Self::ReplaceFaceFrameAssumed => "feature.replace-face-frame-assumed",
-            Self::ReplaceFaceTangentChainAssumed => "feature.replace-face-tangent-chain-assumed",
             Self::ReplaceFaceIdentityAssumed => "feature.replace-face-identity-assumed",
             Self::ReplaceFaceFlaggedPrefixWordAssumed => {
                 "feature.replace-face-flagged-prefix-word-assumed"
@@ -2223,7 +2223,6 @@ impl F3dLossCode {
             | Self::SheetMetalRuleControlsNative
             | Self::BaseFlangeSideAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
-            | Self::HoleReferenceDimensionsNative
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleTappedDiameterStored
@@ -2415,8 +2414,8 @@ impl F3dLossCode {
             | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
+            | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
-            | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
             | Self::SurfaceUntrimFrameAssumed
@@ -2766,7 +2765,6 @@ impl F3dLossCode {
             | Self::SphereDiameterOwnerAssumed
             | Self::SphereDiameterSourceAssumed
             | Self::FeaturePointDirectionInputsUnrepresented
-            | Self::HoleReferenceDimensionsNative
             | Self::HoleParametersIndependentAssumed
             | Self::HoleExtentLeadingWordAssumed
             | Self::HoleTappedDiameterStored
@@ -2948,8 +2946,8 @@ impl F3dLossCode {
             | Self::FeatureReverseNormalLinkOrderAssumed
             | Self::FeatureCombineToolExternalFinalStateAssumed
             | Self::FeatureSilhouetteSplitPrefixUnparsed
+            | Self::FeatureRibWallFinishNative
             | Self::ReplaceFaceFrameAssumed
-            | Self::ReplaceFaceTangentChainAssumed
             | Self::ReplaceFaceIdentityAssumed
             | Self::ReplaceFaceFlaggedPrefixWordAssumed
             | Self::SurfaceUntrimFrameAssumed
@@ -3420,7 +3418,6 @@ mod tests {
                 "feature.base-flange-side-assumed",
                 "feature.scope-unprojected",
                 "feature.point-direction-inputs-unrepresented",
-                "feature.hole-reference-dimensions-native",
                 "feature.hole-parameters-independent-assumed",
                 "feature.hole-extent-leading-word-assumed",
                 "feature.hole-tapped-diameter-stored",
@@ -3615,8 +3612,8 @@ mod tests {
                 "feature.reverse-normal-link-order-assumed",
                 "feature.combine-tool-external-final-state-assumed",
                 "feature.silhouette-split-prefix-unparsed",
+                "feature.rib-wall-finish-native",
                 "feature.replace-face-frame-assumed",
-                "feature.replace-face-tangent-chain-assumed",
                 "feature.replace-face-identity-assumed",
                 "feature.replace-face-flagged-prefix-word-assumed",
                 "feature.surface-untrim-frame-assumed",
