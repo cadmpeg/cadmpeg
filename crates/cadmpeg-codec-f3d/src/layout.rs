@@ -7156,7 +7156,7 @@ pub(crate) mod sheet_metal_settings_leading_prefix {
 /// Spec §3.1. Record length 209 B.
 ///
 /// ```text
-/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209.
+/// Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start.
 /// ```
 pub(crate) mod local_component_occurrence_prefix {
     /// Record length in bytes. Spec §3.1.
@@ -9117,7 +9117,7 @@ pub(crate) mod local_component_occurrence_typed_compact_prefix {
 /// Spec §3.1. Record length 60 B.
 ///
 /// ```text
-/// Relative to the end of the typed identity prefix.
+/// Relative to the end of the typed identity prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes.
 /// ```
 pub(crate) mod local_component_occurrence_typed_identity_tail {
     /// Record length in bytes. Spec §3.1.
@@ -9131,7 +9131,7 @@ pub(crate) mod local_component_occurrence_typed_identity_tail {
 /// Spec §3.1. Record length 188 B.
 ///
 /// ```text
-/// Relative to the end of the typed prefix.
+/// Relative to the end of the typed prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes.
 /// ```
 pub(crate) mod local_component_occurrence_typed_matrix_tail {
     /// Record length in bytes. Spec §3.1.

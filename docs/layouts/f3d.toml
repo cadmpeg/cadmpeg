@@ -27670,7 +27670,7 @@ kind = "byte"
 section = "3.1"
 anchor = "A local component occurrence uses the one-element path grammar"
 size = 209
-note = "Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209."
+note = "Offsets are relative to the carrier's indexed header. The identity tail or the matrix tail follows at offset 209. This record describes the frame with a 36-code-unit occurrence GUID. A decimal occurrence key of k UTF-16 code units moves every field from offset 196 on by 2(36 - k) bytes toward the frame start."
 
 [[record.gap]]
 offset = 0
@@ -27747,6 +27747,7 @@ offset = 120
 type = "bytes[76]"
 source = "spec"
 anchor = "an LP-UTF16 occurrence GUID at offset 120"
+note = "An LP-UTF16 occurrence GUID of 36 code units or a decimal occurrence key of 1 to 36 code units."
 
 [[record.gap]]
 offset = 196
@@ -35090,14 +35091,31 @@ kind = "byte"
 section = "3.1"
 anchor = "Typed local component occurrences use local references with inline type GUIDs."
 size = 60
-note = "Relative to the end of the typed identity prefix."
+note = "Relative to the end of the typed identity prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes."
 
 [[record.field]]
-name = "zero_run"
+name = "instance_name_length"
 offset = 0
-type = "bytes[9]"
+type = "u32"
 source = "spec"
-anchor = "Typed local component occurrences use local references with inline type GUIDs."
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "role_length"
+offset = 4
+type = "u32"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "owner_separator"
+offset = 8
+type = "u8"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
 
 [[record.field]]
 name = "owner_reference"
@@ -35113,7 +35131,7 @@ kind = "byte"
 section = "3.1"
 anchor = "Typed local component occurrences use local references with inline type GUIDs."
 size = 188
-note = "Relative to the end of the typed prefix."
+note = "Relative to the end of the typed prefix. This record describes the frame with an empty instance name and an empty role. Each UTF-16 code unit of the name or the role moves the owner reference on by two bytes."
 
 [[record.field]]
 name = "transform"
@@ -35123,11 +35141,28 @@ source = "spec"
 anchor = "Typed local component occurrences use local references with inline type GUIDs."
 
 [[record.field]]
-name = "zero_run"
+name = "instance_name_length"
 offset = 128
-type = "bytes[9]"
+type = "u32"
 source = "spec"
-anchor = "Typed local component occurrences use local references with inline type GUIDs."
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "role_length"
+offset = 132
+type = "u32"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
+
+[[record.field]]
+name = "owner_separator"
+offset = 136
+type = "u8"
+source = "spec"
+anchor = "an LP-UTF16 instance name, an LP-UTF16 role, `u8 0`, and a typed local owner reference close the record"
+value = 0
 
 [[record.field]]
 name = "owner_reference"
