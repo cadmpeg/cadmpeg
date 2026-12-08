@@ -680,8 +680,9 @@ fn synthesize(
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
+    let resolved = placement::resolve_placed_surfaces(lowering.ir.as_ref());
     let mut range_losses = Vec::new();
-    let ranged = state_open_edge_ranges(ctx, lowering.ir.as_ref(), &mut range_losses)?;
+    let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
@@ -6727,6 +6728,14 @@ fn surface_entities(
             };
             entities.push(surface);
             Ok(entities)
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let reason = placement::restated_placed_surface(placed.basis(), *placed.transform())
+                .err()
+                .unwrap_or("is not restated before encoding");
+            Err(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode a placed surface that {reason}"
+            )))
         }
         other => Err(CodecError::NotImplemented(format!(
             "IGES semantic writer does not encode surface geometry {other:?}"
