@@ -3,8 +3,8 @@
 use super::reader::{Reader, Stop};
 use super::Status;
 use crate::test_support::carchive::{
-    config_object_stream, integer_parameter_body, real_parameter_body, resolved_features_stream,
-    toleranced_and_integer_parameters_stream,
+    config_object_stream, integer_parameter_body, named_feature_object, real_parameter_body,
+    resolved_features_stream, toleranced_and_integer_parameters_stream, AFTER_NAMED_OBJECT,
 };
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy, ResourceLimits};
 use std::collections::{BTreeMap, HashMap};
@@ -39,6 +39,56 @@ fn walk_with_known(bytes: &[u8], known: &BTreeMap<u32, String>) -> super::Walk {
     let (ctx, _root) =
         DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
     super::walk(&ctx, known, bytes, Some(17000), &[]).expect("the stream holds a count")
+}
+
+/// A walk of `bytes` as a file of `swVersion` `version`.
+fn walk_version(bytes: &[u8], version: u32) -> super::Walk {
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    super::walk(&ctx, &known(), bytes, Some(version), &[]).expect("the stream holds a count")
+}
+
+/// A stream of one declared folder object whose block has the layout of a
+/// file before `swVersion` 10000 when `before_10000`, and of one from
+/// 10000 otherwise, then a null pointer.
+fn folder_stream(before_10000: bool) -> Vec<u8> {
+    const FOLDER: &str = "moDocsFolder_c";
+    let mut object = vec![0xff, 0xff, 0, 0];
+    object.extend_from_slice(&u16::try_from(FOLDER.len()).unwrap().to_le_bytes());
+    object.extend_from_slice(FOLDER.as_bytes());
+    let mut named = named_feature_object(!before_10000, !before_10000);
+    named.truncate(named.len() - AFTER_NAMED_OBJECT.len());
+    object.extend(named);
+    object.extend_from_slice(&[0, 0]);
+    stream(2, &object)
+}
+
+#[test]
+fn a_folder_of_a_file_before_10000_walks_to_the_end_of_the_stream() {
+    let walk = walk_version(&folder_stream(true), 9000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+    let classes: Vec<&str> = walk.trace.iter().map(|trace| &*trace.class).collect();
+    assert_eq!(classes, ["moDocsFolder_c", NODE_NAME]);
+}
+
+#[test]
+fn a_folder_of_a_file_from_10000_walks_to_the_end_of_the_stream() {
+    let walk = walk_version(&folder_stream(false), 10000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
+}
+
+#[test]
+fn a_folder_without_a_header_string_selects_a_60_byte_tail_before_a_name_object() {
+    let mut bytes = folder_stream(true);
+    bytes.truncate(bytes.len() - 2);
+    bytes.extend([0x01, 0x80]);
+    bytes.extend(name_body());
+    let walk = walk_version(&bytes, 10000);
+    assert_eq!(walk.status, Status::End);
+    assert_eq!(walk.tops, 2);
 }
 
 #[test]
@@ -95,6 +145,37 @@ fn an_unknown_inline_class_stops_the_walk() {
     let bytes = stream(2, &object);
     let walk = walk_with(&bytes, &DecodePolicy::desktop());
     assert!(matches!(walk.status, Status::Stop(Stop::Unknown(ref class)) if &**class == "xyz"));
+    assert_eq!(
+        walk.stop_description().as_deref(),
+        Some("an object of class xyz at offset 6: no rule for class xyz")
+    );
+}
+
+#[test]
+fn a_refused_body_names_the_innermost_object_and_the_check() {
+    let mut bytes = folder_stream(true);
+    let name_tag = 6 + 6 + "moDocsFolder_c".len();
+    bytes[name_tag..name_tag + 2].copy_from_slice(&0x8009_u16.to_le_bytes());
+    let walk = walk_version(&bytes, 10000);
+    let description = walk.stop_description().expect("the walk stopped");
+    assert!(
+        description.starts_with("an object of class moDocsFolder_c at offset 6: a rule refused it"),
+        "{description}"
+    );
+    assert!(
+        description.contains("unknown class index 9"),
+        "{description}"
+    );
+}
+
+#[test]
+fn an_unresolved_class_tag_is_named_by_its_raw_word() {
+    let bytes = stream(2, &[0x09, 0x80]);
+    let walk = walk_with(&bytes, &DecodePolicy::desktop());
+    assert_eq!(
+        walk.stop_description().as_deref(),
+        Some("an object of tag 0x8009 at offset 6: a rule refused it: unknown class index 9 at 6")
+    );
 }
 
 #[test]
@@ -236,7 +317,7 @@ fn a_parameter_holds_its_identifier_after_its_tolerance() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let resolved = toleranced_and_integer_parameters_stream(41, 42);
     let count = crate::archive::resolved_count(&resolved).expect("the leading count");
-    let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
+    let map = crate::archive::class_index_map(&config_object_stream(), count, &resolved, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
     let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000), &[])
@@ -319,7 +400,7 @@ fn a_reconciled_configuration_map_types_the_parameter_object() {
         DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
     let resolved = resolved_features_stream();
     let count = crate::archive::resolved_count(&resolved).expect("the leading count");
-    let map = crate::archive::class_index_map(&config_object_stream(), count, &ctx)
+    let map = crate::archive::class_index_map(&config_object_stream(), count, &resolved, &ctx)
         .expect("the class walk succeeds")
         .expect("the map reconciles with the leading count");
     let walk = super::walk_configuration(&ctx, &map, &resolved, Some(17_000), &[])
@@ -880,134 +961,277 @@ fn a_pattern_seed_is_named_by_the_object_its_map_index_opened() {
     );
 }
 
-/// A region with a null handle list, 30 zero bytes and `count` more bytes.
-fn region_bytes(count: &[u8]) -> Vec<u8> {
-    let mut bytes = vec![0, 0];
-    bytes.extend_from_slice(&[0; 30]);
-    bytes.extend_from_slice(count);
+/// A class declaration: `ff ff`, a schema u16, the name length and the name.
+fn declaration_bytes(name: &str) -> Vec<u8> {
+    let mut bytes = vec![0xff, 0xff, 0x01, 0x00];
+    bytes.extend_from_slice(&u16::try_from(name.len()).unwrap().to_le_bytes());
+    bytes.extend_from_slice(name.as_bytes());
     bytes
 }
 
-fn region_end(bytes: &[u8], version: Option<u32>) -> usize {
+/// The map index of the class the jump tests tag, and the counter they start at.
+const TAGGED_INDEX: u16 = 9;
+const START_COUNTER: u32 = 31;
+
+/// A reader at 0 of `bytes` that knows one class, `class`, at [`TAGGED_INDEX`], with the map counter at `counter`.
+fn jump_reader_of<'b>(
+    ctx: &'b DecodeContext<'b>,
+    bytes: &'b [u8],
+    counter: u32,
+    class: &str,
+) -> Reader<'b> {
+    let known = HashMap::from([(u32::from(TAGGED_INDEX), std::sync::Arc::<str>::from(class))]);
+    Reader::new(ctx, bytes, 0, known, counter, None)
+}
+
+/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`], with the map counter at `counter`.
+fn jump_reader_at<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8], counter: u32) -> Reader<'b> {
+    jump_reader_of(ctx, bytes, counter, "mxTagged_c")
+}
+
+/// A reader at 0 of `bytes` that knows one class, `mxTagged_c`, at [`TAGGED_INDEX`].
+fn jump_reader<'b>(ctx: &'b DecodeContext<'b>, bytes: &'b [u8]) -> Reader<'b> {
+    jump_reader_at(ctx, bytes, START_COUNTER)
+}
+
+/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter` and whose class at
+/// [`TAGGED_INDEX`] is `class`.
+fn counter_after_jump_of(bytes: &[u8], counter: u32, class: &str) -> u32 {
     let arena = DecodeArena::new();
     let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, version);
-    super::rules::sketch::region(&mut reader).expect("region");
-    reader.p
+        DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader_of(&ctx, bytes, counter, class);
+    reader.jump(bytes.len()).expect("the jump counts");
+    reader.counter
+}
+
+/// The map counter after a jump over `bytes` from a reader whose counter starts at `counter`.
+fn counter_after_jump(bytes: &[u8], counter: u32) -> u32 {
+    counter_after_jump_of(bytes, counter, "mxTagged_c")
+}
+
+/// A class tag of [`TAGGED_INDEX`], then `after`, then a null word and filler that no rule reads as a tag.
+fn tag_then(after: &[u8]) -> Vec<u8> {
+    let mut bytes = tagged_word().to_vec();
+    bytes.extend_from_slice(after);
+    bytes.extend_from_slice(&[0x00, 0x00, 0x11, 0x11]);
+    bytes
+}
+
+/// The class tag word of [`TAGGED_INDEX`].
+fn tagged_word() -> [u8; 2] {
+    (0x8000 | TAGGED_INDEX).to_le_bytes()
 }
 
 #[test]
-fn a_region_below_11000_ends_its_chain_count_before_the_tail_marker() {
-    let mut bytes = region_bytes(&[0; 6]);
-    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
-    assert_eq!(region_end(&bytes, Some(10000)), 2 + 30 + 6);
-}
-
-#[test]
-fn a_region_from_11000_writes_two_u32_for_its_chain_count() {
-    let mut bytes = region_bytes(&[0; 8]);
-    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
-    assert_eq!(region_end(&bytes, Some(11000)), 2 + 30 + 8);
-}
-
-#[test]
-fn a_region_below_11000_without_the_marker_keeps_two_u32() {
-    let mut bytes = region_bytes(&[0; 8]);
-    bytes.extend_from_slice(&[3, 0, 0, 0, 1]);
-    assert_eq!(region_end(&bytes, Some(5000)), 2 + 30 + 8);
-}
-
-fn with_reader<T>(bytes: &[u8], f: impl FnOnce(&mut Reader<'_>) -> T) -> T {
+fn a_jump_gives_declarations_and_tagged_objects_in_the_skipped_bytes_their_indices() {
+    let mut bytes = vec![0x11; 3];
+    bytes.extend(declaration_bytes("mxSkipped_c"));
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x02, 0x00]);
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x00, 0x00]);
+    bytes.extend_from_slice(&[0x07; 4]);
     let arena = DecodeArena::new();
     let (ctx, _root) =
-        DecodeContext::from_root_bytes(&[], &arena, &DecodePolicy::desktop()).expect("context");
-    let mut reader = Reader::new(&ctx, bytes, 0, HashMap::new(), 0, Some(10000));
-    f(&mut reader)
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump counts");
+    assert_eq!(reader.p, bytes.len());
+    // The declaration takes two indices, and each of the three tags that a small number or a tag follows takes one.
+    assert_eq!(reader.counter, START_COUNTER + 5);
+    assert_eq!(
+        reader.known.get(&START_COUNTER).map(|class| &**class),
+        Some("mxSkipped_c")
+    );
+    for (offset, class) in [
+        (1, "mxSkipped_c"),
+        (2, "mxTagged_c"),
+        (3, "mxTagged_c"),
+        (4, "mxTagged_c"),
+    ] {
+        assert_eq!(
+            reader
+                .objs
+                .get(&(START_COUNTER + offset))
+                .map(|class| &**class),
+            Some(class)
+        );
+    }
 }
 
 #[test]
-fn a_chooser_list_ends_after_two_zero_bytes_or_before_an_object() {
-    let mut zeros = vec![0, 0];
-    zeros.extend_from_slice(&[0xff, 0xff, 1, 0]);
-    let mut object = vec![0xff, 0xff, 1, 0];
-    object.extend_from_slice(&[0; 8]);
-    let other = vec![9, 0, 0, 0];
-    let end = |bytes: &[u8]| {
-        with_reader(bytes, |r| {
-            super::rules::feature::chooser_end(r, "chooser").map(|()| r.p)
-        })
+fn a_jump_does_not_count_a_tag_that_data_follows_or_a_tag_of_an_unknown_class() {
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x34, 0x12]);
+    bytes.extend_from_slice(&(0x8000 | (TAGGED_INDEX + 1)).to_le_bytes());
+    bytes.extend_from_slice(&[0x01, 0x00]);
+    bytes.extend_from_slice(&[0x00; 4]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(bytes.len()).expect("the jump moves");
+    assert_eq!(reader.counter, START_COUNTER);
+    assert!(reader.objs.is_empty());
+}
+
+#[test]
+fn a_jump_does_not_count_a_declaration_that_the_span_cuts_or_whose_name_is_not_an_identifier() {
+    let mut cut = declaration_bytes("mxCut_c");
+    cut.extend_from_slice(&[0, 0]);
+    let mut odd = vec![0xff, 0xff, 0x01, 0x00, 0x03, 0x00];
+    odd.extend_from_slice(b"a-c");
+    odd.extend_from_slice(&[0, 0]);
+    let arena = DecodeArena::new();
+    for (bytes, to) in [(&cut, cut.len() - 3), (&odd, odd.len())] {
+        let (ctx, _root) = DecodeContext::from_root_bytes(bytes, &arena, &DecodePolicy::desktop())
+            .expect("context");
+        let mut reader = jump_reader(&ctx, bytes);
+        reader.jump(to).expect("the jump moves");
+        assert_eq!(reader.p, to);
+        assert_eq!(reader.counter, START_COUNTER);
+        assert_eq!(reader.known.len(), 1);
+    }
+}
+
+#[test]
+fn a_jump_to_or_before_the_read_position_counts_nothing() {
+    let mut bytes = declaration_bytes("mxBack_c");
+    bytes.extend_from_slice(&tagged_word());
+    bytes.extend_from_slice(&[0x01, 0x00]);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.p = bytes.len();
+    reader.jump(bytes.len()).expect("the jump stays");
+    reader.jump(0).expect("the jump moves back");
+    assert_eq!(reader.p, 0);
+    assert_eq!(reader.counter, START_COUNTER);
+}
+
+#[test]
+fn a_declared_class_of_a_skipped_span_names_the_tags_that_follow_the_jump() {
+    let mut bytes = declaration_bytes("mxDeclared_c");
+    let after = bytes.len();
+    // The declaration took indices START_COUNTER and START_COUNTER + 1; a later tag of the class is
+    // a pointer to an object of the declared class.
+    let tag = (0x8000 | u16::try_from(START_COUNTER).unwrap()).to_le_bytes();
+    bytes.extend_from_slice(&tag);
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.jump(after).expect("the jump counts");
+    assert_eq!(reader.counter, START_COUNTER + 2);
+    let Err(Stop::Unknown(class)) = reader.ptr(None) else {
+        panic!("the declared class has no rule");
     };
-    assert_eq!(end(&zeros).expect("zeros"), 2);
-    assert_eq!(end(&object).expect("object"), 0);
-    assert!(end(&other).is_err());
-}
-#[test]
-fn a_vertex_block_ends_after_22_zero_bytes_or_18_before_a_name() {
-    let mut long = vec![0; 22];
-    long.extend_from_slice(&[0xff, 0xfe, 0xff]);
-    let mut short = vec![0; 18];
-    short.extend_from_slice(&[0xff, 0xfe, 0xff]);
-    assert_eq!(
-        with_reader(&long, |r| super::rules::sketch::vertex_block_tail(r, 0)),
-        Some(22)
-    );
-    assert_eq!(
-        with_reader(&short, |r| super::rules::sketch::vertex_block_tail(r, 0)),
-        Some(18)
-    );
-    assert_eq!(
-        with_reader(&[0; 18], |r| super::rules::sketch::vertex_block_tail(r, 0)),
-        None
-    );
-}
-#[test]
-fn a_sketch_head_takes_a_second_word_of_one() {
-    let mut bytes = 5_u32.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[1, 0, 2, 0, 0, 0]);
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    let (head, end) = with_reader(&bytes, |r| {
-        let head = super::rules::sketch::sketch_head(r).expect("head");
-        (head, r.p)
-    });
-    assert_eq!(head, (5, 7));
-    assert_eq!(end, 14);
+    assert_eq!(&*class, "mxDeclared_c");
+    assert_eq!(reader.counter, START_COUNTER + 3);
 }
 
 #[test]
-fn a_sketch_head_refuses_a_second_word_above_one() {
-    let mut bytes = 5_u32.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[5, 0, 2, 0, 0, 0]);
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    assert!(with_reader(&bytes, super::rules::sketch::sketch_head).is_err());
+fn a_jump_does_not_count_a_tag_that_a_word_naming_no_class_follows() {
+    // A word with bit 15 set that names a class the map lacks cannot follow the tag of an object: the pair is data.
+    let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
+    assert_eq!(
+        counter_after_jump(&tag_then(&unknown), START_COUNTER),
+        START_COUNTER
+    );
+    // The tag of a class the map holds does follow it: a nested object, and the object it opens.
+    assert_eq!(
+        counter_after_jump(&tag_then(&tagged_word()), START_COUNTER),
+        START_COUNTER + 2
+    );
 }
 
 #[test]
-fn a_sketch_head_refuses_a_non_zero_third_word() {
-    let mut bytes = 5_u32.to_le_bytes().to_vec();
-    bytes.extend_from_slice(&[0, 0, 2, 0, 1, 0]);
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    assert!(with_reader(&bytes, super::rules::sketch::sketch_head).is_err());
-}
-#[test]
-fn the_offset_chain_lead_is_skipped_before_a_chain_count() {
-    let mut bytes = vec![0; 14];
-    bytes.extend_from_slice(&7_u32.to_le_bytes());
-    let end = with_reader(&bytes, |r| {
-        super::rules::sketch::skip_offset_chain_lead(r);
-        r.p
-    });
-    assert_eq!(end, 14);
+fn a_jump_counts_a_tag_that_a_string_or_a_declaration_follows() {
+    assert_eq!(
+        counter_after_jump(&tag_then(&[0xff, 0xfe, 0xff, 0x00]), START_COUNTER),
+        START_COUNTER + 1
+    );
+    // The declaration takes two indices and the tag one.
+    let mut declared = tagged_word().to_vec();
+    declared.extend(declaration_bytes("mxNested_c"));
+    declared.extend_from_slice(&[0x11; 4]);
+    assert_eq!(
+        counter_after_jump(&declared, START_COUNTER),
+        START_COUNTER + 3
+    );
+    // A head that is no declaration (its name is not an identifier) leaves the tag as data.
+    let mut odd = tagged_word().to_vec();
+    odd.extend_from_slice(&[0xff, 0xff, 0x01, 0x00, 0x03, 0x00]);
+    odd.extend_from_slice(b"a-c");
+    odd.extend_from_slice(&[0x11; 4]);
+    assert_eq!(counter_after_jump(&odd, START_COUNTER), START_COUNTER);
 }
 
 #[test]
-fn the_offset_chain_lead_is_kept_when_no_chain_count_follows() {
-    let bytes = vec![0; 18];
-    let end = with_reader(&bytes, |r| {
-        super::rules::sketch::skip_offset_chain_lead(r);
-        r.p
-    });
-    assert_eq!(end, 0);
+fn a_jump_counts_a_tag_that_a_back_reference_or_a_field_follows_and_not_a_larger_word() {
+    let word = |value: u16| tag_then(&value.to_le_bytes());
+    let counter = 0x400;
+    // A word below the counter names an object that exists.
+    assert_eq!(counter_after_jump(&word(0x0200), counter), counter + 1);
+    assert_eq!(counter_after_jump(&word(0x03ff), counter), counter + 1);
+    // A word of the counter or above, up to the data floor, names no object.
+    assert_eq!(counter_after_jump(&word(0x0400), counter), counter);
+    assert_eq!(counter_after_jump(&word(0x0b80), counter), counter);
+    // A word below 0x100 is a count, a flag or a null pointer, and opens an object whatever the counter.
+    assert_eq!(counter_after_jump(&word(0x0000), 0x20), 0x21);
+    assert_eq!(counter_after_jump(&word(0x00ff), 0x20), 0x21);
+    assert_eq!(counter_after_jump(&word(0x0100), 0x20), 0x20);
+}
+
+#[test]
+fn a_jump_counts_the_tag_of_a_mark_record_whatever_number_its_mark_is() {
+    let mark = |value: u16| tag_then(&value.to_le_bytes());
+    let counter = 0x200;
+    // The mark is a partition mark number, not an object index: it can be above the counter.
+    assert_eq!(
+        counter_after_jump_of(&mark(0x0235), counter, "moPMarkRecord_c"),
+        counter + 1
+    );
+    assert_eq!(
+        counter_after_jump_of(&mark(0x0b80), counter, "moPMarkRecord_c"),
+        counter + 1
+    );
+    // A word with bit 15 set that names no class is data after the tag of any class.
+    let unknown = (0x8000_u16 | 0x2000).to_le_bytes();
+    assert_eq!(
+        counter_after_jump_of(&tag_then(&unknown), counter, "moPMarkRecord_c"),
+        counter
+    );
+    // The same word follows the tag of another class only below the counter.
+    assert_eq!(
+        counter_after_jump_of(&mark(0x0235), counter, "mxTagged_c"),
+        counter
+    );
+}
+
+#[test]
+fn a_tagged_object_takes_one_index_whatever_word_follows_its_tag() {
+    let mut bytes = tagged_word().to_vec();
+    bytes.extend_from_slice(&0x0b80_u16.to_le_bytes());
+    let arena = DecodeArena::new();
+    let (ctx, _root) =
+        DecodeContext::from_root_bytes(&bytes, &arena, &DecodePolicy::desktop()).expect("context");
+    let mut reader = jump_reader(&ctx, &bytes);
+    reader.take_tagged_object().expect("the tag names a class");
+    assert_eq!(reader.p, 2);
+    assert_eq!(reader.counter, START_COUNTER + 1);
+    assert_eq!(
+        reader.objs.get(&START_COUNTER).map(|class| &**class),
+        Some("mxTagged_c")
+    );
+    // The word that follows is no class tag: nothing is counted and the reader stays.
+    assert!(reader.take_tagged_object().is_err());
+    assert_eq!(reader.p, 2);
+    assert_eq!(reader.counter, START_COUNTER + 1);
 }
 
 /// A face-support block with two i32 -12345: the gap, the lead, `frame`, the

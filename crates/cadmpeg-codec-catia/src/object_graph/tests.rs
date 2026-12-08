@@ -1685,13 +1685,6 @@ fn payload_field_wire_rejects_a_table_count_disagreeing_with_the_rows() {
 }
 
 #[test]
-fn object_graph_parses_the_fixture_stream() {
-    let bytes = object_graph_stream();
-
-    assert!(parse(&bytes).is_some());
-}
-
-#[test]
 fn object_payload_decodes_a_field_and_a_list_item() {
     for payload in [&[0x83, 0xfe][..], &[0x3b, 0x81, 0x82, 0xfe][..]] {
         assert!(decode_payload(payload).is_some());

@@ -153,6 +153,7 @@ mod exact;
 mod placed_pcurves;
 mod placement;
 mod rational_support;
+mod shell_groups;
 mod source_global;
 pub(crate) mod target;
 mod turn_cut;
@@ -679,8 +680,9 @@ fn synthesize(
     if let Some(subset) = lowering.unlowered.into_iter().next() {
         return Err(naming(subset.curve.as_str())(subset.error));
     }
+    let resolved = placement::resolve_placed_surfaces(lowering.ir.as_ref());
     let mut range_losses = Vec::new();
-    let ranged = state_open_edge_ranges(ctx, lowering.ir.as_ref(), &mut range_losses)?;
+    let ranged = state_open_edge_ranges(ctx, resolved.as_ref(), &mut range_losses)?;
     let ranged = covered_uses::covered_pcurve_uses(ranged.as_ref());
     let brep = has_brep_topology(ranged.as_ref());
     let dissimilar = placement::dissimilar_supports(ranged.as_ref());
@@ -2796,35 +2798,50 @@ fn brep_entities(
                             .collect(),
                     });
                 }
-                let mut parameters = shell_faces.len().to_string();
-                for face in shell_faces {
-                    write!(
-                        parameters,
-                        ",{},{}",
-                        reference_marker(face_indices[face.id.as_str()]),
-                        brep_sense(face.sense)
-                    )
-                    .map_err(CodecError::malformed)?;
+                let groups = if body.kind == BodyKind::Solid {
+                    vec![shell_faces]
+                } else {
+                    shell_groups::joined_groups(ir, &shell_faces)
+                };
+                if groups.len() > 1 {
+                    losses.push(IgesLossCode::WriterShellSplit.note(format!(
+                        "shell {} of body {} was written as {} shells, one for each group of faces that shared edges or vertices join; each reads back as a sheet body of its own",
+                        shell.id,
+                        body.id,
+                        groups.len()
+                    )));
                 }
-                parameters.push(';');
-                let index = entities.len();
-                entities.push(Entity {
-                    type_code: 514,
-                    form: if body.kind == BodyKind::Solid { 1 } else { 2 },
-                    label: "SHELL",
-                    status: if body.kind == BodyKind::Solid {
-                        EntityStatus::PhysicallyDependent
-                    } else {
-                        EntityStatus::Independent
-                    },
-                    parameter_body: parameters.into_bytes(),
-                    transform: None,
-                    restates: vec![shell.id.as_str().to_owned()],
-                });
-                if body.kind == BodyKind::Sheet {
-                    presentations.insert(index, body_presentation(ir, body));
+                for group in groups {
+                    let mut parameters = group.len().to_string();
+                    for face in group {
+                        write!(
+                            parameters,
+                            ",{},{}",
+                            reference_marker(face_indices[face.id.as_str()]),
+                            brep_sense(face.sense)
+                        )
+                        .map_err(CodecError::malformed)?;
+                    }
+                    parameters.push(';');
+                    let index = entities.len();
+                    entities.push(Entity {
+                        type_code: 514,
+                        form: if body.kind == BodyKind::Solid { 1 } else { 2 },
+                        label: "SHELL",
+                        status: if body.kind == BodyKind::Solid {
+                            EntityStatus::PhysicallyDependent
+                        } else {
+                            EntityStatus::Independent
+                        },
+                        parameter_body: parameters.into_bytes(),
+                        transform: None,
+                        restates: vec![shell.id.as_str().to_owned()],
+                    });
+                    if body.kind == BodyKind::Sheet {
+                        presentations.insert(index, body_presentation(ir, body));
+                    }
+                    shell_indices.insert(shell.id.as_str(), index);
                 }
-                shell_indices.insert(shell.id.as_str(), index);
             }
             if body.kind == BodyKind::Solid {
                 let (exterior_shell, void_shells) =
@@ -6711,6 +6728,14 @@ fn surface_entities(
             };
             entities.push(surface);
             Ok(entities)
+        }
+        SolvedSurfaceGeometry::Transformed(placed) => {
+            let reason = placement::restated_placed_surface(placed.basis(), *placed.transform())
+                .err()
+                .unwrap_or("is not restated before encoding");
+            Err(CodecError::NotImplemented(format!(
+                "IGES semantic writer does not encode a placed surface that {reason}"
+            )))
         }
         other => Err(CodecError::NotImplemented(format!(
             "IGES semantic writer does not encode surface geometry {other:?}"

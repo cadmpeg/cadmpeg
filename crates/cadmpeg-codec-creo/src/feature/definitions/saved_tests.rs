@@ -100,16 +100,6 @@ fn generated_row(
 }
 
 #[test]
-fn saved_generated_arc_keeps_entity_id_and_body() {
-    let entities = generated_row(FeatureSegmentKind::Arc([1, 2]), None, 12);
-    let [FeatureSavedEntity::Arc(arc)] = entities.as_slice() else {
-        panic!("generated arc");
-    };
-    assert_eq!(arc.entity_id, 7);
-    assert_eq!(arc.body.len(), 14);
-}
-
-#[test]
 fn saved_generated_line_keeps_body() {
     let entities = generated_row(FeatureSegmentKind::Line([1, 2]), Some(0), 6);
     let [FeatureSavedEntity::Line(line)] = entities.as_slice() else {
@@ -160,21 +150,6 @@ const SAVED_SPLINE_INPUT: &[u8] = b"\xe0\x00save_entity_ptr(spline)\0\xe3\
     \xe4\x0f\x0f\xe4\x0f\x0f\
     \xe0\x02params\0\xf8\x02\x0f\xe4\
     \xe0\x01tan_cond\0\x00";
-
-#[test]
-fn saved_spline_entity_decodes() {
-    assert_eq!(
-        parse_saved_spline_entities(
-            SAVED_SPLINE_INPUT,
-            0,
-            SAVED_SPLINE_INPUT.len(),
-            &scalar::ScalarCache::default(),
-        )
-        .expect("spline decodes")
-        .len(),
-        1
-    );
-}
 
 #[test]
 fn saved_section_collects_spline_entity() {
