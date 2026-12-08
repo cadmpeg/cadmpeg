@@ -468,16 +468,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_unjoined_solid_and_the_omitted_pcurve_pin_no_strict_floor() {
-        for code in [
-            IgesLossCode::WriterSolidUnjoined,
-            IgesLossCode::WriterPcurveOmitted,
-        ] {
-            assert_eq!(code.note("").code.strict_floor(), None, "{}", code.code());
-        }
-    }
-
     /// The codes that record a recovery from input that breaks the format
     /// pin Warning, and no other code pins a floor (`iges.md`, Decode
     /// admission).
