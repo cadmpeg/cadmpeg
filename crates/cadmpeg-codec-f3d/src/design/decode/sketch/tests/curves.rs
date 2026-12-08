@@ -605,6 +605,10 @@ fn the_third_pad_byte_of_a_fixed_line_keeps_its_marker() {
         crate::design::decode::sketch::planar_curve_tail(&bytes, 133).expect("a fixed line tail");
     assert_eq!(tail.marker, 1);
     assert_eq!(tail.construction, Some(false));
+    assert!(tail.fixed);
+    let plain = crate::design::decode::sketch::planar_curve_tail(&planar_tail(133, 2, 1), 133)
+        .expect("a line tail");
+    assert!(!plain.fixed);
     for (at, value) in [(third_pad, 2), (third_pad - 1, 1), (third_pad - 2, 1)] {
         let mut refused = planar_tail(133, 2, 1);
         refused[at] = value;
@@ -630,6 +634,7 @@ fn a_fixed_line_reads_the_two_opaque_byte_form() {
     let tail = crate::design::decode::sketch::planar_curve_tail(&bytes, 133)
         .expect("a fixed short line tail");
     assert!(tail.short);
+    assert!(tail.fixed);
     assert_eq!(tail.construction, Some(true));
 }
 
@@ -669,7 +674,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             Some(PlanarCurveTail {
                 marker: 0,
                 construction: Some(construction),
-                short: false
+                short: false,
+                fixed: false
             })
         );
         assert_eq!(
@@ -677,7 +683,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
             Some(PlanarCurveTail {
                 marker: 0,
                 construction: Some(construction),
-                short: true
+                short: true,
+                fixed: false
             })
         );
     }
@@ -688,7 +695,8 @@ fn a_planar_tail_with_two_opaque_bytes_moves_its_lane_one_byte_earlier() {
         Some(PlanarCurveTail {
             marker: 1,
             construction: Some(true),
-            short: true
+            short: true,
+            fixed: false
         })
     );
 }

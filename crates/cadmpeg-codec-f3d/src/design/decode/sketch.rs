@@ -4624,6 +4624,7 @@ fn decode_sketch_curve_identities_with_frames(
     let mut conics = 0usize;
     let mut unlisted = Vec::new();
     let mut short_tails = 0usize;
+    let mut fixed_tails = 0usize;
     let mut ellipses = 0usize;
     let mut out = Vec::new();
     for frame in frames {
@@ -4710,6 +4711,9 @@ fn decode_sketch_curve_identities_with_frames(
         if planar_tail.is_some_and(|tail| tail.short) {
             short_tails += 1;
         }
+        if planar_tail.is_some_and(|tail| tail.fixed) {
+            fixed_tails += 1;
+        }
         if matches!(geometry, Some(SketchCurveGeometry::Ellipse { .. })) {
             ellipses += 1;
         }
@@ -4783,6 +4787,11 @@ fn decode_sketch_curve_identities_with_frames(
         )));
         losses.push(F3dLossCode::SketchCurveTailConstructionAssumed.note(format!(
             "{short_tails} planar sketch curve(s) in {stream} store two opaque bytes in the tail; a u32 lane of 1 is read as construction geometry."
+        )));
+    }
+    if fixed_tails != 0 {
+        losses.push(F3dLossCode::SketchFixedLineUnprojected.note(format!(
+            "{fixed_tails} planar sketch curve(s) in {stream} store `1` in the third pad byte after two point references, which marks a fixed line; the reader emits no Fixed relation for them."
         )));
     }
     if conics != 0 {
@@ -5264,6 +5273,8 @@ pub(crate) struct PlanarCurveTail {
     pub(crate) construction: Option<bool>,
     /// The tail stores two opaque bytes before the marker.
     pub(crate) short: bool,
+    /// The third pad byte after two references is `1`, as in a fixed line.
+    pub(crate) fixed: bool,
 }
 
 /// Read the planar analytic tail that follows the payload at
@@ -5289,7 +5300,6 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
     }
     let pad = if references == 1 { 5 } else { 3 };
     let pad_bytes = tail.get(cursor..cursor + pad)?;
-    // The third pad byte after two references is `1` in a fixed line.
     let (zeros, fixed) = if references == 2 {
         (&pad_bytes[..2], pad_bytes[2])
     } else {
@@ -5306,6 +5316,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
             marker: *tail.get(fields + 2)?,
             construction: Some(lane == 1),
             short: true,
+            fixed: fixed == 1,
         });
     }
     Some(PlanarCurveTail {
@@ -5318,6 +5329,7 @@ pub(crate) fn planar_curve_tail(payload: &[u8], geometry_offset: usize) -> Optio
                 _ => None,
             }),
         short: false,
+        fixed: fixed == 1,
     })
 }
 
