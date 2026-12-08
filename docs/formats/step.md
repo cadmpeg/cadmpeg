@@ -2452,6 +2452,37 @@ STEP has no layer hierarchy. The writer writes a sublayer as a top-level
 layer, hidden where it or a layer above it is hidden, and reports
 `layer.hierarchy-flattened`.
 
+The writer writes each declared measure whose basis is a validation value as
+a geometric validation property, in the form the reader reads, to every
+target schema except AP203 edition 1: one `PROPERTY_DEFINITION` named
+`geometric validation property` whose description is the measure's label,
+or unset without one, linked by a `PROPERTY_DEFINITION_REPRESENTATION` to a
+`REPRESENTATION` in the model context that holds the one item. A volume is a
+`MEASURE_REPRESENTATION_ITEM` named `volume measure` with a `VOLUME_MEASURE`
+in a `DERIVED_UNIT` of the model's length unit cubed; the solid, wetted and
+sheet areas are `surface area measure`, `wetted area measure` and
+`independent surface area measure` with an `AREA_MEASURE` in that unit
+squared; the solid and sheet centroids are `CARTESIAN_POINT`s named
+`centre point` and `surface centre point` in the context's length unit. The
+property's definition is the `PRODUCT_DEFINITION_SHAPE` of a written product
+definition for a measure of that definition, and of the document's product
+definition for a measure of the one product definition of a document that
+states no product structure. For a measure of bodies it is a `SHAPE_ASPECT`
+of the shape of the one written product definition that owns them all, or of
+the document's product definition where the document states no product
+structure, with one `GEOMETRIC_ITEM_SPECIFIC_USAGE` for each item of the
+bodies, which names the shape representation of the definition or the
+representation related to it that holds the item. Points and wires that
+stand for lost region topology are not identified. The bodies are written
+without a placement. The writer reports each other measure with
+`validation.declared-measure-not-written`: the target schema AP203 edition 1,
+a basis that is not a validation value, a state target, a target that names
+no bodies or does not resolve, a product definition that is not written,
+bodies that are not all bodies of one product definition, or a target body
+that is not written, is written in a placement, or whose items are outside
+the definition's shape representations. It reports the precision of a written
+measure with `validation.declared-measure-precision-omitted`.
+
 A shape representation contains at least one representation item. In a
 complex instance, its name, item list, and context use the populated
 `REPRESENTATION` partial; an empty inherited subtype partial does not replace
