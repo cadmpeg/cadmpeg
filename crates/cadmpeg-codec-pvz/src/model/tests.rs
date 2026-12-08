@@ -176,7 +176,7 @@ fn a_shared_definition_lists_its_occurrences_once() {
     assert!(losses.is_empty());
     let mut ir = ir;
     ir.finalize();
-    let report = cadmpeg_ir::validate_neutral(&ir, Vec::new()).unwrap();
+    let report = cadmpeg_ir::validate_neutral(&ir).unwrap();
     assert!(report.is_ok(), "{report:?}");
 }
 

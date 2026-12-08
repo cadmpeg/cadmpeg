@@ -8,11 +8,11 @@ use crate::decode::section::test_support::{carriers, entity, forward, section};
 use crate::decode::section::{Section, SectionGeometry};
 use crate::decode::tests::surface_row;
 use cadmpeg_core::decode::{DecodeArena, DecodeContext, DecodePolicy};
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::document::CadIr;
 use cadmpeg_ir::geometry::{SolvedSurfaceGeometry, Surface, SurfaceGeometry};
 use cadmpeg_ir::ids::SurfaceId;
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use cadmpeg_ir::AnnotationBuilder;
 
 #[test]
@@ -282,17 +282,6 @@ fn generated_extrusion_identity_composes_feature_key() {
         )
         .as_str()
     );
-}
-
-#[test]
-fn extrusion_entity_id_copy_preserves_identity() {
-    let source = cadmpeg_ir::ids::BodyId::compose(
-        &crate::identity::FEATURE_EXTRUSION,
-        cadmpeg_ir::ids::IdentityKey::from(7).colon(cadmpeg_ir::identity_key!("body")),
-    );
-    let copied = crate::identity::copy_checked_id::<cadmpeg_ir::ids::BodyId>(source.as_str())
-        .expect("identity copy");
-    assert_eq!(copied, source);
 }
 
 #[test]

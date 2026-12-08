@@ -131,7 +131,7 @@ fn positions_are_distinct_per_scope_and_owner() {
 
 #[test]
 fn a_cell_parameter_states_no_position() {
-    use crate::spreadsheets::{CellAddress, SpreadsheetCell};
+    use crate::design::spreadsheet::{CellAddress, SpreadsheetCell};
     let mut ir = with_width();
     let mut sheet = unresolved(
         "sheet",

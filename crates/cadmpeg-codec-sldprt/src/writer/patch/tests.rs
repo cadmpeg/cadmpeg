@@ -13,6 +13,7 @@ use cadmpeg_ir::design::edit::Literal;
 use cadmpeg_ir::design::evaluation::EvaluationStatus;
 use cadmpeg_ir::design::expr::{Expression, ExpressionDialect, ExpressionToken};
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
+use cadmpeg_ir::design::ids::ParameterId;
 use cadmpeg_ir::design::ops::dressup::{FilletSet, FilletSize};
 use cadmpeg_ir::design::ops::sketch::{EntityDefinition, SpatialCurve};
 use cadmpeg_ir::design::ops::swept::ExtrudeDirection;
@@ -21,13 +22,12 @@ use cadmpeg_ir::design::parameter::{
 };
 use cadmpeg_ir::design::units::{Unit, UnitFactor, UnitSymbol};
 use cadmpeg_ir::document::Design;
-use cadmpeg_ir::features::geometry::FinitePoint3;
-use cadmpeg_ir::features::ParameterId;
 use cadmpeg_ir::math::Point3;
 use cadmpeg_ir::report::export::{ExportReport, WritePath};
 use cadmpeg_ir::report::strictness::Strictness;
 use cadmpeg_ir::scalar::FiniteReal;
 use cadmpeg_ir::topology::Unstated;
+use cadmpeg_ir::units::FinitePoint3;
 use cadmpeg_ir::{CadIr, SourceFidelity};
 use serde_json::Value;
 
@@ -38,6 +38,9 @@ use crate::test_support::is_edit_dropped;
 use crate::test_support::nist::{ftc_06, ftc_08};
 use crate::test_support::parasolid::triangle_body;
 use crate::SldprtCodec;
+
+const EPS_VALUE: f64 = 1.0e-9;
+const EPS_ANGLE: f64 = 1.0e-9;
 
 fn decode(bytes: Vec<u8>) -> DecodeResult {
     SldprtCodec
@@ -303,16 +306,31 @@ fn a_suppression_of_a_nist_part_is_written_and_marks_the_solid_stale() {
         .any(|current| current.status == EvaluationStatus::Stale));
 }
 
+/// A rename addressed by a sketch feature's name reaches the one feature
+/// that holds the name, which a stored history record states.
 #[test]
 fn a_rename_of_a_sketch_feature_is_written() {
     let source = ftc_08();
     let mut ir = source.ir().clone();
-    let feature = ir
+    let name = ir
+        .design
+        .features
+        .iter()
+        .find(|feature| {
+            matches!(feature.definition.operation, FeatureOperation::Sketch(_))
+                && feature.native_ref.is_some()
+        })
+        .and_then(|feature| feature.name.clone())
+        .expect("a named sketch feature with a stored history record");
+    let mut named = ir
         .design
         .features
         .iter_mut()
-        .find(|feature| matches!(feature.definition.operation, FeatureOperation::Sketch(_)))
-        .expect("a sketch feature");
+        .filter(|feature| feature.name.as_deref() == Some(name.as_str()));
+    let (Some(feature), None) = (named.next(), named.next()) else {
+        panic!("one feature holds the name {name}");
+    };
+    assert!(feature.native_ref.is_some());
     feature.name = Some("Profile".to_owned());
     carried(&ir, source);
 }
@@ -508,7 +526,7 @@ fn edits_its_driver(source: &DecodeResult) {
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
     let depth = parameter(written.ir(), "Boss", "Depth");
-    assert!((number(depth) - 12.0).abs() < 1.0e-9, "{depth:?}");
+    assert!((number(depth) - 12.0).abs() < EPS_VALUE, "{depth:?}");
     let native = crate::test_support::native::sldprt_native(written.ir());
     let record = &native.feature_histories[0].features[1];
     assert_eq!(record.parameters["Depth"], "Width * 2");
@@ -568,7 +586,7 @@ fn a_full_revolve_made_partial_is_written() {
     assert_eq!(dropped(&report), Vec::<&str>::new());
     let written = decode(bytes);
     let read = number(parameter(written.ir(), "Turn", "D1"));
-    assert!((read - 172f64.to_radians()).abs() < 1e-9, "{read}");
+    assert!((read - 172f64.to_radians()).abs() < EPS_ANGLE, "{read}");
     let turn = feature(written.ir(), "Turn");
     let FeatureOperation::Revolve(revolve) = &turn.definition.operation else {
         panic!("the feature stays a revolve");
@@ -587,7 +605,7 @@ fn an_edited_value_is_stated_in_the_unit_of_the_edit() {
     let depth = parameter(&ir, "Boss", "Depth").id.clone();
     set(&mut ir, &depth, 2.0, UnitSymbol::In);
     let (_, written) = carried(&ir, &source);
-    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < 1.0e-9);
+    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 50.8).abs() < EPS_VALUE);
     let native = crate::test_support::native::sldprt_native(written.ir());
     assert_eq!(
         native.feature_histories[0].features[0].parameters["Depth"],
@@ -637,7 +655,7 @@ fn an_edit_without_a_stored_record_is_named_beside_a_written_one() {
         "{messages:?}"
     );
     let written = decode(bytes);
-    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < 1.0e-9);
+    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
 }
 
 /// A native edit is written where no design edit writes the same field, and
@@ -664,8 +682,8 @@ fn a_design_edit_precedes_a_native_edit_of_the_same_field() {
         report.losses
     );
     let written = decode(bytes);
-    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < 1.0e-9);
-    assert!((number(parameter(written.ir(), "Tab", "Depth")) - 7.0).abs() < 1.0e-9);
+    assert!((number(parameter(written.ir(), "Boss", "Depth")) - 20.0).abs() < EPS_VALUE);
+    assert!((number(parameter(written.ir(), "Tab", "Depth")) - 7.0).abs() < EPS_VALUE);
 }
 
 /// A configuration rename reaches the record of the configuration, and the

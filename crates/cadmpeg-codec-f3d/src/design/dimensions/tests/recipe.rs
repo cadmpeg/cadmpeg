@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::project_dimension_constraints;
-use crate::design::decode::parameters::parse_design_parameter_record;
-use crate::design::dimensions::unresolved_parameter_expression_dependency_count;
 use crate::design::sketches::SketchConstraintDefinition;
 use crate::design::sketches::SketchEntity;
 use crate::design::sketches::SketchGeometry;
-use crate::design::test_support::parameter_record;
 use crate::ids::neutral_parameter_id_parts;
 use crate::ids::neutral_sketch_id;
 use crate::records::dimensions::DesignDimensionLocus;
@@ -16,10 +13,10 @@ use crate::records::recipes::ConstructionRecipeKind;
 use crate::records::sketch_geometry::SketchCurveIdentity;
 use crate::records::sketch_geometry::SketchPoint;
 use crate::records::sketch_placement::DesignSketchPlacement;
+use cadmpeg_ir::design::ids::SketchEntityId;
+use cadmpeg_ir::design::ids::SketchId;
 use cadmpeg_ir::math::Point2;
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::SketchEntityId;
-use cadmpeg_ir::sketches::SketchId;
 
 #[test]
 fn recipe_backed_dimension_projects_disjoint_mixed_repeated_distance() {
@@ -825,7 +822,7 @@ fn recipe_dimension_requires_one_axis_aligned_point_pair() {
             SketchGeometry::point(Point2::new(u, v)).unwrap(),
         )
     };
-    let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
         .expect("identity grammar");
     let mut entities = vec![
         point("synthetic:test:id#first", -30.0, 2.0),
@@ -883,7 +880,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
         ),
     ];
     assert!(matches!(
-        crate::design::dimensions::recipe_linear_dimension_candidates(&entities, &sketch, 2.0, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0).as_slice(),
+        crate::design::dimensions::recipe_linear_dimension_candidates(&entities, &sketch, 2.0, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0).as_slice(),
         [SketchConstraintDefinition::Distance { entities, .. }]
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
@@ -902,7 +899,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
         point("synthetic:test:id#second-end", Point2::new(5.0, 2.0)),
     ]);
     assert!(matches!(
-        crate::design::dimensions::recipe_linear_dimension_candidates(&entities_with_endpoints, &sketch, 2.0, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0).as_slice(),
+        crate::design::dimensions::recipe_linear_dimension_candidates(&entities_with_endpoints, &sketch, 2.0, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0).as_slice(),
         [SketchConstraintDefinition::Distance { entities, .. }]
             if entities.as_slice() == [SketchEntityId::mint("synthetic:test:id#first").unwrap(), SketchEntityId::mint("synthetic:test:id#second").unwrap()]
     ));
@@ -940,7 +937,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     )
     .unwrap();
     assert!(matches!(
-        crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
+        crate::design::dimensions::unique_parallel_line_dimension_definition(&entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 0.0),
         Some(SketchConstraintDefinition::Distance {
             entities,
             ..
@@ -966,7 +963,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
         Point2::new(22.0, 4.0),
     ));
     assert!(matches!(
-        crate::design::dimensions::owner_scoped_parallel_line_set_dimension_definition(&fragmented_entities, &sketch, &parameter, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::owner_scoped_parallel_line_set_dimension_definition(&fragmented_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
         Some(SketchConstraintDefinition::ParallelLineSetDistance {
             first,
             second,
@@ -986,7 +983,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
     let mut point_entities = entities.clone();
     point_entities.push(point);
     assert!(matches!(
-        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
+        crate::design::dimensions::unique_point_line_dimension_definition(&point_entities, &sketch, &parameter, &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter").expect("identity grammar"), 1.0e-6),
         Some(SketchConstraintDefinition::Distance {
             entities,
             ..
@@ -1004,7 +1001,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             &entities,
             &sketch,
             &parameter,
-            &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+            &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
             0.0
         )
@@ -1016,7 +1013,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
             &point_entities,
             &sketch,
             &parameter,
-            &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+            &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
             1.0e-6
         )
@@ -1027,7 +1024,7 @@ fn recipe_dimension_resolves_one_parallel_line_pair() {
 #[test]
 fn recipe_dimension_resolves_unique_axis_aligned_extension_point() {
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let parameter = cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+    let parameter = cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
         .expect("identity grammar");
     let point = |name: &str, u, v| {
         SketchEntity::new(
@@ -1133,7 +1130,7 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
         &circles,
         &sketch,
         &parameter,
-        &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+        &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
             .expect("identity grammar"),
         0.0,
     )
@@ -1173,67 +1170,11 @@ fn concentric_circle_dimensions_require_disjoint_matching_pairs() {
             &circles,
             &sketch,
             &parameter,
-            &cadmpeg_ir::features::ParameterId::mint("synthetic:test:id#parameter")
+            &cadmpeg_ir::design::ids::ParameterId::mint("synthetic:test:id#parameter")
                 .expect("identity grammar"),
             0.0
         )
         .is_none()
-    );
-}
-
-#[test]
-fn expression_dependency_audit_counts_only_unprojected_same_stream_names() {
-    let parameter = |stream: &str, record_index, expression: &str, name: &str| {
-        let mut parameter = parse_design_parameter_record(&parameter_record(
-            None,
-            expression,
-            "User Parameter",
-            Some("mm"),
-            name,
-            1.0,
-        ))
-        .expect("generated parameter");
-        parameter.id = format!("f3d:{stream}:parameter#{record_index}");
-        parameter.record_index = record_index;
-        parameter.source_ordinal = record_index;
-        parameter
-    };
-    let native = vec![
-        parameter("A", 1, "1 mm", "Width"),
-        parameter("A", 2, "Width + External", "Half"),
-        parameter("B", 1, "1 mm", "External"),
-    ];
-    let crate::design::feature_project::ProjectedParameterDesign {
-        parameters: mut projected,
-        ..
-    } = crate::test_support::with_decode_context(|ctx| {
-        let scopes = &[];
-        let timelines = crate::design::test_support::synthetic_feature_timelines(scopes);
-        crate::design::feature_project::project_parameter_design_with_edge_identities(
-            ctx,
-            &crate::design::feature_project::ProjectInputs {
-                native: &native,
-                scopes,
-                timelines: &timelines,
-                ..Default::default()
-            },
-        )
-        .expect("test projection has a synthetic exact timeline")
-    });
-    assert_eq!(
-        unresolved_parameter_expression_dependency_count(&native, &projected),
-        0
-    );
-
-    projected
-        .iter_mut()
-        .find(|parameter| parameter.name == "Half")
-        .expect("Half parameter")
-        .dependencies
-        .clear();
-    assert_eq!(
-        unresolved_parameter_expression_dependency_count(&native, &projected),
-        1
     );
 }
 

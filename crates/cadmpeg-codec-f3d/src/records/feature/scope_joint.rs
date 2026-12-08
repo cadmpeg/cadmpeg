@@ -22,6 +22,9 @@ pub(crate) struct ScopeJoint {
     pub(crate) connectors: [Connector; 2],
     /// How the z axes of the two connector frames mate.
     pub(crate) sense: Option<DesignJointFrameSense>,
+    /// Whether no joint feature binds the scope, because the first joint of
+    /// the scope was omitted.
+    pub(crate) refused: bool,
 }
 
 /// The motion of a joint: its angle in radians and its offset in
@@ -77,8 +80,8 @@ pub(crate) struct Operand {
 pub(crate) enum OperandContainer {
     /// The document root.
     Root,
-    /// An occurrence, and the native keys of the occurrences nested below it,
-    /// outermost first.
+    /// An occurrence, and the final identity segments of the occurrences
+    /// nested below it, outermost first.
     Occurrence {
         occurrence: OccurrenceId,
         occurrence_path: Vec<String>,
@@ -142,6 +145,7 @@ impl ScopeJoint {
                 member_root: None,
             }),
             sense: None,
+            refused: false,
         }
     }
 }
@@ -156,7 +160,7 @@ pub(crate) fn first_by_scope(joints: &[ScopeJoint]) -> BTreeMap<&str, &ScopeJoin
     first
 }
 
-rewrite_native_record!(ScopeJoint, []; {id, scope, form, connectors, sense});
+rewrite_native_record!(ScopeJoint, []; {id, scope, form, connectors, sense, refused});
 rewrite_native_enum!(JointForm, []; {
     Fixed {angle, offset, limits},
     Revolute {angle},

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::*;
-use cadmpeg_ir::sketches::SketchGeometryDefinition;
+use cadmpeg_ir::design::ops::sketch::PlanarCurve;
 
 #[test]
 fn a_paired_point_tail_keeps_a_closed_profile() {
@@ -47,19 +47,21 @@ fn a_paired_point_tail_keeps_a_closed_profile() {
     let projected = project(&ctx, &inventory, &[]).expect("sketch projection");
     assert_eq!(projected.unresolved_sketches, 0);
     assert_eq!(projected.unresolved_entities, 0);
-    assert_eq!(projected.sketches.len(), 1);
-    assert_eq!(projected.entities.len(), 8);
-    assert_eq!(projected.sketches[0].profiles[0].len(), 4);
+    assert_eq!(projected.reads.sketches.len(), 1);
+    assert_eq!(projected.reads.entities.len(), 8);
+    assert_eq!(projected.reads.sketches[0].profiles[0].len(), 4);
     let native_point = inventory.entities[0].id();
     let point = projected
+        .reads
         .entities
         .iter()
         .find(|entity| entity.native_ref.as_deref() == Some(native_point.as_str()))
         .expect("projected paired point")
-        .geometry
-        .definition();
+        .curve
+        .planar
+        .as_ref();
     assert!(matches!(
         point,
-        SketchGeometryDefinition::Point { position } if *position == Point2::new(0.0, 0.0)
+        Some(PlanarCurve::Point(position)) if position.get() == Point2::new(0.0, 0.0)
     ));
 }

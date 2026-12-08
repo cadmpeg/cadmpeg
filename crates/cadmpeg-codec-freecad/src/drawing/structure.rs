@@ -198,7 +198,7 @@ pub(crate) fn resolve_targets(
             let target = PmiTarget::Occurrence {
                 occurrence: occurrence.id.clone(),
             };
-            (occurrence.native_ref.as_deref(), target)
+            (occurrence.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
     let mut products = HashMap::new();
@@ -208,7 +208,7 @@ pub(crate) fn resolve_targets(
             let target = PmiTarget::Product {
                 product: product.id.clone(),
             };
-            (product.native_ref.as_deref(), target)
+            (product.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
     let mut features = HashMap::new();
@@ -218,7 +218,7 @@ pub(crate) fn resolve_targets(
             let target = PmiTarget::Feature {
                 feature: feature.id.clone(),
             };
-            (feature.native_ref.as_deref(), target)
+            (feature.native_ref.as_ref().map(Identity::as_str), target)
         }),
     );
     let one = |objects: &HashMap<String, Option<PmiTarget>>, name: &str| {

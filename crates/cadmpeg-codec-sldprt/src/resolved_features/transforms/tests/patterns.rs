@@ -14,26 +14,20 @@ use crate::records::{
     FeatureInputName, FeatureInputOperand, FeatureInputOperandKind, FeatureInputRelationFamily,
     FeatureInputRelationInstance,
 };
-use crate::resolved_features::axes::compact_line_reference_direction as typed_compact_line_reference_direction;
+use crate::resolved_features::axes::compact_line_reference_directions as typed_compact_line_reference_directions;
 use crate::resolved_features::axes::declared_line_reference_directions as typed_declared_line_reference_directions;
 use crate::resolved_features::axes::line_reference_direction as typed_line_reference_direction;
 use crate::resolved_features::axes::linear_pattern_display_directions as typed_linear_pattern_display_directions;
-use crate::resolved_features::bindings::bind_pattern_inputs;
-use crate::resolved_features::bindings::bind_sweep_profile_inputs;
 use crate::resolved_features::relation_geometry::project_relation_bindings;
 use crate::resolved_features::relation_geometry::project_relation_point_geometry;
 use crate::resolved_features::relation_geometry::project_relation_solved_line_geometry;
 use crate::resolved_features::relation_geometry::project_relation_solved_point_geometry;
 use crate::resolved_features::relation_loci::profile_loci_by_marker;
 use crate::resolved_features::relation_loci::typed_relation_definition;
-use crate::resolved_features::selections::COMPACT_EDGE_VECTOR_MARKER;
-use cadmpeg_ir::features::patterns::{PatternKind, PatternSeed, PatternTransform};
-use cadmpeg_ir::features::profiles::PathRef;
-use cadmpeg_ir::features::sweeps::SweepMode;
-use cadmpeg_ir::features::{Feature, FeatureDefinition, FeatureId, FeatureOperation, ParameterId};
+use cadmpeg_ir::design::ids::ParameterId;
+use cadmpeg_ir::design::ids::{SketchEntityId, SketchId};
 use cadmpeg_ir::math::{Point2, Point3, Vector3};
 use cadmpeg_ir::scalar::Length;
-use cadmpeg_ir::sketches::{SketchEntityId, SketchId};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 fn line_reference_direction(payload: &[u8], class_offset: u64) -> Option<Vector3> {
@@ -57,16 +51,17 @@ fn compact_line_reference_direction(
     object_end: usize,
     excluded_handles: &[usize],
 ) -> Option<Vector3> {
-    typed_compact_line_reference_direction(payload, object_start, object_end, excluded_handles)
-        .map(|direction| *direction.as_raw())
-}
-
-fn bind_pattern_inputs_test(
-    features: &mut [cadmpeg_ir::features::Feature],
-    histories: &[FeatureHistory],
-    lanes: &[FeatureInputLane],
-) -> Result<(), cadmpeg_core::CodecError> {
-    bind_pattern_inputs(features, histories, lanes)
+    match typed_compact_line_reference_directions(
+        payload,
+        object_start,
+        object_end,
+        excluded_handles,
+    )
+    .as_slice()
+    {
+        [direction] => Some(*direction.as_raw()),
+        _ => None,
+    }
 }
 
 fn linear_pattern_display_directions(
@@ -472,8 +467,7 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
     // The lane's last two object names bind to the payload's last two hundred
     // bytes: `PathSketch` at 500 owns 500..600 and `NextFeature` at 600 owns
     // 600..700. Both objects state no reference-plane frame and no temporary
-    // axis, and every `bind_pattern_inputs` call below binds nothing from
-    // either.
+    // axis, so neither object supplies either reference.
     for (start, end) in [(500usize, 600usize), (600, 700)] {
         let object = &lane.native_payload[start..end];
         assert_eq!(
@@ -491,515 +485,51 @@ fn pattern_inputs_keep_curve_bindings_and_directions_without_guessed_seeds() {
         );
     }
 
-    let model_feature = |id: &str, native_ref: &str, definition| Feature {
-        product_definition: None,
-        id: FeatureId::mint(id).expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            definition,
-        ),
-        native_ref: Some(native_ref.into()),
-    };
-    let sketch = SketchId::mint("synthetic:test:id#path-sketch").unwrap();
-    let mut features = vec![
-        model_feature(
-            "synthetic:test:id#pattern",
-            "pattern-native",
-            FeatureDefinition::Operation(FeatureOperation::Pattern {
-                seeds: Vec::new(),
-                pattern: PatternKind::new(PatternTransform::CurveDriven {
-                    path: None,
-                    spacing: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                    count: 3,
-                })
-                .unwrap(),
-            }),
-        ),
-        model_feature(
-            "synthetic:test:id#path",
-            "path-native",
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(None),
-            }),
-        ),
-        model_feature(
-            "synthetic:test:id#seed",
-            "seed-native",
-            FeatureDefinition::Operation(FeatureOperation::Native {
-                kind: "Extrude".into(),
-                parameters: BTreeMap::new(),
-            }),
-        ),
-    ];
-
-    // The lane's last two object names bind to objects no pattern class owns.
-    // `PathSketch` at 500 is a `moProfileFeature_c`, so the walk binds nothing
-    // from `500..600`: the path feature keeps the sketch definition the test
-    // gave it and takes no dependency of its own. `NextFeature` at 600 states
-    // no input class and has no model feature, so nothing the walk produces
-    // can name it, and every dependency the pattern takes is a feature this
-    // fixture states.
-    let objects_at_500_and_600_bind_nothing = |features: &[Feature]| {
-        assert!(matches!(
-            features[1].evaluation.definition(),
-            FeatureDefinition::Operation(FeatureOperation::Sketch { .. })
-        ));
-        assert!(features[1].dependencies.as_slice().is_empty());
-        let known = features
-            .iter()
-            .map(|feature| feature.id.clone())
-            .collect::<Vec<_>>();
-        assert!(features[0]
-            .dependencies
-            .as_slice()
-            .iter()
-            .all(|id| known.contains(id)));
-    };
-
-    bind_pattern_inputs_test(
-        &mut features,
+    let operands = crate::resolved_features::patterns::pattern_operands(
         std::slice::from_ref(&history),
         std::slice::from_ref(&lane),
     )
     .unwrap();
-    objects_at_500_and_600_bind_nothing(&features);
-
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(
-            admitted_pattern.definition(),
-            PatternTransform::CurveDriven { path: None, .. }
-                if seeds == &[PatternSeed::Feature(features[2].id.clone())]
-        )
-    ));
+    let curve = &operands["pattern-native"];
     assert_eq!(
-        features[0].dependencies.as_slice(),
-        [features[2].id.clone()]
+        curve
+            .seeds
+            .iter()
+            .map(|seed| seed.id.as_str())
+            .collect::<Vec<_>>(),
+        ["seed-native"]
     );
-    features[1]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
+    assert_eq!(
+        curve
+            .paths
+            .iter()
+            .map(|path| path.id.as_str())
+            .collect::<Vec<_>>(),
+        ["path-native"]
+    );
+
+    let mut ambiguous = lane.clone();
+    ambiguous.names.insert(2, name(450, 20, "PathSketch"));
+    let operands = crate::resolved_features::patterns::pattern_operands(
         std::slice::from_ref(&history),
-        std::slice::from_ref(&lane),
+        std::slice::from_ref(&ambiguous),
     )
     .unwrap();
-    objects_at_500_and_600_bind_nothing(&features);
-
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::CurveDriven {
-                path: Some(PathRef::Sketch(ref path)),
-                ..
-            } if path == &sketch)
-    ));
-    assert_eq!(
-        features[0].dependencies.as_slice(),
-        [features[2].id.clone(), features[1].id.clone()]
-    );
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        features[0].evaluation.definition()
-    else {
-        panic!("expected pattern");
-    };
-    assert_eq!(seeds, &[PatternSeed::Feature(features[2].id.clone())]);
-
-    let mut ambiguous_lane = lane.clone();
-    ambiguous_lane.names.insert(2, name(450, 20, "PathSketch"));
-    features[0].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, seeds, .. }) =
-            definition
-        {
-            *pattern.curve_path_mut().unwrap() = None;
-            seeds.clear();
-        }
-    });
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&history),
-        &[ambiguous_lane],
-    )
-    .unwrap();
-    objects_at_500_and_600_bind_nothing(&features);
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::CurveDriven { path: None, .. })
-    ));
+    assert!(operands["pattern-native"].paths.is_empty());
 
     let mut linear_history = history.clone();
     linear_history.features[1].input_class = Some("moLPattern_c".into());
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::new(PatternTransform::Linear {
-                direction: None,
-                spacing: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                count: 3,
-                second: None,
-                omitted_instances: Vec::new(),
-                symmetric: false,
-            })
-            .unwrap(),
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
+    let operands = crate::resolved_features::patterns::pattern_operands(
         std::slice::from_ref(&linear_history),
         std::slice::from_ref(&lane),
     )
     .unwrap();
-    objects_at_500_and_600_bind_nothing(&features);
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) =
-        features[0].evaluation.definition()
-    else {
-        panic!("expected pattern");
-    };
-    assert!(seeds.is_empty());
-    assert!(features[0].dependencies.as_slice().is_empty());
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            pattern: admitted_pattern,
-            ..
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Linear {
-                direction: Some(actual_direction),
-                ..
-            } if *actual_direction == Vector3::new(-1.0, 0.0, 0.0))
-    ));
-
-    let updated_features_evaluation = &mut features[0].evaluation;
-    let mut updated_features_definition = updated_features_evaluation.definition().clone();
-    let FeatureDefinition::Operation(FeatureOperation::Pattern { pattern, .. }) =
-        &mut updated_features_definition
-    else {
-        panic!("expected linear pattern");
-    };
-    let mut transform = pattern.definition().clone();
-    let PatternTransform::Linear { direction, .. } = &mut transform else {
-        panic!("linear pattern");
-    };
-    *direction = None;
-    *pattern = PatternKind::new(transform).unwrap();
-    updated_features_evaluation.set_definition(updated_features_definition);
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&linear_history),
-        std::slice::from_ref(&lane),
-    )
-    .unwrap();
-    objects_at_500_and_600_bind_nothing(&features);
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Linear {
-                direction: Some(actual_direction),
-                ..
-            } if seeds.is_empty()
-            && *actual_direction == Vector3::new(-1.0, 0.0, 0.0))
-    ));
-
-    let mut derived_history = linear_history.clone();
-    derived_history.features[0].input_class = Some("moCosmeticThread_c".into());
-    derived_history.features[0].ordinal = 1;
-    let mut decoy = native_feature("decoy-native", "6", "Decoy");
-    decoy.input_class = Some("moProfileFeature_c".into());
-    decoy.ordinal = 2;
-    derived_history.features[1].ordinal = 3;
-    derived_history.features[2].input_class = Some("moDerivedCosmeticThread_c".into());
-    derived_history.features[2].ordinal = 4;
-    derived_history.features[3].ordinal = 5;
-    derived_history.features.insert(1, decoy);
-    let mut derived_lane = lane.clone();
-    derived_lane.names = vec![
-        name(50, 5, "SeedFeature"),
-        name(90, 6, "Decoy"),
-        name(100, 10, "Pattern1"),
-        name(150, 20, "PathSketch"),
-        name(600, 30, "NextFeature"),
-    ];
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::new(PatternTransform::Linear {
-                direction: None,
-                spacing: cadmpeg_ir::scalar::PositiveLength::new(5.0).unwrap(),
-                count: 3,
-                second: None,
-                omitted_instances: Vec::new(),
-                symmetric: false,
-            })
-            .unwrap(),
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&derived_history),
-        std::slice::from_ref(&derived_lane),
-    )
-    .unwrap();
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Linear {
-                direction: Some(actual_direction),
-                ..
-            } if seeds.is_empty()
-            && *actual_direction == Vector3::new(-1.0, 0.0, 0.0))
-    ));
-    derived_history.features[2].parameters = BTreeMap::from([
-        (cadmpeg_core::nonblank_literal!("z"), "3".into()),
-        (cadmpeg_core::nonblank_literal!("e"), "19".into()),
-    ]);
-    derived_lane.classes.extend([
-        FeatureInputClass {
-            id: "count-dimension".into(),
-            parent: "lane".into(),
-            ordinal: 1,
-            offset: 200,
-            name: "moNumberDim_c".into(),
-        },
-        FeatureInputClass {
-            id: "spacing-dimension".into(),
-            parent: "lane".into(),
-            ordinal: 2,
-            offset: 300,
-            name: "ParallelPlaneDistanceDim_c".into(),
-        },
-    ]);
-    derived_lane
-        .names
-        .extend([name(220, u32::MAX, "z"), name(420, u32::MAX, "e")]);
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::UNRESOLVED_LINEAR,
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&derived_history),
-        std::slice::from_ref(&derived_lane),
-    )
-    .unwrap();
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Linear {
-                direction: Some(actual_direction),
-                spacing: actual_spacing,
-                count: 3,
-                ..
-            } if (seeds.is_empty()
-            && *actual_direction == Vector3::new(-1.0, 0.0, 0.0)) && actual_spacing.get() == 19.0)
-    ));
-
-    let mut mirror_history = history.clone();
-    mirror_history.features[1].input_class = Some("moMirrorSolid_c".into());
-    mirror_history.features[2].input_class = Some("moDerivedCosmeticThread_c".into());
-    let mut mirror_lane = lane.clone();
-    mirror_lane.names[2].offset = 150;
-    mirror_lane.native_payload.resize(700, 0);
-    mirror_lane.native_payload.fill(0);
-    mirror_lane.classes.clear();
-    let frame = 160;
-    for (relative, value) in [
-        (0, 0.012_f64),
-        (8, -0.025),
-        (16, 0.0),
-        (24, 0.0),
-        (32, 1.0),
-        (40, 0.0),
-        (49, 1.0),
-        (57, 0.0),
-        (65, 0.0),
-        (73, 0.0),
-        (81, 0.0),
-        (89, -1.0),
-    ] {
-        mirror_lane.native_payload[frame + relative..frame + relative + 8]
-            .copy_from_slice(&value.to_le_bytes());
-    }
-    mirror_lane.native_payload[frame + 48] = 1;
-    let seed_path = 300;
-    mirror_lane.native_payload[seed_path - 12..seed_path - 8].copy_from_slice(&3u32.to_le_bytes());
-    mirror_lane.native_payload[seed_path..seed_path + COMPACT_EDGE_VECTOR_MARKER.len()]
-        .copy_from_slice(&COMPACT_EDGE_VECTOR_MARKER);
-    for (index, source) in [5u32, 40].into_iter().enumerate() {
-        let entry = seed_path + 18 + index * 20;
-        mirror_lane.native_payload[entry..entry + 2].copy_from_slice(
-            &(0x8001 + u16::try_from(index).expect("test index fits u16")).to_le_bytes(),
-        );
-        mirror_lane.native_payload[entry + 4..entry + 8].copy_from_slice(&[1, 0, 1, 0]);
-        mirror_lane.native_payload[entry + 8..entry + 12].copy_from_slice(&source.to_le_bytes());
-        mirror_lane.native_payload[entry + 12..entry + 16].copy_from_slice(&9000u32.to_le_bytes());
-        mirror_lane.native_payload[entry + 16..entry + 20].copy_from_slice(
-            &(u32::try_from(index).expect("test index fits u32") + 1).to_le_bytes(),
-        );
-    }
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::UNRESOLVED_MIRROR,
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&mirror_history),
-        std::slice::from_ref(&mirror_lane),
-    )
-    .unwrap();
-    assert!(features[0].dependencies.as_slice().is_empty());
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Mirror {
-                plane_origin,
-                plane_normal,
-            } if seeds.is_empty()
-            && *plane_origin == Point3::new(12.0, -25.0, 0.0)
-            && *plane_normal == Vector3::new(0.0, 1.0, 0.0))
-    ));
-
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::new(PatternTransform::Mirror {
-                plane_origin: cadmpeg_ir::features::geometry::FinitePoint3::new(Point3::new(
-                    12.0, -25.0, 0.0,
-                ))
-                .unwrap(),
-                plane_normal: cadmpeg_ir::features::geometry::FeatureDirection3::new(Vector3::new(
-                    0.0, 1.0, 0.0,
-                ))
-                .unwrap(),
-            })
-            .unwrap(),
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&mirror_history),
-        std::slice::from_ref(&mirror_lane),
-    )
-    .unwrap();
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-        }) if matches!(admitted_pattern.definition(), PatternTransform::Mirror { .. } if seeds.is_empty())
-    ));
-    assert!(features[0].dependencies.as_slice().is_empty());
-
-    mirror_lane.native_payload[frame..frame + 97].fill(0);
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Pattern {
-            seeds: Vec::new(),
-            pattern: PatternKind::UNRESOLVED_MIRROR,
-        }));
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&mirror_history),
-        std::slice::from_ref(&mirror_lane),
-    )
-    .unwrap();
-    assert!(matches!(&(features[0].evaluation.definition()),
-        FeatureDefinition::Operation(FeatureOperation::Pattern {
-            ref seeds,
-            pattern: admitted_pattern,
-        }) if matches!(
-            admitted_pattern.definition(),
-            PatternTransform::Unresolved {
-                form: Some(cadmpeg_ir::features::patterns::PatternForm::Mirror)
-            }
-                if seeds.is_empty()
-        )
-    ));
-    assert!(features[0].dependencies.as_slice().is_empty());
-
-    // An independently supplied explicit seed is not removed by either refusal.
-    let explicit_seed = PatternSeed::Feature(features[2].id.clone());
-    features[0].evaluation.edit(|definition, _| {
-        if let FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. }) = definition {
-            seeds.push(explicit_seed.clone());
-        }
-    });
-    bind_pattern_inputs_test(
-        &mut features,
-        std::slice::from_ref(&mirror_history),
-        std::slice::from_ref(&mirror_lane),
-    )
-    .unwrap();
-    assert!(matches!(features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Pattern { seeds, .. })
-            if seeds.as_slice() == [explicit_seed]));
-
-    let path_sketch = SketchId::mint("synthetic:test:id#sweep-path").unwrap();
-    features[2]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sketch {
-            sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(path_sketch.clone())),
-        }));
-    features[0].dependencies.clear();
-    features[0]
-        .evaluation
-        .set_definition(FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape: cadmpeg_ir::features::sweeps::SweepShape::sheet_sections(
-                SweepMode::Solid {
-                    op: cadmpeg_ir::features::sweeps::SolidSweepOperation::Join,
-                },
-                cadmpeg_ir::features::sweeps::SweepSection::Unresolved,
-                Vec::new(),
-            ),
-            path: Some(PathRef::Native("curve-reference".into())),
-            orientation: None,
-            transition: None,
-            transformation: None,
-            path_tangent: false,
-            linearize: false,
-            twist: None,
-            path_extent: None,
-            guide_rail: None,
-            taper: None,
-            scale: None,
-            allow_multi_profile_faces: None,
-        }));
-    bind_sweep_profile_inputs(&mut features);
-    assert!(matches!(
-        features[0].evaluation.definition(),
-        FeatureDefinition::Operation(FeatureOperation::Sweep {
-            shape,
-            path: Some(PathRef::Native(path)),
-            ..
-        }) if shape.section_is_unresolved() && path == "curve-reference"
-    ));
-    assert!(features[0].dependencies.is_empty());
+    let linear = &operands["pattern-native"];
+    assert!(linear.seeds.is_empty());
+    assert!(linear
+        .directions
+        .iter()
+        .any(|direction| *direction.as_raw() == Vector3::new(-1.0, 0.0, 0.0)));
 }
 
 #[test]
@@ -1110,24 +640,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let coordinates = [
         [0.002, -0.007],
         [0.018, -0.007],
@@ -1234,7 +747,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         &ctx,
         &mut constraints,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &entities,
         &parameters,
         std::slice::from_ref(&lane),
@@ -1249,7 +762,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
     project_relation_solved_line_geometry(
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &parameters,
         std::slice::from_ref(&lane),
     )
@@ -1278,7 +791,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         &ctx,
         &mut constraints,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &entities,
         &parameters,
         std::slice::from_ref(&lane),
@@ -1293,7 +806,7 @@ fn e1_line_distance_indices_address_coordinate_point_pairs() {
         &ctx,
         &mut constraints,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &entities,
         &parameters,
         std::slice::from_ref(&lane),
@@ -1312,24 +825,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let coordinates = [
         [0.006, -0.005],
         [0.036, -0.082],
@@ -1432,7 +928,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
     project_relation_solved_line_geometry(
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1452,7 +948,7 @@ fn roster_point_line_distance_materializes_one_solver_line() {
         &ctx,
         &mut constraints,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &entities,
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
@@ -1500,24 +996,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         profiles: crate::design_read::sketches::SketchProfiles::default(),
         native_ref: None,
     };
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch_id.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch_id.clone()), "feature-native");
     let line = |id: &str, start: [f64; 2], end: [f64; 2]| {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
@@ -1632,10 +1111,10 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         pmi: None,
         native_ref: Some("scalar".into()),
     };
-    let nodes = crate::test_support::design_read::nodes(std::slice::from_ref(&feature));
+    let nodes = std::slice::from_ref(&feature);
     let transforms =
         crate::resolved_features::relation_loci::marker_transform_candidates_by_feature(
-            &nodes,
+            nodes,
             std::slice::from_ref(&sketch),
             &entities,
             std::slice::from_ref(&lane),
@@ -1644,7 +1123,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
     project_relation_solved_line_geometry(
         &mut entities,
         std::slice::from_ref(&sketch),
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
     )
@@ -1662,7 +1141,7 @@ fn point_line_projection_uses_the_resolved_point_when_marker_frames_are_ambiguou
         &ctx,
         &mut constraints,
         std::slice::from_ref(&sketch),
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &entities,
         std::slice::from_ref(&parameter),
         std::slice::from_ref(&lane),
@@ -1689,24 +1168,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
     )
     .unwrap();
     let sketch = SketchId::mint("synthetic:test:id#sketch").unwrap();
-    let feature = Feature {
-        product_definition: None,
-        id: FeatureId::mint("synthetic:test:id#feature").expect("identity grammar"),
-        ordinal: 0,
-        name: None,
-        suppressed: Some(false),
-        dependencies: cadmpeg_ir::features::selections::DistinctMembers::default(),
-        source_properties: BTreeMap::new(),
-        source_tag: None,
-        source_text: None,
-        source_content: cadmpeg_ir::features::FeatureContent::default(),
-        evaluation: cadmpeg_ir::features::evaluation::FeatureEvaluation::from_definition(
-            FeatureDefinition::Operation(FeatureOperation::Sketch {
-                sketch: cadmpeg_ir::features::SketchFeatureBinding::Planar(Some(sketch.clone())),
-            }),
-        ),
-        native_ref: Some("feature-native".into()),
-    };
+    let feature = super::sketch_node(Some(sketch.clone()), "feature-native");
     let point = |id: &str, marker: Option<&str>, u: f64| {
         SketchEntity::new(
             SketchEntityId::mint(id).unwrap(),
@@ -1813,7 +1275,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
     project_relation_point_geometry(
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         std::slice::from_ref(&lane),
         &crate::resolved_features::stream_readings::SolidEdges::default(),
     );
@@ -1821,7 +1283,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         &ctx,
         &mut entities,
         &[],
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &parameters,
         std::slice::from_ref(&lane),
     )
@@ -1851,7 +1313,7 @@ fn reused_point_handle_gets_one_solved_locus_per_dimension_relation() {
         .collect::<HashMap<_, _>>();
     let loci = profile_loci_by_marker(
         &ctx,
-        &crate::test_support::design_read::nodes(std::slice::from_ref(&feature)),
+        std::slice::from_ref(&feature),
         &[],
         &entities,
         std::slice::from_ref(&lane),

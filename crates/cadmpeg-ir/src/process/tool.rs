@@ -24,6 +24,7 @@ use crate::design::ids::{MachineId, PresetId, ToolId};
 use crate::design::names::NativeName;
 use crate::design::options::Hand;
 use crate::design::units::UnitSymbol;
+use crate::ids::Identity;
 use crate::scalar::{Angle, Length, PositiveLength};
 
 /// An optional length that a process parameter can drive.
@@ -36,6 +37,7 @@ pub type PAngle = Option<ProcessDimension<Angle>>;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Tool {
     /// The tool's identity.
     pub id: ToolId,
@@ -118,13 +120,14 @@ pub struct Tool {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// The ISO 14649-111 and 14649-121 tool classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, DeserializeName)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum ToolClass {
     /// A flat end mill.
     FlatEndmill,
@@ -184,6 +187,7 @@ pub enum ToolClass {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum LibraryRef {
     /// A GUID.
     Guid(Uuid),
@@ -196,6 +200,8 @@ pub enum LibraryRef {
 /// accepts only that form.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Uuid(pub [u8; 16]);
+
+one_zero_wrapper!(Uuid);
 
 impl Uuid {
     const GROUPS: [usize; 5] = [8, 4, 4, 4, 12];
@@ -275,6 +281,7 @@ impl JsonSchema for Uuid {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ToolCatalog {
     /// The vendor.
     #[serde(
@@ -304,6 +311,7 @@ pub struct ToolCatalog {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct NcNumbers {
     /// The tool number.
     #[serde(
@@ -339,6 +347,7 @@ pub struct NcNumbers {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Cutter {
     /// The cutter diameter; a jet tool's kerf.
     #[serde(
@@ -424,6 +433,7 @@ pub struct Cutter {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct TurningInsert {
     /// The shape letter.
     #[serde(
@@ -508,6 +518,7 @@ pub struct TurningInsert {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HolderProfile {
     /// The holder's sections.
     pub sections: Vec<HolderSection>,
@@ -517,6 +528,7 @@ pub struct HolderProfile {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct HolderSection {
     /// The diameter at the section's upper end.
     pub upper_diameter: PositiveLength,
@@ -530,6 +542,7 @@ pub struct HolderSection {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Preset {
     /// The preset's identity.
     pub id: PresetId,
@@ -565,13 +578,14 @@ pub struct Preset {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "deserialize_native_ref"
     )]
-    pub native_ref: Option<String>,
+    pub native_ref: Option<Identity>,
 }
 
 /// A machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct Machine {
     /// The machine's identity.
     pub id: MachineId,
@@ -635,6 +649,7 @@ pub struct Machine {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, cadmpeg_derive::DeserializeTagged)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub enum RotaryAxes {
     /// No rotary axes: the tool axis is fixed in the machine's frame.
     #[serde(deserialize_with = "cadmpeg_core::tag_only::read")]
@@ -666,6 +681,7 @@ impl From<AxisSet> for BTreeSet<FrameAxis> {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields)]
+#[derive(cadmpeg_derive::OneZero)]
 pub struct ToolPocket {
     /// The tool the pocket holds.
     pub tool: ToolId,
@@ -719,7 +735,7 @@ cadmpeg_core::named_optional_field!(deserialize_link, NonBlankString, "link");
 cadmpeg_core::named_optional_field!(deserialize_material, NonBlankString, "material");
 cadmpeg_core::named_optional_field!(deserialize_model, NonBlankString, "model");
 cadmpeg_core::named_optional_field!(deserialize_name, String, "name");
-cadmpeg_core::named_optional_field!(deserialize_native_ref, String, "native_ref");
+cadmpeg_core::named_optional_field!(deserialize_native_ref, Identity, "native_ref");
 cadmpeg_core::named_optional_field!(deserialize_number, ProcessDimension<u32>, "number");
 cadmpeg_core::named_optional_field!(
     deserialize_overall_length,

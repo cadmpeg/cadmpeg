@@ -15,7 +15,7 @@ use super::{AttributeJson, AttributeTarget, AttributeValue, SourceAttribute};
 use crate::bounds::MAX_DOCUMENT_DEPTH;
 use crate::design::dimension::ParameterRef;
 use crate::design::expr::{Constant, Expression, Neutral, Node};
-use crate::features::ParameterId;
+use crate::design::ids::ParameterId;
 
 fn read<T: DeserializeOwned>(wire: &Value) -> Result<T, CodecError> {
     crate::design::read::from_str(&wire.to_string(), &ResourceLimits::desktop())

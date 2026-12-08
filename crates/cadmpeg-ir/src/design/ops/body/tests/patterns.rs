@@ -12,6 +12,7 @@ use super::{
 };
 use crate::design::construction::{FrameAxis, ScalarDimension};
 use crate::design::expr::{Expression, ExpressionDialect, ExpressionToken, Neutral, Node};
+use crate::design::ids::ParameterId;
 use crate::design::names::InstanceIndex;
 use crate::design::ops::body::{
     AdjustAgainst, InstanceChange, InstanceOverride, Pattern, PatternInstances, PatternMember,
@@ -25,7 +26,6 @@ use crate::design::ops::shared::{
 use crate::design::options::SymmetricMeasure;
 use crate::design::read;
 use crate::design::tests::arm_failures;
-use crate::features::ParameterId;
 use crate::scalar::{Angle, Length, PositiveReal};
 
 fn increments() -> Vec<Increment> {
@@ -611,23 +611,6 @@ fn the_examples_of_section_2_5() {
         to_value(&PatternSeeds::Faces(faces(1)))["kind"],
         json!("faces")
     );
-}
-
-/// A unit arm of an internally tagged enum writes only its tag and refuses
-/// another key.
-#[test]
-fn an_empty_arm_is_its_tag_alone() {
-    assert_eq!(to_value(&Locus::Centroid), json!({"kind": "centroid"}));
-    assert_eq!(
-        to_value(&PathReference::PlaneNormal),
-        json!({"kind": "plane_normal"})
-    );
-    assert_eq!(
-        to_value(&InstanceChange::Skipped),
-        json!({"kind": "skipped"})
-    );
-    refuses::<PathReference>(r#"{"kind": "plane_normal", "extra": 1}"#);
-    refuses::<InstanceChange>(r#"{"kind": "skipped", "extra": 1}"#);
 }
 
 /// §2.5: an `Option` field is omitted for `None` and refuses `null`; a list

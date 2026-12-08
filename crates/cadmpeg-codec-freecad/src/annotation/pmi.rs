@@ -19,7 +19,6 @@ use cadmpeg_ir::design::names::{NativeName, NativeNameValue};
 use cadmpeg_ir::design::options::NativeOption;
 use cadmpeg_ir::design::parameter::{Deviations, Tolerance};
 use cadmpeg_ir::drawings::{Drawing, DrawingDefinition, DrawingId, ScaleFrom};
-use cadmpeg_ir::features::geometry::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::ids::PmiId;
 use cadmpeg_ir::pmi::display::LineDirections;
 use cadmpeg_ir::pmi::{
@@ -32,6 +31,7 @@ use cadmpeg_ir::report::loss::LossNote;
 use cadmpeg_ir::scalar::{Angle, FiniteReal, Length, PositiveReal};
 use cadmpeg_ir::topology::Unstated;
 use cadmpeg_ir::units::FiniteVector;
+use cadmpeg_ir::units::{FinitePoint3, FiniteVector3};
 use cadmpeg_ir::{AnnotationBuilder, Annotations, CadIr};
 
 use super::hosts::{follow, Host, Hosts, On};
@@ -571,7 +571,7 @@ impl Reader<'_, '_> {
             }
         }
         self.facts.rest(place);
-        let native_ref = Some(self.record.object.clone());
+        let native_ref = cadmpeg_ir::native::native_record_id(self.record.object.clone());
         presentation.native_ref.clone_from(&native_ref);
         let charged = semantic.as_ref().unwrap_or(&presentation);
         if !self.facts.unstated.is_empty() {

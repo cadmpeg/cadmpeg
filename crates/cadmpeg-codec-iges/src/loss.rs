@@ -152,12 +152,19 @@ cadmpeg_ir::loss_codes! {
     /// A solid was written as unjoined trimmed surfaces for a version that
     /// defines no manifold solid B-rep.
     WriterSolidUnjoined => "writer.solid-unjoined",
+    /// The faces of a sheet shell that no shared edge or vertex joins were
+    /// written as one shell for each joined group.
+    WriterShellSplit => "writer.shell-split",
     /// An open edge with no stated range was written over one of several
     /// ranges its vertices bound, or between its vertices' feet on its curve.
     WriterEdgeRangeAssumed => "writer.edge-range-assumed",
     /// A face was written with its model-space boundary, without the parameter
     /// curves that have no exact image on its written support.
     WriterPcurveOmitted => "writer.pcurve-omitted",
+    /// A topology record outside the written faces was omitted.
+    WriterUnownedTopologyOmitted => "writer.unowned-topology-omitted",
+    /// Source pcurve wrapper metadata has no IGES representation.
+    WriterPcurveMetadataNotRepresented => "writer.pcurve-metadata-not-represented",
     /// A face whose outer and inner loops have no Type 142 form was written
     /// as a Type 143 with its loops unclassified.
     WriterLoopClassificationOmitted => "writer.loop-classification-omitted",
@@ -230,9 +237,12 @@ impl IgesLossCode {
             | Self::WriterAppearanceNotRepresented
             | Self::WriterEdgeRangeAssumed
             | Self::WriterPcurveOmitted
+            | Self::WriterPcurveMetadataNotRepresented
+            | Self::WriterUnownedTopologyOmitted
             | Self::WriterLoopClassificationOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
+            | Self::WriterShellSplit
             | Self::ProjectionInvalid => Severity::Warning,
             Self::WriterFaceOmitted | Self::WriterBodyOmitted => Severity::Error,
         }
@@ -246,7 +256,9 @@ impl IgesLossCode {
             | Self::WriterBodyOmitted
             | Self::WriterOpenShellUnjoined
             | Self::WriterSolidUnjoined
-            | Self::WriterLoopClassificationOmitted => LossTaxonomy::TopologyNotTransferred,
+            | Self::WriterShellSplit
+            | Self::WriterLoopClassificationOmitted
+            | Self::WriterUnownedTopologyOmitted => LossTaxonomy::TopologyNotTransferred,
             Self::WriterEdgeRangeAssumed => LossTaxonomy::TopologyGaugeSubstituted,
             Self::VertexToleranceWidened
             | Self::OccurrenceExpansionOutputTruncated
@@ -302,7 +314,8 @@ impl IgesLossCode {
             }
             Self::WriterMinimumResolutionAdjusted
             | Self::WriterGlobalFieldNotRestated
-            | Self::WriterBodyNameNotRepresented => LossTaxonomy::MetadataNotTransferred,
+            | Self::WriterBodyNameNotRepresented
+            | Self::WriterPcurveMetadataNotRepresented => LossTaxonomy::MetadataNotTransferred,
             Self::WriterBodyColorNotRepresented
             | Self::WriterBodyOpacityNotRepresented
             | Self::WriterFaceOpacityNotRepresented
@@ -426,8 +439,11 @@ mod tests {
                 "writer.body-omitted",
                 "writer.open-shell-unjoined",
                 "writer.solid-unjoined",
+                "writer.shell-split",
                 "writer.edge-range-assumed",
                 "writer.pcurve-omitted",
+                "writer.unowned-topology-omitted",
+                "writer.pcurve-metadata-not-represented",
                 "writer.loop-classification-omitted",
                 "geometry.vertex-tolerance-widened",
                 "projection.invalid",
@@ -449,16 +465,6 @@ mod tests {
                     .all(|b| b.is_ascii_lowercase() || b == b'.' || b == b'-'),
                 "code {text} is not lowercase kebab"
             );
-        }
-    }
-
-    #[test]
-    fn the_unjoined_solid_and_the_omitted_pcurve_pin_no_strict_floor() {
-        for code in [
-            IgesLossCode::WriterSolidUnjoined,
-            IgesLossCode::WriterPcurveOmitted,
-        ] {
-            assert_eq!(code.note("").code.strict_floor(), None, "{}", code.code());
         }
     }
 

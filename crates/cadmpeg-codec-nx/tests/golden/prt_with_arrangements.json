@@ -275,10 +275,12 @@
           ],
           "configurations": [
             {
+              "active_attribute_use": "nx:arrangements:active-attribute-use#0",
               "id": "nx:arrangements-1:configuration#0",
               "is_default": true,
               "name": "Model",
               "source_entry": "/Root/part/arrangements",
+              "source_index": 0,
               "source_offset": 436
             },
             {
@@ -286,6 +288,7 @@
               "is_default": false,
               "name": "Exploded",
               "source_entry": "/Root/part/arrangements",
+              "source_index": 1,
               "source_offset": 477
             }
           ],
@@ -464,6 +467,19 @@
     "source_fidelity": {
       "annotations": {
         "exactness": {
+          "nx:arrangements-1:configuration#0": {
+            "fields": {
+              "active_attribute_use": "derived",
+              "source_index": "derived"
+            },
+            "kind": "fields"
+          },
+          "nx:arrangements-1:configuration#1": {
+            "fields": {
+              "source_index": "derived"
+            },
+            "kind": "fields"
+          },
           "nx:arrangements:arrangement#0": {
             "fields": {
               "name": "derived",

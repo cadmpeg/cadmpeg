@@ -54,8 +54,7 @@ fn decode(bytes: Vec<u8>) -> EditableDecodeResult {
     )
 }
 fn assert_valid(result: &EditableDecodeResult) {
-    let validation = cadmpeg_ir::validate_neutral(result.ir(), result.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation = cadmpeg_ir::validate_neutral(result.ir()).expect("validate the neutral model");
     assert!(validation.is_ok(), "{validation:#?}");
     assert!(result.ir().native.namespace("rhino").is_some());
 }
@@ -206,27 +205,6 @@ fn a_rotated_extrusion_cap_pcurve_is_the_planar_projection_the_writer_checks() {
 }
 
 #[test]
-fn instance_pipeline_composes_nested_transforms_membership_and_analytic_conversion() {
-    crate::instances::tests::static_instance_suppresses_member_and_two_references_expand_with_distinct_ids();
-    crate::instances::tests::nested_instance_composes_parent_child_and_records_outer_to_inner_path(
-    );
-    crate::instances::tests::nil_and_duplicate_reference_ids_use_distinct_record_path_segments();
-    crate::instances::tests::instance_bakes_mesh_subd_and_normals_without_changing_subd_metadata();
-    crate::instances::tests::nonuniform_instance_converts_analytic_circle_to_exact_nurbs();
-    crate::instances::tests::transformed_procedural_instance_keeps_solved_carriers_without_dangling_references();
-}
-
-#[test]
-fn document_pipeline_composes_definitions_history_identity_attributes_and_settings() {
-    crate::instances::tests::parses_source_shaped_v5_minor_6_and_7_definition_records();
-    crate::instances::tests::parses_source_shaped_v6_v7_v8_static_and_linked_definitions();
-    crate::history::tests::scan_decodes_history_identity_dependencies_and_typed_values();
-    crate::objects::tests::identity_resolution_defers_material_and_parent_colors();
-    crate::container::tests::scans_metadata_tables_and_reports_offsets();
-    crate::settings::tests::parses_units_with_single_scale_transfer_and_legacy_order();
-}
-
-#[test]
 fn writer_pipeline_round_trips_supported_versions_and_connected_source_less_topology() {
     let mut point_ir = cadmpeg_ir::CadIr::empty();
     point_ir
@@ -234,10 +212,8 @@ fn writer_pipeline_round_trips_supported_versions_and_connected_source_less_topo
         .points
         .push(cadmpeg_ir::topology::Point::new(
             cadmpeg_ir::ids::PointId::mint("rhino:integration:point#0").expect("identity grammar"),
-            cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
-                1.25, -2.5, 3.75,
-            ))
-            .expect("a finite position is a point"),
+            cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(1.25, -2.5, 3.75))
+                .expect("a finite position is a point"),
             None,
         ));
     for version in [
@@ -1396,7 +1372,6 @@ fn native_retentions_are_charged_and_excluded_from_the_decoded_census() {
 
     // The hatch loop curve is a real neutral carrier even though the fill is not.
     assert!(!result.ir().geometry.curves.is_empty());
-    assert!(result.ir().model.features.is_empty());
     for kind in ["hatch", "polyedge_reference"] {
         crate::test_support::native_feature(result.ir(), kind);
     }
@@ -1465,15 +1440,19 @@ fn a_dimension_states_what_it_measures_and_how_it_is_drawn() {
     let text_point = [2.0, 3.0];
     let result = decode(dimension_archive([0; 16], Some(text_point)));
     assert_eq!(result.ir().model.pmi.len(), 2);
-    assert!(result.ir().model.parameters.is_empty());
-    assert!(result.ir().model.features.is_empty());
 
     let record = &result
         .ir()
         .native_unknowns("rhino")
         .expect("required invariant")[0];
     for annotation in &result.ir().model.pmi {
-        assert_eq!(annotation.native_ref.as_deref(), Some(record.id.as_str()));
+        assert_eq!(
+            annotation
+                .native_ref
+                .as_ref()
+                .map(cadmpeg_ir::ids::Identity::as_str),
+            Some(record.id.as_str())
+        );
         assert!(record
             .links
             .iter()
@@ -1682,8 +1661,8 @@ fn decode_counts(path: &Path) -> Option<(u64, usize, usize)> {
             eprintln!("  {}: {}", loss.code, loss.message);
         }
     }
-    let validation = cadmpeg_ir::validate_neutral(decoded.ir(), decoded.report().losses.clone())
-        .expect("validate the neutral model");
+    let validation =
+        cadmpeg_ir::validate_neutral(decoded.ir()).expect("validate the neutral model");
     assert!(
         validation.findings.iter().all(|finding| !matches!(
             finding.severity,
@@ -1812,7 +1791,7 @@ fn opennurbs_object_walk_and_transfer_floor() {
             .push(cadmpeg_ir::topology::Point::new(
                 cadmpeg_ir::ids::PointId::mint("integration:writer:point#0")
                     .expect("identity grammar"),
-                cadmpeg_ir::features::geometry::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
+                cadmpeg_ir::units::FinitePoint3::new(cadmpeg_ir::math::Point3::new(
                     1.25, -2.5, 3.75,
                 ))
                 .expect("a finite position is a point"),

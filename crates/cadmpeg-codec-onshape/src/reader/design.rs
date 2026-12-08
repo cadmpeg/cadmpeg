@@ -17,8 +17,8 @@ use cadmpeg_core::text::NonBlankString;
 use cadmpeg_core::CodecError;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::feature::{Feature, FeatureOperation};
-use cadmpeg_ir::design::options::NativeOptions;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
+use cadmpeg_ir::design::options::{BodyForm, NativeOptions};
 use cadmpeg_ir::ids::BodyId;
 use cadmpeg_ir::products::{ExternalDocument, ProductDefinition, Storage};
 use cadmpeg_ir::report::loss::LossNote;
@@ -83,6 +83,7 @@ pub(super) struct Source<'a> {
     quantities: BTreeMap<&'static str, f64>,
     pub(super) legacy: Option<Legacy>,
     pub(super) parameters: Vec<Parameter>,
+    pub(super) dependencies: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// The feature records of a Part Studio, in history order.
@@ -94,6 +95,16 @@ pub(super) struct Sources<'a> {
 }
 
 impl<'a> Source<'a> {
+    fn producer(&self, key: &str, selected: &str) -> Option<FeatureId> {
+        let owners = self.dependencies.get(key)?;
+        let value = owners.get(selected).or_else(|| {
+            let mut values = owners.values();
+            let first = values.next()?;
+            values.all(|other| other == first).then_some(first)
+        })?;
+        FeatureId::mint(super::id("feature", value)).ok()
+    }
+
     pub(super) fn read(
         id: String,
         name: &str,
@@ -114,6 +125,7 @@ impl<'a> Source<'a> {
             quantities: BTreeMap::new(),
             legacy: None,
             parameters: Vec::new(),
+            dependencies: BTreeMap::new(),
         };
         for &(key, _, dimension) in quantity_roles(record) {
             let Ok(row) = features::parameter(record, key) else {
@@ -147,11 +159,29 @@ impl<'a> Source<'a> {
                     "extrude"
                         | "revolve"
                         | "sweep"
+                        | "loft"
                         | "fillet"
                         | "chamfer"
                         | "shell"
                         | "hole"
                         | "booleanBodies"
+                        | "split"
+                        | "splitPart"
+                        | "deleteFace"
+                        | "linearPattern"
+                        | "circularPattern"
+                        | "deleteBodies"
+                        | "transform"
+                        | "mirror"
+                        | "thicken"
+                        | "draft"
+                        | "rib"
+                        | "enclose"
+                        | "offsetSurface"
+                        | "extendSurface"
+                        | "fill"
+                        | "boundarySurface"
+                        | "ruledSurface"
                 )
             )
     }
@@ -256,7 +286,7 @@ impl<'a> Source<'a> {
 type QuantityRole = (&'static str, &'static str, expression::Dimension);
 
 fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
-    use expression::Dimension::{Angle, Length, Scalar};
+    use expression::Dimension::{Angle, Count, Length, Scalar};
     match record.get("featureType").and_then(Value::as_str) {
         Some("extrude") => &[
             ("depth", "AlongDistance", Length),
@@ -297,7 +327,27 @@ fn quantity_roles(record: &Value) -> &'static [QuantityRole] {
             ("holeDepth", "Depth", Length),
             ("tipAngle", "TipAngle", Angle),
         ],
+        Some("linearPattern") => &[
+            ("distance", "Distance", Length),
+            ("distanceTwo", "SecondDistance", Length),
+            ("instanceCount", "Count", Count),
+            ("instanceCountTwo", "SecondCount", Count),
+        ],
+        Some("circularPattern") => &[("angle", "Angle", Angle), ("instanceCount", "Count", Count)],
+        Some("transform") => &[
+            ("dx", "TranslationX", Length),
+            ("dy", "TranslationY", Length),
+            ("dz", "TranslationZ", Length),
+            ("angle", "AlongAngle", Angle),
+        ],
+        Some("thicken") => &[
+            ("thickness", "MidplaneThickness", Length),
+            ("thickness1", "FirstWallThickness", Length),
+            ("thickness2", "SecondWallThickness", Length),
+        ],
         Some("shell") => &[("thickness", "Thickness", Length)],
+        Some("offsetSurface") => &[("offset", "OffsetDistance", Length)],
+        Some("extendSurface") => &[("extendDistance", "ExtendDistance", Length)],
         Some("sweep") => &[
             ("angle", "TwistAngle", Angle),
             ("turns", "TwistTurns", Scalar),
@@ -366,6 +416,12 @@ impl Source<'_> {
                 features::tapped_standard(self.record)
                     && features::tap_through(self.record) != Ok(true)
             }
+            (Some("transform"), "dx" | "dy" | "dz") => {
+                tag("transformType") == Some("TRANSLATION_3D")
+            }
+            (Some("transform"), "angle") => tag("transformType") == Some("ROTATION"),
+            (Some("thicken"), "thickness") => flag("midplane"),
+            (Some("thicken"), "thickness1" | "thickness2") => !flag("midplane"),
             (Some("sweep"), "scaleFactor") => flag("hasScale"),
             (Some("sweep"), "turns" | "angle" | "pitch") => {
                 flag("hasTwist")
@@ -383,7 +439,7 @@ impl Source<'_> {
 
     pub(super) fn prepare_quantities(&mut self, history: &History) -> Reading<()> {
         let native = super::text(self.record, "featureId")?;
-        let owner = parameter::owner(native)?;
+        parameter::owner(native)?;
         for &(key, role, dimension) in quantity_roles(self.record) {
             if features::parameter(self.record, key).is_err() || !self.quantity_active(key) {
                 continue;
@@ -398,15 +454,9 @@ impl Source<'_> {
                 } else {
                     role
                 };
-            if let Some(parameter) = features::formula(
-                self.record,
-                self.ordinal,
-                key,
-                role,
-                dimension,
-                history,
-                history.owned(Some(&owner)),
-            )? {
+            if let Some(parameter) =
+                features::formula(self.record, self.ordinal, key, role, dimension, history)?
+            {
                 self.parameters.push(parameter);
             }
         }
@@ -446,7 +496,7 @@ pub(super) fn project(
     let malformed = |reason: String| CodecError::malformed(reason);
     super::reserve_history(&mut ir.design.features, sources.features.len())
         .map_err(CodecError::from)?;
-    let sketched = sketches::project(ctx, ir, inputs)?;
+    let sketched = sketches::project(ctx, ir, inputs, sources)?;
     for (constraint, reason) in &sketched.native {
         note(
             notes,
@@ -468,7 +518,7 @@ pub(super) fn project(
         .iter()
         .map(|entity| (entity.id.as_str(), entity.sketch.as_str()))
         .collect();
-    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::features::ParameterId> = history
+    let owned: BTreeMap<(&str, &str), &cadmpeg_ir::design::ids::ParameterId> = history
         .parameters
         .iter()
         .chain(
@@ -488,6 +538,7 @@ pub(super) fn project(
     let arrangements = cadmpeg_ir::design::regions::Arrangements::default();
     let mut designed = Vec::with_capacity(sources.features.len());
     let mut preceding = BTreeSet::new();
+    let mut seeds = BTreeSet::new();
     for source in &sources.features {
         let name = source.name.as_str();
         let feature = FeatureId::mint(source.id.as_str())
@@ -496,6 +547,7 @@ pub(super) fn project(
             sketches: &stated_sketches,
             entities: &stated_entities,
             preceding: &preceding,
+            seeds: &seeds,
             owned: &owned,
             curves: &ir.design.sketch_entities,
             arrangements: &arrangements,
@@ -511,6 +563,11 @@ pub(super) fn project(
                     ..
                 }),
             ) => source.states(operation, *control),
+            (Ok((FeatureOperation::Revolve(revolve), _)), Some(legacy))
+                if OnshapeLossCode::HistoryNotSupported.matches(&legacy.note) =>
+            {
+                matches!(revolve.output.body, Some(BodyForm::Sheet))
+            }
             _ => false,
         };
         if let Some(legacy) = legacy.filter(|_| !restated) {
@@ -564,6 +621,9 @@ pub(super) fn project(
         }
         if let FeatureOperation::Sketch(sketch) = &operation {
             preceding.insert(sketch.as_str().to_owned());
+        }
+        if projected && source.suppressed != Some(true) {
+            seeds.insert(source.id.clone());
         }
         let typed_operation = !matches!(
             operation,

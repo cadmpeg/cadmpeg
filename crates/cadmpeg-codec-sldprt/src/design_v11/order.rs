@@ -12,7 +12,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use cadmpeg_ir::design::container::Folder;
-use cadmpeg_ir::features::FeatureId;
+use cadmpeg_ir::design::ids::FeatureId;
 use cadmpeg_ir::report::loss::LossNote;
 
 use super::tree::Timeline;
@@ -40,11 +40,7 @@ pub(super) fn regeneration_order<'a>(
         .filter_map(|&index| slots[index].take())
         .collect();
     let mut dropped = Vec::new();
-    let folders = std::mem::take(&mut timeline.folders)
-        .into_iter()
-        .zip(std::mem::take(&mut timeline.folder_records))
-        .zip(std::mem::take(&mut timeline.folder_children));
-    for ((folder, record), children) in folders {
+    for folder in std::mem::take(&mut timeline.folders) {
         match run(&folder, &position) {
             Some((first, last)) => {
                 timeline.folders.push(Folder {
@@ -52,8 +48,6 @@ pub(super) fn regeneration_order<'a>(
                     last,
                     ..folder
                 });
-                timeline.folder_records.push(record);
-                timeline.folder_children.push(children);
             }
             None => dropped.push(folder.name.unwrap_or_default()),
         }

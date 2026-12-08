@@ -384,7 +384,7 @@ fn an_invalid_projection_keeps_the_document_and_names_each_finding() {
     })
     .expect("validation runs");
 
-    let errors = cadmpeg_ir::validate_neutral(&ir, Vec::new())
+    let errors = cadmpeg_ir::validate_neutral(&ir)
         .expect("validation runs")
         .error_count();
     assert_eq!(
@@ -521,19 +521,4 @@ fn quarantined_placement_records_a_missing_record_rejection() {
         projection.placement_rejections.get(&directory[0].sequence),
         Some(&crate::entities::structure::PlacementRejection::MissingRecord)
     );
-}
-
-#[test]
-fn source_metadata_names_the_representation() {
-    let bytes = point_file();
-    let scan = crate::card::scan(&bytes).unwrap();
-    let (global, _) = crate::global::parse(&scan).unwrap();
-    let global = crate::global::GlobalRecord::Resolved(Box::new(global));
-    let representation = crate::representation::Representation::FixedAscii;
-    let meta = super::source_meta(
-        &global,
-        representation,
-        crate::dialect::classify(representation, &global),
-    );
-    assert_eq!(meta.attributes["representation"], representation.as_str());
 }

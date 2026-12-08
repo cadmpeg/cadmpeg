@@ -23,8 +23,12 @@
 //! one of the two branches is not something the source declared.
 //!
 //! `swVersion` is the axis. It is not in the container header: it is an
-//! attribute of a `swSolidWorks` XML payload extracted after the scan, and it
-//! selects the dialect row, whose [`SldprtDialect::form_code_padding`] method owns the byte width of
+//! attribute of a `swSolidWorks` XML payload extracted after the scan. A
+//! document's `_MO_VERSION_<n>` section names also supply version tokens. The
+//! envelope takes precedence. Without an envelope, tokens that select one
+//! usable row supply that row. Disagreements are reported with their sources.
+//! The selected row's
+//! [`SldprtDialect::form_code_padding`] method owns the byte width of
 //! the feature-operation form-code padding — four bytes below 12000, eight at
 //! 12000 and above. That padding shifts every feature-operation read, so the
 //! boundary is B1.
@@ -103,6 +107,13 @@ pub(crate) const TARGETS: &[TargetDescriptor] = &[TargetDescriptor {
 /// number.
 const DECLARED_SW_VERSION: &str = "sw_version";
 
+/// Key of the version number the `_MO_VERSION_<n>` section names state, in
+/// [`DialectMatch::declared`].
+///
+/// Present when the storage tokens select one usable row. The envelope takes
+/// precedence over this value.
+const DECLARED_STORAGE_VERSION: &str = "storage_version";
+
 /// One row of `crates/cadmpeg-registry/docs/dialects.toml` under the `sldprt` namespace.
 ///
 /// Three rows, and the classification is total over them: the two grammar
@@ -141,7 +152,7 @@ impl LayerClassification {
                 .filter_map(|matched| dialect_loss(matched, &self.unread_envelopes)),
         );
         for loss in &self.losses {
-            losses.push(SldprtLossCode::DialectLayerCollision.note(loss.message.clone()));
+            losses.push(loss.clone());
         }
     }
 }
@@ -178,11 +189,17 @@ pub(crate) fn classify_layers(scan: &ContainerScan<'_>) -> Result<LayerClassific
         }
     }
     let declaration = crate::container::declared_sw_version(scan);
-    let host = SldprtDialect::from_declaration(declaration);
-    let mut layers = DialectLayers::of(host.matched(declaration));
+    let storage = crate::container::storage_sw_version(scan);
+    let host = SldprtDialect::from_declaration(declaration.or_else(|| {
+        crate::container::solidworks_envelope(scan)
+            .is_none()
+            .then_some(storage)
+            .flatten()
+    }));
+    let mut layers = DialectLayers::of(host.matched(declaration, storage));
     let extra =
         cadmpeg_parasolid::extra_layers(kernels, crate::SldprtCodec::VERIFIED_PARASOLID_GRAMMARS);
-    let mut losses = Vec::new();
+    let mut losses = storage_disagreements(scan);
     for message in cadmpeg_parasolid::push_extras(&mut layers, extra) {
         losses.push(SldprtLossCode::DialectLayerCollision.note(message));
     }
@@ -233,15 +250,22 @@ impl SldprtDialect {
     /// classification bug and the report can never disagree.
     #[cfg(test)]
     pub(crate) fn classify(sw_version: Option<&str>) -> DialectMatch {
-        Self::from_declaration(sw_version).matched(sw_version)
+        Self::from_declaration(sw_version).matched(sw_version, None)
     }
 
-    /// Build the wire identity for this typed row and its source declaration.
-    fn matched(self, sw_version: Option<&str>) -> DialectMatch {
+    /// Build the wire identity for this typed row, the `swVersion` declaration
+    /// and the version number the `_MO_VERSION_<n>` section names state.
+    fn matched(self, sw_version: Option<&str>, storage_version: Option<&str>) -> DialectMatch {
         let mut declared = BTreeMap::new();
         if let Some(value) = sw_version {
             declared.insert(
                 cadmpeg_core::nonblank_const!(DECLARED_SW_VERSION),
+                value.to_owned(),
+            );
+        }
+        if let Some(value) = storage_version {
+            declared.insert(
+                cadmpeg_core::nonblank_const!(DECLARED_STORAGE_VERSION),
                 value.to_owned(),
             );
         }
@@ -258,8 +282,36 @@ impl SldprtDialect {
     /// declaration has one extraction and one report location.
     #[cfg(test)]
     fn classify_scan(scan: &ContainerScan<'_>) -> DialectMatch {
-        Self::classify(crate::container::declared_sw_version(scan))
+        let declaration = crate::container::declared_sw_version(scan);
+        let storage = crate::container::storage_sw_version(scan);
+        Self::from_declaration(declaration.or_else(|| {
+            crate::container::solidworks_envelope(scan)
+                .is_none()
+                .then_some(storage)
+                .flatten()
+        }))
+        .matched(declaration, storage)
     }
+}
+
+fn storage_disagreements(scan: &ContainerScan<'_>) -> Vec<LossNote> {
+    let versions = crate::container::storage_sw_versions(scan);
+    let mut losses = Vec::new();
+    for (index, (name, version)) in versions.iter().enumerate() {
+        for (other_name, other_version) in &versions[..index] {
+            if version != other_version {
+                losses.push(SldprtLossCode::SourceDialectUnverified.note(format!(
+                    "storage name {name:?} declares {version}, which disagrees with {other_name:?} declaring {other_version}")));
+            }
+        }
+        if let Some(declaration) = crate::container::declared_sw_version(scan) {
+            if *version != declaration {
+                losses.push(SldprtLossCode::SourceDialectUnverified.note(format!(
+                    "storage name {name:?} declares {version}, which disagrees with swSolidWorks swVersion {declaration:?}; swVersion takes precedence")));
+            }
+        }
+    }
+    losses
 }
 
 /// The given-up sections that can hold the `swSolidWorks` envelope: every
@@ -284,14 +336,19 @@ fn unread_envelopes(scan: &ContainerScan<'_>) -> Vec<String> {
     sections
 }
 
-/// The dialect-unverified loss for a classified layer. `unread_envelopes`
-/// names the given-up sections that can hold the `swSolidWorks` envelope.
-///
-/// `None` exactly when `matched.admission` is [`Admission::Admitted`], because
-/// this reads that field rather than reclassifying. The biconditional the
-/// decode policy requires is therefore structural: the note charged and the
-/// admission reported come from one value, not from two authors agreeing.
+/// Report an unchecked identity or a storage-based layout assumption.
 fn dialect_loss(matched: &DialectMatch, unread_envelopes: &[String]) -> Option<LossNote> {
+    if matched.format() == FORMAT && !unread_envelopes.is_empty() {
+        if let Some(version) = matched
+            .declared()
+            .get(DECLARED_STORAGE_VERSION)
+            .filter(|_| !matched.declared().contains_key(DECLARED_SW_VERSION))
+        {
+            return Some(SldprtLossCode::SourceDialectUnverified.note(format!(
+                "the _MO_VERSION_<n> storage-name source supplies version {version}; the given-up section(s) {} can hold a different swSolidWorks swVersion declaration. The {} row is retained as an assumption.",
+                unread_envelopes.join(", "), matched.dialect())));
+        }
+    }
     match matched.admission() {
         Admission::Admitted | Admission::Refused => None,
         Admission::Unverified { .. } | Admission::Residual => {

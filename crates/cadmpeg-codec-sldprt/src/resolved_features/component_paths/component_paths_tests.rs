@@ -1,8 +1,8 @@
 //! Tests for the `component_paths` module.
 
 use super::{
-    component_path_feature, component_path_features, component_path_input_features,
-    component_path_terminal_feature, surface_selection_producer_features, ComponentPathEnd,
+    component_path_features, component_path_input_features, component_path_terminal_feature,
+    surface_selection_producer_features,
 };
 use crate::records::FeatureSource;
 use crate::records::{Feature, FeatureInputComponentPathEntry};
@@ -90,25 +90,6 @@ fn component_path_type_identities_name_ordered_features() {
         ),
         Some("other".into())
     );
-
-    let owner = feature("mirror", "44");
-    mixed.push(FeatureInputComponentPathEntry {
-        instance: None,
-        type_signature: {
-            let mut signature = [0; 12];
-            signature[4..8].copy_from_slice(&44u32.to_le_bytes());
-            signature.into()
-        },
-        local_id: Some(9),
-    });
-    let producer = feature("producer", "42");
-    let other = feature("other", "43");
-    let history = [&producer, &other, &owner];
-    let (component, preceding) =
-        component_path_feature(&mixed, &history, "mirror", ComponentPathEnd::Trailing)
-            .expect("required invariant");
-    assert_eq!(preceding.id, "other");
-    assert_eq!(component.local_id, Some(1));
 
     let mut prior = feature("prior", "42");
     prior.ordinal = 3;
