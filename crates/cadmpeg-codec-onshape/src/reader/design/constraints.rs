@@ -15,8 +15,8 @@ use cadmpeg_ir::design::construction::ScalarDimension;
 use cadmpeg_ir::design::dimension::Dimension;
 use cadmpeg_ir::design::ids::{SketchConstraintId, SketchEntityId, SketchId};
 use cadmpeg_ir::design::ops::sketch::{
-    AngleOperands, DefiningRole, EntityDefinition, EntityRole, Operand, Planar, PlanarCurve,
-    RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
+    AngleOperands, DefiningRole, DistanceAxis, EntityDefinition, EntityRole, Operand, Planar,
+    PlanarCurve, RadialMeasure, SketchConstraint, SketchEntity, SketchRelation,
 };
 use cadmpeg_ir::design::options::NativeOptions;
 use cadmpeg_ir::design::selection::PrincipalEntity;
@@ -371,14 +371,24 @@ fn relation(
                 }
             }
         }
+        Relation::UnsupportedDistance => {
+            return Err("the distance carrier or direction has no exact design relation")
+        }
         Relation::Distance {
+            axis,
             first,
             second,
             value,
         } => SketchRelation::Distance {
             a: points.operand(first)?,
             b: points.operand(second)?,
-            along: None,
+            along: axis.map(|horizontal| {
+                if horizontal {
+                    DistanceAxis::Horizontal
+                } else {
+                    DistanceAxis::Vertical
+                }
+            }),
             doubled: None,
             value: Dimension::Parameter(value.clone()),
         },
@@ -391,6 +401,16 @@ fn relation(
             sector: None,
             value: Dimension::Parameter(value.clone()),
         },
+        Relation::Radius { of, .. } | Relation::Diameter { of, .. }
+            if !points.curves.get(of.as_str()).is_some_and(|entity| {
+                matches!(
+                    entity.definition,
+                    EntityDefinition::Free(PlanarCurve::Circle { .. } | PlanarCurve::Arc { .. })
+                )
+            }) =>
+        {
+            return Err("a radial measure requires a circular curve")
+        }
         Relation::Radius { of, value } => SketchRelation::Radial {
             of: points.curve(of)?,
             measure: RadialMeasure::Radius,
