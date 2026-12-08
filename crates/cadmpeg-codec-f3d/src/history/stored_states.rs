@@ -109,6 +109,9 @@ pub(crate) struct StateRecords {
     pub(crate) unknowns: Vec<UnknownRecord>,
     /// What the admission of its records leaves unstated.
     pub(crate) notes: Vec<Note>,
+    /// The helix records of the state's graph whose axis the decode states
+    /// because they store the zero vector.
+    pub(crate) helix_axes_assumed: usize,
     /// The number of the records among those the read decodes, the head
     /// first.
     pub(crate) sequence: u64,
@@ -671,6 +674,7 @@ impl StateDecoder<'_> {
         kept: &[BodyId],
         sequence: u64,
     ) -> Result<Result<StateRecords, String>, CodecError> {
+        let helix_axes_assumed = asm.stats.helix_axes_assumed;
         let mut brep = Brep::from_asm(asm)?;
         brep.retain_bodies(ctx, kept)?;
         if let Some(namespace) = self.blob.namespace {
@@ -695,6 +699,7 @@ impl StateDecoder<'_> {
                 records: scratch.geometry,
                 unknowns,
                 notes,
+                helix_axes_assumed,
                 sequence,
                 dirty: None,
             })),

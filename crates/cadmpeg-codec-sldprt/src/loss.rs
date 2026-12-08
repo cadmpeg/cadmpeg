@@ -372,16 +372,16 @@ pub(crate) enum SldprtLossCode {
     ContainerNoncanonical,
     /// Preserved source image required for a byte-exact write was unavailable.
     SourcePreservedImageUnavailable,
-    /// The document carries no usable `swVersion`, so no declared identity was
-    /// verified.
+    /// The source dialect identity is not verified.
     ///
-    /// Charged exactly when the primary-layer [`crate::dialect`] match is
-    /// `Admission::Residual`, from the same predicate that decides the
-    /// admission. A residual `unknown` row is the absence of a declared
-    /// identity, and admission verifies a declared identity, so the pair
-    /// (`sldprt:unknown`, `Admitted`) is unreachable: a part that declares
-    /// nothing must be distinguishable from one whose declaration was
-    /// verified.
+    /// Charged when the primary-layer [`crate::dialect`] match is
+    /// `Admission::Residual` (no usable declared identity); when a row
+    /// selected from `_MO_VERSION_<n>` storage names is retained while a
+    /// given-up section can hold a different `swVersion` declaration; and once
+    /// for each storage-name version that disagrees with another storage name
+    /// or with `swVersion`. A residual `unknown` row is the absence of a
+    /// declared identity, so the pair (`sldprt:unknown`, `Admitted`) is
+    /// unreachable.
     SourceDialectUnverified,
     /// An embedded Parasolid schema has no declared grammar and was recovered as residual.
     KernelDialectUnverified,
@@ -497,9 +497,6 @@ pub(crate) enum SldprtLossCode {
     /// not transferred: the document is absent, its section gives no decoded
     /// body, or its section shares a name with another.
     AssemblyVirtualComponentsNotTransferred,
-    /// Suppressed component instances, and the instances below them, are
-    /// omitted from the occurrence tree.
-    AssemblySuppressedComponentsOmitted,
     /// A component instance has no valid identity, placement, or component
     /// model; the instance is omitted.
     AssemblyPlacementUnresolved,
@@ -885,7 +882,6 @@ impl SldprtLossCode {
             Self::AssemblyVirtualComponentsNotTransferred => {
                 "assembly.virtual-components-not-transferred"
             }
-            Self::AssemblySuppressedComponentsOmitted => "assembly.suppressed-components-omitted",
             Self::AssemblyPlacementUnresolved => "assembly.placement-unresolved",
             Self::AssemblyConfigurationsNotTransferred => "assembly.configurations-not-transferred",
             Self::AssemblyEmbeddedDocumentsNotTransferred => {
@@ -1173,7 +1169,6 @@ impl SldprtLossCode {
             Self::AssemblyStructureNotTransferred => Severity::Blocking,
             Self::AssemblyPlacementUnresolved => Severity::Error,
             Self::AssemblyComponentsExternal
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyDocumentLinkNative
             | Self::AssemblyBomExclusionNotTransferred
@@ -1254,7 +1249,6 @@ impl SldprtLossCode {
             | Self::AssemblyMatesNotTransferred
             | Self::AssemblyMateUnread
             | Self::AssemblyMateFlipAssumed
-            | Self::AssemblySuppressedComponentsOmitted
             | Self::AssemblyPlacementUnresolved
             | Self::AssemblyConfigurationsNotTransferred
             | Self::AssemblyBomExclusionNotTransferred => {
@@ -1789,7 +1783,6 @@ mod tests {
                 "assembly.mate-flip-assumed",
                 "assembly.components-external",
                 "assembly.virtual-components-not-transferred",
-                "assembly.suppressed-components-omitted",
                 "assembly.placement-unresolved",
                 "assembly.configurations-not-transferred",
                 "assembly.embedded-documents-not-transferred",

@@ -30,10 +30,12 @@ pub(super) struct Target {
 }
 
 /// The native records that the records of a stored state leave undecoded,
-/// and what their admission leaves unstated.
+/// what their admission leaves unstated, and the helix axes its decode
+/// states.
 pub(super) struct Source {
     pub(super) unknowns: Vec<UnknownRecord>,
     pub(super) notes: Vec<Note>,
+    pub(super) helix_axes_assumed: usize,
 }
 
 /// The step of a history into one of its targets.
@@ -268,6 +270,7 @@ impl<'c> Stepper<'c> {
         Source {
             unknowns: state.unknowns.clone(),
             notes: state.notes.clone(),
+            helix_axes_assumed: state.helix_axes_assumed,
         }
     }
 
