@@ -57,6 +57,8 @@ cadmpeg_ir::loss_codes! {
 pub(crate) enum CatiaLossCode {
     /// The storage layout matched no declared dialect's structural invariants.
     SourceDialectUnverified,
+    /// Container document kind is not a `.CATPart` (`CATProduct`, `CGR`, `CATShape`, or `CATDrawing`).
+    SourceNonPartDocumentKind,
     /// A decode route refused source records and then transferred no model, so
     /// the decode continued to the next route or to the metadata fallback.
     SourceRouteFellThrough,
@@ -259,6 +261,7 @@ impl CatiaLossCode {
             Self::TopologyStandardSearchBounded => "topology.standard-search-bounded",
             Self::TopologyPlanarBoundaryBounded => "topology.planar-boundary-bounded",
             Self::SourceDialectUnverified => "source.dialect-unverified",
+            Self::SourceNonPartDocumentKind => "source.non-part-document-kind",
             Self::SourceRouteFellThrough => "source.route-fell-through",
             Self::SourceAnnotationCollision => "source.annotation-identity-collision",
             Self::SourceCatalogScanBounded => "source.catalog-scan-bounded",
@@ -414,6 +417,7 @@ impl CatiaLossCode {
             Self::SourceRouteFellThrough
             | Self::SourceAnnotationCollision
             | Self::SourceCatalogScanBounded
+            | Self::SourceNonPartDocumentKind
             | Self::SourceAllocationBackwardDeltaInferred
             | Self::TopologySheetComponentsInferred
             | Self::HistoryParameterLiteralAssumed
@@ -547,6 +551,7 @@ mod tests {
             codes,
             [
                 "source.dialect-unverified",
+                "source.non-part-document-kind",
                 "source.route-fell-through",
                 "source.annotation-identity-collision",
                 "source.catalog-scan-bounded",
