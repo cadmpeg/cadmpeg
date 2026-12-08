@@ -65,6 +65,13 @@ fn millimetres(dimension: Option<&Dimension<cadmpeg_ir::scalar::PositiveLength>>
     value.get()
 }
 
+fn radius_millimetres(dimension: Option<&Dimension<cadmpeg_ir::scalar::NonNegativeLength>>) -> f64 {
+    let Some(Dimension::Literal(value)) = dimension else {
+        panic!("expected a literal length");
+    };
+    value.get()
+}
+
 #[test]
 fn full_edge_flange_states_its_fields() {
     let result = decode(&[FlangeSpec::default()]);
@@ -79,7 +86,7 @@ fn full_edge_flange_states_its_fields() {
     };
     assert!((angle.get() - std::f64::consts::FRAC_PI_2).abs() <= EPS_VALUE);
     assert_eq!(flange.width, Some(FlangeWidth::Full));
-    assert!((millimetres(flange.bend.radius.as_ref()) - 3.0).abs() <= EPS_VALUE);
+    assert!((radius_millimetres(flange.bend.radius.as_ref()) - 3.0).abs() <= EPS_VALUE);
     assert_eq!(flange.bend.radius_side, Some(RadiusSide::Inside));
     assert!(flange.bend.relief.is_none());
     assert_eq!(flange.position, Some(BendPosition::MaterialInside));
@@ -119,7 +126,7 @@ fn centred_partial_width_shifts_the_later_slots() {
     let Some(FlangeWidth::Centered { width }) = &flange.width else {
         panic!("expected a centred width");
     };
-    let Dimension::Literal(width) = width else {
+    let Some(Dimension::Literal(width)) = width else {
         panic!("expected a literal width");
     };
     assert!((width.get() - 20.0).abs() <= EPS_VALUE);
@@ -135,8 +142,8 @@ fn centred_partial_width_shifts_the_later_slots() {
 /// The setbacks of the width of a flange, in millimetres.
 fn setbacks(result: &DecodeResult) -> (f64, f64) {
     let Some(FlangeWidth::FromEnds {
-        first: Dimension::Literal(first),
-        second: Dimension::Literal(second),
+        first: Some(Dimension::Literal(first)),
+        second: Some(Dimension::Literal(second)),
     }) = &flange(result, 0).width
     else {
         panic!("expected setbacks from both ends");
@@ -228,8 +235,8 @@ fn from_ends_extent_states_the_setbacks_and_shifts_the_relief_type() {
     }]);
     let flange = flange(&result, 0);
     let Some(FlangeWidth::FromEnds {
-        first: Dimension::Literal(first),
-        second: Dimension::Literal(second),
+        first: Some(Dimension::Literal(first)),
+        second: Some(Dimension::Literal(second)),
     }) = &flange.width
     else {
         panic!("expected setbacks from both ends");
@@ -253,8 +260,8 @@ fn from_ends_extent_keeps_the_start_and_end_slots_apart() {
         ..FlangeSpec::default()
     }]);
     let Some(FlangeWidth::FromEnds {
-        first: Dimension::Literal(first),
-        second: Dimension::Literal(second),
+        first: Some(Dimension::Literal(first)),
+        second: Some(Dimension::Literal(second)),
     }) = &flange(&result, 0).width
     else {
         panic!("expected setbacks from both ends");
@@ -308,7 +315,7 @@ fn radius_without_a_relation_overrides_the_rule() {
         radius_bound: false,
         ..FlangeSpec::default()
     }]);
-    assert!((millimetres(flange(&result, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
+    assert!((radius_millimetres(flange(&result, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
     let options = &sheet_metal(&result, 0).native_options;
     assert_eq!(options.len(), 1);
     let (key, value) = options.iter().next().unwrap();
@@ -439,5 +446,5 @@ fn values_bound_to_document_variables_follow_the_rule() {
         }],
         &rule(),
     );
-    assert!((millimetres(flange(&own, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
+    assert!((radius_millimetres(flange(&own, 0).bend.radius.as_ref()) - 2.0).abs() <= EPS_VALUE);
 }
