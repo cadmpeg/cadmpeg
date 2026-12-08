@@ -190,14 +190,20 @@ have exactly one owner, with zero views named by two sheet lists.
 Per-sheet view counts are 1 + 1 and 3 + 3 for two-sheet groups, and
 1 and 3 for one-sheet groups.
 
-**Need.** Save one model with explicit, unequal model-axis extents. Keep the
-sheet position and scale fixed. Save separate front, top, right and isometric
-orientations of the same base view; record the orientation and view-kind codes
-separately. Compare the full view bodies, including the second numeric block,
-and each same-cluster object selected by a view-body reference. Identify a
-nonidentity orthonormal frame and its reference path. Save an oblique orientation
-with a known model x axis to select the matrix order and normal sign. Switch
-only the projection angle and compare the same records. For derived views,
-record the parent reference separately from the model reference. Resolve
-cross-cluster references with explicit ambiguity counts if same-cluster targets
-do not contain the frame.
+**Need.** Build one asymmetric model with unequal model-axis extents and a
+marked positive x axis. Keep the model, sheet, view label, sheet position,
+scale and projection angle fixed. Change only the base-view orientation control
+through front, top, right and isometric, then save a known oblique orientation.
+Record the selected orientation separately from the builder view-type code;
+record sheet-reference order and object-reference order separately. Repeat the
+front save without an edit to separate save changes from orientation changes.
+Compare the complete view bodies after the placement block and resolve each
+candidate reference by scope, cluster, object class and body offset. A unit
+vector pair must occupy separate fields, have zero dot product and change with
+the orientation control. A principal front frame and the known oblique x axis
+must select matrix order and view-normal sign. Follow references from candidate
+targets and resolve cross-cluster candidates with explicit ambiguity counts
+when direct same-cluster targets do not select a frame. Keep overlapping byte
+windows separate from vector fields. Switch only the projection-angle control
+and compare the same records. For derived views, record the parent reference
+separately from the model reference.
