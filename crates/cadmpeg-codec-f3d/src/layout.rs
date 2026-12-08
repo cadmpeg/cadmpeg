@@ -892,6 +892,34 @@ pub(crate) mod chamfer_set_equal {
     pub(crate) const SCOPE_REFERENCE: usize = 72;
 }
 
+/// Byte offsets for the `chamfer_set_equal_face_group` record.
+///
+/// Spec §3.1. Record length 93 B.
+pub(crate) mod chamfer_set_equal_face_group {
+    /// Record length in bytes. Spec §3.1.
+    pub(crate) const LEN: usize = 93;
+    /// Offset of `tangent_chain` (`u8`). Spec §3.1.
+    pub(crate) const TANGENT_CHAIN: usize = 21;
+    /// Offset of `distance_owner_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const DISTANCE_OWNER_REFERENCE: usize = 24;
+    /// Offset of `spec_kind` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SPEC_KIND: usize = 36;
+    /// Stated value of `spec_kind` (`u32`). Spec §3.1.
+    pub(crate) const SPEC_KIND_VALUE: u32 = 0x0000_0001;
+    /// Offset of `edge_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const EDGE_GROUP_REFERENCE: usize = 40;
+    /// Offset of `face_group_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const FACE_GROUP_REFERENCE: usize = 51;
+    /// Offset of `set_number` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const SET_NUMBER: usize = 63;
+    /// Offset of `fixed_byte` (`u8`). Spec §3.1.
+    pub(crate) const FIXED_BYTE: usize = 67;
+    /// Offset of `auxiliary_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const AUXILIARY_REFERENCE: usize = 70;
+    /// Offset of `scope_reference` (`bytes[11]`). Spec §3.1.
+    pub(crate) const SCOPE_REFERENCE: usize = 82;
+}
+
 /// Byte offsets for the `chamfer_set_two_distances` record.
 ///
 /// Spec §3.1. Record length 93 B.
@@ -5169,6 +5197,22 @@ pub(crate) mod current_extrude_shape_target_extent_prefix {
     pub(crate) const ZERO_SEPARATOR: usize = 4;
     /// Offset of `first_side_extent` (`u32`, little-endian). Spec §3.1.
     pub(crate) const FIRST_SIDE_EXTENT: usize = 5;
+}
+
+/// Byte offsets for the `current_extrude_wall_block` record.
+///
+/// Spec §3.1. Record length 9 B.
+///
+/// ```text
+/// Offsets are relative to the u32 measurement word of a current reference-aware Extrude. The first side's nullable wall slot follows at offset 9, then the second side's u32 wall location and nullable wall slot.
+/// ```
+pub(crate) mod current_extrude_wall_block {
+    /// Offset of `measurement` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const MEASUREMENT: usize = 0;
+    /// Offset of `thin` (`u8`). Spec §3.1.
+    pub(crate) const THIN: usize = 4;
+    /// Offset of `first_location` (`u32`, little-endian). Spec §3.1.
+    pub(crate) const FIRST_LOCATION: usize = 5;
 }
 
 /// Byte offsets for the `sketch_extrude_boolean_scope_frame` record.

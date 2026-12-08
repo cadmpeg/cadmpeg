@@ -439,11 +439,17 @@ pub(super) fn project(
         let operation = operation(ctx, &mut source, losses)?;
         if let Some(operation) = &operation {
             let mut selected = exactness::selected(operation, read.groups(scope))?;
-            if matches!(operation, FeatureOperation::Extrude(_))
-                && source.unstated.contains(&"the wall thickness")
-            {
-                selected.native.remove("f3d:Side1WallThickness");
-                selected.native.remove("f3d:Side2WallThickness");
+            if let FeatureOperation::Extrude(extrude) = operation {
+                if source.unstated.contains(&"the wall thickness") {
+                    selected.native.remove("f3d:Side1WallThickness");
+                    selected.native.remove("f3d:Side2WallThickness");
+                    if matches!(
+                        &extrude.output.body,
+                        Some(BodyForm::Thin(wall)) if matches!(wall.thickness, Thickness::Native(_))
+                    ) {
+                        selected.native.remove("output");
+                    }
+                }
             }
             if selected.omitted {
                 source.unread.push("the entities that a group selects");
@@ -612,7 +618,9 @@ fn operation(
         DesignScopePayload::Move(Some(stored)) => Some(bodies::move_bodies(stored, source)),
         DesignScopePayload::Modify(Some(stored)) => Some(bodies::modify(stored, source)),
         DesignScopePayload::Align(Some(stored)) => bodies::align(stored, source),
-        DesignScopePayload::MoveFace(Some(stored)) => Some(bodies::move_faces(stored, source)),
+        DesignScopePayload::MoveFace(Some(stored)) => {
+            Some(super::move_faces::move_faces(Some(stored), source))
+        }
         DesignScopePayload::Scale(Some(stored)) => Some(bodies::scale(stored, source)),
         DesignScopePayload::RemoveBody => Some(bodies::remove_bodies(source)),
         DesignScopePayload::OffsetFaces(stored) => {
@@ -915,36 +923,31 @@ fn split(
     }))
 }
 
-/// The tool that `group` selects: the plane of its one construction plane, else
-/// its members. The stored choice to extend the tool does not change a split by
-/// a plane, so there it is a source setting.
+/// The tool that `group` selects: the plane of its one datum or principal
+/// entity, else its members. The stored choice to extend the tool does not
+/// change a split by a plane, so there it is a source setting.
 fn split_tool(
     group: &DesignConstructionOperandGroup,
     extend: Option<bool>,
     source_settings: &mut NativeOptions,
     source: &mut Source<'_>,
 ) -> SplitTool {
-    use cadmpeg_ir::design::selection::PickTarget;
     const OPERAND: &str = "the splitting tool";
     let picks = source.read.members(source.scope, group);
-    if let [Picked {
-        target: PickTarget::Datum { .. },
-        ..
-    }] = picks.as_slice()
-    {
+    if let Some(plane) = plane_tool(&picks, source, OPERAND) {
         if let Some(extend) = extend {
             source_settings.insert(
                 cadmpeg_ir::codec_name!("f3d:extend_splitting_tool"),
                 NativeOption::Bool(Dimension::Literal(extend)),
             );
         }
-        return SplitTool::Plane(Box::new(construction(
-            vec![input(
-                source.selection(picks, OPERAND),
-                Some((Subject::Whole, Relation::Coincident)),
-            )],
-            None,
-        )));
+        return plane;
+    }
+    if let Some(reason) = unresolved_split_tool(&picks) {
+        source.assume(
+            F3dLossCode::FeatureSplitToolFaceUnresolved,
+            format_args!("tool group {}: {reason}", group.record_index),
+        );
     }
     SplitTool::Geometry {
         tools: source.selection(picks, OPERAND),
@@ -956,6 +959,54 @@ fn split_tool(
             }
         }),
     }
+}
+
+/// The plane of a tool that picks one datum or principal entity alone.
+pub(super) fn plane_tool(
+    picks: &[Picked],
+    source: &mut Source<'_>,
+    operand: &'static str,
+) -> Option<SplitTool> {
+    use cadmpeg_ir::design::selection::PickTarget;
+    let [Picked {
+        target: PickTarget::Datum { .. } | PickTarget::Principal { .. },
+        ..
+    }] = picks
+    else {
+        return None;
+    };
+    Some(SplitTool::Plane(Box::new(construction(
+        vec![input(
+            source.selection(picks.to_vec(), operand),
+            Some((Subject::Whole, Relation::Coincident)),
+        )],
+        None,
+    ))))
+}
+
+/// Why the splitting tool that `picks` select does not state its surface: a
+/// member selects a Sketch curve (DR-1075), or names no face, Work Plane or
+/// Sketch curve.
+fn unresolved_split_tool(picks: &[Picked]) -> Option<String> {
+    use cadmpeg_ir::design::selection::{NativeOwner, PickTarget};
+    let count =
+        |test: fn(&PickTarget) -> bool| picks.iter().filter(|pick| test(&pick.target)).count();
+    let curves = count(|target| {
+        matches!(
+            target,
+            PickTarget::SketchEntity(_)
+                | PickTarget::Native {
+                    within: Some(NativeOwner::Sketch(_)),
+                }
+        )
+    });
+    if curves > 0 {
+        return Some(format!(
+            "{curves} member(s) select a Sketch curve, which names no face and no Work Plane, and the surface that the split cuts with is not read (DR-1075)"
+        ));
+    }
+    let unnamed = count(|target| matches!(target, PickTarget::Native { within: None }));
+    (unnamed > 0).then(|| format!("{unnamed} member(s) name no face, Work Plane or Sketch curve"))
 }
 
 /// A split of bodies stores its tool group before its target group.

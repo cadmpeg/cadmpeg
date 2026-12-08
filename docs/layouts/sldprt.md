@@ -3002,9 +3002,22 @@ Parsed by:
 | 32 | 24 | `direction` | `f64[3]` | little | spec | the unit axis direction at tail offset `+32` |
 | 56 | 1 | `zero` | `bytes[1]` | little | spec | one zero byte at tail offset `+56` · value `[0]` |
 
-Cross-checked against code:
+## `revolution_line_reference_addressed_prefix`
 
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs` — The three-handle addressed prefix also applies to moCompRefAxis_c references.
+Spec §2 · layout: byte offsets · size: 32 B
+
+Offsets begin at the end of the three handles; the axis tail follows at +32.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/axes.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 4 | `zero_word` | `bytes[4]` | little | spec | a zero u32 at +0 · value `[0, 0, 0, 0]` |
+| 4 | 4 | `address` | `u32` | little | spec | a nonzero stream address at +4 |
+| 8 | 12 | `zero_run` | `bytes[12]` | little | spec | twelve zero bytes at +8 · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
+| 20 | 4 | `marker` | `bytes[4]` | little | spec | four `ff` bytes at +20 · value `[255, 255, 255, 255]` |
+| 24 | 8 | `zero_scalar` | `bytes[8]` | little | spec | a zero f64 at +24 · value `[0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `blend_options_block`
 
@@ -3498,7 +3511,8 @@ Parsed by:
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
 | 0 | 2 | `alignment` | `u16` | little | spec | the u16 alignment |
-| 2 | 3 | `marker` | `bytes[3]` | n/a | spec | the bytes `01 00 00` · value `[1, 0, 0]` |
+| 2 | 1 | `flag` | `u8` | little | spec | the u8 flag, `1` or `0` |
+| 3 | 2 | `zero_pair` | `bytes[2]` | n/a | spec | two zero bytes · value `[0, 0]` |
 | 5 | 4 | `count` | `u32` | little | spec | the u32 operand count |
 | 9 | 4 | `zero` | `u32` | little | spec | a u32 zero. The first operand follows the head · value `0` |
 
@@ -3518,6 +3532,21 @@ Parsed by:
 Unstated regions:
 
 - `0..22` (22 B): The name tail head, as in mate_name_tail, and bytes with no stated field.
+
+## `mate_side_mark`
+
+Spec §11.3 · layout: byte offsets · size: 20 B
+
+Offsets are from the marker.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mates/sides.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 2 | `marker` | `bytes[2]` | n/a | spec | a 2-byte marker |
+| 2 | 2 | `two` | `u16` | little | spec | the bytes `02 00` · value `2` |
+| 4 | 16 | `zero` | `bytes[16]` | n/a | spec | 16 zero bytes · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]` |
 
 ## `mate_concentric_tail`
 
@@ -4918,80 +4947,34 @@ Unstated regions:
 - `8..20` (12 B): Twelve bytes.
 - `32..36` (4 B): Four bytes.
 
-## `split_surface_prefix`
+## `draft_addressed_face_reference`
 
-Spec §Split surface-reference prefix · layout: byte offsets · size: 64 B
-
-Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+Spec §2 · layout: byte offsets · size: 128 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 60 | 2 | `count` | `u16` | little | spec | word-60 position |
-| 62 | 2 | `first_reference_token` | `u16` | little | derived | The first reference follows the u16 count. |
+| 0 | 63 | `common_prefix` | `bytes[63]` | little | spec | Bytes +0 through +62 match the plane-reference prefix |
+| 63 | 20 | `zero` | `bytes[20]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 83 | 4 | `address` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 87 | 1 | `zero_tail` | `u8` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 88 | 2 | `instance_token` | `u16` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 90 | 20 | `selection_header` | `bytes[20]` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
+| 110 | 16 | `component_marker` | `bytes[16]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 126 | 2 | `marker_tail` | `u16` | little | spec | The fields at +88 through +127 match the plane-reference fields at +72 through +111 |
 
-Unstated regions:
+## `draft_addressed_normal_frame`
 
-- `0..60` (60 B): Common feature-block tail fields.
-
-## `split_surface_wide_prefix`
-
-Spec §Split surface-reference prefix · layout: byte offsets · size: 68 B
-
-Offsets start at the common tail marker.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
+Spec §2 · layout: byte offsets · size: 128 B
 
 | Offset | Size | Field | Type | Endian | Src | Meaning |
 | -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 60 | 4 | `padding` | `u32` | little | spec | four zero bytes before the count · value `0` |
-| 64 | 2 | `count` | `u16` | little | derived | The narrow count position plus the four-byte zero word. |
-| 66 | 2 | `first_reference_token` | `u16` | little | derived | The first reference follows the u16 count. |
-
-Unstated regions:
-
-- `0..60` (60 B): Common feature-block tail fields.
-
-## `split_first_surface_identity_short`
-
-Spec §Split surface-reference prefix · layout: byte offsets · size: 26 B
-
-The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `word` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 2 | 2 | `fr_class_token` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 4 | 2 | `producer_token` | `u16` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 6 | 4 | `feature_id` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 10 | 4 | `stamp` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 14 | 4 | `own_word_0` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 18 | 4 | `own_word_1` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-| 22 | 4 | `own_word_2` | `u32` | little | derived | Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes. |
-
-## `split_first_simple_surface_identity_short`
-
-Spec §Split surface-reference prefix · layout: byte offsets · size: 18 B
-
-The short moFR and producer-reference form, with one own identity word.
-
-Parsed by:
-- `crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs`
-
-| Offset | Size | Field | Type | Endian | Src | Meaning |
-| -----: | ---: | ----- | ---- | ------ | --- | ------- |
-| 0 | 2 | `word` | `u16` | little | derived | The shared short frame precedes the one identity word. |
-| 2 | 2 | `fr_class_token` | `u16` | little | derived | The shared short frame precedes the one identity word. |
-| 4 | 2 | `producer_token` | `u16` | little | derived | The shared short frame precedes the one identity word. |
-| 6 | 4 | `feature_id` | `u32` | little | derived | The shared short frame precedes the one identity word. |
-| 10 | 4 | `stamp` | `u32` | little | derived | The shared short frame precedes the one identity word. |
-| 14 | 4 | `own_word_0` | `u32` | little | derived | The shared short frame precedes the one identity word. |
+| 0 | 24 | `common_prefix` | `bytes[24]` | little | spec | Its fields through +23 match the 120-byte declared neutral frame |
+| 24 | 4 | `zero` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 28 | 4 | `sentinel` | `u32` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 32 | 32 | `bounds` | `f64[4]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 64 | 24 | `origin` | `f64[3]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 88 | 24 | `normal` | `f64[3]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
+| 112 | 16 | `zero_tail` | `bytes[16]` | little | spec | An addressed Draft face-reference prefix has 128 bytes |
 
 ## `from_end_spec_stamped_start`
 
@@ -5536,6 +5519,49 @@ Parsed by:
 | 28 | 16 | `suffix` | `bytes[16]` | little | spec | The `moSplitBody_c` single-input head · value `[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]` |
 | 44 | 18 | `state` | `bytes[18]` | little | spec | The `moSplitBody_c` single-input head |
 | 62 | 4 | `end_word` | `u32` | little | spec | The `moSplitBody_c` single-input head · value `1` |
+
+## `component_mirror_plane`
+
+Spec §11.7 · layout: byte offsets · size: 153 B
+
+The form with the flag 1.
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/assembly/mirror.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 0 | 24 | `point` | `f64[3]` | little | spec | a point (three f64) |
+| 24 | 24 | `normal` | `f64[3]` | little | spec | a unit normal (three f64) |
+| 48 | 1 | `flag` | `u8` | n/a | spec | a flag byte |
+| 49 | 72 | `rotation` | `f64[9]` | little | spec | three rows of a rotation (nine f64) |
+| 121 | 24 | `translation` | `f64[3]` | little | spec | a translation (three f64) |
+| 145 | 8 | `scale` | `f64` | little | spec | a frame, and f64 `1` |
+
+## `sketch_block_instance`
+
+Spec §2 · layout: byte offsets · size: 256 B
+
+Parsed by:
+- `crates/cadmpeg-codec-sldprt/src/resolved_features/reference_geometry.rs`
+
+| Offset | Size | Field | Type | Endian | Src | Meaning |
+| -----: | ---: | ----- | ---- | ------ | --- | ------- |
+| 48 | 8 | `unit` | `f64` | little | spec | f64 `1` at marker +48 |
+| 56 | 8 | `zero` | `bytes[8]` | little | spec | eight zero bytes at marker +56 |
+| 64 | 72 | `axes` | `f64[9]` | little | spec | Nine f64 values at marker +64 |
+| 136 | 4 | `identity` | `u32` | little | spec | The u32 at marker +136 |
+| 140 | 4 | `padding` | `bytes[4]` | little | spec | the four bytes at marker +140 are padding with no defined value |
+| 144 | 24 | `origin` | `f64[3]` | little | spec | Three f64 values at marker +144 |
+| 168 | 8 | `scale` | `f64` | little | spec | The f64 at marker +168 |
+| 176 | 8 | `mirror` | `u64` | little | spec | The u64 at marker +176 |
+| 184 | 24 | `centre` | `f64[3]` | little | spec | Three f64 triples at marker +184, +208, and +232 |
+| 208 | 24 | `maximum` | `f64[3]` | little | spec | Three f64 triples at marker +184, +208, and +232 |
+| 232 | 24 | `minimum` | `f64[3]` | little | spec | Three f64 triples at marker +184, +208, and +232 |
+
+Unstated regions:
+
+- `0..48` (48 B): Sketch-marker prefix and header.
 
 ## Not tabulated
 

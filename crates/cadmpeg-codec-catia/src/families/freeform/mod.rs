@@ -43,6 +43,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 mod owned_patch;
 mod parameter_cache;
 mod rolling_ball_patch;
+#[cfg(test)]
+mod standard_carriers_tests;
 
 use crate::assemble::{
     annotate, insert_unresolved_carrier_loss, link_payload_carriers, neutral_model_is_admissible,
@@ -2435,6 +2437,59 @@ pub(super) fn append_freeform_surface_pools(
 
 type ConsolidatedCarrierKey = (usize, Option<u64>);
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RevolutionChart {
+    pub(super) v0: f64,
+    pub(super) v1: f64,
+    pub(super) span: f64,
+    pub(super) segments: usize,
+}
+
+impl RevolutionChart {
+    pub(super) fn map_v(self, v: f64) -> f64 {
+        let v_span = self.v1 - self.v0;
+        if !v.is_finite() || v_span <= 0.0 || self.segments == 0 {
+            return v;
+        }
+        let seg_count_f = match self.segments {
+            1 => 1.0,
+            2 => 2.0,
+            3 => 3.0,
+            _ => 4.0,
+        };
+        let seg_v = v_span / seg_count_f;
+        let seg_angle = self.span / seg_count_f;
+        let half = 0.5 * seg_angle;
+        let tan_quarter = (0.5 * half).tan();
+        if !tan_quarter.is_finite() || tan_quarter.abs() <= f64::EPSILON {
+            return v;
+        }
+        let mut seg_f = match self.segments {
+            1 => 0.0,
+            2 => 1.0,
+            3 => 2.0,
+            _ => 3.0,
+        };
+        for candidate in 0..self.segments {
+            let cand_f = match candidate {
+                0 => 0.0,
+                1 => 1.0,
+                2 => 2.0,
+                _ => 3.0,
+            };
+            if v < self.v0 + (cand_f + 1.0) * seg_v {
+                seg_f = cand_f;
+                break;
+            }
+        }
+        let seg_start = self.v0 + seg_f * seg_v;
+        let frac = (v - seg_start) / seg_v;
+        let delta = (frac - 0.5) * seg_angle;
+        let warped_frac = 0.5 * (1.0 + (0.5 * delta).tan() / tan_quarter);
+        seg_start + warped_frac * seg_v
+    }
+}
+
 enum ConsolidatedCarrierChart<'a> {
     Identity,
     Cylinder {
@@ -2449,6 +2504,7 @@ enum ConsolidatedCarrierChart<'a> {
     Torus {
         torus: &'a crate::families::b2::records::B2Torus,
     },
+    Revolution(RevolutionChart),
     /// Plane isometry carrying a stored chart onto a target plane's chart.
     Rigid {
         /// Row-major linear part.
@@ -2488,6 +2544,7 @@ impl ConsolidatedCarrierChart<'_> {
                 (v - cone.slant_range.lower()) * cone.half_angle.get().cos(),
             ],
             Self::Torus { torus } => [u / torus.major_scale.get(), v / torus.minor_scale.get()],
+            Self::Revolution(rev) => [u, rev.map_v(v)],
             Self::Rigid { linear, offset } => [
                 linear[0][0] * u + linear[0][1] * v + offset[0],
                 linear[1][0] * u + linear[1][1] * v + offset[1],
@@ -2497,7 +2554,7 @@ impl ConsolidatedCarrierChart<'_> {
 
     fn derivative(&self, [u, v]: [f64; 2]) -> [f64; 2] {
         match self {
-            Self::Identity => [u, v],
+            Self::Identity | Self::Revolution(_) => [u, v],
             Self::Cylinder { radius } => [u / radius, v],
             Self::Sphere { radius } => [u / radius, v / radius],
             Self::Cone { cone } => [
@@ -5530,15 +5587,6 @@ mod tests {
     }
 
     #[test]
-    fn b2_line_profile_stream_yields_one_line_profile() {
-        let bytes = crate::test_support::test_b2::b2_line_profile_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let service = consolidated_line_profiles(&bytes, &records)
-            .expect("compute the consolidated line profiles");
-        assert_eq!(service.len(), 1);
-    }
-
-    #[test]
     fn a5_surface_pool_appends_one_surface() {
         let bytes = crate::test_support::test_a5a8::a5_surface_stream();
         let records = crate::wire::records::consolidated_records(&bytes);
@@ -5625,15 +5673,6 @@ mod tests {
         });
         let indexed = standard_carrier_surface_ids(&ir);
         assert_eq!(indexed.get(&0x1234), Some(&None));
-    }
-
-    #[test]
-    fn b2_revolution_stream_resolves_one_revolution() {
-        let bytes = crate::test_support::test_b2::b2_resolved_revolution_stream();
-        let records = crate::wire::records::consolidated_records(&bytes);
-        let resolved =
-            crate::families::b2::records::b2_resolved_revolutions_from_records(&bytes, &records);
-        assert_eq!(resolved.len(), 1);
     }
 
     #[test]

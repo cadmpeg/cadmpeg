@@ -871,7 +871,7 @@ A declared `moLineRef_w` variant stores the source cell at declaration offset `+
 
 A three-handle declared variant stores the source cell at declaration offset `+100`, followed by a zero u32, a nonzero variant u32, u32 value `1`, a zero u32, a nonzero stream address, 12 zero bytes, and three `c7 cf ff ff` handle words. One record layout stores a zero u32 after the handles and ten little-endian f64 values at declaration offset `+164`, three zero values and the tail. Another stores a zero u32, a nonzero stream address, 12 zero bytes, and `ff ff ff ff` after the handles, followed by eight little-endian f64 values at declaration offset `+184`.
 
-The three-handle addressed prefix also follows an `moCompRefAxis_c` reference. Relative to the end of the handles, it stores a zero u32 at +0, a nonzero stream address at +4, twelve zero bytes at +8, four `ff` bytes at +20, and a zero f64 at +24. The axis tail starts at +32. The reference source identifies an axis feature, independently of the profile source.
+A three-handle addressed prefix stores, relative to the end of the handles, a zero u32 at +0, a nonzero stream address at +4, twelve zero bytes at +8, four `ff` bytes at +20, and a zero f64 at +24. The axis tail starts at +32.
 
 An extended two-handle variant stores the source cell at declaration offset `+64`, followed by a zero u32, a nonzero variant u32, u32 value `1`, a zero u32, a nonzero stream address, 12 zero bytes, and two `c7 cf ff ff` handle words. Ten little-endian f64 values at declaration offset `+120` store three zero values and the tail.
 
@@ -1115,9 +1115,9 @@ A sketch-block definition stores reusable planar geometry in its local `(u, v)` 
 
 A block sequence holds two `sgSketch` objects. The first follows the definition's name and holds the definition's records. The second holds the owning profile's own records; it follows the first, inside the stream interval of the definition or of a later instance object of the sequence. An `sgSketch` object written by class token is the token, a u32, two zero bytes, and its records, each led by two u32 cells. The first marker after the definition's name opens the definition's `sgSketch`; the next marker led at marker −16 by the same class token and at marker −10 by two zero bytes opens the profile's. Every marker from there to the end of the sequence belongs to the profile, and an instance object holds no `sgSketch` of its own. The profile's plane reference follows its `sgSketch`.
 
-The profile's `sgSketch` is followed by one sketch-block instance record for each instance of the sequence. An instance record has the sketch-marker prefix, f64 `1` at marker +48, eight zero bytes at marker +56, and the object identifier of its instance as the u32 at marker −4. Nine f64 values at marker +64 are three rows: the images of the definition's `u` axis, `v` axis, and normal in the owning sketch. The first two rows are orthonormal and have a zero third component. The third row is `(0, 0, d)`, where `d` is the determinant of the in-plane components of the first two rows, `1` or `−1`. The u32 at marker +136 is `1` when the three rows are the identity and `0` otherwise; the u32 at marker +140 is `0`. Three f64 values at marker +144 are the image of the definition's origin in metres, with a zero third component. The f64 at marker +168 is the scale `1`. The u64 at marker +176 is `1` when `d` is `−1`, a mirrored instance, and `0` otherwise. Three f64 triples at marker +184, +208, and +232 are the centre, the maximum corner, and the minimum corner of the instance's bounding box in the owning sketch; the centre is the mean of the two corners.
+The profile's `sgSketch` is followed by one sketch-block instance record for each instance of the sequence. The record lies in the stream that holds that `sgSketch`, which is the `Config-N-ResolvedFeatures` stream or the numeric `Config-N` stream. An instance record has the sketch-marker prefix, f64 `1` at marker +48, eight zero bytes at marker +56, and the object identifier of its instance as the u32 at marker −4. Nine f64 values at marker +64 are three rows: the images of the definition's `u` axis, `v` axis, and normal in the owning sketch. The first two rows are orthonormal and have a zero third component. The third row is `(0, 0, d)`, where `d` is the determinant of the in-plane components of the first two rows, `1` or `−1`. The u32 at marker +136 is `1` when the three rows are the identity and `0` otherwise; the four bytes at marker +140 are padding with no defined value. Three f64 values at marker +144 are the image of the definition's origin in metres, with a zero third component. The f64 at marker +168 is the instance scale `s`; it is positive, and an instance whose scale is not a positive finite value has no placement. The u64 at marker +176 is `1` when `d` is `−1`, a mirrored instance, and `0` otherwise. Three f64 triples at marker +184, +208, and +232 are the centre, the maximum corner, and the minimum corner of the instance's bounding box in the owning sketch; the centre is the mean of the two corners.
 
-An instance maps a definition point `(u, v)` to `origin + u · u_axis + v · v_axis` in the owning sketch's coordinates. The placement transform is that map with the third row as its normal column, so a mirrored instance is a half turn about an in-plane axis. A mirrored copy of an arc sweeps counter-clockwise from the image of the definition arc's end to the image of its start. When the owning profile has its own sketch, each instance adds its copies of the definition's entities that have neutral geometry, and of the profile chains those copies complete, to that sketch, in that sketch's plane. An instance with no resolved definition or placement adds none. The dimension and reference records that follow the profile's `sgSketch` in the sequence belong to the profile.
+An instance maps a definition point `(u, v)` to `origin + s · (u · u_axis + v · v_axis)` in the owning sketch's coordinates. The placement transform is that map with `s` times the third row as its normal column, so a mirrored instance is a half turn about an in-plane axis. A mirrored copy of an arc sweeps counter-clockwise from the image of the definition arc's end to the image of its start. When the owning profile has its own sketch, each instance adds its copies of the definition's entities that have neutral geometry, and of the profile chains those copies complete, to that sketch, in that sketch's plane. An instance with no resolved definition or placement adds none. The dimension and reference records that follow the profile's `sgSketch` in the sequence belong to the profile.
 
 The inline extrusion operation trailer establishes the extrusion object family independently of its class token. This applies when a repeated token is shared by more than one declared extrusion class.
 
@@ -1176,6 +1176,10 @@ A Draft feature-input interval uses the lane-scoped `moPlaneRef_w` token for its
 The first complete plane-reference record in the interval identifies the neutral plane. Later complete records identify the drafted faces; semantically identical component paths denote one face. The component vector uses the count-minus-one, count-minus-two, or mixed-entry forms defined for duplicated component-vector records. An odd cell count can also encode `N` mixed entries interleaved with `N−1` u32 path-slot words; in that form, `cell_count = 2N−1`. A declared neutral-plane Draft has a 120-byte addressed frame between its complete neutral-plane reference and the following plane-reference record. Its fields are the handle pair `c7 cf ff ff c7 cf ff ff` at +0, u32 zero at +8, nonzero u32 address at +12, eight zero bytes at +16, four f64 bounds `[-1,+1,+1,-1]` at +24, finite plane origin in metres at +56, signed unit plane normal at +80, and sixteen zero bytes at +104. All scalar fields are little-endian. The auxiliary triple at +129 in an extended enclosing body does not replace this normal. Missing, repeated, truncated, or malformed frames leave this direction unresolved. The stored normal alone does not identify an independent pull reversal, an unflipped neutral-plane orientation, or an outward flag.
 
 The other direction-frame layouts are separate from the declared neutral-plane frame. The frame starts with `c7 cf ff ff c7 cf ff ff`, u32 zero, a nonzero u32 address, and eight zero bytes. Twelve finite f64 LE values occupy offsets +24 through +119. In the 120-byte aligned form, the xyz pull-direction unit vector is the final three values at +96, +104, and +112. In the 153-byte extended form, the aligned direction slots are not a unit vector, nine zero bytes occupy +120 through +128, and an unaligned xyz unit vector occupies +129, +137, and +145. Missing, repeated, non-unit, or lane-disagreeing direction frames leave the native pull direction unresolved. Explicit Keywords face selections and direction take precedence over these feature-input operands.
+
+An addressed Draft face-reference prefix has 128 bytes. Bytes +0 through +62 match the plane-reference prefix. Twenty zero bytes at +63 precede a nonzero u32 LE address at +83 and a zero byte at +87. The fields at +88 through +127 match the plane-reference fields at +72 through +111. The first wrapper can declare its component-face class inline. The following wrappers use tagged class references. The component paths retain the face of each wrapper independently of their class tokens. A component path shared with a surface selection carries that selection's face-identity hop. The component instances, type signatures, and local identifiers identify the shared path.
+
+The addressed normal frame has 128 bytes. Its fields through +23 match the 120-byte declared neutral frame. Four zero bytes at +24 and four `ff` bytes at +28 precede the four bounds at +32, finite origin at +64, signed unit normal at +88, and sixteen zero bytes at +112. A complete frame between the first and second wrappers supplies the pull direction.
 
 A compact parting-line Draft uses direct duplicated component-vector records without a plane-reference wrapper. The 30-byte fixed prefix starts 12 bytes before the duplicated marker: a bounded u32 LE cell field in `1..65`, a component-vector selector whose byte 1 is `02` for the parting-tool selection or `03` for a drafted-face selection, whose byte 0 is a lane-specific subtype, and whose final two bytes are zero, a u32 LE selector, the 16-byte duplicated component marker, and a u16 LE zero tail. Each selection contains one or more mixed component paths. The exact eight-byte `ff ff ff ff 00 00 00 00` separator terminates each path. The shortest complete mixed path ending at that separator is one path; a separator followed by no component terminates the selection. One parting-tool record precedes the addressed pull-direction frame. The drafted-face records follow that frame. A complete compact parting-line Draft sets the parting-tool faces, drafted faces, pull direction, and angle. It leaves the neutral plane unresolved and has no outward operand.
 
@@ -1453,7 +1457,7 @@ The name in a token is the name the manager resolved. It can differ from the lin
 
 A complete native-class roster selects one feature-manager allocation layout. The current layout has `moDocsFolder_c`, `moCommentsFolder_c`, `moSolidBodyFolder_c`, and `moSurfaceBodyFolder_c` at source IDs `7`, `8`, `9`, and `10`. The legacy layout has `moOriginProfileFeature_c`, `moSurfaceBodyFolder_c`, `moSolidBodyFolder_c`, `moDocsFolder_c`, and `moCommentsFolder_c` at source IDs `6`, `9`, `10`, `12`, and `13`. The default-frame layouts have `moDetailCabinet_c`, three `moRefPlane_c` records, and `moOriginProfileFeature_c` at source IDs `1` through `5`. One default-frame layout has classless light nodes at `6`, `7`, and `8`. Another also has `moSolidBodyFolder_c` and `moSurfaceBodyFolder_c` at `7` and `8`, with classless light nodes at `6`, `10`, `11`, and `12`. The origin-at-six layout has `moDetailCabinet_c` at `1`, three `moRefPlane_c` records at `3`, `4`, and `5`, `moOriginProfileFeature_c` at `6`, and classless light nodes at `2`, `7`, and `8`. A layout is valid only when exactly one complete roster matches.
 
-Within the current layout, classless `Feature` source ID `6` is the lights-and-cameras container, `12` is an ambient light, and `13`, `14`, and `15` are directional lights. Within the legacy and origin-at-six layouts, source ID `2` is the lights-and-cameras container, `7` is an ambient light, and `8` is a directional light. Within the default-frame light layout, source IDs `6`, `7`, and `8` have those roles. Within the folders-at-seven layout, source ID `6` is the lights-and-cameras container, `10` is an ambient light, and `11` and `12` are directional lights. Another classless or scene-class light with the same nonempty native kind as the layout's unique ambient-light or first directional-light node has that node's role. A classless payload-free `Feature` at source ID `-1` is the sheet-metal node. A classless `Feature` with an empty name and no payload is the exploded-views container.
+Within the current layout, classless `Feature` source ID `6` is the lights-and-cameras container, `12` is an ambient light, and `13`, `14`, and `15` are directional lights. Within the legacy and origin-at-six layouts, source ID `2` is the lights-and-cameras container, `7` is an ambient light, and `8` is a directional light. Within the default-frame light layout, source IDs `6`, `7`, and `8` have those roles. Within the folders-at-seven layout, source ID `6` is the lights-and-cameras container, `10` is an ambient light, and `11` and `12` are directional lights. Another classless or scene-class light with the same nonempty native kind as the layout's unique ambient-light or first directional-light node has that node's role. A classless payload-free `Feature` whose source identifier a DisplayLists scene-class declaration of a light class binds (§8) has that class and the light role of its tree node, whatever its source identifier and whatever the layout, also when no roster matches; the design layer reads that class as the feature-input reads it. Within a matched layout, a classless payload-free `Feature` at source ID `-1` is the sheet-metal node, and a classless `Feature` with an empty name and no payload is the exploded-views container.
 
 `moConstraintCoincLineParallelPlaneRefplaneData_c`, `moConstraintPerpPlnTanOneCylinderRefplaneData_c`, and `moFacePtRefPlnData_c` store a 97-byte constructed reference-plane frame immediately after the class name. `moFixedRefPlnData_c` uses the same 97-byte extent and either the pairwise-orthogonal form or the repeated-normal form. `moDefaultRefPlnData_c` and `moConstraintPrllPlnTanOneCylinderRefplaneData_c` store the 81-byte minimal frame at the same position. `moFaceRefPlnData_c` stores either 97-byte form or the 81-byte form. `moPerLinePtRefPlnData_c` stores either the 121-byte matrix frame below or the 81-byte frame. Three f64 values at offsets `+0`, `+8`, and `+16` store xyz origin coordinates in metres. Three f64 values at `+24`, `+32`, and `+40` store the unit normal. Byte `+48` is `1` in the 97-byte frame. In the pairwise-orthogonal form, unit in-plane u- and v-axes occupy the unaligned f64 triples at `+49`, `+57`, `+65` and `+73`, `+81`, `+89`; the three basis vectors are pairwise orthogonal. In the repeated-normal form, exactly one of those two triples is a unit vector orthogonal to the normal and the other is codirectional or antiparallel to the normal; the orthogonal triple is the plane u-axis. The 81-byte frame has byte `0` at `+48`, the negated origin as three f64 at `+49`, `+57`, and `+65`, and f64 `1` at `+73`; its normal is `(0, 0, 1)` and its plane u-axis is `(1, 0, 0)`. The frame belongs to the immediately preceding feature object and precedes the next feature object.
 
@@ -1895,7 +1899,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 
 | Class | Own bytes |
 | --- | --- |
-| `moDocsFolder_c`, `moCommentsFolder_c`, `moEqnFolder_c`, `moSensorFolder_c`, `moNotesAreaFtrFolder_c`, `moConfigTableFolder_c`, `moRefAxisFtrFolder_c`, `moMateReferenceGroupFolder_c`, `moFoldUpDownSketchFolder_c` | none |
+| `moDocsFolder_c`, `moCommentsFolder_c`, `moEqnFolder_c`, `moSensorFolder_c`, `moNotesAreaFtrFolder_c`, `moConfigTableFolder_c`, `moRefAxisFtrFolder_c`, `moMateReferenceGroupFolder_c`, `moFoldUpDownSketchFolder_c`, `moMateGroup_c` | none |
 | `moSurfaceBodyFolder_c`, `moFeatSurfaceBodyFolder_c`, `moFeatSolidBodyFolder_c` | twelve zero bytes; ten zero bytes in a file whose `swVersion` is below 10000 |
 | `moSolidBodyFolder_c` | twelve zero bytes (ten zero bytes in a file whose `swVersion` is below 10000), then a reference to an object already written, or nothing when the next object is written in place |
 | `moInkMarkupFolder_c` | a reference to an object already written, or nothing when the next object is written in place |
@@ -1903,6 +1907,7 @@ After the feature-object block and its u32 `0`, a folder class writes these byte
 | `moHistoryFolder_c` | a little-endian u16 count, then that many `moHistoryFeatItemData_c` or `moHistoryCompItemData_c` objects |
 | `moFavoriteFolder_c` | little-endian u32 `0` and u32 `1` |
 | `moSelectionSetFolder_c` | little-endian u16 `0` and u32 `1` |
+| `moLiveSectionFolder_c` | little-endian u32 `1` (open item EV-45) |
 
 `moFeatSurfaceBodyFolder_c` has the same surface-bodies tree role as `moSurfaceBodyFolder_c`.
 
@@ -2060,7 +2065,7 @@ The parameter classes `moLengthParameter_c`, `moAngleParameter_c`, `moIntegerPar
 
 A `moLengthParameter_c`, `moAngleParameter_c` or `moScalerParameter_c` object writes its named-object header, little-endian u16 `0`, its little-endian f64 value and a trailer; a `moIntegerParameter_c` writes a little-endian u32 value in place of the f64. The trailer is a zero byte, an object pointer to the parameter's `moDimTolerance_c` (a null pointer, two zero bytes, when it has none), the little-endian u32 object identifier, and 28 more bytes, among them a little-endian u16 operand count at identifier +24 and a little-endian u32 role at identifier +26 (`0` driving, `1` display); in files of `swVersion` 18000 and above one more byte precedes the count. A parameter with no tolerance has a 35-byte trailer with its identifier at trailer +3. That many operand objects follow the trailer; §2's 12-byte operand cells are these objects, each a class tag and a 10-byte handle body.
 
-A `moDetailCabinet_c` object writes, after its feature-object block, little-endian u16 `0`, two little-endian f64 and ten zero bytes. The f64 can instead be followed by two zero bytes and a little-endian u16 link word, or by that word directly. The link word is nonzero with bit 15 clear. The next object starts immediately after the link word (open item DR-1245). The selector can be u16 `1` followed by another u16 before the two f64. The tail values have no assigned parameter meaning (open item EV-105).
+A `moDetailCabinet_c` object writes, after its feature-object block, little-endian u16 `0`, two little-endian f64 and ten zero bytes, or six zero bytes in a file whose `swVersion` is below 12000. The f64 can instead be followed by two zero bytes and a little-endian u16 link word, or by that word directly. The link word is nonzero with bit 15 clear. The next object starts immediately after the link word (open item DR-1245). The selector can be u16 `1` followed by another u16 before the two f64. The tail values have no assigned parameter meaning (open item EV-105).
 
 A `moDefaultRefPlnData_c` object, written after each default reference plane, holds six little-endian f64 (a point and a normal), a flag byte, nine further f64 when the flag is `1`, four f64, a byte, four f64 (the plane's display half-extents), six bytes, two little-endian i32, a byte, three f64, little-endian u32 `1` and twelve bytes: 169 bytes, or 241 with the flag set.
 
@@ -2617,7 +2622,16 @@ Compact analytic records, `00 11` coedges, `00 12` vertex-uses, and `00 1d` poin
 `N`. The partition of the active configuration holds the document's current
 model. The partition of each other configuration holds that configuration's
 model, in a site namespace of its own (§3.2); its bodies belong to that
-configuration alone. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
+configuration alone. A body that only the partitions of configurations
+that are not active hold is never current: the evaluation of its
+configuration states it (§5.4), and where no configuration record that the
+design states joins its partition, the body and the records only it
+reaches leave the geometry, and a `config.state-unstated` loss names the
+body and its partition. A body that the design holds as an unproduced body
+of its scope stays: the root definition lists it, and a
+`design.configuration-body-unplaced` loss names it, or
+`design.configuration-state-unplaced` where the feature tree holds no
+feature. `Contents/Config-<N>-StockBodies` holds source bodies for Insert Part
 and Mirror Part features. The section name supplies the stock-body role.
 Both sections carry partition transmit headers and use independent site
 namespaces. Stock bodies remain derived-feature inputs. Configuration body
@@ -3231,7 +3245,7 @@ the face's local identifier, not the object index of a sketch segment.
 
 The local identifier of a side face of a feature that extrudes a closed polygon
 of lines joins to the profile line that sweeps it through the profile's 92-byte
-line records (§2). The records of the polygon's lines are in contour order: the
+line records (§2). In the contour-ordered form, the
 line of each record shares a corner with the line of the next record, and the
 order can run in either rotational direction. In a line record whose u32 at
 marker +80 is zero, the u32 at marker +84 is the local identifier of the side
@@ -3249,6 +3263,23 @@ side-class generated-surface identities that no +84 value of the profile
 names. The identifiers are not in record order, they can start above 1, and
 each piece of a side face that a later feature cuts keeps its identifier. A
 line after a record whose u32 at +80 is nonzero is not named by the profile.
+
+An inline surface identity and a later one-cell identity with the same type
+prefix, feature source, local identifier and component signature bind that
+cell to the inline identity's declared class. When these joins leave one cell
+and one end-face class without an inline identity, the decoder assigns that
+cell to the end-face class (`feature.surface-class-cell-assumed`).
+
+A complete object-linked line list also joins side identifiers to profile
+lines in creation order. Each line's identity word names the next line's
+object index; the terminal line has a zero identity word and the zero-tail
+profile-curve form. The object indices are distinct and nonzero. The lines
+form one closed polygon, with one continuation at each corner. For this list,
+the side word names the next record's side face. Side identifier 1 is never
+stored as a side word, because a +84 value of 1 with a nonzero +88 is the
+direct-form selector. Every record has zero line state. The terminal side word
+is zero, and the first record takes the one remaining side identifier, 1. All
+side identifiers must resolve exactly once.
 
 A component path of an edge selection lists the two faces beside the edge, then
 the faces at the edge's two ends. Each entry carries an instance cell and a
@@ -3797,7 +3828,7 @@ An `.sldasm` assembly document uses the container of §1. A document is an assem
 
 - `swHeader/swFile` lists documents. `id` is the file identity, `swDocType` is `ASSEMBLY` or `PART`, and `swPath` is the absolute path that the saving system used. The first `swFile` is the assembly document itself.
 - `swModelList/swModel` is one model of one document in one configuration. `id` is the model identity, `swFileRef` is the `swFile` identity and `swConfigurationName` is the configuration name. The `swName` of a sub-assembly model is the name of the top assembly, not of the sub-assembly; the document name comes from the `swFile` path.
-- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`.
+- The `swReference` children of an assembly model are its placed component instances. `id` is the instance identity and `swModelRef` is the model of the component. A component whose model's `swFile` has `swDocType` `ASSEMBLY` is a sub-assembly. A model with `swReference` children is an assembly model. `swName` and `swReferenceNumber` make the instance name `<swName>-<swReferenceNumber>`. `swSuppressed`, `swHidden`, `swFlexible`, `swExcludeFromBOM`, and `swIsVirtualComponent` are `YES` or `NO`. An instance with `swExcludeFromBOM="YES"` states `excluded_from_bom` (CADIR §8.1). A sub-assembly instance with `swFlexible="YES"` is flexible: the assembly solves the placements of its components for that instance. The `swReference` children of the `swModelRef` model hold placements that all instances of that model share, not the placements solved for one instance.
 - A suppressed instance (`swSuppressed="YES"`) keeps its `id`, `swModelRef`, and `swTransform`. The model of a suppressed sub-assembly keeps its `swReference` children, also when every instance of that model is suppressed. Each child states its own `swSuppressed` value; the suppression of a parent instance does not change it.
 - `swConfigurationList/swConfiguration` lists the configurations of the assembly document. Exactly one has `swMostRecentConfiguration="YES"`; its `swModelRef` is the root model of the active configuration. Other configurations can have other root models, for example the generated `<name>-_flexible<n>` configuration of a flexible sub-assembly.
 
@@ -3813,6 +3844,12 @@ The decoder records one link for each sub-assembly definition, in the native are
 
 The placement is relative to the assembly model that contains the `swReference`. The world placement of an occurrence is the product of the placements on its path from the root model.
 
+An instance that the Mirror Components command makes is a `swReference` with a proper rigid `swTransform`. Its model selects the geometry:
+
+- A copy names the model of its source component, for a part and for a sub-assembly. The instances of that sub-assembly model keep their placements. The rigid placement turns or moves the source geometry, so the copy of a component without mirror symmetry has the hand of the source.
+- An opposite-hand part names a model whose geometry is the mirror image: a model of a separate part document, or a model of another configuration of the source part document (`swConfigurationName`).
+- An opposite-hand sub-assembly can name a model of a separate assembly document, whose instances name opposite-hand part documents.
+
 An instance with a valid, unrepeated identity is given up by its occurrence id. The loss is `record.undecoded` when it names no model or when its `swTransform` is not a proper rigid motion. The loss is `record.unreadable` when its model is not defined, when its model contains the instance, or when its model has no valid identity. Where the model of a given-up instance has no valid identity, the `record.unreadable` loss lists as dropped the instances that this model places. Every other model of a given-up or omitted sub-assembly instance is kept as a definition that no occurrence places, with the instances it places. An instance with no valid identity, an instance that repeats an earlier identity, and an instance with a mirrored placement are omitted, and the loss `assembly.placement-unresolved` records each of them.
 
 ### 11.3 Mate lists
@@ -3825,13 +3862,17 @@ Each mate record starts with its class tag. A new-class tag is `ff ff`, a u16 sc
 
 After the class tag are a class reference for the name object, the mate name as a framed string, and the 163-byte name tail. In the name tail, the u32 `0x40000000` is at +4, the u32 mate identifier is at +8, a u32 zero is at +12 and the suppression byte is at +32: `0` for an active mate, `1` for a suppressed mate. The mate identifier is not `0xffffffff`.
 
-The 13-byte operand-list head follows the name tail: the u16 alignment, the bytes `01 00 00`, the u32 operand count and a u32 zero. The first operand follows the head. Alignment `1` is aligned, `2` is anti-aligned, and `0` is no sense; a perpendicular mate and a mate between two points or two origins store `0`.
+The 13-byte operand-list head follows the name tail: the u16 alignment, the u8 flag, `1` or `0`, two zero bytes, the u32 operand count and a u32 zero. The first operand follows the head. The flag is `1` in most mates; its meaning is not known. Alignment `1` is aligned, `2` is anti-aligned, and `0` is no sense; a perpendicular mate and a mate between two points or two origins store `0`.
 
 The operand count is the number of references to component geometry. A width mate between two faces of each of two components counts four. A symmetric mate between two component faces about a plane of the assembly counts two, and a coincident mate between a component face and a plane of the assembly counts one: the reference to the assembly's own plane is not in the operand list. A mate between the origin of the assembly and the origin of a component also counts one.
 
 Each component operand holds the framed string `<instance name>@<assembly name>`. The instance name is the `<swName>-<swReferenceNumber>` of a component instance (§11.1) of the assembly of the document. The assembly name is not always the stem of the document that holds the list: it can keep the stem that the assembly had when the mate was made. An operand that picks a reference feature of an instance also holds `<feature name>@<instance name>@<assembly name>`. A face operand names its face by a `SurfIdRep` string, the form of a part-feature face reference.
 
 The value of a distance mate and of an angle mate is a `D1` parameter inside the mate record. The parameter name is the framed string `D1` and a name tail with the identifier `0xffffffff`; its f64 value is at +22 from the end of the name. A distance is in metres and an angle is in radians.
+
+Each component operand is a side. A side is a wrapper class tag, an inner class tag and the 20-byte side mark: a 2-byte marker, the bytes `02 00` and 16 zero bytes. The wrapper class states the kind of geometry: `moPlaneRef_w`, `moCylinderRef_w`, `moLineRef_w` or `moPointRef_w`. The marker is the same in every side of a list: it is the two bytes after the two class tags of the first side, and the first side starts at the end of the operand-list head of the first mate. A tag is a new-class tag or a class reference. The listed sides come first in a record, as many as the operand count. A side after them has no component name: it is a reference to geometry of the assembly itself. A class reference to the wrapper class that the list declares first has the class-map index of the list header plus 3. Where the list has declared exactly one other wrapper class before the reference, any other class reference names that class. After two or more other wrapper classes, a reference names no class that the reader can state.
+
+The strings between one side and the next belong to the first. A side holds one component string. A face side is a plane or cylinder wrapper with one `SurfIdRep` string and no feature string. A plane wrapper with a feature string such as `Top Plane`, and a point wrapper with the feature string `Origin`, name a reference feature of the component. A line wrapper with one `SurfIdRep` string is an edge and a point wrapper with one `SurfIdRep` string is a vertex; the string is that of a face of the body and does not name the edge or vertex.
 
 A concentric mate record ends with a 16-byte concentric tail: two empty framed strings, the u32 rotation lock (`0` free, `1` locked) and u32 `0xffffffff`.
 
@@ -3844,6 +3885,34 @@ A distance mate record ends with a 16-byte distance tail: the u16 distance flip 
 ### 11.5 Virtual components
 
 A virtual component (`swIsVirtualComponent="YES"`) has its document stored in the assembly document that places it. The document of a virtual component model has a file stem `<name>^<assembly>`, where `<assembly>` is the stem of the assembly document that holds the section. Its section is `VirtualComp/<name>-sldprt`, where `<name>` matches without ASCII case. The section holds a complete part document of the container of §1, with the partition of each of that document's configurations. The Parasolid streams of the section belong only to the virtual component's document. A virtual component of a sub-assembly is stored in the sub-assembly's document.
+
+### 11.7 Component mirrors
+
+The `swXmlContents/KeyWords` index lists each Mirror Components feature as a `Feature` element whose `Type` is `MirrorComponent`. Its `id` is the feature identifier.
+
+A class declaration in the streams below is `ff ff`, a little-endian u16 class schema, a little-endian u16 name length, and the class name. After the declaration, a named object writes a u16 tag, its name as a Unicode `CString`, u32 `0`, a u32 of flags, and its u32 identifier. A later object of a declared class writes a class tag in place of the declaration.
+
+The `Contents/Config-N-ResolvedFeatures` stream holds the feature record of configuration `N`. The record holds these objects in order:
+
+1. `moMirrorCompFeat_c`, a named object whose identifier is the feature identifier.
+2. `moPlaneRef_w`, the mirror plane reference. It holds the plane as a point (three f64) and a unit normal (three f64) in metres, a flag byte, a frame, and f64 `1`. With the flag `1`, the frame is the three rows of a rotation (nine f64), whose columns are the first axis of the plane, its second axis, and the normal or its opposite, then a translation (three f64). With the flag `0`, the rotation is the identity and the frame is the translation. The translation is a point of the plane. The [layout table](../layouts/sldprt.md) gives the offsets of the flag-`1` form.
+3. `moMirrorCompFeatData_c`: after the declaration, a u16 and the u16 orientation code of a component copy.
+4. In the data object, a `su_CDWordArray` (class schema `0`): a little-endian u16 count and that many little-endian u32. Each is the `swTransformStamp` of the `swReference` of a seed component (§11.1).
+
+The orientation code names an axis of the seed component's own frame:
+
+| Code | Reversed |
+|---|---|
+| `0` | the Z axis |
+| `1` | the X axis |
+| `2` | the Y axis |
+| `3` | all three axes |
+
+The placement of a component copy is the placement of its seed reflected in the plane, with the seed then reversed along the axes that the code names, through a centre of the seed. For one axis, the position of that centre moves the copy only along the reversed axis.
+
+In `Contents/Config-N`, a component that a pattern or mirror makes is a `moReferencePattern_c`, a named object whose name is the instance name and whose identifier is the `swID` of its `swReference`. Later in the object, the instance name occurs again, followed by a u16 and the u32 identifier of the feature that made the component. Eight `ff` bytes and that feature identifier also come immediately before the component's `moLPatternItemId_c`.
+
+A mirror joins its seed and its result when all of these conditions are true: its feature record has the feature identifier and one seed stamp; the stamp names one component that the root model places; and the declared `moReferencePattern_c` names the feature, and its identifier names another such component. A listed mirror that does not join is a native operation of kind `sldprt:MirrorComponent`. A joined mirror is a component mirror feature of the root definition with its seed, plane, and result when one plane reads from the plane reference. A result that names another component model than the seed (§11.2) is an opposite-hand result, with no orientation. A result that names the seed's component model is a copy, with its orientation, when the two placements agree with the plane and the orientation code. The point of the reversal is not stated. Each other joined mirror is a feature of the component mirror family with no operands. The loss `assembly.mirror-not-typed` names each mirror that has no operands, and the reason. The mirror features are members of an unordered group in a design scope of the root definition.
 
 ## 12. Codec digests
 
