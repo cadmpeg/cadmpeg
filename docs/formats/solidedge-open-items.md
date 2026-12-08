@@ -212,16 +212,43 @@ Sheet member lists can name line objects. A curve in the drawing IR requires
 view-local coordinates before view scale and rotation. A sheet member reference
 alone does not assign that curve to a view.
 
-**Need.** Save a sheet with two views and one line, circle, arc, polyline and
-spline in each view. Change only one view position, then only its scale, then
-only one curve endpoint or control point. Compare complete coordinate tuples
-at fixed body offsets and resolve references across all clusters. Count unique
-entity matches, ambiguous matches and unmatched entities separately. Inspect
-DXF block definitions and insert transforms as well as top-level entities.
-For arcs, compare center, radius, endpoints and sweep. For splines, compare
-degree, knots, multiplicities, poles and weights. Repeat with one sheet curve
-to distinguish sheet membership from view membership. Use a non-unit view
-scale and a nonzero view position to separate translated, scaled and unscaled
-coordinate candidates. Confirm each candidate reference at its record boundary;
-a bytewise object-ID match alone does not establish ownership. Report capped
-searches separately from unmatched tuples.
+The endpoint-pair coverage counts are below. Each count requires both
+endpoint pairs in one object, in disjoint byte spans. The raw test uses DXF
+coordinates directly. Each translated test subtracts one decoded view position.
+The divided and multiplied tests then divide or multiply by that view's scale.
+Counts are distinct entities within each frame; counts across views can overlap.
+
+| Drawing | DXF block LINE count | Raw block matches | Translated matches per candidate view | Divided matches per candidate view | Multiplied matches per candidate view | Raw sheet matches / sheet LINE count |
+| --- | ---: | ---: | --- | --- | --- | --- |
+| 1 | 155 | 0 | 40, 12, 12, 10, 10, 20, 20, 2, 1 | 40, 12, 12, 10, 10, 20, 20, 2, 1 | 40, 12, 12, 10, 10, 20, 20, 2, 1 | 0 / 0 |
+| 2 | 615 | 0 | 485 | 485 | 485 | 0 / 0 |
+| 3 | 1056 | 4 | 216, 396 | 216, 396 | 216, 396 | 27 / 27 |
+
+Translated block matches occur in `CLSID_ViewTable` bodies. Their endpoint
+pairs occupy variable byte positions. A fixed start/end offset pair matches
+at most one entity per candidate frame in each of the first two drawings and
+three in the third. The sheet matches use consecutive endpoint pairs in
+`Line Object` bodies. The third drawing also has endpoint-pair candidates in
+`CLSID_JDim` bodies. These matches do not define a repeated line record grammar.
+
+Candidate ownership routes include a direct view reference to `CLSID_ViewTable`
+and a route through another `CLSID_ViewTable`. Byte-scanned references require
+record-boundary validation. The ownership output omits 12796 rows at its output
+cap. The failure output omits 7262 rows. All 23258 retained failure rows are
+`owner-fan-in-cap` notices; no other failure kind occurs in the retained rows.
+Coverage output omits no rows. Equal counts for the three transformed frames
+leave the scale operation unresolved. Raw block-local coordinates do not explain
+most lines. The stored frame and the mapping to the sheet remain unresolved.
+
+**Need.** Build one drawing view of one rectangle with a known non-unit view
+scale and a known nonzero sheet offset. Export its DXF. Save two controls:
+change only the view position, then change only the view scale. Compare the
+four complete endpoint pairs, the view's table reference, and the table record
+boundaries. Resolve the DXF block base and INSERT transform. Test the sheet
+mapping `sheet = position + scale * local` against each control. Confirm the
+reference list grammar and line record stride before decoding table entries.
+Then add one circle, arc, polyline and spline to the same view and change one
+curve at a time to determine their record kinds and fields. Use an additional
+view and one sheet line to separate view ownership from sheet membership.
+Repeat ownership counting with bounded aggregate output so cap notices cannot
+remove ownership results.
