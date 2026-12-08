@@ -581,9 +581,16 @@ fn operation(
         DesignScopePayload::Chamfer(stored) => Some(super::treatment::chamfer(stored, source)),
         DesignScopePayload::Hole(stored) => super::hole::hole(stored, source),
         DesignScopePayload::Shell(Some(stored)) => shell(stored, source),
-        DesignScopePayload::Extrude(Some(stored)) => {
-            super::extrude::extrude(stored, source, losses)
-        }
+        DesignScopePayload::Extrude(stored) => match stored
+            .as_ref()
+            .filter(|stored| stored.extrude_prologue.is_some())
+        {
+            Some(stored) => super::extrude::extrude(stored, source, losses),
+            None => {
+                source.unstated("the Extrude prologue controls");
+                None
+            }
+        },
         DesignScopePayload::Revolve(Some(stored)) => Some(super::revolve::revolve(stored, source)),
         DesignScopePayload::Sweep(Some(stored)) => super::sweep::sweep(stored, source),
         DesignScopePayload::Pipe(Some(stored)) => Some(super::sweep::pipe(stored, source)),
@@ -639,7 +646,7 @@ fn operation(
             source,
         )),
         DesignScopePayload::SurfaceStitch(stored) => Some(surfaces::stitch(stored, source)),
-        DesignScopePayload::UnStitch => Some(surfaces::unstitch(source)),
+        DesignScopePayload::UnStitch(stored) => Some(surfaces::unstitch(stored.as_ref(), source)),
         DesignScopePayload::SurfaceExtend(Some(stored)) => Some(surfaces::extend(stored, source)),
         DesignScopePayload::SurfaceUntrim(stored) => {
             Some(surfaces::untrim(stored.as_ref(), source))

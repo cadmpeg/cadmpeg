@@ -13686,6 +13686,7 @@ value = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
 
 [[record]]
 name = "feature_object_block_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
 kind = "byte"
 section = "2.3"
 anchor = "The tail of the block has offsets from the end of the +55 string"
@@ -13769,6 +13770,177 @@ offset = 60
 type = "u32"
 source = "spec"
 anchor = "| +60 | optional little-endian u32 |"
+
+[[record]]
+name = "feature_object_block_tail_short"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/mod.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A base-body feature's short block tail ends after the word at +56"
+size = 60
+endianness = "little"
+note = "Offsets from the block tail marker. The body head follows the word at +56."
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "| +0 | `00 ff ff 00 00` |"
+
+[[record.field]]
+name = "slot"
+offset = 5
+type = "u8"
+source = "spec"
+anchor = "| +5 | one byte, `01` or `03` |"
+
+[[record.field]]
+name = "all_ones"
+offset = 6
+type = "bytes[8]"
+source = "spec"
+anchor = "| +6 | eight `ff` bytes |"
+
+[[record.field]]
+name = "minus_one"
+offset = 14
+type = "f32"
+source = "spec"
+anchor = "| +14 | little-endian f32 `-1` |"
+
+[[record.field]]
+name = "words_18"
+offset = 18
+type = "bytes[24]"
+source = "spec"
+anchor = "| +18 | six little-endian u32 |"
+
+[[record.field]]
+name = "word_42"
+offset = 42
+type = "u32"
+source = "spec"
+anchor = "| +42 | little-endian u32 |"
+
+[[record.field]]
+name = "filetime_high"
+offset = 46
+type = "u32"
+source = "spec"
+anchor = "FILETIME, its high u32 first and then its low u32"
+
+[[record.field]]
+name = "filetime_low"
+offset = 50
+type = "u32"
+source = "spec"
+anchor = "FILETIME, its high u32 first and then its low u32"
+
+[[record.field]]
+name = "two"
+offset = 54
+type = "u16"
+source = "spec"
+anchor = "| +54 | little-endian u16 `2` |"
+
+[[record.field]]
+name = "word_56"
+offset = 56
+type = "u32"
+source = "spec"
+anchor = "| +56 | little-endian u32 |"
+
+[[record]]
+name = "feature_object_block_tail_compact"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/mod.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A base-body feature's compact block tail has the same opening marker"
+size = 38
+endianness = "little"
+
+[[record.field]]
+name = "marker"
+offset = 0
+type = "bytes[5]"
+source = "spec"
+anchor = "| +0 | `00 ff ff 00 00` |"
+
+[[record.gap]]
+offset = 5
+size = 33
+note = "Uninterpreted compact-tail fields before the body head."
+
+[[record]]
+name = "feature_body_head_compact_end"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "2.3"
+anchor = "A compact base-body head has ten bytes between these two closing words"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "first_one"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`, eighteen bytes"
+value = 1
+
+[[record.field]]
+name = "data"
+offset = 2
+type = "bytes[10]"
+source = "spec"
+anchor = "A compact base-body head has ten bytes"
+
+[[record.field]]
+name = "last_one"
+offset = 12
+type = "u32"
+source = "spec"
+anchor = "and little-endian u32 `1`"
+value = 1
+
+[[record]]
+name = "atom_compact_null_header"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Configuration objects"
+anchor = "A compact `moAtom_c` in a base-body input list has a null name pointer"
+size = 16
+endianness = "little"
+
+[[record.field]]
+name = "name_tag"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "has a null name pointer"
+value = 0
+
+[[record.gap]]
+offset = 2
+size = 14
+note = "Uninterpreted compact atom header fields."
+
+[[record]]
+name = "atom_data"
+parsed_by = ["crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs", "crates/cadmpeg-codec-sldprt/src/writer/native/config.rs"]
+kind = "byte"
+section = "Configuration objects"
+anchor = "An atom's data region is 64 bytes"
+size = 64
+endianness = "little"
+
+[[record.field]]
+name = "data"
+offset = 0
+type = "bytes[64]"
+source = "spec"
+anchor = "An atom's data region is 64 bytes"
 
 [[record]]
 name = "ref_plane_body"
@@ -17274,6 +17446,322 @@ source = "spec"
 anchor = "The compact list header holds only the u16 number of mates"
 
 [[record]]
+name = "split_surface_prefix"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSplit_c` shares"
+size = 64
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "Offsets start at the common tail marker. The wide prefix inserts four zero bytes before the count."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Common feature-block tail fields."
+
+[[record.field]]
+name = "count"
+offset = 60
+type = "u16"
+source = "spec"
+anchor = "word-60 position"
+
+[[record.field]]
+name = "first_reference_token"
+offset = 62
+type = "u16"
+source = "derived"
+anchor = "first reference"
+note = "The first reference follows the u16 count."
+
+[[record]]
+name = "split_surface_wide_prefix"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSplit_c` shares"
+size = 68
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "Offsets start at the common tail marker."
+
+[[record.gap]]
+offset = 0
+size = 60
+note = "Common feature-block tail fields."
+
+[[record.field]]
+name = "padding"
+offset = 60
+type = "u32"
+source = "spec"
+anchor = "four zero bytes before the count"
+value = 0
+
+[[record.field]]
+name = "count"
+offset = 64
+type = "u16"
+source = "derived"
+anchor = "four zero bytes before the count"
+note = "The narrow count position plus the four-byte zero word."
+
+[[record.field]]
+name = "first_reference_token"
+offset = 66
+type = "u16"
+source = "derived"
+anchor = "first reference"
+note = "The first reference follows the u16 count."
+
+[[record]]
+name = "split_first_surface_identity_short"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "The short first surface identity"
+size = 26
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "The body after the outer surface-identity class tag or declaration. The moFR class tag repeats and the producer pointer is short."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u16"
+source = "derived"
+anchor = "one u16 word"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "fr_class_token"
+offset = 2
+type = "u16"
+source = "derived"
+anchor = "a repeated `moFR_c` class token"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "producer_token"
+offset = 4
+type = "u16"
+source = "derived"
+anchor = "a short producer reference"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "feature_id"
+offset = 6
+type = "u32"
+source = "derived"
+anchor = "a u32 feature identifier"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "stamp"
+offset = 10
+type = "u32"
+source = "derived"
+anchor = "a u32 stamp"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_0"
+offset = 14
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_1"
+offset = 18
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record.field]]
+name = "own_word_2"
+offset = 22
+type = "u32"
+source = "derived"
+anchor = "three u32 identity words"
+note = "Fields follow in the stated order. u16 fields occupy two bytes and u32 fields occupy four bytes."
+
+[[record]]
+name = "split_first_simple_surface_identity_short"
+kind = "byte"
+section = "Split surface-reference prefix"
+anchor = "`moSimpleSurfIdRep_c` has the same leading word"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/split.rs"
+note = "The short moFR and producer-reference form, with one own identity word."
+
+[[record.field]]
+name = "word"
+offset = 0
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "fr_class_token"
+offset = 2
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "producer_token"
+offset = 4
+type = "u16"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "feature_id"
+offset = 6
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "stamp"
+offset = 10
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+
+[[record.field]]
+name = "own_word_0"
+offset = 14
+type = "u32"
+source = "derived"
+anchor = "same leading word and `moFR_c` fields"
+note = "The shared short frame precedes the one identity word."
+[[record]]
+name = "net_blend_controls"
+kind = "byte"
+section = "Native net-blend inputs"
+anchor = "Six native control cells follow"
+size = 20
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
+
+[[record.field]]
+name = "first"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "second"
+offset = 2
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "third"
+offset = 6
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "fourth"
+offset = 10
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "fifth"
+offset = 14
+type = "u32"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record.field]]
+name = "sixth"
+offset = 18
+type = "u16"
+source = "spec"
+anchor = "a u16, four u32 cells, and a u16, all little-endian"
+
+[[record]]
+name = "net_blend_reference_prefix"
+kind = "byte"
+section = "Native net-blend inputs"
+anchor = "The compact reference prefix is 18 bytes"
+size = 18
+endianness = "little"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/resolved_features/net_blend.rs"
+
+[[record.field]]
+name = "zero"
+offset = 0
+type = "u16"
+source = "spec"
+anchor = "A zero u16 precedes two reference"
+value = 0
+
+[[record.field]]
+name = "first_marker"
+offset = 2
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "four-byte marker `01 00 00 00`"
+value = [1, 0, 0, 0]
+
+[[record.field]]
+name = "first_tag"
+offset = 6
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`"
+value = 1
+
+[[record.field]]
+name = "first_reference"
+offset = 8
+type = "u16"
+source = "spec"
+anchor = "positive little-endian u16 archive back-reference"
+
+[[record.field]]
+name = "second_marker"
+offset = 10
+type = "bytes[4]"
+endianness = "n/a"
+source = "spec"
+anchor = "four-byte marker `01 00 00 00`"
+value = [1, 0, 0, 0]
+
+[[record.field]]
+name = "second_tag"
+offset = 14
+type = "u16"
+source = "spec"
+anchor = "little-endian u16 `1`"
+value = 1
+
+[[record.field]]
+name = "second_reference"
+offset = 16
+type = "u16"
+source = "spec"
+anchor = "positive little-endian u16 archive back-reference"
+
+[[record]]
 name = "cam_box_geometry"
 kind = "byte"
 section = "13"
@@ -19557,3 +20045,34 @@ type = "f64"
 source = "spec"
 anchor = "a point on the edge"
 note = "Metres."
+
+[[record]]
+name = "extrusion_drafted_compact_tail"
+parsed_by = "crates/cadmpeg-codec-sldprt/src/carchive/rules/feature.rs"
+kind = "byte"
+section = "Extrusion feature objects"
+anchor = "the compact drafted tail has 32 bytes"
+size = 32
+endianness = "little"
+
+[[record.field]]
+name = "leading_zeros"
+offset = 0
+type = "bytes[20]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+
+[[record.field]]
+name = "flag"
+offset = 20
+type = "u32"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
+value = 1
+
+[[record.field]]
+name = "trailing_zeros"
+offset = 24
+type = "bytes[8]"
+source = "spec"
+anchor = "20 zero bytes, a little-endian u32 flag `1`, and eight zero bytes"
