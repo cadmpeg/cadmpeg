@@ -9,8 +9,9 @@ compression. JSON members carry UTF-8 text. Each member name is unique. A name u
 forward slashes between nonempty components. Components exclude `.`, `..`,
 colons and backslashes. Every member names a file.
 
-The root member `manifest.json` is a JSON object. Its `schema` string is
-`dutchman.onshape-bundle/1`. The integer after `/` selects the bundle schema.
+The root member `manifest.json` is a JSON object. The `schema` strings
+`dutchman.onshape-bundle/1` and `onshape-bundle/1` both select schema version 1.
+The integer after `/` selects the bundle schema.
 A schema selects the manifest and member semantics together.
 
 The optional `consistent` field is Boolean. `true` identifies a pinned
@@ -278,12 +279,11 @@ and presentation. `tipAngle` states the blind drill-point angle;
 Boolean `depthToTip` selects the tip rather than the shoulder as the depth
 reference.
 
-Explicit feature and operation provenance refers to the producer of the
-selected geometry revision. Rollback transitions establish that revision's
-producer interval. A query with `historyType: "CREATION"` names the feature
-that created the operand; a later feature may have re-identified the operand,
-and the deterministic ID then belongs to that later feature. The operand
-depends on both features. The final consumed selection includes edges reached by
+With `historyType: "CREATION"`, explicit feature and operation provenance
+refers to the creating feature. A later body feature can produce the selected
+geometry revision. The operand depends on both features. Other history
+queries name the selected revision producer. Rollback transitions establish
+that revision's producer interval. The final consumed selection includes edges reached by
 tangent propagation. Compact fields and outer fields describe the same
 operand; outer deterministic IDs remain part of that operand.
 
@@ -497,3 +497,95 @@ record is ignored and the earlier record defines the reference, and the
 later record charges `assembly.record-repeated` (Warning). A repeated
 record does not change the count of parts in a Part Studio or the count of
 parts with one name.
+
+### Pattern parameters
+
+`linearPattern` and `circularPattern` use `patternType` values `PART`,
+`FEATURE`, and `FACE`. `entities` selects part seeds. Face seeds use
+`faces` or `entities`. `instanceFunction.featureIds` lists feature seeds in order.
+`reapplyFeatures` selects regeneration of feature instances.
+
+A linear pattern stores `direction`, `distance`, and `instanceCount`.
+`hasSecondDir` enables `directionTwo`, `distanceTwo`, and `instanceCountTwo`.
+`oppositeDirection` and `isCentered` control the first run.
+`oppositeDirectionTwo` and `isCenteredTwo` control the second run.
+A circular pattern stores `axis`, `angle`, and `instanceCount`.
+`equalSpace: true` makes `angle` the total angular extent;
+a full turn distributes the instances around the axis without a repeated
+endpoint. With `equalSpace` false, `angle` is the increment between instances.
+`oppositeDirection` reverses the angular sense.
+
+Part patterns store `operationType` values `NEW`, `ADD`, `REMOVE`, and
+`INTERSECT`. `defaultScope` and `booleanScope` select the merge scope.
+
+### Split and face deletion parameters
+
+For `split` and `splitPart`, `splitType` selects the target class. `PART` cuts bodies selected
+by `targets` with the `tool` query. `keepTools` retains the tool, and
+`extendToCompletion` extends the tool through the targets.
+
+For `deleteFace`, `entities` selects the faces. `deleteFaceType` selects gap
+closure: `HEAL` extends adjacent faces, `CAP` adds a closing face, and
+`LEAVE_OPEN` leaves an open sheet. `includeFillet` expands the selection to
+adjacent fillets.
+
+### Surface feature parameters
+
+`offsetSurface` stores the query list `surfacesAndFaces`, the length `offset`,
+and the Boolean `oppositeDirection`. The operation creates a sheet copy. The
+signed offset follows the oriented face normal; `oppositeDirection` reverses
+its sign.
+
+`extendSurface` stores `entities` and `tangentPropagation`. `endCondition`
+selects the extension bound. `BLIND` uses `extendDistance` and
+`oppositeDirection`. Target bounds use `targetPart`, `targetFace`, or
+`targetVertex`; `hasOffset`, `offset`, and `offsetOppositeDirection` state a
+target offset. `maintainCurvature` selects the continuation control.
+
+`fill` stores an `edges` array. Each item has `entities`, `continuity`, and
+`adjacentFaces`. `addGuides` enables `guideEntities`. `constraintMode` and
+`sampleSize` control the fit. `boundarySurface` stores `uProfilesArray` and
+`vProfilesArray`; each item holds profile entities, an end condition, a
+magnitude, a reference, and a direction. `ruledSurface` stores `edges`,
+`ruledType`, direction and angle controls, `distance`, `referenceFaces`, and
+`vertexOverrides`. Overrides carry a vertex, direction, angle, boundary, and
+distance controls. `cornerType` selects the corner treatment.
+
+Surface extrusion and revolution use `bodyType: SURFACE` and
+`surfaceEntities`. `surfaceOperationType` selects `NEW` or `ADD`;
+`defaultSurfaceScope` and `booleanSurfaceScope` state the merge scope.
+
+### Solid feature parameter forms
+
+`deleteBodies` stores its body query in `entities`. The
+`compositePartOption` value `DELETE` removes the selected bodies;
+`DISSOLVE` is a distinct composite-part operation. `nonCompositeEntities`
+is a separate query list.
+
+`transform` stores its body query in `entities` and its mode in
+`transformType`. `TRANSLATION_3D` stores the three length components in
+`dx`, `dy`, and `dz`. `ROTATION` stores the axis query in
+`transformAxis` and the angle in `angle`; `oppositeDirection` reverses
+the angle. `makeCopy` leaves the selected bodies and adds one transformed
+copy.
+
+`mirror` stores `patternType` as `PART` or `FACE`. The seed query is
+`entities` for parts and `faces` for faces. `mirrorPlane` selects the
+reflection plane. A part mirror with `operationType=NEW` creates separate
+bodies.
+
+`thicken` stores its surface query in `entities`. With `midplane=true`,
+`thickness` is the total symmetric thickness. Otherwise `thickness1`
+and `thickness2` are the normal and opposite-normal offsets;
+`oppositeDirection` exchanges their sides. `keepTools` retains the source
+sheets. `operationType`, `defaultScope`, and `booleanScope` specify the
+result Boolean.
+
+`draft` stores `draftFeatureType`, `neutralPlane`, `draftFaces`,
+`pullDirectionEntity`, `partingEdges`, `angle`, and pull-side flags.
+`rib` stores `profiles`, `parts`, `thickness`,
+`ribExtrusionDirection`, `oppositeDirection`, `hasDraft`,
+`draftAngle`, `draftOpposite`, `extendProfilesUpToPart`, and `mergeRibs`.
+`enclose` stores its boundary query in `entities`, its result Boolean in
+`operationType`, `defaultScope`, and `booleanScope`, and tool retention
+in `keepTools`.

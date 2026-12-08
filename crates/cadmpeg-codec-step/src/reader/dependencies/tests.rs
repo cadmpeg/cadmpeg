@@ -476,11 +476,11 @@ fn part21_context_signature(exchange: &crate::parse::Exchange) -> Option<String>
         .iter()
         .find(|partial| partial.name == "REPRESENTATION_CONTEXT")?;
     let label = match representation_context.parameters.first()? {
-        crate::parse::Value::String(value) => String::from_utf8(value.clone()).ok()?,
+        crate::parse::Value::String(value) => String::from_utf8(value.to_vec()).ok()?,
         _ => return None,
     };
     let dimension = match representation_context.parameters.get(1)? {
-        crate::parse::Value::String(value) => String::from_utf8(value.clone()).ok()?,
+        crate::parse::Value::String(value) => String::from_utf8(value.to_vec()).ok()?,
         _ => return None,
     };
     Some(format!("{label},{dimension}"))
@@ -766,19 +766,19 @@ fn resource_metadata_and_uri_spellings_do_not_create_cache_identity() {
     assert_eq!(entries.len(), 2);
     assert_eq!(
         entries[0],
-        crate::parse::Value::List(vec![
-            crate::parse::Value::String(b"https://example.invalid/model.p21".to_vec()),
-            crate::parse::Value::String(b"2026-08-16T00:00:00".to_vec()),
+        crate::parse::Value::List(Box::new([
+            crate::parse::Value::String(b"https://example.invalid/model.p21".to_vec().into()),
+            crate::parse::Value::String(b"2026-08-16T00:00:00".to_vec().into()),
             crate::parse::Value::Omitted,
-        ])
+        ]))
     );
     assert_eq!(
         entries[1],
-        crate::parse::Value::List(vec![
-            crate::parse::Value::String(b"https://example.invalid/model.p21".to_vec()),
-            crate::parse::Value::String(b"2026-08-17T00:00:00".to_vec()),
+        crate::parse::Value::List(Box::new([
+            crate::parse::Value::String(b"https://example.invalid/model.p21".to_vec().into()),
+            crate::parse::Value::String(b"2026-08-17T00:00:00".to_vec().into()),
             crate::parse::Value::Omitted,
-        ])
+        ]))
     );
 
     let result = StepCodec::default()
@@ -844,13 +844,15 @@ fn signed_resource_digest_and_timestamp_are_retained_without_cache_identity() {
     ]) {
         assert_eq!(
             entry,
-            &crate::parse::Value::List(vec![
-                crate::parse::Value::String(address.as_bytes().to_vec()),
-                crate::parse::Value::String(timestamp.as_bytes().to_vec()),
+            &crate::parse::Value::List(Box::new([
+                crate::parse::Value::String(address.as_bytes().to_vec().into()),
+                crate::parse::Value::String(timestamp.as_bytes().to_vec().into()),
                 crate::parse::Value::String(
-                    b"PVXS8diN1zTOTu9AEL6T+aJH7u5ckF7wVCROqLXlIDA=".to_vec(),
+                    b"PVXS8diN1zTOTu9AEL6T+aJH7u5ckF7wVCROqLXlIDA="
+                        .to_vec()
+                        .into(),
                 ),
-            ])
+            ]))
         );
     }
 

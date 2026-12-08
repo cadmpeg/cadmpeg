@@ -153,3 +153,139 @@ fn ambiguous_base_feature_histories_use_the_blob_of_its_body_entity_suffix() {
     );
     assert_eq!(both_bound[&scope.id], histories[1].id);
 }
+
+/// A body-map suffix between a scope and the next scope that a later Base
+/// Feature stores as its result body is that Base Feature's result body, so
+/// it selects no history for the earlier scope.
+#[test]
+fn a_base_feature_reads_the_history_of_its_stored_body_before_a_later_suffix() {
+    use crate::records::bodies::DesignBodyBinding;
+    use crate::records::feature::scope::{
+        DesignFeatureKind, DesignParameterScope, DesignScopePayloadMut,
+    };
+
+    let state = |history: &str, state_id: i64, previous_state_id: Option<i64>| {
+        (
+            AsmDeltaState {
+                id: format!("{history}:asm-delta-state#{state_id}"),
+                parent: history.into(),
+                byte_offset: 0,
+                state_id,
+                version_flag: 1,
+                state_flag: 0,
+                previous_ref: None,
+                next_ref: previous_state_id,
+                node_index: state_id,
+                partner_ref: None,
+                owner_ref: 0,
+                bulletin_boards: Vec::new(),
+                records: Vec::new(),
+                transition: None,
+            },
+            Some(AsmHistoricalTopology::default()),
+            Vec::new(),
+        )
+    };
+    let history = |source: &str| {
+        let id = format!("f3d:asset/Breps.BlobParts/BREP.{source}.smbh:asm-history#1");
+        crate::test_support::history::history(
+            id.clone(),
+            0,
+            None,
+            false,
+            vec![state(&id, 4, Some(3)), state(&id, 3, None)],
+        )
+    };
+    let histories = [history("first"), history("second")];
+    let stream = "f3d:Design/BulkStream.dat";
+    let base_scope = |record_index: u32, suffix: u64| {
+        let mut scope = DesignParameterScope::empty(
+            &format!("{stream}:design-parameter-scope#{record_index}"),
+            DesignFeatureKind::BaseFeature,
+            record_index,
+        );
+        scope
+            .try_edit(|draft| {
+                draft.history_state_id = Some(4);
+                draft.previous_history_state_id = Some(3);
+                draft.layout_fixture_tail();
+            })
+            .unwrap();
+        let DesignScopePayloadMut::BaseFeature(slot) = scope.payload_mut() else {
+            panic!("Base Feature payload");
+        };
+        *slot = Some(
+            json::from_value(cadmpeg_core::json!({
+                "body_entity_fields": ["000000000000"],
+                "body_entity_suffix_offsets": [24],
+                "body_entity_suffixes": [suffix],
+                "body_reference_fields": ["000000000000"],
+                "body_reference_record_offsets": [39],
+                "body_reference_records": [u64::from(record_index) - 10],
+                "metadata_field": "000000000000",
+                "metadata_record": u64::from(record_index) + 4,
+                "metadata_record_offset": 81,
+                "repeated_reference_fields": ["000000000000"],
+                "result_fields": ["000000000000"],
+                "result_record_offsets": [100],
+                "result_records": [u64::from(record_index) + 8]
+            }))
+            .unwrap(),
+        );
+        scope
+    };
+    let binding = |entity_suffix, source: &str| {
+        DesignBodyBinding::try_from(crate::records::bodies::DesignBodyBindingWire {
+            component_owner: None,
+            component_owner_unresolved: false,
+            history_only: true,
+            consumers: Vec::new(),
+            id: format!("{stream}:design-body-binding#0"),
+            stream: "Design/BulkStream.dat".into(),
+            pair_count: 1,
+            pair_ordinal: 0,
+            asm_body_key: 1,
+            asm_body_key_offset: 0,
+            entity_suffix,
+            entity_suffix_offset: 8,
+            blob_name: format!("BREP.{source}.smbh"),
+            blob_name_offset: 16,
+            body: None,
+        })
+        .unwrap()
+    };
+    let earlier = base_scope(100, 80);
+    let later = base_scope(200, 150);
+    let bound = bind_scope_histories(
+        &[earlier.clone(), later.clone()],
+        &[binding(80, "second"), binding(150, "first")],
+        &[],
+        Default::default(),
+        &histories,
+        &mut Vec::new(),
+    );
+    assert_eq!(bound[&earlier.id], histories[1].id);
+    assert_eq!(bound[&later.id], histories[0].id);
+
+    let mut extrude = DesignParameterScope::empty(
+        &format!("{stream}:design-parameter-scope#100"),
+        DesignFeatureKind::Extrude,
+        100,
+    );
+    extrude
+        .try_edit(|draft| {
+            draft.history_state_id = Some(4);
+            draft.previous_history_state_id = Some(3);
+            draft.layout_fixture_tail();
+        })
+        .unwrap();
+    let bound = bind_scope_histories(
+        &[extrude.clone(), later],
+        &[binding(120, "second"), binding(150, "first")],
+        &[],
+        Default::default(),
+        &histories,
+        &mut Vec::new(),
+    );
+    assert_eq!(bound[&extrude.id], histories[1].id);
+}

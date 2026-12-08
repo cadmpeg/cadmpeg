@@ -20,7 +20,7 @@ use cadmpeg_ir::design::selection::{
     PickContext, PickTarget, Picked, Picks, PrincipalEntity, RuleTerm, Selection, SelectionRule,
     Witness,
 };
-use cadmpeg_ir::geometry::InlineSurface;
+use cadmpeg_ir::geometry::{InlineSurface, ProceduralSurface};
 use cadmpeg_ir::ids::{BodyId, OccurrenceId, ProductDefinitionId, SubdId};
 use cadmpeg_ir::math::Vector3;
 use cadmpeg_ir::report::loss::LossNote;
@@ -101,6 +101,7 @@ pub(super) struct Index<'a> {
     face_sources: HashMap<(&'a str, u32), Option<&'a DesignFaceSourceGroup>>,
     bodies: HashMap<&'a BodyId, &'a Body>,
     cages: HashMap<&'a SubdId, &'a SubdSurface>,
+    procedural_surfaces: &'a [ProceduralSurface],
     bindings: HashMap<(&'a str, u64), Option<&'a BodyId>>,
     meshes: HashMap<(&'a str, u32), Vec<&'a DesignMeshBody>>,
     canvases: HashMap<(&'a str, u32), Option<&'a DesignCanvasImage>>,
@@ -143,7 +144,11 @@ impl<'a> Index<'a> {
         records: &'a Records,
         assets: &'a [Asset],
         scope_histories: Option<&HashMap<String, String>>,
-        (bodies, cages): (&'a [Body], &'a [SubdSurface]),
+        (bodies, cages, procedural_surfaces): (
+            &'a [Body],
+            &'a [SubdSurface],
+            &'a [ProceduralSurface],
+        ),
         history: &'a [Feature],
     ) -> Self {
         let empty = HashMap::new();
@@ -420,6 +425,7 @@ impl<'a> Index<'a> {
             ),
             bodies: bodies.iter().map(|body| (&body.id, body)).collect(),
             cages: cages.iter().map(|cage| (&cage.id, cage)).collect(),
+            procedural_surfaces,
             history,
             records,
             scope_histories: scope_histories.clone(),
@@ -509,6 +515,11 @@ impl<'a> Read<'a> {
     /// Whether the scope's history transition deletes a solid body.
     pub(super) fn combine_deletes_solid(&self, scope: &DesignParameterScope) -> Option<bool> {
         self.index.combine_deletions.get(&scope.id).copied()
+    }
+
+    /// The procedural surfaces of the model.
+    pub(super) fn procedural_surfaces(&self) -> &'a [ProceduralSurface] {
+        self.index.procedural_surfaces
     }
 
     /// The control cages `ids`.
@@ -1190,6 +1201,20 @@ impl<'a> Read<'a> {
             .get(native_stream(&scope.id)?)?
             .get(&selection.primary_identity)
             .copied()
+    }
+
+    /// The axis number, `0` for X, `1` for Y, and `2` for Z, of the origin
+    /// axis whose entity identity is `identity` in the stream of `scope`.
+    pub(super) fn origin_axis(&self, scope: &DesignParameterScope, identity: u64) -> Option<usize> {
+        match self
+            .index
+            .origins
+            .get(native_stream(&scope.id)?)?
+            .get(&identity)?
+        {
+            OriginEntity::Axis(axis) => Some(*axis),
+            OriginEntity::Plane(_) => None,
+        }
     }
 
     /// The work plane that the operand at `record` names.

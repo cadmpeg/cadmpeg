@@ -10,6 +10,7 @@ mod authored_history;
 mod authored_operations;
 mod design_v11;
 mod distance_joints;
+mod free_vertex_incidence;
 mod geometry_topology;
 mod gui_expand;
 mod measured_geometry;
@@ -654,3 +655,5 @@ fn a_structurally_alien_document_under_a_foreign_version_still_fails() {
 }
 
 mod techdraw;
+
+mod topology_export;
